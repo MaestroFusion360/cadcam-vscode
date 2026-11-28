@@ -14,6 +14,7 @@ export interface Parameter {
     default?: string;
     choices?: string[];
     optional?: boolean;
+    prompt?: boolean;
 }
 
 export type Argument = string | { when: string; values: string[]; equals?: string };
@@ -44,6 +45,8 @@ export interface RunOptions {
     outputs?: Record<string, string>;
     parameters?: Record<string, string>;
     cwd?: string;
+    outputDirectory?: string;
+    workspaceFolder?: string;
     interactive?: boolean;
 }
 

@@ -1,4 +1,5 @@
 import { ChildProcess, spawn } from 'node:child_process';
+import { t } from './localization';
 import { Launcher, ProcessResult } from './model';
 
 export interface RunContext {
@@ -8,7 +9,7 @@ export interface RunContext {
 
 export function checkCancelled(signal: AbortSignal) {
     if (signal.aborted) {
-        throw new Error('Operation cancelled.');
+        throw new Error(t('Operation cancelled.'));
     }
 }
 
@@ -91,7 +92,9 @@ export async function runProcess(
         };
         child.once('error', (error) => {
             cleanup();
-            reject(new Error(`Could not run ${launcher.path} in ${workdir}: ${error.message}`, { cause: error }));
+            reject(
+                new Error(t('Could not run {0} in {1}: {2}', launcher.path, workdir, error.message), { cause: error }),
+            );
         });
         const finish = (exitCode: number | null, signal: NodeJS.Signals | null) => {
             if (finished) {

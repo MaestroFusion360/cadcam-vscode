@@ -1,5 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import * as path from 'node:path';
+import { t } from './localization';
 import { App, PathKind } from './model';
 
 export interface Destination {
@@ -44,7 +45,7 @@ function within(parent: string, child: string) {
 
 export async function requireNew(destination: Destination) {
     if (await exists(destination.path)) {
-        throw new Error(`The output already exists. Choose a new path: ${destination.path}`);
+        throw new Error(t('The output already exists. Choose a new path: {0}', destination.path));
     }
 }
 
@@ -66,11 +67,11 @@ export async function reserve(destinations: Destination[], batchSources: string[
                 (folder) => within(folder, output.path) || (output.kind === 'directory' && within(output.path, folder)),
             )
         ) {
-            throw new Error(`The batch destination must be outside the input tree: ${output.path}`);
+            throw new Error(t('The batch destination must be outside the input tree: {0}', output.path));
         }
         for (const other of reserved) {
             if (within(other, output.path) || within(output.path, other)) {
-                throw new Error(`Output paths overlap: ${output.path} and ${other}`);
+                throw new Error(t('Output paths overlap: {0} and {1}', output.path, other));
             }
         }
         reserved.add(output.path);
@@ -105,7 +106,7 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
                 : [arg.split('=', 1)[0], arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined];
         if (name !== '-o' && !outputFlags.includes(name)) {
             if (name.startsWith('--') && outputFlags.some((flag) => flag.startsWith(name))) {
-                throw new Error(`Use the full CLI option instead of ${name}.`);
+                throw new Error(t('Use the full CLI option instead of {0}.', name));
             }
             continue;
         }
@@ -113,7 +114,7 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         const value = attached ?? cliArgs[++index];
         outputIndices.add(index);
         if (!value || (attached === undefined && value.startsWith('-'))) {
-            throw new Error(`Missing output path for ${name}.`);
+            throw new Error(t('Missing output path for {0}.', name));
         }
         const main = ['-o', '--output', '--output-dir'].includes(name);
         explicitBatchOutput ||= main;
@@ -131,8 +132,11 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
     }
     if (batch) {
         if (app === 'egp' && !explicitBatchOutput) {
-            throw new Error('Specify a new batch result directory with -o or --output-dir.');
+            throw new Error(t('Specify a new batch result directory with -o or --output-dir.'));
         }
+    }
+    // EGP batch analysis checks whether report extensions overlap the active input scan.
+    if (batch && !(app === 'egp' && args[0] === 'batch')) {
         for (const [index, value] of args.entries()) {
             if (index === 0 || outputIndices.has(index) || value.startsWith('-')) {
                 continue;
@@ -151,12 +155,12 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         if (action === 'export') {
             const file = libraryArgs.slice(offset + 1).find((arg) => !arg.startsWith('-'));
             if (!file) {
-                throw new Error('Specify the tool library export file.');
+                throw new Error(t('Specify the tool library export file.'));
             }
             outputs.push({ path: path.resolve(cwd, file), kind: 'file' });
         }
         if (['save', 'save-project', 'copy', 'delete', 'import'].includes(action) && !offset) {
-            throw new Error('Specify --database before the action to explicitly select the tool library to edit.');
+            throw new Error(t('Specify --database before the action to explicitly select the tool library to edit.'));
         }
     }
     return { outputs, sourceFolders };

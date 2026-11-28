@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Destination, cliDestinations, requireNew, reserve } from './destinations';
+import { t } from './localization';
 import {
     App,
     Launcher,
@@ -24,6 +24,7 @@ export interface Prompts {
     input(field: PathField): Promise<string | undefined>;
     parameter(field: Parameter): Promise<string | undefined>;
     output(field: PathField, suggested: string): Promise<string | undefined>;
+    outputDirectory(suggested: string): Promise<string | undefined>;
 }
 
 interface Job {
@@ -37,16 +38,15 @@ interface Job {
     allowGui?: boolean;
 }
 
-function runDirectory(settings: Settings, id: string) {
-    return path.join(settings.outputDirectory, `${id}-${randomUUID().slice(0, 12)}`);
-}
-
 export async function preparePreset(preset: Preset, settings: Settings, options: RunOptions, prompts?: Prompts) {
-    const directory = runDirectory(settings, preset.id);
     const workspace = settings.workspaceFolder;
+    const workingDirectory = options.cwd ? path.resolve(workspace, options.cwd) : settings.workingDirectory;
+    const outputDirectory = (cwd: string) =>
+        options.outputDirectory ? path.resolve(cwd, options.outputDirectory) : settings.outputDirectory || cwd;
+    let directory = outputDirectory(workingDirectory);
     const variables: Record<string, string> = Object.assign(Object.create(null), {
         workspaceFolder: workspace,
-        outputDirectory: settings.outputDirectory,
+        outputDirectory: directory,
         runDirectory: directory,
     });
     const inputValues = options.inputs ?? {};
@@ -59,17 +59,18 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
     ] as const) {
         for (const [key, value] of Object.entries(values)) {
             if (!Object.hasOwn(fields ?? {}, key) || typeof value !== 'string') {
-                throw new Error(`Unknown or invalid field ${key} for ${preset.name}.`);
+                throw new Error(t('Unknown or invalid field {0} for {1}.', key, preset.name));
             }
         }
     }
     for (const [key, field] of Object.entries(preset.parameters ?? {})) {
+        const prompt = prompts && field.prompt !== false;
         const value = Object.hasOwn(parameterValues, key)
             ? parameterValues[key]
-            : prompts
+            : prompt
               ? await prompts.parameter(field)
               : (field.default ?? (field.optional ? '' : undefined));
-        if (value === undefined && prompts) {
+        if (value === undefined && prompt) {
             return;
         }
         if (
@@ -77,7 +78,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
             (!value && !field.optional) ||
             (value && field.choices && !field.choices.includes(value))
         ) {
-            throw new Error(`Supply a valid value for ${field.label}.`);
+            throw new Error(t('Supply a valid value for {0}.', field.label));
         }
         variables[key] = value;
     }
@@ -95,30 +96,47 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
             return;
         }
         if (!value && !field.optional) {
-            throw new Error(`Supply the input ${key} (${field.label}).`);
+            throw new Error(t('Supply the input {0} ({1}).', key, field.label));
         }
         variables[key] = value ? path.resolve(workspace, value) : '';
     }
-    for (const [key, field] of Object.entries(preset.outputs ?? {})) {
+    // A preset cwd can determine the default output folder unless it refers to an output itself.
+    const cwdTemplate = options.cwd ? undefined : preset.cwd;
+    const defaultCwd =
+        cwdTemplate &&
+        [...cwdTemplate.matchAll(/\$\{([\w-]+)\}/g)].every(
+            ([, key]) => key !== 'outputDirectory' && key !== 'runDirectory' && Object.hasOwn(variables, key),
+        )
+            ? path.resolve(workspace, expand(cwdTemplate, variables))
+            : workingDirectory;
+    directory = outputDirectory(defaultCwd);
+    const fields = Object.entries(preset.outputs ?? {});
+    const missing = fields.filter(([key]) => !Object.hasOwn(outputValues, key));
+    if (prompts && !options.outputDirectory && missing.length > 1) {
+        const selected = await prompts.outputDirectory(directory);
+        if (selected === undefined) {
+            return;
+        }
+        directory = path.resolve(directory, selected);
+    }
+    variables.outputDirectory = directory;
+    variables.runDirectory = directory;
+    for (const [key, field] of fields) {
         const suggested = path.resolve(directory, expand(field.path ?? key, variables));
         const value = Object.hasOwn(outputValues, key)
             ? outputValues[key]
-            : prompts && preset.steps.length === 1
+            : prompts && !options.outputDirectory && missing.length === 1
               ? await prompts.output(field, suggested)
               : suggested;
         if (value === undefined) {
             return;
         }
         if (!value && !field.optional) {
-            throw new Error(`Supply the output ${key} (${field.label}).`);
+            throw new Error(t('Supply the output {0} ({1}).', key, field.label));
         }
         variables[key] = value ? path.resolve(workspace, value) : '';
     }
-    const cwd = options.cwd
-        ? path.resolve(workspace, options.cwd)
-        : preset.cwd
-          ? path.resolve(workspace, expand(preset.cwd, variables))
-          : settings.workingDirectory;
+    const cwd = cwdTemplate ? path.resolve(workspace, expand(cwdTemplate, variables)) : defaultCwd;
     const expandPaths = (value: string) => path.resolve(cwd, expand(value, variables));
     const jobs = preset.steps.map((step): Job => {
         const stepCwd = step.cwd ? expandPaths(step.cwd) : cwd;
@@ -129,7 +147,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
                     return [expand(arg, variables)];
                 }
                 if (!Object.hasOwn(variables, arg.when)) {
-                    throw new Error(`Unknown preset variable ${arg.when}.`);
+                    throw new Error(t('Unknown preset variable {0}.', arg.when));
                 }
                 const value = variables[arg.when];
                 return (arg.equals === undefined ? !!value : value === arg.equals)
@@ -159,6 +177,11 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
                 .map((value) => path.resolve(actualCwd, value)),
         };
     });
+    const [only] = fields;
+    if (fields.length === 1 && variables[only[0]]) {
+        const output = variables[only[0]];
+        directory = only[1].kind === 'directory' ? output : path.dirname(output);
+    }
     return { jobs, directory };
 }
 
@@ -225,7 +248,10 @@ function failure(step: StepResult) {
         record(step.report) && typeof step.report.error === 'string'
             ? step.report.error
             : (step.stderr.trim() || step.stdout.trim()).split(/\r?\n/).filter(Boolean).slice(-2).join(' ');
-    return `${step.app} ${step.args[0]} failed (${step.signal ?? `exit ${step.exitCode}`}).${details ? ' ' + details.slice(0, 300) : ''}`;
+    const status = step.signal ?? t('exit {0}', String(step.exitCode));
+    return (
+        t('{0} {1} failed ({2}).', step.app, step.args[0] ?? '', status) + (details ? ' ' + details.slice(0, 300) : '')
+    );
 }
 
 function simulationRequest(job: Job) {
@@ -249,7 +275,7 @@ function postprocessOptions(args: string[]) {
         });
     const postprocessors = values('--postprocessor');
     if (postprocessors.length !== 1 || postprocessors[0] !== 'fanuc' || values('--operations').length) {
-        throw new Error('Bundle export requires --postprocessor fanuc and all saved operations.');
+        throw new Error(t('Bundle export requires --postprocessor fanuc and all saved operations.'));
     }
     return {
         args: options.includes('--json') ? args : [...args.slice(0, end), '--json', ...args.slice(end)],
@@ -266,12 +292,14 @@ async function verifyBundleSource(job: Job, bundle: NonNullable<Job['bundle']>, 
         !strings(report.files) ||
         !report.files.some((file) => path.resolve(cwd, file) === bundle.program)
     ) {
-        throw new Error('MiniCAD did not report the source project and the expected NC output for this bundle.');
+        throw new Error(t('MiniCAD did not report the source project and the expected NC output for this bundle.'));
     }
     const source = path.isAbsolute(report.source) ? report.source : cwd + path.sep + report.source;
     const [actualPath, expectedPath] = await Promise.all([realpath(source), realpath(bundle.source)]);
     if (path.relative(expectedPath, actualPath) !== '') {
-        throw new Error(`Bundle source does not match the MiniCAD postprocess source: ${bundle.source} and ${source}.`);
+        throw new Error(
+            t('Bundle source does not match the MiniCAD postprocess source: {0} and {1}.', bundle.source, source),
+        );
     }
     // Keep the spelling passed to postprocess so both commands resolve DXF sidecars the same way.
     return report.source;
@@ -302,7 +330,7 @@ export async function execute(
                             (output) => output.path === program && !output.jsonReport && output.kind === 'file',
                         )
                     ) {
-                        throw new Error('Bundle export requires -o pointing to the NC program.');
+                        throw new Error(t('Bundle export requires -o pointing to the NC program.'));
                     }
                     postprocess = postprocessOptions(job.args);
                     outputs.push({ path: manifest, kind: 'file' });
@@ -325,7 +353,7 @@ export async function execute(
             );
             for (const filename of job.inputs ?? []) {
                 await stat(filename).catch((error) => {
-                    throw new Error(`Input is unavailable: ${filename} (${message(error)})`);
+                    throw new Error(t('Input is unavailable: {0} ({1})', filename, message(error)));
                 });
             }
             for (const output of outputs) {
@@ -365,7 +393,7 @@ export async function execute(
                 }
                 if (job.report) {
                     if (step.report === undefined) {
-                        throw new Error('The CLI did not return a valid JSON report.');
+                        throw new Error(t('The CLI did not return a valid JSON report.'));
                     }
                     await writeFile(job.report, JSON.stringify(step.report, null, 2) + '\n', {
                         encoding: 'utf8',
@@ -384,7 +412,7 @@ export async function execute(
                     }
                     const info = await stat(output.path).catch(() => undefined);
                     if (!info || (output.kind === 'directory' ? !info.isDirectory() : !info.isFile())) {
-                        throw new Error(`The CLI finished without creating the expected result: ${output.path}`);
+                        throw new Error(t('The CLI finished without creating the expected result: {0}', output.path));
                     }
                 }
             } finally {
@@ -404,10 +432,10 @@ export async function execute(
     }
     if (
         directory &&
-        (await stat(directory).then(
-            (info) => info.isDirectory(),
-            () => false,
-        ))
+        result.files.some((file) => {
+            const relative = path.relative(directory, file);
+            return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+        })
     ) {
         result.runDirectory = directory;
     }

@@ -1,20 +1,15 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { operations } from './adapters';
-import { settingsFor } from './configuration';
-import { App, PathField, Preset, RunOptions, RunResult, Settings, message, record, strings } from './model';
-import { loadPresets } from './presets';
+import { commandText } from './commandText';
+import { cancelled, commandIds, CommandPrompts, createCommands, Invocation, parseInvocation } from './commands';
+import { configureApplications, settingsFor } from './configuration';
+import { setTranslator, t } from './localization';
+import { PathField, RunResult, Settings, message, record, strings } from './model';
 import { openInProgram } from './processRunner';
-import { Prompts, execute, preparePreset, rawJob } from './workflow';
+import { execute } from './workflow';
 
 let output: vscode.OutputChannel;
 const openFiles = new Map<string, Settings>();
-const cancelled = (): RunResult => ({
-    status: 'cancelled',
-    steps: [],
-    files: [],
-});
-
 const editors = new Set([
     '.json',
     '.svg',
@@ -32,6 +27,17 @@ const editors = new Set([
 ]);
 const drawings = new Set(['.dxf', '.dwg', '.cnc']);
 
+function requireTrust() {
+    if (!vscode.workspace.isTrusted) {
+        throw new Error(t('CAD/CAM commands require a trusted workspace.'));
+    }
+}
+
+function activeFile() {
+    const uri = vscode.window.activeTextEditor?.document.uri;
+    return uri?.scheme === 'file' ? uri : undefined;
+}
+
 async function openResult(file: string, settings: Settings) {
     const uri = vscode.Uri.file(file);
     const kind = await vscode.workspace.fs.stat(uri);
@@ -43,37 +49,46 @@ async function openResult(file: string, settings: Settings) {
     } else if (drawings.has(extension) && settings.gui.minicad) {
         await openInProgram(settings.gui.minicad, file, settings.workingDirectory);
     } else if (!(await vscode.env.openExternal(uri))) {
-        throw new Error(`Could not open ${file} with the system file association.`);
+        throw new Error(t('Could not open {0} with the system file association.', file));
     }
 }
 
 async function pickResult(files: string[]) {
-    const selected =
+    const file =
         files.length === 1
             ? files[0]
             : (
                   await vscode.window.showQuickPick(
-                      files.map((file) => ({
-                          label: path.basename(file),
-                          description: path.dirname(file),
-                          file,
-                      })),
-                      { title: 'CAD/CAM results', matchOnDescription: true },
+                      files.map((file) => ({ label: path.basename(file), description: path.dirname(file), file })),
+                      { title: t('CAD/CAM results'), matchOnDescription: true },
                   )
               )?.file;
-    if (selected) {
-        await openResult(selected, openFiles.get(selected) ?? settingsFor(vscode.Uri.file(selected)));
+    if (!file) {
+        return cancelled();
     }
+    const settings = openFiles.get(file);
+    if (!settings) {
+        throw new Error(t('This file is not a CAD/CAM result from the current session: {0}', file));
+    }
+    await openResult(file, settings);
+    return { status: 'ok', steps: [], files: [file] } satisfies RunResult;
 }
 
 function matches(uri: vscode.Uri, field: PathField) {
-    return (
-        uri.scheme === 'file' &&
-        (!field.extensions || field.extensions.includes(path.extname(uri.fsPath).slice(1).toLowerCase()))
-    );
+    return !field.extensions || field.extensions.includes(path.extname(uri.fsPath).slice(1).toLowerCase());
 }
 
-function promptsFor(settings: Settings, candidate?: vscode.Uri): Prompts {
+function promptsFor(settings: Settings, candidate?: vscode.Uri): CommandPrompts {
+    function folderPath(title: string, suggested: string) {
+        return vscode.window.showInputBox({
+            title,
+            prompt: t('Enter an output folder path'),
+            value: suggested,
+            ignoreFocusOut: true,
+            validateInput: (value) => (value.trim() ? undefined : t('Enter a folder path.')),
+        });
+    }
+
     return {
         async input(field) {
             if (candidate && matches(candidate, field)) {
@@ -90,7 +105,7 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): Prompts {
             if (field.optional) {
                 return vscode.window.showInputBox({
                     title: field.label,
-                    prompt: 'Enter a path relative to the workspace or leave empty',
+                    prompt: t('Enter a path relative to the workspace or leave empty'),
                     ignoreFocusOut: true,
                 });
             }
@@ -100,16 +115,16 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): Prompts {
                 canSelectFiles: field.kind !== 'directory',
                 canSelectFolders: field.kind === 'directory',
                 canSelectMany: false,
-                filters: field.extensions ? { 'Supported files': field.extensions } : undefined,
+                filters: field.extensions ? { [t('Supported files')]: field.extensions } : undefined,
             });
-            return files?.[0].fsPath;
+            return files?.[0]?.fsPath;
         },
         async parameter(field) {
             if (field.choices) {
                 const picked = await vscode.window.showQuickPick(
                     field.choices.map((value) => ({
-                        label: value,
-                        description: value === field.default ? 'Default' : undefined,
+                        label: vscode.l10n.bundle?.[value] ?? value,
+                        description: value === field.default ? t('Default') : undefined,
                         value,
                     })),
                     { title: field.label, ignoreFocusOut: true },
@@ -119,128 +134,68 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): Prompts {
             return vscode.window.showInputBox({
                 title: field.label,
                 value: field.default,
-                validateInput: (value) => (!field.optional && !value.trim() ? 'Enter a value.' : undefined),
+                validateInput: (value) => (!field.optional && !value.trim() ? t('Enter a value.') : undefined),
                 ignoreFocusOut: true,
             });
         },
         async output(field, suggested) {
-            const choice = await vscode.window.showQuickPick(['Use new default path', 'Choose a path'], {
-                title: field.label,
-                placeHolder: suggested,
-                ignoreFocusOut: true,
-            });
-            if (!choice) {
-                return;
-            }
-            if (choice === 'Use new default path') {
-                return suggested;
-            }
             if (field.kind === 'directory') {
-                return vscode.window.showInputBox({
-                    title: field.label,
-                    prompt: 'Enter a new folder path',
-                    value: suggested,
-                    ignoreFocusOut: true,
-                    validateInput: (value) => (value.trim() ? undefined : 'Enter a folder path.'),
-                });
+                const folder = await folderPath(field.label, suggested);
+                return folder && path.resolve(path.dirname(suggested), folder);
             }
             const uri = await vscode.window.showSaveDialog({
                 title: field.label,
-                defaultUri: vscode.Uri.file(path.join(settings.workspaceFolder, path.basename(suggested))),
-                filters: field.extensions ? { 'Supported files': field.extensions } : undefined,
+                defaultUri: vscode.Uri.file(suggested),
+                filters: field.extensions ? { [t('Supported files')]: field.extensions } : undefined,
             });
             return uri?.fsPath;
         },
-    };
-}
-
-interface Invocation extends RunOptions {
-    preset?: string;
-    args?: string[];
-}
-
-function inputFor(value: unknown) {
-    const uri = value instanceof vscode.Uri ? value : vscode.window.activeTextEditor?.document.uri;
-    const request = record(value) && !(value instanceof vscode.Uri) ? (value as Invocation) : undefined;
-    return {
-        uri: uri?.scheme === 'file' ? uri : undefined,
-        request,
-        interactive: request?.interactive ?? !request,
-    };
-}
-
-async function runWithProgress(
-    title: string,
-    settings: Settings,
-    jobs: Parameters<typeof execute>[0],
-    interactive: boolean,
-    directory?: string,
-) {
-    const result = await vscode.window.withProgress(
-        {
-            title: `CAD/CAM: ${title}`,
-            location: vscode.ProgressLocation.Notification,
-            cancellable: true,
+        async outputDirectory(suggested) {
+            return folderPath(t('Output folder'), suggested);
         },
-        async (progress, token) => {
-            const controller = new AbortController();
-            const subscription = token.onCancellationRequested(() => controller.abort());
-            if (token.isCancellationRequested) {
-                controller.abort();
-            }
-            try {
-                return await execute(
-                    jobs,
-                    settings,
-                    { signal: controller.signal, log: (text) => output.append(text) },
-                    (message, completed) =>
-                        progress.report({
-                            message,
-                            increment: completed === 0 ? 0 : 100 / jobs.length,
-                        }),
-                    directory,
-                );
-            } finally {
-                subscription.dispose();
-            }
-        },
-    );
-    for (const file of result.files) {
-        openFiles.set(file, settings);
-    }
-    if (interactive && result.status === 'ok') {
-        const summary = result.steps.some((step) => step.simulation?.status === 'submitted')
-            ? 'Simulation request submitted to EGP. Check playback in EGP.'
-            : 'CAD/CAM finished.';
-        void vscode.window
-            .showInformationMessage(
-                result.files.length ? `${summary} ${result.files.length} result path(s).` : summary,
-                ...(result.files.length ? ['Open Result', 'Show Output'] : ['Show Output']),
-            )
-            .then((action) => {
-                if (action === 'Open Result') {
-                    void pickResult(result.files).catch((error) => showError(error, true));
-                }
-                if (action === 'Show Output') {
-                    output.show(true);
-                }
+        async args(app) {
+            const supplied = await vscode.window.showInputBox({
+                title: commandText(app === 'minicad' ? 'runMiniCadCommand' : 'runEgpCommand').title,
+                prompt: t('Enter a JSON array of CLI arguments'),
+                value: '["--help"]',
+                ignoreFocusOut: true,
+                validateInput: (value) => {
+                    try {
+                        if (strings(JSON.parse(value))) {
+                            return undefined;
+                        }
+                    } catch {
+                        // Use the same message for invalid JSON and invalid argument types.
+                    }
+                    return t('Enter a JSON array of strings.');
+                },
             });
-    } else if (interactive && result.status === 'error') {
-        showError(result.error, true);
-    }
-    return result;
+            return supplied === undefined ? undefined : JSON.parse(supplied);
+        },
+        async preset(presets) {
+            return (
+                await vscode.window.showQuickPick(
+                    presets.map((preset) => ({
+                        label: preset.name,
+                        description: preset.id,
+                        detail: preset.description,
+                        preset,
+                    })),
+                    { title: t('CAD/CAM preset'), matchOnDescription: true, matchOnDetail: true },
+                )
+            )?.preset;
+        },
+        presetError(error) {
+            showError(error, true);
+        },
+    };
 }
 
 function showError(error: unknown, interactive: boolean): RunResult {
-    const result: RunResult = {
-        status: 'error',
-        steps: [],
-        files: [],
-        error: message(error),
-    };
+    const result: RunResult = { status: 'error', steps: [], files: [], error: message(error) };
     output.appendLine(`[error] ${result.error}`);
     if (interactive) {
-        void vscode.window.showErrorMessage(result.error!, 'Show Output').then((action) => {
+        void vscode.window.showErrorMessage(result.error!, t('Show Output')).then((action) => {
             if (action) {
                 output.show(true);
             }
@@ -249,144 +204,177 @@ function showError(error: unknown, interactive: boolean): RunResult {
     return result;
 }
 
-async function invoke(context: vscode.ExtensionContext, value: unknown, operation?: Preset, app?: App) {
-    const { uri, request, interactive } = inputFor(value);
-    try {
-        if (!vscode.workspace.isTrusted) {
-            throw new Error('CAD/CAM commands require a trusted workspace.');
+async function run(
+    title: string,
+    settings: Settings,
+    jobs: Parameters<typeof execute>[0],
+    interactive: boolean,
+    directory?: string,
+    toolToken?: vscode.CancellationToken,
+) {
+    async function executeJobs(
+        token?: vscode.CancellationToken,
+        progress?: vscode.Progress<{ message?: string; increment?: number }>,
+    ) {
+        const controller = new AbortController();
+        const subscription = token?.onCancellationRequested(() => controller.abort());
+        if (token?.isCancellationRequested) {
+            controller.abort();
         }
-        const workspace =
-            !uri && interactive && (vscode.workspace.workspaceFolders?.length ?? 0) > 1
-                ? await vscode.window.showWorkspaceFolderPick({
-                      placeHolder: 'Select the CAD/CAM workspace folder',
-                  })
-                : undefined;
-        if (!uri && interactive && (vscode.workspace.workspaceFolders?.length ?? 0) > 1 && !workspace) {
-            return cancelled();
+        try {
+            return await execute(
+                jobs,
+                settings,
+                { signal: controller.signal, log: (text) => output.append(text) },
+                (message, completed) =>
+                    progress?.report({ message, increment: completed === 0 ? 0 : 100 / jobs.length }),
+                directory,
+            );
+        } finally {
+            subscription?.dispose();
         }
-        const settings = settingsFor(uri ?? workspace?.uri);
-        if (app) {
-            let args = request?.args;
-            if (interactive && args === undefined) {
-                const supplied = await vscode.window.showInputBox({
-                    title: `Run ${app === 'minicad' ? 'MiniCAD' : 'EGP'} Command`,
-                    prompt: 'Enter a JSON array of CLI arguments',
-                    value: '["--help"]',
-                    ignoreFocusOut: true,
-                    validateInput: (value) => {
-                        try {
-                            if (strings(JSON.parse(value))) {
-                                return undefined;
-                            }
-                        } catch {
-                            /* validation below */
-                        }
-                        return 'Enter a JSON array of strings.';
-                    },
-                });
-                if (supplied === undefined) {
-                    return cancelled();
-                }
-                args = JSON.parse(supplied);
-            }
-            if (!strings(args)) {
-                throw new Error('Supply args as a JSON array of strings.');
-            }
-            return await runWithProgress(app, settings, [rawJob(app, args, settings, request?.cwd)], interactive);
-        }
-        if (!operation) {
-            const builtIn = await loadPresets(context.asAbsolutePath('presets/builtin.json'));
-            let custom: Preset[] = [];
-            try {
-                custom = await loadPresets(settings.presetsPath, true);
-            } catch (error) {
-                if (!interactive || request?.preset) {
-                    throw error;
-                }
-                showError(error, true);
-            }
-            const byId = new Map(builtIn.map((preset) => [preset.id, preset]));
-            for (const preset of custom) {
-                byId.set(preset.id, preset);
-            }
-            if (request?.preset !== undefined) {
-                operation = byId.get(request.preset);
-                if (!operation) {
-                    throw new Error(`Preset not found: ${request.preset}`);
-                }
-            } else if (interactive) {
-                operation = (
-                    await vscode.window.showQuickPick(
-                        [...byId.values()].map((preset) => ({
-                            label: preset.name,
-                            description: preset.id,
-                            detail: preset.description,
-                            preset,
-                        })),
-                        {
-                            title: 'CAD/CAM preset',
-                            matchOnDescription: true,
-                            matchOnDetail: true,
-                        },
-                    )
-                )?.preset;
-                if (!operation) {
-                    return cancelled();
-                }
-            } else {
-                throw new Error('Supply the preset ID in the preset field.');
-            }
-        }
-        const plan = await preparePreset(
-            operation,
-            settings,
-            request ?? {},
-            interactive ? promptsFor(settings, uri) : undefined,
-        );
-        return plan
-            ? await runWithProgress(operation.name, settings, plan.jobs, interactive, plan.directory)
-            : cancelled();
-    } catch (error) {
-        return showError(error, interactive);
     }
+
+    const result = interactive
+        ? await vscode.window.withProgress(
+              { title: `CAD/CAM: ${title}`, location: vscode.ProgressLocation.Notification, cancellable: true },
+              (progress, token) => executeJobs(token, progress),
+          )
+        : await executeJobs(toolToken);
+    for (const file of result.files) {
+        openFiles.set(file, settings);
+    }
+    if (interactive && result.status === 'ok') {
+        const files = result.files;
+        const saved =
+            files.length === 1
+                ? t('Saved {0}.', path.basename(files[0]))
+                : files.length > 1
+                  ? t('Results are ready ({0}).', files.length)
+                  : '';
+        const simulation = result.steps.some((step) => step.simulation?.status === 'submitted')
+            ? t('Simulation request submitted to EGP. Check playback in EGP.')
+            : '';
+        const summary = [saved, simulation].filter(Boolean).join(' ') || t('CAD/CAM finished.');
+        const open = commandText('openResult').title;
+        const show = t('Show Output');
+        void vscode.window.showInformationMessage(summary, ...(files.length ? [open, show] : [show])).then((action) => {
+            if (action === open) {
+                void pickResult(result.files).catch((error) => showError(error, true));
+            }
+            if (action === show) {
+                output.show(true);
+            }
+        });
+    } else if (interactive && result.status === 'error') {
+        showError(result.error, true);
+    }
+    return result;
+}
+
+async function invocationSettings(request: Invocation, uri?: vscode.Uri) {
+    if (!request.workspaceFolder) {
+        return settingsFor(uri);
+    }
+    const folder = vscode.Uri.file(path.resolve(request.workspaceFolder));
+    if (!((await vscode.workspace.fs.stat(folder)).type & vscode.FileType.Directory)) {
+        throw new Error(t('Workspace path is not a directory: {0}', folder.fsPath));
+    }
+    return settingsFor(folder, true);
 }
 
 export function activate(context: vscode.ExtensionContext) {
+    setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     output = vscode.window.createOutputChannel('CAD/CAM');
-    context.subscriptions.push(output);
-    const titles = new Map<string, string>(
-        context.extension.packageJSON.contributes.commands.map((command: { command: string; title: string }) => [
-            command.command,
-            command.title,
-        ]),
-    );
-    for (const operation of operations) {
-        const command = 'cadcam.' + operation.id;
-        context.subscriptions.push(
-            vscode.commands.registerCommand(command, (value) =>
-                invoke(context, value, {
-                    ...operation,
-                    name: titles.get(command) ?? operation.name,
-                }),
-            ),
-        );
+    context.subscriptions.push(output, { dispose: () => openFiles.clear() });
+    const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
+
+    async function invoke(command: string, value: unknown, token?: vscode.CancellationToken) {
+        const requestValue = value instanceof vscode.Uri ? undefined : value;
+        const interactive =
+            !token && (requestValue === undefined || (record(requestValue) && requestValue.interactive === true));
+        try {
+            requireTrust();
+            const request = requestValue === undefined ? {} : parseInvocation(requestValue);
+            let uri = value instanceof vscode.Uri && value.scheme === 'file' ? value : activeFile();
+            if (
+                !uri &&
+                !request.workspaceFolder &&
+                interactive &&
+                (vscode.workspace.workspaceFolders?.length ?? 0) > 1
+            ) {
+                uri = (
+                    await vscode.window.showWorkspaceFolderPick({
+                        placeHolder: t('Select the CAD/CAM workspace folder'),
+                    })
+                )?.uri;
+                if (!uri) {
+                    return cancelled();
+                }
+            }
+            const settings = await invocationSettings(request, uri);
+            return await commands.invoke(
+                command,
+                request,
+                settings,
+                (name, jobs, directory) => run(name, settings, jobs, interactive, directory, token),
+                interactive ? promptsFor(settings, uri) : undefined,
+            );
+        } catch (error) {
+            return showError(error, interactive);
+        }
+    }
+
+    // Palette commands and agent tools share the command catalog and the same workflow runner.
+    for (const id of commandIds) {
+        context.subscriptions.push(vscode.commands.registerCommand('cadcam.' + id, (value) => invoke(id, value)));
     }
     context.subscriptions.push(
-        vscode.commands.registerCommand('cadcam.runMiniCadCommand', (value) =>
-            invoke(context, value, undefined, 'minicad'),
-        ),
-        vscode.commands.registerCommand('cadcam.runEgpCommand', (value) => invoke(context, value, undefined, 'egp')),
-        vscode.commands.registerCommand('cadcam.runPreset', (value) => invoke(context, value)),
-        vscode.commands.registerCommand('cadcam.openResult', async () => {
+        vscode.commands.registerCommand('cadcam.configureApplications', async (value) => {
             try {
-                if (openFiles.size) {
-                    await pickResult([...openFiles.keys()].reverse());
-                } else {
-                    void vscode.window.showInformationMessage('Run a CAD/CAM command to produce results.');
-                }
+                requireTrust();
+                return await configureApplications(activeFile() ?? vscode.workspace.workspaceFolders?.[0]?.uri, value);
             } catch (error) {
-                showError(error, true);
+                return showError(error, !record(value));
             }
+        }),
+        vscode.commands.registerCommand('cadcam.openResult', async (file?: string) => {
+            try {
+                requireTrust();
+                if (typeof file === 'string') {
+                    return await pickResult([file]);
+                }
+                if (openFiles.size) {
+                    return await pickResult([...openFiles.keys()].reverse());
+                }
+                void vscode.window.showInformationMessage(t('Run a CAD/CAM command to produce results.'));
+                return cancelled();
+            } catch (error) {
+                return showError(error, file === undefined);
+            }
+        }),
+    );
+
+    const toolResult = (value: unknown) =>
+        new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(value))]);
+    context.subscriptions.push(
+        vscode.lm.registerTool<Invocation>('cadcam_list_commands', {
+            async invoke({ input }) {
+                try {
+                    requireTrust();
+                    return toolResult(
+                        await commands.list(await invocationSettings(parseInvocation(input), activeFile())),
+                    );
+                } catch (error) {
+                    return toolResult(showError(error, false));
+                }
+            },
+        }),
+        vscode.lm.registerTool<{ command: string } & Invocation>('cadcam_run_command', {
+            prepareInvocation: ({ input }) => ({ invocationMessage: t('Running CAD/CAM command {0}', input.command) }),
+            async invoke({ input }, token) {
+                return toolResult(await invoke(input.command, input, token));
+            },
         }),
     );
 }

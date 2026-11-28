@@ -1,14 +1,18 @@
 const assert = require('node:assert/strict');
-const { access, mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
+const { spawnSync } = require('node:child_process');
+const { access, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { execute, preparePreset, rawJob } = require('../out/workflow');
+const { createCommands } = require('../out/commands');
+const { commandText } = require('../out/commandText');
 const { loadPresets, parsePresets } = require('../out/presets');
 
 const project = path.resolve(__dirname, '..');
 const fixtures = path.join(project, 'examples');
+const builtinPath = path.join(project, 'presets/builtin.json');
 
 async function workspace(t) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam test '));
@@ -54,6 +58,16 @@ const context = (controller = new AbortController()) => ({
     log() {},
 });
 
+test('Russian localization files preserve translated characters', async () => {
+    const manifest = JSON.parse(await readFile(path.join(project, 'package.nls.ru.json'), 'utf8'));
+    const bundle = JSON.parse(await readFile(path.join(project, 'l10n/bundle.l10n.ru.json'), 'utf8'));
+    assert.equal(manifest['extension.displayName'], 'Инструменты CAD/CAM');
+    assert.equal(bundle['Saved {0}.'], 'Сохранён результат {0}.');
+    for (const [key, value] of Object.entries({ ...manifest, ...bundle })) {
+        assert.doesNotMatch(value, /\?{2,}|\uFFFD/, key);
+    }
+});
+
 test('passes each argument unchanged and returns stdout JSON and output paths', async (t) => {
     const { root, settings } = await workspace(t);
     const output = path.join(root, 'отчёт с пробелом.json');
@@ -89,11 +103,120 @@ test('protects batch input trees and rejects implicit batch destinations', async
     const source = path.join(root, 'inputs');
     await mkdir(source);
     for (const flags of [[], ['--output-dir', path.join(source, 'generated')]]) {
-        const result = await execute([rawJob('egp', ['batch', source, ...flags], settings)], settings, context());
+        const result = await execute(
+            [rawJob('egp', ['batch-export', source, ...flags], settings)],
+            settings,
+            context(),
+        );
         assert.equal(result.status, 'error');
         assert.equal(result.steps.length, 0);
         assert.match(result.error, /batch result directory|outside the input tree/);
     }
+});
+
+test('uses the working directory by default and the exact destinations chosen in the palette', async (t) => {
+    const { root, settings } = await workspace(t);
+    const commands = createCommands(builtinPath, commandText);
+    const [preset] = await loadPresets(builtinPath);
+    const recipe = path.join(fixtures, 'drawing.json');
+    const cwd = path.join(root, 'working folder');
+    await mkdir(cwd);
+    settings.outputDirectory = '';
+    settings.workingDirectory = cwd;
+    const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+
+    const defaultResult = await commands.invoke('createDrawing', { inputs: { recipe } }, settings, run);
+    assert.equal(defaultResult.status, 'ok', defaultResult.error);
+    assert.deepEqual(defaultResult.files, [path.join(cwd, 'drawing.dxf')]);
+
+    const single = path.join(root, 'selected folder', 'точный.dxf');
+    const selected = await commands.invoke('createDrawing', { inputs: { recipe } }, settings, run, {
+        output(_, suggested) {
+            assert.equal(suggested, path.join(cwd, 'drawing.dxf'));
+            return single;
+        },
+    });
+    assert.equal(selected.status, 'ok', selected.error);
+    assert.deepEqual(selected.files, [single]);
+    assert.equal(selected.runDirectory, path.dirname(single));
+
+    const multi = path.join(root, 'folder picked in palette');
+    const plan = await preparePreset(
+        preset,
+        settings,
+        { inputs: { recipe } },
+        {
+            outputDirectory(suggested) {
+                assert.equal(suggested, cwd);
+                return multi;
+            },
+            output() {
+                assert.fail('A multi-output preset should ask only for its folder.');
+            },
+        },
+    );
+    const result = await run(preset.name, plan.jobs, plan.directory);
+    assert.equal(result.status, 'ok', result.error);
+    assert.deepEqual(result.files, [path.join(multi, 'drawing.dxf'), path.join(multi, 'drawing.svg')]);
+    assert.equal(result.runDirectory, multi);
+    const cancelled = await preparePreset(
+        preset,
+        settings,
+        { inputs: { recipe } },
+        {
+            outputDirectory: () => undefined,
+        },
+    );
+    assert.equal(cancelled, undefined);
+    const aliases = await preparePreset(
+        {
+            ...preset,
+            cwd: '${runDirectory}',
+            inputs: { recipe: { label: 'Recipe', path: '${outputDirectory}/template.json' } },
+        },
+        settings,
+        { outputDirectory: 'preset output' },
+    );
+    const aliasDirectory = path.join(cwd, 'preset output');
+    assert.equal(aliases.directory, aliasDirectory);
+    assert.equal(aliases.jobs[0].cwd, aliasDirectory);
+    assert.deepEqual(aliases.jobs[0].inputs, [path.join(aliasDirectory, 'template.json')]);
+    await assert.rejects(access(path.join(root, '.cadcam')));
+    await assert.rejects(access(path.join(root, 'out')));
+});
+
+test('standalone CLI discovers commands and runs them with JSON input and output', async (t) => {
+    const { root, settings } = await workspace(t);
+    const cli = path.join(project, 'out/cli.js');
+    const invoke = (args, input) => {
+        const result = spawnSync(process.execPath, [cli, ...args], {
+            cwd: root,
+            input: input && JSON.stringify(input),
+            encoding: 'utf8',
+            env: { ...process.env, CADCAM_MINICAD_LAUNCHER: JSON.stringify(settings.launchers.minicad) },
+        });
+        assert.ifError(result.error);
+        return { ...result, json: JSON.parse(result.stdout) };
+    };
+    const catalog = invoke(['list']);
+    assert.equal(catalog.status, 0, catalog.stderr);
+    assert.ok(catalog.json.commands.find(({ id }) => id === 'runEgpCommand'));
+    assert.ok(catalog.json.presets.find(({ id }) => id === 'json-to-drawing'));
+
+    const source = path.join(root, 'input.dxf');
+    await writeFile(source, 'drawing');
+    const result = invoke(['run', 'cadcam.inspectDrawing', '-'], {
+        inputs: { source: 'input.dxf' },
+        outputDirectory: 'агент',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.json.status, 'ok');
+    assert.deepEqual(result.json.files, [path.join(root, 'агент', 'drawing-report.json')]);
+    assert.deepEqual(result.json.steps[0].args, ['inspect', source, '--json']);
+
+    const missing = invoke(['run', 'inspectDrawing']);
+    assert.equal(missing.status, 1);
+    assert.match(missing.json.error, /Supply the input source/);
 });
 
 test('runs preset steps in order and stops on the first nonzero exit', async (t) => {
@@ -152,6 +275,7 @@ test('uses the reported postprocess source and rejects a different bundle projec
 
     const wrong = await preparePreset(preset, settings, {
         inputs: { project: other },
+        outputDirectory: 'rejected',
     });
     const rejected = await execute(wrong.jobs, settings, context());
     assert.equal(rejected.status, 'error');
@@ -263,43 +387,45 @@ test('finishes handoff even when the EGP GUI inherits the launcher pipes', { tim
 });
 
 test(
-    'real MiniCAD and EGP CLIs complete all preset workflows',
+    'real MiniCAD and EGP CLIs complete CAD/CAM commands and presets',
     {
         skip: !(process.env.CADCAM_MINICAD_LAUNCHER && process.env.CADCAM_EGP_LAUNCHER),
         timeout: 240000,
     },
     async (t) => {
         const { root, settings } = await workspace(t);
+        settings.outputDirectory = '';
         settings.launchers.minicad = JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER);
         settings.launchers.egp = JSON.parse(process.env.CADCAM_EGP_LAUNCHER);
-        const presets = new Map(
-            (await loadPresets(path.join(project, 'presets/builtin.json'))).map((preset) => [preset.id, preset]),
-        );
+        const commands = createCommands(builtinPath, commandText);
 
         async function run(id, inputs, parameters, signal = new AbortController().signal) {
-            const plan = await preparePreset(presets.get(id), settings, {
-                inputs,
-                parameters,
-            });
             let log = '';
-            const result = await execute(
-                plan.jobs,
+            const result = await commands.invoke(
+                'runPreset',
+                { preset: id, inputs, parameters, outputDirectory: id },
                 settings,
-                {
-                    signal,
-                    log(text) {
-                        log += text;
-                    },
-                },
-                undefined,
-                plan.directory,
+                (_, jobs, directory) =>
+                    execute(
+                        jobs,
+                        settings,
+                        {
+                            signal,
+                            log: (text) => {
+                                log += text;
+                            },
+                        },
+                        undefined,
+                        directory,
+                    ),
             );
+            assert.equal(result.status, 'ok', log);
             return {
                 result,
-                log,
                 file(name) {
-                    assert.ok(result.files.includes(path.join(plan.directory, name)), log);
-                    return path.join(plan.directory, name);
+                    const expected = path.join(root, id, name);
+                    assert.ok(result.files.includes(expected), log);
+                    return expected;
                 },
             };
         }
@@ -307,26 +433,87 @@ test(
         const drawing = await run('json-to-drawing', {
             recipe: path.join(fixtures, 'drawing.json'),
         });
-        assert.equal(drawing.result.status, 'ok', drawing.log);
         drawing.file('drawing.svg');
         const step = await run('json-to-step', {
             scene: path.join(fixtures, 'scene.json'),
         });
-        assert.equal(step.result.status, 'ok', step.log);
         step.file('model.step');
         const cam3d = await run('3d-to-cam', {
             scene: path.join(fixtures, 'scene.json'),
         });
-        assert.equal(cam3d.result.status, 'ok', cam3d.log);
         cam3d.file('reference.cnc');
         const nc = await run('dxf-to-nc', {
             drawing: drawing.file('drawing.dxf'),
             recipe: path.join(fixtures, 'milling.json'),
         });
-        assert.equal(nc.result.status, 'ok', nc.log);
         const analysis = await run('nc-to-analysis', { program: nc.file('program.nc') }, { language: 'fanuc_mill' });
-        assert.equal(analysis.result.status, 'ok', analysis.log);
         analysis.file('analysis.json');
+
+        const dxf = drawing.file('drawing.dxf');
+        const cam = nc.file('cam.cnc');
+        const program = nc.file('program.nc');
+        const recipe = path.join(fixtures, 'drawing.json');
+        const milling = path.join(fixtures, 'milling.json');
+        const scene = path.join(fixtures, 'scene.json');
+        const batch = path.join(root, 'batch input');
+        await mkdir(batch);
+        await copyFile(program, path.join(batch, 'program.nc'));
+        for (const [command, inputs, filename, parameters] of [
+            ['inspectDrawing', { source: dxf }, 'drawing-report.json'],
+            ['createDrawing', { recipe }, 'drawing.dxf'],
+            ['applyCadRecipe', { source: dxf, recipe }, 'applied.dxf'],
+            ['generateDimensions', { source: dxf }, 'dimensioned.dxf'],
+            ['renderDrawing', { source: dxf }, 'drawing.svg'],
+            ['create3DModel', { scene }, 'model.step'],
+            ['inspect3DModel', { scene }, 'scene-report.json'],
+            ['export3DModel', { scene }, 'model.stl'],
+            ['transfer3DToCam', { scene, drawing: dxf }, 'reference.cnc'],
+            ['generateCamOperations', { source: dxf, recipe: milling }, 'cam.cnc'],
+            ['regenerateToolpath', { source: cam }, 'regenerated.cnc'],
+            ['calculateStockRemoval', { source: cam }, 'stock-removal.json'],
+            ['postprocess', { source: cam }, 'program.nc'],
+            ['analyzeGCode', { source: program }, 'analysis.json', { language: 'fanuc_mill' }],
+            ['exportNc', { source: program }, 'export.nc', { language: 'fanuc_mill' }],
+            ['exportDxf', { source: program }, 'toolpath.dxf', { language: 'fanuc_mill' }],
+            ['batchAnalysis', { source: batch }, 'analysis-results', { language: 'fanuc_mill' }],
+            ['batchExport', { source: batch }, 'export-results', { format: 'dxf', language: 'fanuc_mill' }],
+            ['runMiniCadCommand'],
+            ['runEgpCommand'],
+        ]) {
+            let log = '';
+            const destination = command === 'batchAnalysis' ? batch : path.join(root, command);
+            const result = await commands.invoke(
+                command,
+                {
+                    inputs,
+                    parameters,
+                    cwd: command === 'batchAnalysis' ? batch : undefined,
+                    outputDirectory: command === 'batchAnalysis' ? undefined : destination,
+                    outputs: command === 'export3DModel' ? { result: path.join(destination, filename) } : undefined,
+                    args: command.startsWith('run') ? ['--help'] : undefined,
+                },
+                settings,
+                (_, jobs, directory) =>
+                    execute(
+                        jobs,
+                        settings,
+                        {
+                            signal: new AbortController().signal,
+                            log: (text) => {
+                                log += text;
+                            },
+                        },
+                        undefined,
+                        directory,
+                    ),
+            );
+            assert.equal(result.status, 'ok', log);
+            if (filename) {
+                assert.ok(result.files.includes(path.join(destination, filename)), log);
+            } else {
+                assert.match(result.steps[0].stdout, /usage:/i);
+            }
+        }
 
         if (process.env.CADCAM_RUN_SIMULATION) {
             // Observe the source GUI's existing diagnostic and close its event loop only at the last frame.
@@ -360,7 +547,6 @@ logger.addHandler(PlaybackProbe())
                     undefined,
                     AbortSignal.timeout(60000),
                 );
-                assert.equal(simulation.result.status, 'ok', simulation.log);
                 const step = simulation.result.steps.at(-1);
                 assert.deepEqual(step.simulation, {
                     status: 'submitted',
@@ -377,6 +563,17 @@ logger.addHandler(PlaybackProbe())
                     zmax: 0,
                 });
                 assert.equal(manifest.tools[0].diameter, 4);
+                const direct = await commands.invoke(
+                    'simulateNc',
+                    {
+                        inputs: { source: simulation.file('program.nc'), bundle: simulation.file('simulation.json') },
+                        parameters: { language: 'fanuc_mill' },
+                    },
+                    settings,
+                    (_, jobs) => execute(jobs, settings, { signal: AbortSignal.timeout(60000), log() {} }),
+                );
+                assert.equal(direct.status, 'ok', direct.error);
+                assert.match(direct.steps[0].stdout, /CADCAM_TEST_STOCK_PLAYBACK_COMPLETED/);
             } finally {
                 if (pythonPath === undefined) {
                     delete process.env.PYTHONPATH;

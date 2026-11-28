@@ -7,11 +7,13 @@ The extension uses the local MiniCAD and EGP executables. Geometry calculations,
 ## Getting started
 
 1. Open a trusted workspace in VS Code.
-2. Open Settings (`Ctrl+,`) and search for `cadcam`. Specify the paths to the MiniCAD and EGP executables if they are not available on `PATH`.
+2. Run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
 3. Open the Command Palette (`Ctrl+Shift+P`) and type `CAD/CAM:`.
 4. Select a command and follow the prompts to choose input files, parameters and output paths.
 
 File-based commands are also available from the Explorer context menu. Save changes to input files before running a command.
+
+The command palette, settings, dialogs, and built-in presets are available in English and Russian. VS Code selects the language from its display settings.
 
 ## Commands
 
@@ -59,6 +61,7 @@ All commands use the `CAD/CAM:` prefix.
 | --- | --- |
 | Run Preset | Run a sequence of engineering operations. |
 | Open Result | Open a file generated during the current extension session. |
+| Configure MiniCAD and EGP | Select the CLI or desktop executable for either application. |
 
 ## Workflows
 
@@ -75,13 +78,13 @@ Use **CAD/CAM: Run Preset** to select a built-in workflow.
 
 For example, use **CAD recipe → DXF → SVG** to create a drawing, then use **Drawing → CAM → NC** with the generated DXF and a CAM recipe. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
 
-Sample CAD, CAM and 3D recipes are available in [examples](./examples). Custom workflows can be defined in `.cadcam/presets.json`; see [the example preset](./examples/presets.json). Workflow steps run in sequence and stop on the first error. Completed results remain available.
+Custom workflows can be defined in `.cadcam/presets.json`. Workflow steps run in sequence and stop on the first error. Completed results remain available.
 
 ## Results
 
 The **CAD/CAM** output channel shows command output, diagnostics, exit codes and result paths. Running commands can be cancelled using the progress notification.
 
-Results are saved in separate run directories under `.cadcam/out` by default. Existing output files are not overwritten.
+The save dialog starts in the working directory. For presets with several outputs, enter one output folder and the preset writes its files there. Use `cadcam.outputDirectory` to set another default. Choose a new filename or destination when a result already exists. EGP batch export requires a new destination outside the input folder.
 
 Use **CAD/CAM: Open Result** to open a generated file. NC, JSON, SVG, CSV and HTML files open in the VS Code editor. DXF, DWG and CNC files open in MiniCAD if configured, or through the system file association. STEP and STL files use the system file association. Machining simulations open in EGP.
 
@@ -91,15 +94,23 @@ Search for `cadcam` in VS Code Settings.
 
 | Setting | Description |
 | --- | --- |
-| `cadcam.minicad.executable` | Path to the MiniCAD command-line executable. Defaults to `minicad_cli` on PATH (`minicad_cli.exe` on Windows). |
-| `cadcam.egp.executable` | Path to the EGP command-line executable. Defaults to `easy_gcode_plot_cli` on PATH (`easy_gcode_plot_cli.exe` on Windows). |
-| `cadcam.minicad.guiExecutable` | Optional MiniCAD desktop executable for opening drawings and CNC projects. |
-| `cadcam.egp.guiExecutable` | Optional EGP desktop executable for simulations with an explicitly selected machine language. |
+| `cadcam.minicad.cliPath` | MiniCAD CLI path. The default CLI on `PATH` is `minicad_cli`. |
+| `cadcam.egp.cliPath` | EGP CLI path. The default CLI on `PATH` is `easy_gcode_plot_cli`. |
+| `cadcam.minicad.guiPath` | MiniCAD desktop executable for opening drawings and CNC projects. |
+| `cadcam.egp.guiPath` | EGP desktop executable for simulations with an explicitly selected machine language. |
 | `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder. |
-| `cadcam.outputDirectory` | Results directory. Defaults to `.cadcam/out`. |
+| `cadcam.outputDirectory` | Default results directory. An empty setting uses the working directory. |
 | `cadcam.presetsPath` | Custom preset file. Defaults to `.cadcam/presets.json`. |
 
-Relative paths are resolved against the workspace folder.
+Paths in settings are relative to the workspace folder.
+
+## Running commands from an agent or extension
+
+In VS Code Chat **Agent** mode, use `#cadcamListCommands` to get command IDs and their input fields. Use `#cadcamRunCommand` to run a command or preset with those fields. Both tools use the configured applications and return JSON with status, result paths, and diagnostics.
+
+From a VS Code extension, use the `cadcam.*` command ID and pass an object to `vscode.commands.executeCommand`. Calls with an object run without dialogs. For example, `vscode.commands.executeCommand('cadcam.analyzeGCode', { inputs: { source: 'part.nc' }, outputs: { result: 'analysis.json' } })` analyzes `part.nc` in the workspace and writes `analysis.json` there.
+
+Inputs and explicit `outputs` paths are relative to `workspaceFolder`. `cwd` changes the working directory for a call. `outputDirectory` changes the folder for suggested filenames and is relative to that working directory. A `runPreset` request takes a `preset` ID. Preset templates can use `${outputDirectory}` for the selected results folder. `${runDirectory}` is an alias for existing presets.
 
 ## Requirements and limitations
 

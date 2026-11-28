@@ -1,0 +1,105 @@
+name: Bug report
+description: Report a reproducible CAD/CAM Tools defect
+title: '[Bug] '
+labels: []
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Provide a minimal reproducible case. Check **Requirements and limitations** in the README first: commands need local MiniCAD and Easy G-Code Plot executables, a trusted workspace, and supported project types.
+
+    - type: input
+      id: version
+      attributes:
+          label: CAD/CAM Tools version
+          placeholder: 'e.g. 0.2.0'
+      validations:
+          required: true
+
+    - type: input
+      id: vscode
+      attributes:
+          label: VS Code version
+          placeholder: 'e.g. 1.148.0'
+      validations:
+          required: true
+
+    - type: dropdown
+      id: platform
+      attributes:
+          label: Operating system
+          options:
+              - Windows
+              - Linux
+              - Other
+      validations:
+          required: true
+
+    - type: dropdown
+      id: area
+      attributes:
+          label: Area
+          options:
+              - Command palette command
+              - Explorer context menu
+              - Preset / workflow
+              - Agent tools (cadcam_list_commands, cadcam_run_command)
+              - Standalone CLI (out/cli.js)
+              - MiniCAD integration
+              - Easy G-Code Plot integration
+              - Results and output paths
+              - Localization (English / Russian)
+              - Settings
+              - Build / packaging
+              - Other
+      validations:
+          required: true
+
+    - type: textarea
+      id: description
+      attributes:
+          label: What happened?
+          description: Describe the observed behavior and why it is incorrect.
+      validations:
+          required: true
+
+    - type: textarea
+      id: steps
+      attributes:
+          label: Reproduction steps
+          placeholder: |
+              1. Open a workspace with ...
+              2. Run CAD/CAM: ...
+              3. Select ...
+      validations:
+          required: true
+
+    - type: textarea
+      id: expected
+      attributes:
+          label: Expected behavior
+      validations:
+          required: true
+
+    - type: textarea
+      id: diagnostics
+      attributes:
+          label: Diagnostics
+          description: Paste the **CAD/CAM** output channel log, exit codes, result paths, and the MiniCAD or Easy G-Code Plot version. Remove private data.
+          render: text
+
+    - type: textarea
+      id: sample
+      attributes:
+          label: Minimal sample
+          description: Attach the smallest drawing, NC program, recipe, or preset file that reproduces the problem when applicable.
+
+    - type: checkboxes
+      id: checks
+      attributes:
+          label: Confirmation
+          options:
+              - label: I checked the README and existing issues for the same problem.
+                required: true
+              - label: I removed credentials, private paths, and other sensitive data from the report.
+                required: true

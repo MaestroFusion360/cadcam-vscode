@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { t } from './localization';
 import { record } from './model';
 
 const axes = ['xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax'];
@@ -17,7 +18,7 @@ const profiles: Record<string, Record<string, string>> = {
 
 function toolRecord(tool: Record<string, unknown>) {
     if (typeof tool.type !== 'string') {
-        throw new Error(`MiniCAD reported an invalid tool type for T${tool.number}.`);
+        throw new Error(t('MiniCAD reported an invalid tool type for T{0}.', String(tool.number)));
     }
     const geometry: Record<string, unknown> = {
         number: tool.number,
@@ -45,7 +46,7 @@ function toolRecord(tool: Record<string, unknown>) {
 // EGP checks the program, tools, coordinates and file hashes when it reads the bundle.
 export async function writeSimulationBundle(report: unknown, program: string, manifest: string) {
     if (path.dirname(program) !== path.dirname(manifest) || path.extname(program).toLowerCase() !== '.nc') {
-        throw new Error('The simulation manifest must be next to the .nc program.');
+        throw new Error(t('The simulation manifest must be next to the .nc program.'));
     }
     if (
         !record(report) ||
@@ -55,7 +56,7 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         !Array.isArray(report.operations) ||
         !Array.isArray(report.tools)
     ) {
-        throw new Error('Simulation requires saved MiniCAD Setup, stock bounds, and tools from cam list --json.');
+        throw new Error(t('Simulation requires saved MiniCAD Setup, stock bounds, and tools from cam list --json.'));
     }
     const { setup, operations, tools } = report;
     const stock = setup.stock as number[];
@@ -72,7 +73,9 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         )
     ) {
         throw new Error(
-            'Automatic exchange requires a milling Setup and operations in WCS. Use Simulate NC with an existing bundle for other supported projects.',
+            t(
+                'Automatic exchange requires a milling Setup and operations in WCS. Use Simulate NC with an existing bundle for other supported projects.',
+            ),
         );
     }
     const wcs = setup.wcs;
@@ -82,12 +85,12 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         stock.some((value) => !Number.isFinite(value)) ||
         [0, 2, 4].some((index) => stock[index] >= stock[index + 1])
     ) {
-        throw new Error('MiniCAD Setup must supply valid stock bounds and a G54–G59 coordinate system.');
+        throw new Error(t('MiniCAD Setup must supply valid stock bounds and a G54–G59 coordinate system.'));
     }
     const used = new Set(operations.map((operation) => operation.parameters?.tool));
     const selected = tools.filter((tool) => record(tool) && used.has(tool.number)).map(toolRecord);
     if (selected.length !== used.size) {
-        throw new Error('MiniCAD did not report physical geometry for every tool used in the program.');
+        throw new Error(t('MiniCAD did not report physical geometry for every tool used in the program.'));
     }
     const nc = path.basename(program);
     const sha256 = createHash('sha256')

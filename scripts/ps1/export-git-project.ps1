@@ -47,8 +47,8 @@ try {
         Fail "Git is not installed or is not available in PATH."
     }
 
-    # This script lives at the root of cadcam-vscode.
-    $ProjectRoot = (Resolve-Path -LiteralPath $PSScriptRoot).Path
+    # This script lives in scripts/ps1 of cadcam-vscode.
+    $ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
     $ProjectName = Split-Path $ProjectRoot -Leaf
     $GitPath = Join-Path $ProjectRoot '.git'
     if ($Full -and -not (Test-Path -LiteralPath $GitPath)) {

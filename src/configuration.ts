@@ -1,51 +1,51 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { Launcher, Settings, record, strings } from './model';
+import { t } from './localization';
+import { RunResult, record } from './model';
+import { resolveSettings } from './settings';
 
-export function settingsFor(uri?: vscode.Uri): Settings {
+export function settingsFor(uri?: vscode.Uri, directory = false) {
+    const folders = vscode.workspace.workspaceFolders;
     const folder =
-        (uri && vscode.workspace.getWorkspaceFolder(uri)) ??
-        (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : undefined);
-    const workspaceFolder = folder?.uri.fsPath ?? (uri?.scheme === 'file' ? path.dirname(uri.fsPath) : process.cwd());
+        (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? (!uri || folders?.length === 1 ? folders?.[0] : undefined);
+    const workspace =
+        directory && uri ? uri.fsPath : (folder?.uri.fsPath ?? (uri ? path.dirname(uri.fsPath) : process.cwd()));
     const config = vscode.workspace.getConfiguration('cadcam', uri ?? folder?.uri);
-    const replaceWorkspace = (value: string) => value.replaceAll('${workspaceFolder}', () => workspaceFolder);
-    const resolve = (value: string) => path.resolve(workspaceFolder, replaceWorkspace(value));
+    return resolveSettings(workspace, (key) => config.get(key));
+}
 
-    function launcher(setting: string, fallback?: string): Launcher | undefined {
-        const value = config.get<unknown>(setting);
-        if (value === undefined || value === '') {
-            return fallback ? { path: fallback } : undefined;
-        }
-        const spec = typeof value === 'string' ? { path: value } : value;
-        if (
-            !record(spec) ||
-            typeof spec.path !== 'string' ||
-            !spec.path.trim() ||
-            (spec.args !== undefined && !strings(spec.args)) ||
-            (spec.cwd !== undefined && typeof spec.cwd !== 'string')
-        ) {
-            throw new Error(`Invalid cadcam.${setting}. Use a program path or { "path", "args", "cwd" }.`);
-        }
-        return {
-            path: /[\\/]/.test(spec.path) || spec.path.includes('${workspaceFolder}') ? resolve(spec.path) : spec.path,
-            args: spec.args?.map(replaceWorkspace),
-            cwd: spec.cwd ? resolve(spec.cwd) : undefined,
-        };
+export async function configureApplications(uri: vscode.Uri | undefined, value: unknown): Promise<RunResult> {
+    const choices = [
+        { label: t('MiniCAD CLI'), setting: 'minicad.cliPath' },
+        { label: t('MiniCAD desktop'), setting: 'minicad.guiPath' },
+        { label: t('Easy G-Code Plot CLI'), setting: 'egp.cliPath' },
+        { label: t('Easy G-Code Plot desktop'), setting: 'egp.guiPath' },
+    ];
+    const request = record(value) && !(value instanceof vscode.Uri) ? value : undefined;
+    const selected = request
+        ? choices.find((choice) => choice.setting === request.setting)
+        : await vscode.window.showQuickPick(choices, { title: t('Configure MiniCAD and EGP') });
+    if (request && (!selected || typeof request.path !== 'string')) {
+        throw new Error(t('Supply an application setting and executable path.'));
     }
-
-    const suffix = process.platform === 'win32' ? '.exe' : '';
-    return {
-        workspaceFolder,
-        workingDirectory: resolve(config.get<string>('workingDirectory') || '.'),
-        outputDirectory: resolve(config.get<string>('outputDirectory') || '.cadcam/out'),
-        presetsPath: resolve(config.get<string>('presetsPath') || '.cadcam/presets.json'),
-        launchers: {
-            minicad: launcher('minicad.executable', `minicad_cli${suffix}`)!,
-            egp: launcher('egp.executable', `easy_gcode_plot_cli${suffix}`)!,
-        },
-        gui: {
-            minicad: launcher('minicad.guiExecutable'),
-            egp: launcher('egp.guiExecutable'),
-        },
-    };
+    let file = request?.path as string | undefined;
+    if (selected && file === undefined) {
+        file = (await vscode.window.showOpenDialog({ title: selected.label, canSelectMany: false }))?.[0]?.fsPath;
+    }
+    if (!selected || file === undefined) {
+        return { status: 'cancelled', steps: [], files: [] };
+    }
+    const config = vscode.workspace.getConfiguration('cadcam', uri);
+    const current = config.inspect(selected.setting);
+    const target =
+        current?.workspaceFolderValue !== undefined
+            ? vscode.ConfigurationTarget.WorkspaceFolder
+            : current?.workspaceValue !== undefined
+              ? vscode.ConfigurationTarget.Workspace
+              : vscode.ConfigurationTarget.Global;
+    await config.update(selected.setting, file, target);
+    if (!request) {
+        void vscode.window.showInformationMessage(t('Saved the executable path for {0}.', selected.label));
+    }
+    return { status: 'ok', steps: [], files: [] };
 }

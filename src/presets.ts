@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { t } from './localization';
 import { Argument, Parameter, PathField, Preset, Step, record, strings } from './model';
 
 function invalid(location: string): never {
-    throw new Error(`Invalid preset field ${location}. See the CAD/CAM preset format in README.md.`);
+    throw new Error(t('Invalid preset field {0}. See the CAD/CAM preset format in README.md.', location));
 }
 
 function optionalString(value: unknown): boolean {
@@ -99,7 +100,10 @@ export function parsePresets(value: unknown): Preset[] {
         const parameters = fields<Parameter>(
             item.parameters,
             `${location}.parameters`,
-            (field) => optionalString(field.default) && (field.choices === undefined || strings(field.choices)),
+            (field) =>
+                optionalString(field.default) &&
+                (field.choices === undefined || strings(field.choices)) &&
+                (field.prompt === undefined || typeof field.prompt === 'boolean'),
         );
         const names = [...Object.keys(inputs ?? {}), ...Object.keys(outputs ?? {}), ...Object.keys(parameters ?? {})];
         if (new Set([...names, 'workspaceFolder', 'outputDirectory', 'runDirectory']).size !== names.length + 3) {
@@ -140,7 +144,7 @@ export async function loadPresets(filename: string, optional = false): Promise<P
 export function expand(template: string, variables: Readonly<Record<string, string>>): string {
     return template.replace(/\$\{([\w-]+)\}/g, (_, key: string) => {
         if (!Object.hasOwn(variables, key)) {
-            throw new Error(`Unknown preset variable ${key}.`);
+            throw new Error(t('Unknown preset variable {0}.', key));
         }
         return variables[key];
     });

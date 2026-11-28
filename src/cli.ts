@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+import { readFile, stat } from 'node:fs/promises';
+import * as path from 'node:path';
+import { createCommands, parseInvocation } from './commands';
+import { commandText } from './commandText';
+import { message, RunResult } from './model';
+import { resolveSettings } from './settings';
+import { execute } from './workflow';
+
+const launcherVariables: Record<string, string> = {
+    'minicad.cliPath': 'CADCAM_MINICAD_LAUNCHER',
+    'egp.cliPath': 'CADCAM_EGP_LAUNCHER',
+};
+
+async function requestText(file?: string) {
+    if (file !== '-') {
+        return file ? readFile(file, 'utf8') : '{}';
+    }
+    process.stdin.setEncoding('utf8');
+    let text = '';
+    for await (const chunk of process.stdin) {
+        text += chunk;
+    }
+    return text;
+}
+
+async function main() {
+    const [action, ...args] = process.argv.slice(2);
+    if (!action || action === '--help' || action === '-h') {
+        process.stdout.write('Usage: cadcam list [request.json|-] | cadcam run <command> [request.json|-]\n');
+        return;
+    }
+    if (!(action === 'list' && args.length <= 1) && !(action === 'run' && args.length >= 1 && args.length <= 2)) {
+        throw new Error('Use cadcam list or cadcam run <command>. Run cadcam --help for usage.');
+    }
+    const file = args[action === 'list' ? 0 : 1];
+    const request = parseInvocation(JSON.parse((await requestText(file)).replace(/^\uFEFF/, '')));
+    const workspace = path.resolve(request.workspaceFolder ?? '.');
+    if (!(await stat(workspace)).isDirectory()) {
+        throw new Error(`Workspace path is not a directory: ${workspace}`);
+    }
+    const settings = resolveSettings(workspace, (key) => {
+        if (key === 'presetsPath') {
+            return process.env.CADCAM_PRESETS_PATH;
+        }
+        const variable = launcherVariables[key];
+        const value = variable && process.env[variable];
+        return value ? JSON.parse(value) : undefined;
+    });
+    const commands = createCommands(path.join(__dirname, '../presets/builtin.json'), commandText);
+    if (action === 'list') {
+        process.stdout.write(JSON.stringify(await commands.list(settings)) + '\n');
+        return;
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    process.on('SIGINT', cancel).on('SIGTERM', cancel);
+    try {
+        const result = await commands.invoke(args[0], request, settings, (_name, jobs, directory) =>
+            execute(
+                jobs,
+                settings,
+                { signal: controller.signal, log: (text) => process.stderr.write(text) },
+                undefined,
+                directory,
+            ),
+        );
+        printResult(result);
+    } finally {
+        process.off('SIGINT', cancel).off('SIGTERM', cancel);
+    }
+}
+
+function printResult(result: RunResult) {
+    process.stdout.write(JSON.stringify(result) + '\n');
+    process.exitCode = result.status === 'ok' ? 0 : result.status === 'cancelled' ? 130 : 1;
+}
+
+void main().catch((error) => printResult({ status: 'error', steps: [], files: [], error: message(error) }));

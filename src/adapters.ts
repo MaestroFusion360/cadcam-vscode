@@ -108,21 +108,30 @@ const egp = (
 ) => operation('egp', id, [command], [...args, ...languageOptions], inputs, output, parameters);
 
 export const operations = [
-    mini('inspectDrawing', ['inspect'], ['${source}'], { source: drawing }, report, undefined, true),
+    // CAD geometry, recipes, dimensions, and drawing previews.
+    mini(
+        'inspectDrawing',
+        ['inspect'],
+        ['${source}'],
+        { source: drawing },
+        { ...report, path: 'drawing-report.json' },
+        undefined,
+        true,
+    ),
     mini('createDrawing', ['cad', 'apply'], ['--new', '--recipe', '${recipe}'], { recipe }, project),
     mini(
         'applyCadRecipe',
         ['cad', 'apply'],
         ['${source}', '--recipe', '${recipe}'],
         { source: drawing, recipe },
-        project,
+        { ...project, path: 'applied.dxf' },
     ),
     mini(
         'generateDimensions',
         ['dimension'],
         ['${source}', '--dimension-mode', '${dimensionMode}'],
         { source: drawing },
-        project,
+        { ...project, path: 'dimensioned.dxf' },
         {
             dimensionMode: {
                 label: 'Dimension mode',
@@ -141,14 +150,23 @@ export const operations = [
             sheet: { label: 'Sheet name (optional, default: model)', optional: true },
         },
     ),
+    // MiniCAD scene commands use the same JSON recipe for inspecting, exporting, and CAM transfer.
     mini('create3DModel', ['3d', 'apply'], ['${scene}', '--all'], { scene }, solid),
-    mini('inspect3DModel', ['3d', 'stats'], ['${scene}', objectOption], { scene }, report, { object }, true),
+    mini(
+        'inspect3DModel',
+        ['3d', 'stats'],
+        ['${scene}', objectOption],
+        { scene },
+        { ...report, path: 'scene-report.json' },
+        { object },
+        true,
+    ),
     mini(
         'export3DModel',
         ['3d', 'apply'],
         ['${scene}', objectOption, { when: 'object', equals: '', values: ['--all'] }],
         { scene },
-        solid,
+        { ...solid, path: 'export.step' },
         {
             object: {
                 ...object,
@@ -171,6 +189,7 @@ export const operations = [
         { ...project, path: 'reference.cnc' },
         { object },
     ),
+    // CAM generation starts from a recipe. Recalculation and postprocessing use saved operations.
     mini(
         'generateCamOperations',
         ['cam', 'generate'],
@@ -190,7 +209,7 @@ export const operations = [
         ['cam', 'stock-removal'],
         ['${source}'],
         { source: drawing },
-        report,
+        { ...report, path: 'stock-removal.json' },
         undefined,
         true,
     ),
@@ -213,12 +232,20 @@ export const operations = [
                 choices: ['Saved Setup', 'fanuc', 'itnc530', 'sin840d', 'amada_laser'],
                 default: 'Saved Setup',
             },
-            programName: { label: 'Suggested NC filename', default: 'program.nc' },
+            programName: { label: 'Suggested NC filename', default: 'program.nc', prompt: false },
         },
     ),
-    egp('analyzeGCode', 'analyze', ['${source}'], { source: program }, report, {
-        language,
-    }),
+    // EGP analyzes, exports, and simulates the generated NC files.
+    egp(
+        'analyzeGCode',
+        'analyze',
+        ['${source}'],
+        { source: program },
+        { ...report, path: 'analysis.json' },
+        {
+            language,
+        },
+    ),
     egp(
         'exportNc',
         'export',
@@ -235,13 +262,27 @@ export const operations = [
         file('DXF export', 'toolpath.dxf', 'dxf'),
         { language },
     ),
-    egp('batchAnalysis', 'batch', ['${source}'], { source: directory }, folder, {
-        language,
-    }),
-    egp('batchExport', 'batch-export', ['${source}', '--format', '${format}'], { source: directory }, folder, {
-        language,
-        format: { label: 'Export format', choices: ['nc', 'dxf'], default: 'nc' },
-    }),
+    egp(
+        'batchAnalysis',
+        'batch',
+        ['${source}'],
+        { source: directory },
+        { ...folder, path: 'analysis-results' },
+        {
+            language,
+        },
+    ),
+    egp(
+        'batchExport',
+        'batch-export',
+        ['${source}', '--format', '${format}'],
+        { source: directory },
+        { ...folder, path: 'export-results' },
+        {
+            language,
+            format: { label: 'Export format', choices: ['nc', 'dxf'], default: 'nc' },
+        },
+    ),
     egp(
         'simulateNc',
         'simulate',

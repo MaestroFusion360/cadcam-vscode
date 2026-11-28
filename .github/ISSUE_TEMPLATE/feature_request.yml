@@ -1,0 +1,64 @@
+name: Feature request
+description: Propose a focused capability for the CAD/CAM workflow
+title: '[Feature] '
+labels: []
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Check the README and existing issues first. A request is more useful when it names the MiniCAD or Easy G-Code Plot capability it exposes and the workflow it unblocks.
+
+    - type: textarea
+      id: problem
+      attributes:
+          label: Problem to solve
+          description: Describe the real engineering workflow or limitation, not only the desired command or menu entry.
+      validations:
+          required: true
+
+    - type: textarea
+      id: proposal
+      attributes:
+          label: Proposed behavior
+          description: Describe what the extension should do, including inputs, outputs, and settings.
+      validations:
+          required: true
+
+    - type: dropdown
+      id: area
+      attributes:
+          label: Area
+          options:
+              - CAD and 3D modeling
+              - CAM operations
+              - G-code analysis and export
+              - Presets / workflows
+              - Agent tools (cadcam_list_commands, cadcam_run_command)
+              - Standalone CLI (out/cli.js)
+              - Results and output paths
+              - Localization (English / Russian)
+              - Settings
+              - Documentation
+              - Other
+      validations:
+          required: true
+
+    - type: textarea
+      id: example
+      attributes:
+          label: Example
+          description: Add a representative drawing, recipe, NC program, preset, or expected command invocation if applicable.
+
+    - type: textarea
+      id: reference
+      attributes:
+          label: Documentation / reference
+          description: For MiniCAD or Easy G-Code Plot behavior, identify the command, option, or documentation section when possible.
+
+    - type: checkboxes
+      id: scope
+      attributes:
+          label: Scope check
+          options:
+              - label: The request describes a workflow that the extension can support without changing MiniCAD or Easy G-Code Plot behavior.
+                required: true
