@@ -1,0 +1,15 @@
+.github/**
+.vscode/**
+.vscode-test/**
+.cadcam/**
+node_modules/**
+src/**
+test/**
+dist/**
+tsconfig.json
+package-lock.json
+.gitignore
+**/*.vsix
+eslint.config.mjs
+.prettierrc.json
+.prettierignore

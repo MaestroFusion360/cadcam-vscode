@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "actions": [
+    { "op": "layer", "name": "OUTLINE", "color": 7 },
+    { "op": "rectangle", "start": [0, 0], "end": [70, 50], "layer": "OUTLINE" }
+  ]
+}

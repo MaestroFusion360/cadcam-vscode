@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "example-drawing-to-analysis",
+      "name": "Example: CAD recipe to EGP analysis",
+      "description": "Create a drawing, generate CAM and analyze the resulting FANUC program.",
+      "cwd": "${workspaceFolder}",
+      "inputs": {
+        "cadRecipe": { "label": "CAD recipe", "path": "examples/drawing.json", "extensions": ["json"] },
+        "camRecipe": { "label": "CAM recipe", "path": "examples/milling.json", "extensions": ["json"] }
+      },
+      "outputs": {
+        "drawing": { "label": "Drawing", "path": "drawing.dxf" },
+        "project": { "label": "CAM project", "path": "cam.cnc" },
+        "program": { "label": "NC program", "path": "program.nc" },
+        "report": { "label": "Analysis", "path": "analysis.json" }
+      },
+      "steps": [
+        { "app": "minicad", "command": ["cad", "apply"], "args": ["--new", "--recipe", "${cadRecipe}", "-o", "${drawing}", "--json"], "inputs": ["${cadRecipe}"] },
+        { "app": "minicad", "command": ["cam", "generate"], "args": ["${drawing}", "--recipe", "${camRecipe}", "-o", "${project}", "--json"], "inputs": ["${drawing}", "${camRecipe}"] },
+        { "app": "minicad", "command": ["cam", "postprocess"], "args": ["${project}", "--postprocessor", "fanuc", "-o", "${program}", "--json"], "inputs": ["${project}"] },
+        { "app": "egp", "command": ["analyze"], "args": ["${program}", "--lang", "fanuc_mill", "-o", "${report}"], "inputs": ["${program}"] }
+      ]
+    }
+  ]
+}

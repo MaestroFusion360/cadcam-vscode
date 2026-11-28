@@ -1,0 +1,7 @@
+node_modules/
+out/
+dist/
+.vscode-test/
+.cadcam/
+package-lock.json
+*.vsix

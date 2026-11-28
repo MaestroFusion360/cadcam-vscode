@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "json-to-drawing",
+      "name": "CAD recipe → DXF → SVG",
+      "description": "Create a native drawing and render an SVG preview.",
+      "inputs": { "recipe": { "label": "CAD recipe", "extensions": ["json"] } },
+      "outputs": {
+        "drawing": { "label": "Drawing", "path": "drawing.dxf" },
+        "svg": { "label": "SVG drawing", "path": "drawing.svg" }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["cad", "apply"],
+          "inputs": ["${recipe}"],
+          "args": [
+            "--new",
+            "--recipe",
+            "${recipe}",
+            "-o",
+            "${drawing}",
+            "--json"
+          ]
+        },
+        {
+          "app": "minicad",
+          "command": ["render"],
+          "inputs": ["${drawing}"],
+          "args": ["${drawing}", "-o", "${svg}", "--json"]
+        }
+      ]
+    },
+    {
+      "id": "json-to-step",
+      "name": "3D recipe → model → STEP",
+      "description": "Inspect the evaluated scene and export it as STEP.",
+      "inputs": {
+        "scene": { "label": "3D scene recipe", "extensions": ["json"] }
+      },
+      "outputs": {
+        "report": { "label": "3D report", "path": "scene.json" },
+        "step": { "label": "STEP model", "path": "model.step" }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["3d", "stats"],
+          "inputs": ["${scene}"],
+          "args": ["${scene}", "--json"],
+          "report": "${report}"
+        },
+        {
+          "app": "minicad",
+          "command": ["3d", "apply"],
+          "inputs": ["${scene}"],
+          "args": ["${scene}", "--all", "-o", "${step}", "--json"]
+        }
+      ]
+    },
+    {
+      "id": "3d-to-cam",
+      "name": "3D scene → CAM project",
+      "description": "Transfer the selected scene body to a MiniCAD CNC project.",
+      "inputs": {
+        "scene": { "label": "3D scene recipe", "extensions": ["json"] }
+      },
+      "outputs": {
+        "project": { "label": "CAM project", "path": "reference.cnc" }
+      },
+      "parameters": {
+        "object": {
+          "label": "3D object name (optional for a single body)",
+          "optional": true
+        }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["3d", "to-cam"],
+          "inputs": ["${scene}"],
+          "args": [
+            "${scene}",
+            { "when": "object", "values": ["--object", "${object}"] },
+            "-o",
+            "${project}",
+            "--json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dxf-to-nc",
+      "name": "Drawing → CAM → NC",
+      "description": "Generate CAM operations from a recipe and export a FANUC program.",
+      "inputs": {
+        "drawing": {
+          "label": "Drawing or CNC project",
+          "extensions": ["dxf", "dwg", "cnc"]
+        },
+        "recipe": { "label": "CAM recipe", "extensions": ["json"] }
+      },
+      "outputs": {
+        "project": { "label": "CAM project", "path": "cam.cnc" },
+        "program": { "label": "NC program", "path": "program.nc" }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["cam", "generate"],
+          "inputs": ["${drawing}", "${recipe}"],
+          "args": [
+            "${drawing}",
+            "--recipe",
+            "${recipe}",
+            "-o",
+            "${project}",
+            "--json"
+          ]
+        },
+        {
+          "app": "minicad",
+          "command": ["cam", "postprocess"],
+          "inputs": ["${project}"],
+          "args": [
+            "${project}",
+            "--postprocessor",
+            "fanuc",
+            "-o",
+            "${program}",
+            "--json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nc-to-analysis",
+      "name": "NC → EGP analysis",
+      "description": "Analyze a saved program and write the EGP JSON report.",
+      "inputs": {
+        "program": {
+          "label": "NC program",
+          "extensions": ["nc", "cnc", "ptp", "mpf", "spf", "tap", "h", "txt"]
+        }
+      },
+      "outputs": {
+        "report": {
+          "label": "EGP analysis",
+          "path": "analysis.json",
+          "extensions": ["json"]
+        }
+      },
+      "parameters": {
+        "language": {
+          "label": "Machine language",
+          "choices": ["Auto", "fanuc_mill", "fanuc_turn"],
+          "default": "Auto"
+        }
+      },
+      "steps": [
+        {
+          "app": "egp",
+          "command": ["analyze"],
+          "inputs": ["${program}"],
+          "args": [
+            "${program}",
+            {
+              "when": "language",
+              "equals": "fanuc_mill",
+              "values": ["--lang", "fanuc_mill"]
+            },
+            {
+              "when": "language",
+              "equals": "fanuc_turn",
+              "values": ["--lang", "fanuc_turn"]
+            },
+            "-o",
+            "${report}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minicad-to-simulation",
+      "name": "MiniCAD CAM → NC and stock → EGP simulation",
+      "description": "Use saved FANUC milling operations and Setup to start stock-removal simulation in EGP.",
+      "inputs": {
+        "project": {
+          "label": "MiniCAD project with saved operations",
+          "extensions": ["cnc", "dxf"]
+        }
+      },
+      "outputs": {
+        "program": { "label": "NC program", "path": "program.nc" },
+        "manifest": {
+          "label": "Simulation manifest",
+          "path": "simulation.json"
+        }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["cam", "postprocess"],
+          "inputs": ["${project}"],
+          "args": [
+            "${project}",
+            "--postprocessor",
+            "fanuc",
+            "-o",
+            "${program}",
+            "--json"
+          ],
+          "bundle": {
+            "source": "${project}",
+            "program": "${program}",
+            "manifest": "${manifest}"
+          }
+        },
+        {
+          "app": "egp",
+          "command": ["simulate"],
+          "inputs": ["${program}", "${manifest}"],
+          "args": [
+            "${program}",
+            "--lang",
+            "fanuc_mill",
+            "--bundle",
+            "${manifest}"
+          ]
+        }
+      ]
+    }
+  ]
+}

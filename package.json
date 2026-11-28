@@ -1,0 +1,362 @@
+{
+  "name": "cadcam-vscode",
+  "displayName": "CAD/CAM Tools",
+  "description": "Run MiniCAD and Easy G-Code Plot workflows from Visual Studio Code.",
+  "version": "0.1.0",
+  "icon": "logo.png",
+  "publisher": "MaestroFusion360",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "CAD/CAM Tools executes locally configured programs and workspace presets."
+    },
+    "virtualWorkspaces": false
+  },
+  "scripts": {
+    "build": "npm ci && npm run package",
+    "check": "npm run lint && npm run format:check && npm run compile",
+    "compile": "tsc -p .",
+    "format": "prettier --write src test",
+    "format:check": "prettier --check src test",
+    "lint": "eslint src test --max-warnings 0",
+    "lint:fix": "eslint src test --fix",
+    "test": "npm run compile && node --test test/workflow.test.cjs",
+    "test:vscode": "npm run compile && node test/run-vscode.cjs",
+    "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links --out dist/cadcam-vscode-0.1.0.vsix",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^4.1.1",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cadcam.inspectDrawing",
+        "category": "CAD/CAM",
+        "title": "Inspect Drawing"
+      },
+      {
+        "command": "cadcam.createDrawing",
+        "category": "CAD/CAM",
+        "title": "Create Drawing"
+      },
+      {
+        "command": "cadcam.applyCadRecipe",
+        "category": "CAD/CAM",
+        "title": "Apply CAD Recipe"
+      },
+      {
+        "command": "cadcam.generateDimensions",
+        "category": "CAD/CAM",
+        "title": "Generate Dimensions"
+      },
+      {
+        "command": "cadcam.renderDrawing",
+        "category": "CAD/CAM",
+        "title": "Render Drawing"
+      },
+      {
+        "command": "cadcam.create3DModel",
+        "category": "CAD/CAM",
+        "title": "Create 3D Model"
+      },
+      {
+        "command": "cadcam.inspect3DModel",
+        "category": "CAD/CAM",
+        "title": "Inspect 3D Model"
+      },
+      {
+        "command": "cadcam.export3DModel",
+        "category": "CAD/CAM",
+        "title": "Export 3D Model"
+      },
+      {
+        "command": "cadcam.transfer3DToCam",
+        "category": "CAD/CAM",
+        "title": "Transfer 3D to CAM"
+      },
+      {
+        "command": "cadcam.generateCamOperations",
+        "category": "CAD/CAM",
+        "title": "Generate CAM Operations"
+      },
+      {
+        "command": "cadcam.regenerateToolpath",
+        "category": "CAD/CAM",
+        "title": "Regenerate Toolpath"
+      },
+      {
+        "command": "cadcam.calculateStockRemoval",
+        "category": "CAD/CAM",
+        "title": "Calculate Stock Removal"
+      },
+      {
+        "command": "cadcam.postprocess",
+        "category": "CAD/CAM",
+        "title": "Postprocess"
+      },
+      {
+        "command": "cadcam.runMiniCadCommand",
+        "category": "CAD/CAM",
+        "title": "Run MiniCAD Command"
+      },
+      {
+        "command": "cadcam.analyzeGCode",
+        "category": "CAD/CAM",
+        "title": "Analyze G-Code"
+      },
+      {
+        "command": "cadcam.exportNc",
+        "category": "CAD/CAM",
+        "title": "Export NC"
+      },
+      {
+        "command": "cadcam.exportDxf",
+        "category": "CAD/CAM",
+        "title": "Export DXF"
+      },
+      {
+        "command": "cadcam.batchAnalysis",
+        "category": "CAD/CAM",
+        "title": "Batch Analysis"
+      },
+      {
+        "command": "cadcam.batchExport",
+        "category": "CAD/CAM",
+        "title": "Batch Export"
+      },
+      {
+        "command": "cadcam.simulateNc",
+        "category": "CAD/CAM",
+        "title": "Simulate NC"
+      },
+      {
+        "command": "cadcam.runEgpCommand",
+        "category": "CAD/CAM",
+        "title": "Run EGP Command"
+      },
+      {
+        "command": "cadcam.runPreset",
+        "category": "CAD/CAM",
+        "title": "Run Preset"
+      },
+      {
+        "command": "cadcam.openResult",
+        "category": "CAD/CAM",
+        "title": "Open Result"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "cadcam.inspectDrawing",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "group": "cadcam@1"
+        },
+        {
+          "command": "cadcam.renderDrawing",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "group": "cadcam@2"
+        },
+        {
+          "command": "cadcam.generateCamOperations",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "group": "cadcam@3"
+        },
+        {
+          "command": "cadcam.postprocess",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "group": "cadcam@4"
+        },
+        {
+          "command": "cadcam.analyzeGCode",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(nc|cnc|ptp|mpf|spf|tap|h)$/i",
+          "group": "cadcam@5"
+        },
+        {
+          "command": "cadcam.simulateNc",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(nc|cnc|ptp|mpf|spf|tap|h)$/i",
+          "group": "cadcam@6"
+        },
+        {
+          "command": "cadcam.batchAnalysis",
+          "when": "explorerResourceIsFolder",
+          "group": "cadcam@7"
+        },
+        {
+          "command": "cadcam.runPreset",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(json|dxf|dwg|cnc|nc|ptp|mpf|spf|tap|h)$/i",
+          "group": "cadcam@8"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CAD/CAM Tools",
+      "properties": {
+        "cadcam.minicad.executable": {
+          "scope": "resource",
+          "default": "",
+          "description": "MiniCAD CLI path or launcher object {path, args, cwd}. Defaults to minicad_cli on PATH.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "cadcam.egp.executable": {
+          "scope": "resource",
+          "default": "",
+          "description": "Easy G-Code Plot CLI path or launcher object {path, args, cwd}. Defaults to easy_gcode_plot_cli on PATH.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "cadcam.minicad.guiExecutable": {
+          "scope": "resource",
+          "default": "",
+          "description": "MiniCAD desktop launcher for DXF, DWG and CNC projects. Uses the system file association if empty.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "cadcam.egp.guiExecutable": {
+          "scope": "resource",
+          "default": "",
+          "description": "Optional Easy G-Code Plot GUI launcher for simulation. When empty, uses the EGP CLI simulate command.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "cadcam.workingDirectory": {
+          "type": "string",
+          "scope": "resource",
+          "default": "",
+          "description": "Default CLI working directory. Relative to the selected workspace folder."
+        },
+        "cadcam.outputDirectory": {
+          "type": "string",
+          "scope": "resource",
+          "default": ".cadcam/out",
+          "description": "Root directory for new per-run results. Relative to the selected workspace folder."
+        },
+        "cadcam.presetsPath": {
+          "type": "string",
+          "scope": "resource",
+          "default": ".cadcam/presets.json",
+          "description": "Optional user presets JSON file. Relative to the selected workspace folder."
+        }
+      }
+    }
+  }
+}

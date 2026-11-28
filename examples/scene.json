@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "objects": [
+    { "name": "block", "primitive": "box", "size": [70, 50, 8] }
+  ]
+}

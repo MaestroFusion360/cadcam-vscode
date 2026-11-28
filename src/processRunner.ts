@@ -1,0 +1,157 @@
+import { ChildProcess, spawn } from 'node:child_process';
+import { Launcher, ProcessResult } from './model';
+
+export interface RunContext {
+    signal: AbortSignal;
+    log: (text: string) => void;
+}
+
+export function checkCancelled(signal: AbortSignal) {
+    if (signal.aborted) {
+        throw new Error('Operation cancelled.');
+    }
+}
+
+function stopProcess(child: ChildProcess): NodeJS.Timeout | undefined {
+    const pid = child.pid;
+    if (!pid || child.exitCode !== null || child.signalCode !== null) {
+        return;
+    }
+    if (process.platform === 'win32') {
+        const kill = spawn('taskkill.exe', ['/pid', String(pid), '/t', '/f'], {
+            windowsHide: true,
+            stdio: 'ignore',
+        });
+        kill.on('error', () => child.kill());
+        kill.on('exit', (code) => {
+            if (code !== 0) {
+                child.kill();
+            }
+        });
+        return;
+    }
+    try {
+        process.kill(-pid, 'SIGTERM');
+    } catch {
+        child.kill('SIGTERM');
+    }
+    return setTimeout(() => {
+        try {
+            process.kill(-pid, 'SIGKILL');
+        } catch {
+            child.kill('SIGKILL');
+        }
+    }, 1500).unref();
+}
+
+export async function runProcess(
+    launcher: Launcher,
+    args: string[],
+    cwd: string,
+    context: RunContext,
+    finishOnSuccessfulExit = false,
+): Promise<ProcessResult> {
+    checkCancelled(context.signal);
+    const argv = [...(launcher.args ?? []), ...args];
+    const workdir = launcher.cwd ?? cwd;
+    context.log(`\n> ${JSON.stringify([launcher.path, ...argv])}\n  cwd: ${workdir}\n`);
+    const child = spawn(launcher.path, argv, {
+        cwd: workdir,
+        shell: false,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+            ...process.env,
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONDONTWRITEBYTECODE: '1',
+        },
+    });
+
+    return new Promise((resolve, reject) => {
+        const maxCapture = 32 * 1024 * 1024;
+        let stdout = '';
+        let stderr = '';
+        let killTimer: NodeJS.Timeout | undefined;
+        let finished = false;
+        child.stdout.setEncoding('utf8').on('data', (data: string) => {
+            context.log(data);
+            stdout += data.slice(0, Math.max(0, maxCapture + 1 - stdout.length));
+        });
+        child.stderr.setEncoding('utf8').on('data', (data: string) => {
+            context.log(`[stderr] ${data}`);
+            stderr += data.slice(0, Math.max(0, maxCapture + 1 - stderr.length));
+        });
+        const cancel = () => {
+            killTimer = stopProcess(child);
+        };
+        const cleanup = () => {
+            clearTimeout(killTimer);
+            context.signal.removeEventListener('abort', cancel);
+        };
+        child.once('error', (error) => {
+            cleanup();
+            reject(new Error(`Could not run ${launcher.path} in ${workdir}: ${error.message}`, { cause: error }));
+        });
+        const finish = (exitCode: number | null, signal: NodeJS.Signals | null) => {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            cleanup();
+            context.log(`\n[${context.signal.aborted ? 'cancelled' : (signal ?? `exit ${exitCode}`)}]\n`);
+            if (stdout.length > maxCapture) {
+                stdout = stdout.slice(0, maxCapture) + '\n[stdout capture truncated]\n';
+            }
+            if (stderr.length > maxCapture) {
+                stderr = stderr.slice(0, maxCapture) + '\n[stderr capture truncated]\n';
+            }
+            let report: unknown;
+            if (stdout.trimStart().startsWith('{')) {
+                try {
+                    report = JSON.parse(stdout);
+                } catch {
+                    // Retain the original stdout for diagnostics.
+                }
+            }
+            resolve({ exitCode, signal, stdout, stderr, report });
+        };
+        child.once('close', finish);
+        if (finishOnSuccessfulExit) {
+            child.once('exit', (exitCode, signal) => {
+                if (exitCode !== 0) {
+                    return;
+                }
+                // A packaged EGP GUI can inherit the CLI pipes and outlive its launcher.
+                setImmediate(() => {
+                    if (finished) {
+                        return;
+                    }
+                    finish(exitCode, signal);
+                    child.stdout.destroy();
+                    child.stderr.destroy();
+                });
+            });
+        }
+        context.signal.addEventListener('abort', cancel, { once: true });
+        if (context.signal.aborted) {
+            cancel();
+        }
+    });
+}
+
+export async function openInProgram(launcher: Launcher, file: string, cwd: string) {
+    await new Promise<void>((resolve, reject) => {
+        const child = spawn(launcher.path, [...(launcher.args ?? []), file], {
+            cwd: launcher.cwd ?? cwd,
+            shell: false,
+            detached: true,
+            stdio: 'ignore',
+        });
+        child.once('error', reject);
+        child.once('spawn', () => {
+            child.unref();
+            resolve();
+        });
+    });
+}

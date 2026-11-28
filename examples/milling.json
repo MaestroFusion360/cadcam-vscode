@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "setup": { "name": "O1001", "wcs": "G54", "lcs": "wcs", "stock": [-5, 75, -5, 55, -8, 0] },
+  "tools": { "endMill": { "tool": 1, "diameter": 4, "speed": 6000, "feed": 400, "plunge": 100 } },
+  "operations": [
+    {
+      "kind": "contour",
+      "name": "Outside",
+      "tool": "endMill",
+      "select": { "layers": ["OUTLINE"] },
+      "parameters": { "bottom": -2, "side": "outside", "lead_enabled": false }
+    }
+  ]
+}
