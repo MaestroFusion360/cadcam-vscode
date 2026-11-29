@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "objects": [
+    { "name": "plate", "primitive": "box", "size": [100, 60, 12] },
+    {
+      "name": "hole1",
+      "primitive": "cylinder",
+      "radius": 5,
+      "height": 30,
+      "transform": { "translate": [15, 15, -10] }
+    },
+    {
+      "name": "hole2",
+      "primitive": "cylinder",
+      "radius": 5,
+      "height": 30,
+      "transform": { "translate": [85, 15, -10] }
+    },
+    {
+      "name": "hole3",
+      "primitive": "cylinder",
+      "radius": 5,
+      "height": 30,
+      "transform": { "translate": [15, 45, -10] }
+    },
+    {
+      "name": "hole4",
+      "primitive": "cylinder",
+      "radius": 5,
+      "height": 30,
+      "transform": { "translate": [85, 45, -10] }
+    },
+    { "name": "cut1", "boolean": "cut", "base": "plate", "tool": "hole1" },
+    { "name": "cut2", "boolean": "cut", "base": "cut1", "tool": "hole2" },
+    { "name": "cut3", "boolean": "cut", "base": "cut2", "tool": "hole3" },
+    { "name": "part", "boolean": "cut", "base": "cut3", "tool": "hole4" }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "objects": [{ "name": "part", "primitive": "box", "size": [40, 30, 20] }],
+  "actions": [
+    {
+      "op": "chamfer",
+      "object": "part",
+      "size": 1,
+      "select": { "kind": "face", "selector": { "kind": "top" } }
+    },
+    { "op": "pivot", "object": "part", "mode": "center" },
+    { "op": "position", "object": "part", "point": [50, 0, 10] },
+    { "op": "rectangular_array", "object": "part", "counts": [2, 1], "steps": [60, 0] },
+    { "op": "section", "object": "part", "axis": "Z", "offset": 10, "positive": true }
+  ]
+}

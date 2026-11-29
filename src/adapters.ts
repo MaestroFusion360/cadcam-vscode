@@ -249,10 +249,19 @@ export const operations = [
     egp(
         'exportNc',
         'export',
-        ['${source}', '--format', 'nc', '--mode', '${mode}'],
+        ['${source}', '--format', 'nc', '--mode', '${mode}', option('targetProfile', '--target-dialect')],
         { source: program },
         file('NC export', 'export.nc', 'nc', 'mpf', 'h'),
-        { language, mode },
+        {
+            language,
+            mode,
+            targetProfile: {
+                label: 'Target post profile',
+                choices: ['sinumerik_840d'],
+                optional: true,
+                prompt: false,
+            },
+        },
     ),
     egp(
         'exportDxf',

@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "setup": {
+    "name": "O2003",
+    "comment": "Plate contour, pocket and drilling",
+    "wcs": "G54",
+    "lcs": "wcs",
+    "postprocessor": "fanuc",
+    "stock": [-5, 205, -5, 105, -10, 0]
+  },
+  "tools": {
+    "endmill": { "tool": 1, "diameter": 4, "speed": 6000, "feed": 500, "plunge": 120 },
+    "drill10": { "tool": 2, "diameter": 10, "speed": 1200, "feed": 120, "plunge": 60 },
+    "drill6": { "tool": 3, "diameter": 6, "speed": 1800, "feed": 150, "plunge": 60 }
+  },
+  "operations": [
+    {
+      "kind": "drilling",
+      "name": "Holes 10 mm",
+      "tool": "drill10",
+      "select": { "layers": ["HOLES10"] },
+      "parameters": { "cycle": "G83", "peck_depth": 2, "bottom": -12 }
+    },
+    {
+      "kind": "drilling",
+      "name": "Holes 6 mm",
+      "tool": "drill6",
+      "select": { "layers": ["HOLES6"] },
+      "parameters": { "cycle": "G81", "bottom": -12 }
+    },
+    {
+      "kind": "pocket",
+      "name": "Main pocket",
+      "tool": "endmill",
+      "select": { "layers": ["POCKET"] },
+      "parameters": { "bottom": -3, "stepover": 1.5 }
+    },
+    {
+      "kind": "contour",
+      "name": "Outside",
+      "tool": "endmill",
+      "select": { "layers": ["OUTLINE"] },
+      "parameters": { "bottom": -3, "side": "outside", "lead_enabled": false }
+    }
+  ]
+}

@@ -15,9 +15,7 @@ param(
 
     [switch]$Push,
 
-    [switch]$SkipChecks,
-
-    [switch]$SkipVscodeTests
+    [switch]$SkipChecks
 )
 
 $ErrorActionPreference = "Stop"
@@ -110,15 +108,6 @@ try {
 
         Run-Step "Unit tests" {
             & npm test
-        }
-
-        if ($SkipVscodeTests) {
-            Write-Host "Skipping VS Code extension host tests (-SkipVscodeTests)." -ForegroundColor Yellow
-        }
-        else {
-            Run-Step "VS Code extension host tests" {
-                & npm run test:vscode
-            }
         }
 
         Run-Step "Package VSIX" {

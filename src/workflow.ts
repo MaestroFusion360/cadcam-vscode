@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { Destination, cliDestinations, requireNew, reserve } from './destinations';
+import { Destination, cliDestinations, outerDestinations, requireNew, reserve } from './destinations';
 import { t } from './localization';
 import {
     App,
@@ -34,6 +34,7 @@ interface Job {
     launcher: Launcher;
     inputs?: string[];
     report?: string;
+    overwrite?: boolean;
     bundle?: { source: string; program: string; manifest: string };
     allowGui?: boolean;
 }
@@ -342,8 +343,9 @@ export async function execute(
             }),
         );
         release = await reserve(
-            planned.flatMap((item) => item.outputs),
+            planned.flatMap((item) => outerDestinations(item.outputs)),
             planned.flatMap((item) => item.sourceFolders),
+            planned.flatMap((item) => (item.job.overwrite ? item.outputs.map((output) => output.path) : [])),
         );
         for (const [index, { job, outputs, postprocess }] of planned.entries()) {
             checkCancelled(context.signal);
@@ -357,7 +359,11 @@ export async function execute(
                 });
             }
             for (const output of outputs) {
-                await requireNew(output);
+                if (!job.overwrite) {
+                    await requireNew(output);
+                }
+            }
+            for (const output of outerDestinations(outputs)) {
                 await mkdir(path.dirname(output.path), { recursive: true });
             }
             const run = async (job: Job, args = job.args, simulate = false) => {
@@ -448,5 +454,6 @@ export function rawJob(app: App, args: string[], settings: Settings, cwd?: strin
         args,
         launcher: settings.launchers[app],
         cwd: cwd ? path.resolve(settings.workspaceFolder, cwd) : settings.workingDirectory,
+        overwrite: args.includes('--overwrite'),
     };
 }

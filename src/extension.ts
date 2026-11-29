@@ -362,9 +362,9 @@ export function activate(context: vscode.ExtensionContext) {
             async invoke({ input }) {
                 try {
                     requireTrust();
-                    return toolResult(
-                        await commands.list(await invocationSettings(parseInvocation(input), activeFile())),
-                    );
+                    const request = parseInvocation(input);
+                    const settings = await invocationSettings(request, activeFile());
+                    return toolResult(await commands.list(settings, request));
                 } catch (error) {
                     return toolResult(showError(error, false));
                 }

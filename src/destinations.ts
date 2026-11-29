@@ -43,16 +43,36 @@ function within(parent: string, child: string) {
     );
 }
 
+// Reserving a batch directory also reserves reports written inside it by the same command.
+export function outerDestinations(outputs: Destination[]) {
+    return outputs.filter(
+        (output) =>
+            !outputs.some(
+                (parent) =>
+                    parent.kind === 'directory' &&
+                    path.relative(parent.path, output.path) !== '' &&
+                    within(parent.path, output.path),
+            ),
+    );
+}
+
 export async function requireNew(destination: Destination) {
     if (await exists(destination.path)) {
         throw new Error(t('The output already exists. Choose a new path: {0}', destination.path));
     }
 }
 
-export async function reserve(destinations: Destination[], batchSources: string[]) {
+export async function reserve(
+    destinations: Destination[],
+    batchSources: string[],
+    overwritable: readonly string[] = [],
+) {
+    const forced = new Set(overwritable.map(key));
     const keys = await Promise.all(
         destinations.map(async (destination) => {
-            await requireNew(destination);
+            if (!forced.has(key(destination.path))) {
+                await requireNew(destination);
+            }
             return {
                 path: key(await canonical(destination.path)),
                 kind: destination.kind,
@@ -130,10 +150,11 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
             });
         }
     }
-    if (batch) {
-        if (app === 'egp' && !explicitBatchOutput) {
-            throw new Error(t('Specify a new batch result directory with -o or --output-dir.'));
-        }
+    if (app === 'egp' && args[0] === 'batch' && !explicitBatchOutput) {
+        outputs.push({ path: path.join(cwd, 'batch-report'), kind: 'directory' });
+    }
+    if (app === 'egp' && args[0] === 'batch-export' && !explicitBatchOutput) {
+        throw new Error(t('Specify a new batch result directory with -o or --output-dir.'));
     }
     // EGP batch analysis checks whether report extensions overlap the active input scan.
     if (batch && !(app === 'egp' && args[0] === 'batch')) {
@@ -153,14 +174,13 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         const offset = databaseFlag ? 1 : libraryArgs[0] === '--database' ? 2 : 0;
         const action = libraryArgs[offset];
         if (action === 'export') {
-            const file = libraryArgs.slice(offset + 1).find((arg) => !arg.startsWith('-'));
+            const options = libraryArgs.slice(offset + 1);
+            const separator = options.indexOf('--');
+            const file = separator === -1 ? options.find((arg) => !arg.startsWith('-')) : options[separator + 1];
             if (!file) {
                 throw new Error(t('Specify the tool library export file.'));
             }
             outputs.push({ path: path.resolve(cwd, file), kind: 'file' });
-        }
-        if (['save', 'save-project', 'copy', 'delete', 'import'].includes(action) && !offset) {
-            throw new Error(t('Specify --database before the action to explicitly select the tool library to edit.'));
         }
     }
     return { outputs, sourceFolders };

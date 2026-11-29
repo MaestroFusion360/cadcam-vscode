@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "actions": [
+    { "op": "layer", "name": "OUTLINE", "color": 7 },
+    { "op": "layer", "name": "POCKET", "color": 3 },
+    { "op": "layer", "name": "HOLES10", "color": 4 },
+    { "op": "layer", "name": "HOLES6", "color": 5 },
+    { "op": "layer", "name": "NOTES", "color": 2 },
+    { "op": "rectangle", "start": [0, 0], "end": [200, 100], "layer": "OUTLINE" },
+    { "op": "rectangle", "start": [60, 30], "end": [140, 70], "layer": "POCKET" },
+    { "op": "circle", "center": [10, 10], "radius": 5, "layer": "HOLES10" },
+    { "op": "circle", "center": [190, 10], "radius": 5, "layer": "HOLES10" },
+    { "op": "circle", "center": [10, 90], "radius": 5, "layer": "HOLES10" },
+    { "op": "circle", "center": [190, 90], "radius": 5, "layer": "HOLES10" },
+    { "op": "circle", "center": [100, 15], "radius": 3, "layer": "HOLES6" },
+    { "op": "circle", "center": [100, 85], "radius": 3, "layer": "HOLES6" },
+    { "op": "line", "start": [0, 50], "end": [200, 50], "layer": "NOTES" },
+    { "op": "line", "start": [100, 0], "end": [100, 100], "layer": "NOTES" }
+  ]
+}

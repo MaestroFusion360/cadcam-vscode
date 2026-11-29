@@ -49,7 +49,7 @@ async function main() {
     });
     const commands = createCommands(path.join(__dirname, '../presets/builtin.json'), commandText);
     if (action === 'list') {
-        process.stdout.write(JSON.stringify(await commands.list(settings)) + '\n');
+        process.stdout.write(JSON.stringify(await commands.list(settings, request)) + '\n');
         return;
     }
     const controller = new AbortController();

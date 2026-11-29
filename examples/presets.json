@@ -22,6 +22,26 @@
         { "app": "minicad", "command": ["cam", "postprocess"], "args": ["${project}", "--postprocessor", "fanuc", "-o", "${program}", "--json"], "inputs": ["${project}"] },
         { "app": "egp", "command": ["analyze"], "args": ["${program}", "--lang", "fanuc_mill", "-o", "${report}"], "inputs": ["${program}"] }
       ]
+    },
+    {
+      "id": "example-plate-to-step",
+      "name": "Example: plate recipe to STEP",
+      "description": "Create a plate drawing and extrude it into a STEP model.",
+      "cwd": "${workspaceFolder}",
+      "inputs": {
+        "recipe": { "label": "Plate CAD recipe", "path": "examples/plate.json", "extensions": ["json"] }
+      },
+      "outputs": {
+        "drawing": { "label": "Drawing", "path": "plate.dxf" },
+        "model": { "label": "STEP model", "path": "plate.step" }
+      },
+      "parameters": {
+        "thickness": { "label": "Extrusion depth in mm", "default": "10" }
+      },
+      "steps": [
+        { "app": "minicad", "command": ["cad", "apply"], "args": ["--new", "--recipe", "${recipe}", "-o", "${drawing}", "--json"], "inputs": ["${recipe}"] },
+        { "app": "minicad", "command": ["3d", "extrude"], "args": ["${drawing}", "--thickness", "${thickness}", "-o", "${model}", "--json"], "inputs": ["${drawing}"] }
+      ]
     }
   ]
 }

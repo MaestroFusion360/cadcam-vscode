@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "setup": {
+    "name": "O2002",
+    "comment": "Plate pocket",
+    "wcs": "G54",
+    "lcs": "wcs",
+    "postprocessor": "fanuc",
+    "stock": [-5, 205, -5, 105, -10, 0]
+  },
+  "tools": {
+    "endmill": { "tool": 1, "diameter": 4, "speed": 6000, "feed": 500, "plunge": 120 }
+  },
+  "operations": [
+    {
+      "kind": "pocket",
+      "name": "Main pocket",
+      "tool": "endmill",
+      "select": { "layers": ["POCKET"] },
+      "parameters": { "bottom": -3, "stepover": 1.5 }
+    }
+  ]
+}

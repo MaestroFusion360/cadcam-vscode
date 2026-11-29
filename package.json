@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "logo.png",
   "publisher": "MaestroFusion360",
   "license": "MIT",
@@ -25,6 +25,11 @@
     "workspace"
   ],
   "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguageModelTool:cadcam_list_commands",
+    "onLanguageModelTool:cadcam_run_command"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
@@ -275,6 +280,12 @@
     "languageModelTools": [
       {
         "name": "cadcam_list_commands",
+        "tags": [
+          "cadcam",
+          "minicad",
+          "egp",
+          "cnc"
+        ],
         "toolReferenceName": "cadcamListCommands",
         "displayName": "%tool.list.name%",
         "userDescription": "%tool.list.user%",
@@ -287,6 +298,21 @@
             "workspaceFolder": {
               "type": "string",
               "description": "%tool.workspaceFolder%"
+            },
+            "app": {
+              "description": "%tool.app%",
+              "type": "string",
+              "enum": [
+                "minicad",
+                "egp"
+              ]
+            },
+            "subcommand": {
+              "description": "%tool.helpSubcommand%",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -294,6 +320,12 @@
       },
       {
         "name": "cadcam_run_command",
+        "tags": [
+          "cadcam",
+          "minicad",
+          "egp",
+          "cnc"
+        ],
         "toolReferenceName": "cadcamRunCommand",
         "displayName": "%tool.run.name%",
         "userDescription": "%tool.run.user%",
@@ -350,6 +382,43 @@
             "workspaceFolder": {
               "type": "string",
               "description": "%tool.workspaceFolder%"
+            },
+            "subcommand": {
+              "description": "%tool.subcommand%",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "positionals": {
+              "description": "%tool.positionals%",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "options": {
+              "description": "%tool.options%",
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": ["string", "number"]
+                    }
+                  }
+                ]
+              }
             }
           },
           "required": [

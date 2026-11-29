@@ -230,6 +230,41 @@
           ]
         }
       ]
+    },
+    {
+      "id": "dxf-to-step",
+      "name": "Drawing → 3D model → STEP",
+      "description": "Extrude closed drawing profiles into a STEP model.",
+      "inputs": {
+        "drawing": {
+          "label": "Drawing or CNC project",
+          "extensions": ["dxf", "cnc"]
+        }
+      },
+      "outputs": {
+        "model": { "label": "STEP model", "path": "model.step" }
+      },
+      "parameters": {
+        "thickness": {
+          "label": "Extrusion depth in mm",
+          "default": "10"
+        }
+      },
+      "steps": [
+        {
+          "app": "minicad",
+          "command": ["3d", "extrude"],
+          "inputs": ["${drawing}"],
+          "args": [
+            "${drawing}",
+            "--thickness",
+            "${thickness}",
+            "-o",
+            "${model}",
+            "--json"
+          ]
+        }
+      ]
     }
   ]
 }

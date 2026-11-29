@@ -28,7 +28,7 @@ All commands use the `CAD/CAM:` prefix.
 | Apply CAD Recipe | Apply a recipe to an existing drawing or project. |
 | Generate Dimensions | Generate coordinate dimensions, a dimension table, or both. |
 | Render Drawing | Export a drawing or selected sheet as SVG. |
-| Create 3D Model | Create a model from a JSON scene recipe. |
+| Create 3D Model | Create a model from a JSON scene recipe with primitives or STEP/STL sources. |
 | Inspect 3D Model | Display scene or body properties in a JSON report. |
 | Export 3D Model | Export a scene or selected body as STEP or STL. |
 | Transfer 3D to CAM | Transfer a scene body to a CAM project. |
@@ -71,6 +71,7 @@ Use **CAD/CAM: Run Preset** to select a built-in workflow.
 | --- | --- |
 | CAD recipe → DXF → SVG | DXF drawing and SVG preview from a CAD recipe. |
 | 3D recipe → model → STEP | STEP model and geometry report from a 3D scene recipe. |
+| Drawing → 3D model → STEP | STEP model from closed DXF profiles, extruded to the chosen thickness. |
 | 3D scene → CAM project | CNC project with reference geometry from a selected scene body. |
 | Drawing → CAM → NC | CAM project and FANUC NC program from a drawing and CAM recipe. |
 | NC → EGP analysis | JSON report for an NC program. |
@@ -104,13 +105,11 @@ Search for `cadcam` in VS Code Settings.
 
 Paths in settings are relative to the workspace folder.
 
-## Running commands from an agent or extension
+## Chat
 
-In VS Code Chat **Agent** mode, use `#cadcamListCommands` to get command IDs and their input fields. Use `#cadcamRunCommand` to run a command or preset with those fields. Both tools use the configured applications and return JSON with status, result paths, and diagnostics.
+The same commands are available in VS Code Chat in **Agent** mode. Describe the task in natural language, for example "postprocess part.cnc with the saved Setup" or "create a STEP model from plate.dxf, 10 mm thick", and the assistant selects and runs the matching command. Use `#cadcamListCommands` to ask for the commands and their fields, and `#cadcamRunCommand` to run a specific command. Chat uses the same settings and result handling as the command palette.
 
-From a VS Code extension, use the `cadcam.*` command ID and pass an object to `vscode.commands.executeCommand`. Calls with an object run without dialogs. For example, `vscode.commands.executeCommand('cadcam.analyzeGCode', { inputs: { source: 'part.nc' }, outputs: { result: 'analysis.json' } })` analyzes `part.nc` in the workspace and writes `analysis.json` there.
-
-Inputs and explicit `outputs` paths are relative to `workspaceFolder`. `cwd` changes the working directory for a call. `outputDirectory` changes the folder for suggested filenames and is relative to that working directory. A `runPreset` request takes a `preset` ID. Preset templates can use `${outputDirectory}` for the selected results folder. `${runDirectory}` is an alias for existing presets.
+Chat support requires a chat that can use VS Code language model tools, for example GitHub Copilot Chat in Agent mode.
 
 ## Requirements and limitations
 

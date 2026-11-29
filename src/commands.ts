@@ -1,12 +1,17 @@
 import { operations } from './adapters';
 import { t } from './localization';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
+import { NativeValue, listNativeCommands, nativeArgv, nativeCommand } from './nativeCommands';
 import { loadPresets } from './presets';
 import { Prompts, execute, preparePreset, rawJob } from './workflow';
 
 export interface Invocation extends RunOptions {
     preset?: string;
     args?: string[];
+    app?: App;
+    subcommand?: string[];
+    positionals?: string[];
+    options?: Record<string, NativeValue>;
 }
 
 export interface CommandPrompts extends Prompts {
@@ -25,6 +30,105 @@ const rawApps = new Map<string, App>([
     ['runEgpCommand', 'egp'],
 ]);
 export const commandIds = [...byId.keys(), ...rawApps.keys(), 'runPreset'];
+
+// Recipe formats accepted by the catalog commands. They live in the catalog so an
+// agent can author inputs without reading the MiniCAD or EGP sources.
+const formats = {
+    cadRecipe: {
+        description: 'Version 1 CAD recipe for createDrawing and applyCadRecipe.',
+        root: '{"version": 1, "actions": [...]}',
+        selection: '{"handles": ["AB", "AC"]} or a filter such as {"layers": ["OUTLINE"], "types": ["CIRCLE"]}',
+        actions: {
+            line: 'start [x,y], end [x,y]',
+            circle: 'center [x,y], radius',
+            arc: 'center, radius, start_angle, sweep',
+            lwpolyline: 'vertices [[x,y,bulge], ...], closed',
+            rectangle: 'start [x,y], end [x,y]',
+            hatch: 'select, optional pattern, scale, angle, solid, point',
+            hatch_edit: 'select, optional pattern, scale, angle, solid',
+            layer: 'name, optional color 1..255, lineweight, linetype, visible, locked',
+            move: 'select, delta [dx,dy], optional copy',
+            rotate: 'select, center, angle, optional copy',
+            scale: 'select, center, factor, optional copy',
+            mirror: 'select, axis [[x1,y1],[x2,y2]], optional copy',
+            offset: 'select, distance, side, optional method, corner, keep_degenerate, replace',
+            trim: 'picks, optional mode, cutters',
+            fillet: 'picks or corners, radius',
+            chamfer: 'picks or corners, distance',
+            requirements: 'items or template, optional origin, width, scale, language',
+            requirements_edit: 'select, items or template, optional origin, width, scale, language',
+            join: 'select',
+            delete: 'select',
+        },
+        example: {
+            version: 1,
+            actions: [
+                { op: 'layer', name: 'OUTLINE', color: 7 },
+                { op: 'rectangle', start: [0, 0], end: [70, 50], layer: 'OUTLINE' },
+            ],
+        },
+    },
+    camRecipe: {
+        description: 'Version 1 CAM recipe for generateCamOperations and for editing a saved project.',
+        root: '{"version": 1, "setup": {...}, "tools": {...}, "operations": [...]}',
+        operationKinds: [
+            'contour',
+            'pocket',
+            'adaptive',
+            'engrave',
+            'cutting',
+            'drilling',
+            'face',
+            'bore',
+            'threadmill',
+        ],
+        example: {
+            version: 1,
+            setup: { name: 'O1001', wcs: 'G54', lcs: 'wcs', stock: [-5, 75, -5, 55, -8, 0] },
+            tools: { endMill: { tool: 1, diameter: 4, speed: 6000, feed: 400, plunge: 100 } },
+            operations: [
+                {
+                    kind: 'contour',
+                    name: 'Outside',
+                    tool: 'endMill',
+                    select: { layers: ['OUTLINE'] },
+                    parameters: { bottom: -2, side: 'outside', lead_enabled: false },
+                },
+            ],
+        },
+    },
+    sceneRecipe: {
+        description:
+            'Version 1 3D scene recipe for create3DModel, inspect3DModel, export3DModel and transfer3DToCam. A scene is built from primitives or STEP/STL sources; a scene recipe does not accept DXF. To build a solid from closed DXF profiles use minicad.3d.extrude (thickness), minicad.3d.revolve (axis and angle) or the dxf-to-step preset.',
+        root: '{"version": 1, "objects": [...]}',
+        primitives: {
+            box: 'size [x, y, z]',
+            cylinder: 'radius, height',
+            sphere: 'radius',
+            cone: 'radius, optional top_radius, height',
+            torus: 'major_radius, minor_radius',
+            prism: 'sides 3..128, radius, height',
+            pyramid: 'sides, radius, optional top_radius, height',
+        },
+        object: 'Each object has a unique name and exactly one of primitive, source (a .step, .stp or .stl path relative to the recipe) or boolean. boolean is union, cut or intersection with base and tool names of earlier objects. transform holds translate [x, y, z], rotate [["Z", 90]], mirror "X" | "Y" | "Z" and scale.',
+        units: 'Millimetres. Primitives are built on the local XY plane with +Z as the normal; transforms apply about the world origin.',
+        actions:
+            'Optional actions array edits the scene: create, boolean, transform, hole, fillet, chamfer, rectangular_array, split, diagnose and resolve. There is no extrude or 2D-profile action.',
+        exactness:
+            'Primitive and STEP sources are exact B-Rep and export as exact STEP. STL sources and STL output are triangle meshes.',
+        example: { version: 1, objects: [{ name: 'block', primitive: 'box', size: [70, 50, 10] }] },
+    },
+};
+
+// Hard limits of the CAD/CAM surface. Stated explicitly so an agent stops
+// searching the MiniCAD or EGP sources for an operation that does not exist.
+const limits = [
+    'A 3D scene recipe does not accept DXF. Closed DXF/CNC profiles are converted with minicad.3d.extrude (--thickness) or minicad.3d.revolve (--axis, --angle), or with the dxf-to-step preset; the same operation is the 3d extrude and 3d revolve command in the MiniCAD CLI.',
+    'inspectDrawing returns a summary report (bounds, entity type counts, contour counts), not per-entity coordinates.',
+    'The json-to-step preset takes a 3D scene recipe, not a DXF drawing.',
+    'export3DModel exports one body when parameters.object is set and the whole scene when parameters.object is empty.',
+    'Catalog commands require new output paths. Native commands replace an existing output when --overwrite is passed (options.overwrite true); a STEP output needs a .step or .stp path.',
+];
 
 export const cancelled = (): RunResult => ({ status: 'cancelled', steps: [], files: [] });
 
@@ -49,7 +153,50 @@ export function parseInvocation(value: unknown): Invocation {
     if (value.args !== undefined && !strings(value.args)) {
         throw new Error(t('Supply args as a JSON array of strings.'));
     }
+    if (value.app !== undefined && value.app !== 'minicad' && value.app !== 'egp') {
+        throw new Error(t('Select MiniCAD or EGP as the native application.'));
+    }
+    if (
+        value.subcommand !== undefined &&
+        (!strings(value.subcommand) || value.subcommand.some((part) => !/^[\w][\w-]*$/.test(part)))
+    ) {
+        throw new Error(t('Supply the native subcommand as an array of command names.'));
+    }
+    if (value.positionals !== undefined && !strings(value.positionals)) {
+        throw new Error(t('Supply positionals as an array of strings.'));
+    }
+    if (
+        value.options !== undefined &&
+        (!record(value.options) ||
+            Object.entries(value.options).some(
+                ([name, option]) =>
+                    !/^(?:--?)?[a-zA-Z][\w-]*$/.test(name) ||
+                    !(Array.isArray(option)
+                        ? option.every((item) => typeof item === 'string' || Number.isFinite(item))
+                        : typeof option === 'string' || typeof option === 'boolean' || Number.isFinite(option)),
+            ))
+    ) {
+        throw new Error(t('Supply named native arguments with string, number, boolean, or array values.'));
+    }
     return value;
+}
+
+function nativeArguments(app: App, request: Invocation) {
+    if (request.args !== undefined) {
+        if (request.subcommand || request.positionals || request.options) {
+            throw new Error(t('Choose either args or subcommand, positionals, and options.'));
+        }
+        return request.args;
+    }
+    if (!request.subcommand?.length) {
+        return undefined;
+    }
+    const id = `${app}.${request.subcommand.join('.')}`;
+    const command = nativeCommand(id);
+    if (!command) {
+        throw new Error(t('Unknown native command: {0}', id));
+    }
+    return nativeArgv(command, request.options, request.positionals);
 }
 
 function localizePreset(preset: Preset): Preset {
@@ -87,14 +234,18 @@ export function createCommands(builtinPath: string, text: CommandText) {
     }
 
     // The catalog exposes the same fields and defaults that the command palette uses.
-    async function list(settings: Settings) {
-        const describe = ({ id, name, description, inputs, outputs, parameters }: Preset) => ({
+    async function list(settings: Settings, request: Invocation) {
+        if (request.app) {
+            return listNativeCommands(request.app, request.subcommand);
+        }
+        const describe = ({ id, name, description, inputs, outputs, parameters, steps }: Preset) => ({
             id,
             name,
             description,
             inputs,
             outputs,
             parameters,
+            steps: steps.map((step) => ({ app: step.app, command: step.command })),
         });
         const commands = commandIds.map((id) => {
             const { title: name, description } = text(id);
@@ -103,7 +254,69 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 ? describe(localizePreset({ ...operation, name, description }))
                 : { id, name, description, app: rawApps.get(id) };
         });
-        return { commands, presets: [...(await presets(settings)).values()].map(describe) };
+        return {
+            usage: [
+                t(
+                    'Call cadcam_run_command with an id from commands, a preset id from presets, or a native id from nativeCommands. Call cadcam_list_commands with app and subcommand to expand one native command.',
+                ),
+                t(
+                    'Catalog commands take inputs, outputs, parameters, cwd and outputDirectory. Native commands take options keyed by argument name (positionals included), positionals in catalog order, or subcommand plus options.',
+                ),
+                t('Relative paths resolve against workspaceFolder or cwd. Output paths must not exist yet.'),
+                t(
+                    'For native commands, options.help true prints the native CLI help, and flags missing from the catalog can be passed as raw keys such as "--new-flag": true. The native application validates them.',
+                ),
+                t(
+                    'Recipe formats for CAD, CAM and 3D scene inputs are in formats. Do not read MiniCAD or EGP sources or documentation: everything needed to author an input is in this catalog.',
+                ),
+                t(
+                    'runMiniCadCommand and runEgpCommand are part of CAD/CAM: pass the native argument array there when a catalog command does not cover an operation. Reading MiniCAD or EGP sources or project files is not required.',
+                ),
+                t(
+                    'The result is JSON with status, steps, files, runDirectory and error; diagnostics are in steps[].stdout and steps[].stderr.',
+                ),
+            ],
+            examples: [
+                {
+                    description: t('Postprocess a project using its saved Setup.'),
+                    request: {
+                        command: 'minicad.cam.postprocess',
+                        options: { source: 'part.cnc', output: 'part.nc' },
+                    },
+                },
+                {
+                    description: t('Convert a FANUC milling program to a Sinumerik MPF program.'),
+                    request: {
+                        command: 'exportNc',
+                        inputs: { source: 'part.nc' },
+                        parameters: { targetProfile: 'sinumerik_840d' },
+                        outputs: { result: 'part.mpf' },
+                    },
+                },
+                {
+                    description: t(
+                        'Create a STEP model from a 3D scene recipe. Write the formats.sceneRecipe example to plate-scene.json, then run this request.',
+                    ),
+                    request: {
+                        command: 'create3DModel',
+                        inputs: { scene: 'plate-scene.json' },
+                        outputs: { result: 'plate.step' },
+                    },
+                },
+                {
+                    description: t('Extrude closed drawing profiles into a STEP model.'),
+                    request: {
+                        command: 'minicad.3d.extrude',
+                        options: { source: 'plate.dxf', thickness: 10, output: 'plate.step' },
+                    },
+                },
+            ],
+            formats,
+            limits,
+            commands,
+            nativeCommands: [listNativeCommands('minicad'), listNativeCommands('egp')],
+            presets: [...(await presets(settings)).values()].map(describe),
+        };
     }
 
     async function invoke(
@@ -114,9 +327,17 @@ export function createCommands(builtinPath: string, text: CommandText) {
         prompts?: CommandPrompts,
     ) {
         const id = command.replace(/^cadcam\./, '');
+        const native = nativeCommand(id);
+        if (native) {
+            if (request.args || request.subcommand) {
+                throw new Error(t('Use the named arguments for {0}.', id));
+            }
+            const args = nativeArgv(native, request.options, request.positionals);
+            return run(id, [rawJob(native.app, args, settings, request.cwd)]);
+        }
         const app = rawApps.get(id);
         if (app) {
-            let args = request.args;
+            let args = nativeArguments(app, request);
             if (args === undefined && prompts) {
                 args = await prompts.args(app);
                 if (args === undefined) {
@@ -124,7 +345,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 }
             }
             if (args === undefined) {
-                throw new Error(t('Supply args as a JSON array of strings.'));
+                throw new Error(t('Supply a native subcommand or an array of CLI arguments.'));
             }
             return run(text(id).title, [rawJob(app, args, settings, request.cwd)]);
         }
@@ -133,6 +354,11 @@ export function createCommands(builtinPath: string, text: CommandText) {
         let preset: Preset | undefined;
         if (operation) {
             preset = localizePreset({ ...operation, name: text(id).title });
+            if (id === 'exportNc' && request.parameters?.targetProfile === 'sinumerik_840d') {
+                preset.outputs!.result.path = 'converted.mpf';
+                preset.outputs!.result.extensions = ['mpf'];
+                preset.parameters!.language.default = 'fanuc_mill';
+            }
         } else if (id === 'runPreset') {
             if (request.preset === undefined && !prompts) {
                 throw new Error(t('Supply the preset ID in the preset field.'));
