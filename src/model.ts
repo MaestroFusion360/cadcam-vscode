@@ -63,7 +63,10 @@ export interface Settings {
     presetsPath: string;
     launchers: Record<App, Launcher>;
     gui: Partial<Record<App, Launcher>>;
+    allowedRoots?: readonly string[];
 }
+
+export const reportFromStdout = Symbol('reportFromStdout');
 
 export interface ProcessResult {
     exitCode: number | null;
@@ -71,6 +74,7 @@ export interface ProcessResult {
     stdout: string;
     stderr: string;
     report?: unknown;
+    [reportFromStdout]?: true;
 }
 
 export interface StepResult extends ProcessResult {

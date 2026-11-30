@@ -1,9 +1,13 @@
-import { operations } from './adapters';
+import { applyOperationVariant, operations } from './adapters';
 import { t } from './localization';
+import * as path from 'node:path';
+import { assertWithinRoots } from './destinations';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
 import { NativeValue, listNativeCommands, nativeArgv, nativeCommand } from './nativeCommands';
 import { loadPresets } from './presets';
-import { Prompts, execute, preparePreset, rawJob } from './workflow';
+import { loadUserPresets } from './recipeStore';
+import { resolveWorkingDirectory } from './settings';
+import { Job, Prompts, preparePreset, rawJob } from './workflow';
 
 export interface Invocation extends RunOptions {
     preset?: string;
@@ -20,8 +24,7 @@ export interface CommandPrompts extends Prompts {
     presetError(error: unknown): void;
 }
 
-type Jobs = Parameters<typeof execute>[0];
-type Run = (name: string, jobs: Jobs, directory?: string) => Promise<RunResult>;
+type Run = (name: string, jobs: Job[], directory?: string) => Promise<RunResult>;
 type CommandText = (id: string) => { title: string; description: string };
 
 const byId = new Map(operations.map((operation) => [operation.id, operation]));
@@ -127,7 +130,7 @@ const limits = [
     'inspectDrawing returns a summary report (bounds, entity type counts, contour counts), not per-entity coordinates.',
     'The json-to-step preset takes a 3D scene recipe, not a DXF drawing.',
     'export3DModel exports one body when parameters.object is set and the whole scene when parameters.object is empty.',
-    'Catalog commands require new output paths. Native commands replace an existing output when --overwrite is passed (options.overwrite true); a STEP output needs a .step or .stp path.',
+    'Catalog operations and presets require new output paths, even if a preset step contains --overwrite. Use a native command with --overwrite (options.overwrite true) where the native CLI supports replacement. A STEP output needs a .step or .stp path.',
 ];
 
 export const cancelled = (): RunResult => ({ status: 'cancelled', steps: [], files: [] });
@@ -221,7 +224,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
         const builtIn = (await loadPresets(builtinPath)).map(localizePreset);
         const byId = new Map(builtIn.map((preset) => [preset.id, preset]));
         try {
-            for (const preset of await loadPresets(settings.presetsPath, true)) {
+            for (const preset of await loadUserPresets(settings)) {
                 byId.set(preset.id, preset);
             }
         } catch (error) {
@@ -262,9 +265,11 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 t(
                     'Catalog commands take inputs, outputs, parameters, cwd and outputDirectory. Native commands take options keyed by argument name (positionals included), positionals in catalog order, or subcommand plus options.',
                 ),
-                t('Relative paths resolve against workspaceFolder or cwd. Output paths must not exist yet.'),
                 t(
-                    'For native commands, options.help true prints the native CLI help, and flags missing from the catalog can be passed as raw keys such as "--new-flag": true. The native application validates them.',
+                    'Relative request paths resolve against cwd (relative to workspaceFolder), or the configured workingDirectory when cwd is omitted. Preset outputs must be new paths.',
+                ),
+                t(
+                    'For native commands, options.help true prints native CLI help. Unrestricted calls can pass flags missing from the catalog as raw keys; workspace-restricted calls require known catalog arguments so paths can be checked.',
                 ),
                 t(
                     'Recipe formats for CAD, CAM and 3D scene inputs are in formats. Do not read MiniCAD or EGP sources or documentation: everything needed to author an input is in this catalog.',
@@ -273,7 +278,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     'runMiniCadCommand and runEgpCommand are part of CAD/CAM: pass the native argument array there when a catalog command does not cover an operation. Reading MiniCAD or EGP sources or project files is not required.',
                 ),
                 t(
-                    'The result is JSON with status, steps, files, runDirectory and error; diagnostics are in steps[].stdout and steps[].stderr.',
+                    'The result is JSON with status, steps, files, runDirectory and error. On success, a report parsed from stdout replaces its duplicate stdout. Diagnostic stdout, stderr and serialized report text are limited to 64 KiB each. Oversized reports become text with a truncation marker. Saved report paths are in files.',
                 ),
             ],
             examples: [
@@ -326,6 +331,19 @@ export function createCommands(builtinPath: string, text: CommandText) {
         run: Run,
         prompts?: CommandPrompts,
     ) {
+        if (settings.allowedRoots) {
+            const cwd = resolveWorkingDirectory(settings, request.cwd);
+            await assertWithinRoots(settings.allowedRoots, [
+                cwd,
+                ...(request.outputDirectory ? [path.resolve(cwd, request.outputDirectory)] : []),
+                ...Object.values(request.inputs ?? {})
+                    .filter(Boolean)
+                    .map((value) => path.resolve(cwd, value)),
+                ...Object.values(request.outputs ?? {})
+                    .filter(Boolean)
+                    .map((value) => path.resolve(cwd, value)),
+            ]);
+        }
         const id = command.replace(/^cadcam\./, '');
         const native = nativeCommand(id);
         if (native) {
@@ -353,12 +371,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
         const operation = byId.get(id);
         let preset: Preset | undefined;
         if (operation) {
-            preset = localizePreset({ ...operation, name: text(id).title });
-            if (id === 'exportNc' && request.parameters?.targetProfile === 'sinumerik_840d') {
-                preset.outputs!.result.path = 'converted.mpf';
-                preset.outputs!.result.extensions = ['mpf'];
-                preset.parameters!.language.default = 'fanuc_mill';
-            }
+            preset = localizePreset({ ...applyOperationVariant(operation, request.parameters), name: text(id).title });
         } else if (id === 'runPreset') {
             if (request.preset === undefined && !prompts) {
                 throw new Error(t('Supply the preset ID in the preset field.'));

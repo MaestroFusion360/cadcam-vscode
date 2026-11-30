@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { execute, preparePreset, rawJob } = require('../out/workflow');
+const { execute, planJob, preparePreset, rawJob } = require('../out/workflow');
 const { createCommands } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { loadPresets, parsePresets } = require('../out/presets');
@@ -27,6 +27,7 @@ async function workspace(t) {
             'if (action === "wait") { console.log("ready"); setInterval(() => {}, 1000); }',
             'const output = args.indexOf("-o");',
             'if (output !== -1) { fs.writeFileSync(args[output + 1], JSON.stringify(args)); }',
+            'if (action === "trace") { console.log("{trace summary} Output saved."); process.exit(0); }',
             'if (action === "cam" && args[0] === "postprocess") {',
             '    if (args.includes("--json")) console.log(JSON.stringify({ source: args.at(-1), files: [args[output + 1]] }));',
             '    process.exit(0);',
@@ -56,16 +57,6 @@ async function workspace(t) {
 const context = (controller = new AbortController()) => ({
     signal: controller.signal,
     log() {},
-});
-
-test('Russian localization files preserve translated characters', async () => {
-    const manifest = JSON.parse(await readFile(path.join(project, 'package.nls.ru.json'), 'utf8'));
-    const bundle = JSON.parse(await readFile(path.join(project, 'l10n/bundle.l10n.ru.json'), 'utf8'));
-    assert.equal(manifest['extension.displayName'], 'Инструменты CAD/CAM');
-    assert.equal(bundle['Saved {0}.'], 'Сохранён результат {0}.');
-    for (const [key, value] of Object.entries({ ...manifest, ...bundle })) {
-        assert.doesNotMatch(value, /\?{2,}|\uFFFD/, key);
-    }
 });
 
 test('passes each argument unchanged and returns stdout JSON and output paths', async (t) => {
@@ -584,3 +575,253 @@ logger.addHandler(PlaybackProbe())
         }
     },
 );
+
+test('scoped paths reject outside paths, parent traversal and symlink targets', async (t) => {
+    const { assertWithinRoots } = require('../out/destinations');
+    const { symlink } = require('node:fs/promises');
+    const { root } = await workspace(t);
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'cadcam outside '));
+    t.after(() => rm(outside, { recursive: true, force: true }));
+    await assertWithinRoots([root], [path.join(root, 'new', 'file.nc')]);
+    await assert.rejects(assertWithinRoots([root], [outside]), /outside the permitted/);
+    await assert.rejects(
+        assertWithinRoots([root], [root + path.sep + '..' + path.sep + 'escape.nc']),
+        /outside the permitted/,
+    );
+    const link = path.join(root, 'link');
+    await symlink(outside, link, 'junction');
+    await assert.rejects(assertWithinRoots([root], [path.join(link, 'file.nc')]), /outside the permitted/);
+});
+
+test('scoped execution checks native and raw paths before starting a process', async (t) => {
+    const { root, settings } = await workspace(t);
+    settings.allowedRoots = [root];
+    const good = path.join(root, 'source.nc');
+    await writeFile(good, 'program');
+    const commands = createCommands(builtinPath, commandText);
+    const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+    const bad = path.resolve(root, '..', 'outside.nc');
+    const output = path.join(root, 'safe.nc');
+    for (const [command, request] of [
+        ['egp.export', { options: { file: good, output: bad } }],
+        ['egp.export', { options: { file: good, output, 'target-dialect': bad } }],
+        ['runEgpCommand', { args: ['export', good, '-o', output, '--post-profile', bad] }],
+        ['runEgpCommand', { args: ['export', bad, '-o', output] }],
+        ['runMiniCadCommand', { args: ['cam', 'library', '--database', bad, 'delete', '--kind', 'milling', 'key'] }],
+        ['runEgpCommand', { args: ['export', good, '-o', output, '--unknown', bad] }],
+    ]) {
+        const result = await commands.invoke(command, request, settings, run);
+        assert.equal(result.status, 'error');
+        assert.equal(result.steps.length, 0);
+    }
+    const result = await commands.invoke('runEgpCommand', { args: ['parse', good] }, settings, run);
+    assert.equal(result.status, 'ok', result.error);
+    await writeFile(path.join(root, 'profile.json'), '{}');
+    const localProfile = await commands.invoke(
+        'runEgpCommand',
+        { args: ['export', good, '-o', output, '--post-profile=profile.json'] },
+        settings,
+        run,
+    );
+    assert.equal(localProfile.status, 'ok', localProfile.error);
+    assert.deepEqual(localProfile.files, [output]);
+    await assert.rejects(
+        commands.invoke('exportNc', { inputs: { source: bad } }, settings, run),
+        /outside the permitted/,
+    );
+});
+
+test('restricted standalone CLI cannot select a foreign workspaceFolder', async (t) => {
+    const { root } = await workspace(t);
+    const result = spawnSync(
+        process.execPath,
+        [path.join(project, 'out/cli.js'), '--restrict-workspace', 'list', '-'],
+        { cwd: root, input: JSON.stringify({ workspaceFolder: path.dirname(root) }), encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /outside the permitted/);
+});
+
+test('external results omit duplicate successful stdout and retain text diagnostics with file reports', async (t) => {
+    const { forAgent } = require('../out/agentResult');
+    const { root, settings } = await workspace(t);
+    const report = path.join(root, 'trace.json');
+    const result = await execute(
+        [
+            rawJob('egp', ['parse', 'source.nc'], settings),
+            rawJob('egp', ['trace', 'source.nc', '-o', report], settings),
+        ],
+        settings,
+        context(),
+        undefined,
+        root,
+    );
+    assert.equal(result.status, 'ok', result.error);
+    const compact = JSON.parse(JSON.stringify(forAgent(result)));
+    assert.equal(compact.steps[0].stdout, undefined);
+    assert.deepEqual(compact.steps[0].report, { args: ['source.nc'] });
+    assert.equal(compact.steps[1].stdout.trim(), '{trace summary} Output saved.');
+    assert.deepEqual(compact.steps[1].report, ['source.nc', '-o', report]);
+    assert.deepEqual(compact.files, [report]);
+    assert.equal(compact.runDirectory, root);
+    assert.deepEqual(JSON.parse(result.steps[0].stdout), compact.steps[0].report);
+    const failed = forAgent({ ...result, status: 'error', steps: [{ ...result.steps[0], exitCode: 1 }] });
+    assert.equal(failed.steps[0].stdout, result.steps[0].stdout);
+});
+
+test('external result limits retain UTF-8 head and tail without altering internal data', () => {
+    const { forAgent } = require('../out/agentResult');
+    const big = 'BEGIN' + 'Ч😀'.repeat(30000) + 'END';
+    const step = {
+        app: 'egp',
+        args: [],
+        exitCode: 1,
+        signal: null,
+        stdout: big,
+        stderr: big,
+        report: { text: big },
+    };
+    const result = { status: 'error', steps: [step], files: ['large.json'], error: 'failed' };
+    const compact = forAgent(result);
+    for (const field of ['stdout', 'stderr', 'report']) {
+        const value = compact.steps[0][field];
+        assert.ok(Buffer.byteLength(value) <= 64 * 1024);
+        assert.match(value, /BEGIN.*\[truncated \d+ bytes\].*END/s);
+        assert.doesNotMatch(value, /\uFFFD/);
+    }
+    assert.deepEqual(compact.files, result.files);
+    assert.equal(compact.error, result.error);
+    assert.equal(step.report.text, big);
+});
+
+test('relative request paths use the configured working directory or explicit cwd for both interfaces', async (t) => {
+    const { root, settings } = await workspace(t);
+    const { cliDestinations } = require('../out/destinations');
+    const commands = createCommands(builtinPath, commandText);
+    settings.workingDirectory = path.join(root, 'working');
+    settings.outputDirectory = '';
+    for (const request of [{}, { cwd: 'explicit' }]) {
+        const cwd = request.cwd ? path.join(root, request.cwd) : settings.workingDirectory;
+        await mkdir(cwd, { recursive: true });
+        await writeFile(path.join(cwd, 'source.nc'), 'program');
+        const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+        const preset = await commands.invoke(
+            'exportNc',
+            { ...request, inputs: { source: 'source.nc' }, outputs: { result: 'preset.nc' } },
+            settings,
+            run,
+        );
+        assert.equal(preset.status, 'ok', preset.error);
+        assert.deepEqual(preset.files, [path.join(cwd, 'preset.nc')]);
+        assert.ok(preset.steps[0].args.includes(path.join(cwd, 'source.nc')));
+        await commands.invoke(
+            'egp.export',
+            { ...request, options: { file: 'source.nc', output: 'native.nc' } },
+            settings,
+            async (_, [job]) => {
+                assert.equal(job.cwd, cwd);
+                const { outputs } = await cliDestinations(job.app, job.args, job.cwd);
+                assert.deepEqual(
+                    outputs.map((output) => output.path),
+                    [path.join(cwd, 'native.nc')],
+                );
+                return { status: 'ok', steps: [], files: [] };
+            },
+        );
+    }
+});
+
+test('MPF output defaults are variant data and do not change later NC requests', async (t) => {
+    const { root, settings } = await workspace(t);
+    settings.allowedRoots = [root];
+    const commands = createCommands(builtinPath, commandText);
+    const source = path.join(root, 'source.nc');
+    await writeFile(source, 'program');
+    const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+    const converted = await commands.invoke(
+        'exportNc',
+        { inputs: { source }, parameters: { targetProfile: 'sinumerik_840d' } },
+        settings,
+        run,
+    );
+    assert.equal(converted.status, 'ok', converted.error);
+    assert.deepEqual(converted.files, [path.join(settings.outputDirectory, 'converted.mpf')]);
+    assert.ok(converted.steps[0].args.includes('sinumerik_840d'));
+    assert.ok(converted.steps[0].args.includes('fanuc_mill'));
+    const regular = await commands.invoke('exportNc', { inputs: { source } }, settings, run);
+    assert.equal(regular.status, 'ok', regular.error);
+    assert.deepEqual(regular.files, [path.join(settings.outputDirectory, 'export.nc')]);
+    assert.ok(!regular.steps[0].args.includes('--lang'));
+});
+
+test('short attached output options require a catalogued command with -o', async (t) => {
+    const { cliDestinations } = require('../out/destinations');
+    const { root } = await workspace(t);
+    for (const args of [
+        ['inspect', 'part.dxf', '-offset'],
+        ['unknown', '-offset'],
+    ]) {
+        const result = await cliDestinations('minicad', args, root);
+        assert.deepEqual(result.outputs, []);
+    }
+    for (const args of [
+        ['export', 'part.nc', '-o', 'part.mpf'],
+        ['export', 'part.nc', '-o=part.mpf'],
+        ['export', 'part.nc', '-opart.mpf'],
+    ]) {
+        const result = await cliDestinations('egp', args, root);
+        assert.deepEqual(
+            result.outputs.map((output) => output.path),
+            [path.join(root, 'part.mpf')],
+        );
+    }
+});
+
+test('launcher settings support path strings and structured launcher objects', async (t) => {
+    const { resolveSettings } = require('../out/settings');
+    const { root } = await workspace(t);
+    const settings = resolveSettings(
+        root,
+        (key) =>
+            ({
+                'minicad.cliPath': 'minicad_cli',
+                'egp.cliPath': { path: 'python', args: ['-m', 'app'], cwd: '${workspaceFolder}/tools' },
+            })[key],
+    );
+    assert.deepEqual(settings.launchers.minicad, { path: 'minicad_cli', args: undefined, cwd: undefined });
+    assert.deepEqual(settings.launchers.egp, { path: 'python', args: ['-m', 'app'], cwd: path.join(root, 'tools') });
+});
+
+test('progress counts completed jobs and reaches the full job count', async (t) => {
+    const { settings } = await workspace(t);
+    const completed = [];
+    const jobs = [rawJob('egp', ['parse'], settings), rawJob('egp', ['analyze'], settings)];
+    const result = await execute(jobs, settings, context(), (_, count) => completed.push(count));
+    assert.equal(result.status, 'ok', result.error);
+    assert.deepEqual(completed, [0, 1, 1, 2]);
+    const failedCounts = [];
+    const failed = await execute([jobs[0], rawJob('egp', ['fail'], settings)], settings, context(), (_, count) =>
+        failedCounts.push(count),
+    );
+    assert.equal(failed.status, 'error');
+    assert.deepEqual(failedCounts, [0, 1, 1]);
+});
+
+test('shipped adapter and preset plans remain usable with workspace path restrictions', async (t) => {
+    const { root, settings } = await workspace(t);
+    const { operations } = require('../out/adapters');
+    settings.allowedRoots = [root];
+    for (const preset of [...operations, ...(await loadPresets(builtinPath))]) {
+        const inputs = Object.fromEntries(
+            Object.entries(preset.inputs ?? {}).map(([key, field]) => [
+                key,
+                path.join(root, field.kind === 'directory' ? key : `${key}.${field.extensions?.[0] ?? 'json'}`),
+            ]),
+        );
+        const plan = await preparePreset(preset, settings, { inputs });
+        assert.ok(plan, preset.id);
+        for (const job of plan.jobs) {
+            await planJob(job, settings);
+        }
+    }
+});

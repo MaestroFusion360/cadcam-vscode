@@ -3,6 +3,8 @@ import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { createCommands, parseInvocation } from './commands';
 import { commandText } from './commandText';
+import { forAgent } from './agentResult';
+import { assertWithinRoots } from './destinations';
 import { message, RunResult } from './model';
 import { resolveSettings } from './settings';
 import { execute } from './workflow';
@@ -25,9 +27,13 @@ async function requestText(file?: string) {
 }
 
 async function main() {
-    const [action, ...args] = process.argv.slice(2);
+    const argv = process.argv.slice(2);
+    const restricted = argv[0] === '--restrict-workspace';
+    const [action, ...args] = restricted ? argv.slice(1) : argv;
     if (!action || action === '--help' || action === '-h') {
-        process.stdout.write('Usage: cadcam list [request.json|-] | cadcam run <command> [request.json|-]\n');
+        process.stdout.write(
+            'Usage: cadcam [--restrict-workspace] list [request.json|-] | cadcam [--restrict-workspace] run <command> [request.json|-]\n',
+        );
         return;
     }
     if (!(action === 'list' && args.length <= 1) && !(action === 'run' && args.length >= 1 && args.length <= 2)) {
@@ -36,6 +42,9 @@ async function main() {
     const file = args[action === 'list' ? 0 : 1];
     const request = parseInvocation(JSON.parse((await requestText(file)).replace(/^\uFEFF/, '')));
     const workspace = path.resolve(request.workspaceFolder ?? '.');
+    if (restricted) {
+        await assertWithinRoots([process.cwd()], [workspace]);
+    }
     if (!(await stat(workspace)).isDirectory()) {
         throw new Error(`Workspace path is not a directory: ${workspace}`);
     }
@@ -47,6 +56,9 @@ async function main() {
         const value = variable && process.env[variable];
         return value ? JSON.parse(value) : undefined;
     });
+    if (restricted) {
+        settings.allowedRoots = [process.cwd()];
+    }
     const commands = createCommands(path.join(__dirname, '../presets/builtin.json'), commandText);
     if (action === 'list') {
         process.stdout.write(JSON.stringify(await commands.list(settings, request)) + '\n');
@@ -72,7 +84,7 @@ async function main() {
 }
 
 function printResult(result: RunResult) {
-    process.stdout.write(JSON.stringify(result) + '\n');
+    process.stdout.write(JSON.stringify(forAgent(result)) + '\n');
     process.exitCode = result.status === 'ok' ? 0 : result.status === 'cancelled' ? 130 : 1;
 }
 

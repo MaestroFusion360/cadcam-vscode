@@ -73,7 +73,7 @@ const pathField = (field: Record<string, unknown>) =>
     (field.kind === undefined || field.kind === 'file' || field.kind === 'directory') &&
     (field.extensions === undefined || strings(field.extensions));
 
-export function parsePresets(value: unknown): Preset[] {
+export function parsePresets(value: unknown, allowEmptySteps = false): Preset[] {
     if (!record(value) || value.version !== 1 || !Array.isArray(value.presets)) {
         return invalid('version or presets');
     }
@@ -90,7 +90,7 @@ export function parsePresets(value: unknown): Preset[] {
             !optionalString(item.description) ||
             !optionalString(item.cwd) ||
             !Array.isArray(item.steps) ||
-            !item.steps.length
+            (!allowEmptySteps && !item.steps.length)
         ) {
             return invalid(location);
         }

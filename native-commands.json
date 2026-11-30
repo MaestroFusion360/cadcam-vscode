@@ -107,7 +107,7 @@
       "output-required": {"name": "output", "type": "path", "flags": ["--output", "-o"], "required": true},
       "compare-with": {"name": "compare-with", "type": "path", "flags": ["--compare-with"]},
       "format": {"name": "format", "type": "string", "flags": ["--format"], "choices": ["nc", "dxf"], "default": "nc"},
-      "target-dialect": {"name": "target-dialect", "type": "string", "flags": ["--target-dialect", "--post-profile"], "suggestions": ["fanuc_mill", "fanuc_mill_multiaxis", "fanuc_lathe_a", "fanuc_lathe_b", "sinumerik_iso", "sinumerik_840d", "sinumerik_840d_multiaxis", "heidenhain_itnc530"], "description": "Expanded NC post profile name or a path to a JSON profile."},
+      "target-dialect": {"name": "target-dialect", "type": "path-or-name", "flags": ["--target-dialect", "--post-profile"], "suggestions": ["fanuc_mill", "fanuc_mill_multiaxis", "fanuc_lathe_a", "fanuc_lathe_b", "sinumerik_iso", "sinumerik_840d", "sinumerik_840d_multiaxis", "heidenhain_itnc530"], "description": "Expanded NC post profile name or a path to a JSON profile."},
       "mode": {"name": "mode", "type": "string", "flags": ["--mode"], "choices": ["expanded", "full"], "default": "expanded"},
       "units": {"name": "units", "type": "string", "flags": ["--units"], "choices": ["auto", "mm", "inch"], "default": "auto"},
       "arc-type": {"name": "arc-type", "type": "string", "flags": ["--arc-type"], "choices": ["auto", "ijk-relative", "ijk-absolute", "radius", "linearized"], "default": "auto"},

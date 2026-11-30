@@ -2,6 +2,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { t } from './localization';
 import { App, PathKind } from './model';
+import { nativeCommandForArgv } from './nativeCommands';
 
 export interface Destination {
     path: string;
@@ -41,6 +42,26 @@ function within(parent: string, child: string) {
     return (
         relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
     );
+}
+
+// Check both the requested spelling and the actual filesystem target, including
+// the nearest existing ancestor of an output that has not been created yet.
+export async function assertWithinRoots(roots: readonly string[], filenames: readonly string[]) {
+    const allowed = await Promise.all(
+        roots.map(async (root) => ({ lexical: path.resolve(root), real: await canonical(root) })),
+    );
+    for (const filename of filenames) {
+        const resolved = path.resolve(filename);
+        const actual = await canonical(filename).catch(() => undefined);
+        if (
+            !actual ||
+            !allowed.some(
+                ({ lexical, real }) => (within(lexical, resolved) || within(real, resolved)) && within(real, actual),
+            )
+        ) {
+            throw new Error(t('Path is outside the permitted CAD/CAM folders: {0}', filename));
+        }
+    }
 }
 
 // Reserving a batch directory also reserves reports written inside it by the same command.
@@ -116,12 +137,15 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         return { outputs, sourceFolders };
     }
     const batch = args[0] === 'batch' || (app === 'egp' && args[0] === 'batch-export');
+    const shortOutput = nativeCommandForArgv(app, args)?.command.arguments.some((argument) =>
+        argument.flags?.includes('-o'),
+    );
     const outputIndices = new Set<number>();
     let explicitBatchOutput = false;
     for (let index = 0; index < cliArgs.length; index++) {
         const arg = cliArgs[index];
         const [name, attached] =
-            arg.startsWith('-o') && !arg.startsWith('--')
+            arg === '-o' || arg.startsWith('-o=') || (shortOutput && arg.startsWith('-o'))
                 ? ['-o', arg.length > 2 ? arg.slice(2).replace(/^=/, '') : undefined]
                 : [arg.split('=', 1)[0], arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined];
         if (name !== '-o' && !outputFlags.includes(name)) {

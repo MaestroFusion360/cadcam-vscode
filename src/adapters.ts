@@ -301,3 +301,40 @@ export const operations = [
         { language },
     ),
 ];
+
+interface OperationVariant {
+    parameter: string;
+    equals: string;
+    outputs: Record<string, Partial<PathField>>;
+    parameters: Record<string, Partial<Parameter>>;
+}
+
+const variants: Record<string, OperationVariant[]> = {
+    exportNc: [
+        {
+            parameter: 'targetProfile',
+            equals: 'sinumerik_840d',
+            outputs: { result: { path: 'converted.mpf', extensions: ['mpf'] } },
+            parameters: { language: { default: 'fanuc_mill' } },
+        },
+    ],
+};
+
+export function applyOperationVariant(preset: Preset, parameters: Record<string, string> = {}): Preset {
+    const variant = variants[preset.id]?.find(({ parameter, equals }) => parameters[parameter] === equals);
+    if (!variant) {
+        return preset;
+    }
+    return {
+        ...preset,
+        outputs: Object.fromEntries(
+            Object.entries(preset.outputs ?? {}).map(([key, field]) => [key, { ...field, ...variant.outputs[key] }]),
+        ),
+        parameters: Object.fromEntries(
+            Object.entries(preset.parameters ?? {}).map(([key, field]) => [
+                key,
+                { ...field, ...variant.parameters[key] },
+            ]),
+        ),
+    };
+}

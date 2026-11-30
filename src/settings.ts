@@ -2,14 +2,27 @@ import * as path from 'node:path';
 import { t } from './localization';
 import { Launcher, Settings, record, strings } from './model';
 
+export function resolveWorkingDirectory(settings: Settings, cwd?: string) {
+    return cwd ? path.resolve(settings.workspaceFolder, cwd) : settings.workingDirectory;
+}
+
+function resolveSettingPath(workspaceFolder: string, value: unknown, fallback: string) {
+    return typeof value === 'string' && value.trim()
+        ? path.resolve(
+              workspaceFolder,
+              value.replaceAll('${workspaceFolder}', () => workspaceFolder),
+          )
+        : fallback;
+}
+
+export function resolvePresetsPath(workspaceFolder: string, value: unknown) {
+    return resolveSettingPath(workspaceFolder, value, path.resolve(workspaceFolder, '.cadcam/presets.json'));
+}
+
 // VS Code and the standalone CLI use the same launcher and path rules.
 export function resolveSettings(workspaceFolder: string, get: (key: string) => unknown): Settings {
     const replaceWorkspace = (value: string) => value.replaceAll('${workspaceFolder}', () => workspaceFolder);
     const resolve = (value: string) => path.resolve(workspaceFolder, replaceWorkspace(value));
-    const settingPath = (key: string, fallback: string) => {
-        const value = get(key);
-        return typeof value === 'string' && value.trim() ? resolve(value) : fallback;
-    };
 
     function launcher(setting: string, fallback?: string): Launcher | undefined {
         const value = get(setting);
@@ -36,9 +49,9 @@ export function resolveSettings(workspaceFolder: string, get: (key: string) => u
     const suffix = process.platform === 'win32' ? '.exe' : '';
     return {
         workspaceFolder,
-        workingDirectory: settingPath('workingDirectory', workspaceFolder),
-        outputDirectory: settingPath('outputDirectory', ''),
-        presetsPath: settingPath('presetsPath', resolve('.cadcam/presets.json')),
+        workingDirectory: resolveSettingPath(workspaceFolder, get('workingDirectory'), workspaceFolder),
+        outputDirectory: resolveSettingPath(workspaceFolder, get('outputDirectory'), ''),
+        presetsPath: resolvePresetsPath(workspaceFolder, get('presetsPath')),
         launchers: {
             minicad: launcher('minicad.cliPath', `minicad_cli${suffix}`)!,
             egp: launcher('egp.cliPath', `easy_gcode_plot_cli${suffix}`)!,

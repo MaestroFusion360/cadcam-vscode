@@ -1,0 +1,65 @@
+const assert = require('node:assert/strict');
+const { existsSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { RunHistory } = require('../out/runHistory');
+const { contributes } = require('../package.json');
+
+test('CAD/CAM contributes three visible views to its own Activity Bar container', () => {
+    const [container] = contributes.viewsContainers.activitybar;
+    assert.match(container.id, /^[a-z0-9_-]+$/i);
+    assert.deepEqual(Object.keys(contributes.views), [container.id]);
+    const views = contributes.views[container.id];
+    assert.deepEqual(
+        views.map(({ id }) => id),
+        ['cadcam-sidebar-commands', 'cadcam-sidebar-history', 'cadcam-sidebar-recipes'],
+    );
+    for (const view of views) {
+        assert.equal(view.visibility, 'visible');
+        assert.equal(view.when, undefined);
+    }
+    for (const { icon } of [container, ...views]) {
+        assert.ok(existsSync(path.join(__dirname, '..', icon)), icon);
+    }
+});
+
+test('run history survives reopening and keeps the newest runs on concurrent completion', async () => {
+    const values = new Map();
+    let saving = false;
+    const storage = {
+        get: (key, fallback) => (values.has(key) ? JSON.parse(values.get(key)) : fallback),
+        async update(key, value) {
+            assert.equal(saving, false);
+            saving = true;
+            await Promise.resolve();
+            values.set(key, JSON.stringify(value));
+            saving = false;
+        },
+    };
+    const history = new RunHistory(storage);
+    const files = Array.from({ length: 35 }, (_, i) => `/workspace/out/result-${i}.json`);
+    const result = { status: 'error', error: 'analysis error', files, steps: [], runDirectory: '/workspace/out' };
+    await Promise.all(Array.from({ length: 32 }, (_, i) => history.record(`Run ${i}`, '/workspace', result)));
+
+    const { entries } = new RunHistory(storage);
+    assert.equal(entries.length, 30);
+    assert.equal(entries.at(-1).title, 'Run 2');
+    assert.equal(new Set(entries.map(({ id }) => id)).size, 30);
+    const latest = entries[0];
+    assert.equal(latest.title, 'Run 31');
+    assert.equal(latest.status, 'error');
+    assert.equal(latest.error, 'analysis error');
+    assert.equal(latest.fileCount, 35);
+    assert.deepEqual(latest.files, files.slice(0, 30));
+    assert.equal(latest.directory, '/workspace/out');
+
+    await Promise.all([
+        history.record('Before clear', '/workspace', result),
+        history.clear(),
+        history.record('After clear', '/workspace', result),
+    ]);
+    assert.deepEqual(
+        new RunHistory(storage).entries.map(({ title }) => title),
+        ['After clear'],
+    );
+});

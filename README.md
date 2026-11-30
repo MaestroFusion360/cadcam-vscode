@@ -11,9 +11,17 @@ The extension uses the local MiniCAD and EGP executables. Geometry calculations,
 3. Open the Command Palette (`Ctrl+Shift+P`) and type `CAD/CAM:`.
 4. Select a command and follow the prompts to choose input files, parameters and output paths.
 
-File-based commands are also available from the Explorer context menu. Save changes to input files before running a command.
+File-based commands are also available from the Explorer context menu. A selected file is assigned to the first compatible, unsupplied input field in the preset declaration order; later inputs are prompted separately. Save changes to input files before running a command.
 
 The command palette, settings, dialogs, and built-in presets are available in English and Russian. VS Code selects the language from its display settings.
+
+## CAD/CAM sidebar
+
+Select the cube in the Activity Bar to open CAD/CAM. Use the filter above the commands to find an operation. Selecting a command opens the same prompts as the Command Palette. The gear opens the extension settings.
+
+**Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** removes the recorded runs and keeps the generated files on disk.
+
+In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the JSON in the normal VS Code editor. Each editor contains one preset object (not the enclosing `version`/`presets` object). Keep the generated `id` unchanged. The new scenario is stored in the workspace's `.cadcam/scenarios.sqlite3` database and appears in the list immediately, even with an empty `steps` array. Use **Save** (Ctrl+S) to validate and store edits. Add at least one step before running the scenario. Choose **Edit Scenario** to reopen its JSON, or click the scenario itself to run the last saved definition. **Delete Scenario** and **Clear Scenarios** remove saved definitions. In a multi-root workspace, each folder has its own database. Existing presets from the configured `cadcam.presetsPath` are imported by the existing SQLite migration; editing scenarios does not write to that file.
 
 ## Commands
 
@@ -79,7 +87,7 @@ Use **CAD/CAM: Run Preset** to select a built-in workflow.
 
 For example, use **CAD recipe → DXF → SVG** to create a drawing, then use **Drawing → CAM → NC** with the generated DXF and a CAM recipe. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
 
-Custom workflows can be defined in `.cadcam/presets.json`. Workflow steps run in sequence and stop on the first error. Completed results remain available.
+Custom workflows are defined as individual JSON objects in the Custom Scenarios editor. Workflow steps run in sequence and stop on the first error. Completed results remain available.
 
 ## Results
 
@@ -101,9 +109,11 @@ Search for `cadcam` in VS Code Settings.
 | `cadcam.egp.guiPath` | EGP desktop executable for simulations with an explicitly selected machine language. |
 | `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder. |
 | `cadcam.outputDirectory` | Default results directory. An empty setting uses the working directory. |
-| `cadcam.presetsPath` | Custom preset file. Defaults to `.cadcam/presets.json`. |
+| `cadcam.presetsPath` | Legacy preset file for import into the scenario database. Defaults to `.cadcam/presets.json`. |
 
-Paths in settings are relative to the workspace folder.
+Executable settings accept either a path string or a launcher object with `path` (required), `args` (optional array of strings) and `cwd` (optional working directory). For example, `{"path": "python", "args": ["-m", "app"], "cwd": "${workspaceFolder}/tools"}`. Paths in settings are relative to the workspace folder. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
+
+Catalog operations and presets always require new output paths, even if a custom preset includes `--overwrite` in a step. To replace an existing output, use a native command with `--overwrite` where the native CLI supports it.
 
 ## Chat
 
@@ -111,9 +121,11 @@ The same commands are available in VS Code Chat in **Agent** mode. Describe the 
 
 Chat support requires a chat that can use VS Code language model tools, for example GitHub Copilot Chat in Agent mode.
 
+Noninteractive VS Code requests are restricted to open workspace folders and the configured output directory; `workspaceFolder` must be within an open workspace. The LM run tool shows a VS Code confirmation dialog with the planned output paths before running. Scoped raw commands require known catalog arguments so that file paths can be checked. For standalone CLI calls, use `--restrict-workspace` before `list` or `run` to restrict paths to the current directory. These checks are not an OS sandbox: native applications retain their usual filesystem permissions, including paths referenced inside recipes and their own settings.
+
 ## Requirements and limitations
 
-- VS Code 1.100 or later on Windows or Linux.
+- VS Code 1.100 or later on Windows or Linux. macOS is not tested or officially supported.
 - Local MiniCAD and EGP executables for their respective commands.
 - A trusted VS Code workspace.
 - Automatic stock and tooling exchange between MiniCAD and EGP supports FANUC milling projects with saved Setup, stock bounds, tools and machining operations in the WCS.

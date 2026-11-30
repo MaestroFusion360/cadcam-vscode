@@ -1,4 +1,4 @@
-const { copyFile, mkdir, mkdtemp, rm } = require('node:fs/promises');
+const { access, copyFile, mkdir, mkdtemp, rm } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { runTests } = require('@vscode/test-electron');
@@ -10,6 +10,7 @@ async function main() {
     const workspace = await mkdtemp(path.join(os.tmpdir(), 'cadcam-vscode-'));
     try {
         const profile = path.join(workspace, 'profile');
+        const completed = path.join(workspace, 'tests-completed');
         await mkdir(profile);
         if (process.env.CADCAM_TEST_LANGUAGE_PACKS) {
             await copyFile(process.env.CADCAM_TEST_LANGUAGE_PACKS, path.join(profile, 'languagepacks.json'));
@@ -21,6 +22,7 @@ async function main() {
             extensionTestsEnv: {
                 CADCAM_TEST_NODE: process.execPath,
                 CADCAM_TEST_LOCALE: process.env.CADCAM_TEST_LOCALE ?? '',
+                CADCAM_TEST_COMPLETION: completed,
             },
             launchArgs: [
                 workspace,
@@ -30,6 +32,9 @@ async function main() {
                 `--extensions-dir=${path.join(workspace, 'extensions')}`,
                 ...(process.env.CADCAM_TEST_LOCALE ? [`--locale=${process.env.CADCAM_TEST_LOCALE}`] : []),
             ],
+        });
+        await access(completed).catch((error) => {
+            throw new Error('VS Code exited before the CAD/CAM tests completed.', { cause: error });
         });
     } finally {
         await rm(workspace, {

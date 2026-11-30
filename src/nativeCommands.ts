@@ -7,7 +7,7 @@ export type NativeValue = string | number | boolean | (string | number)[];
 
 interface NativeArgument {
     name: string;
-    type: 'path' | 'string' | 'integer' | 'number' | 'boolean';
+    type: 'path' | 'path-or-name' | 'string' | 'integer' | 'number' | 'boolean';
     flags?: string[];
     required?: boolean;
     arity?: number | '?' | '+' | '*';
@@ -166,4 +166,111 @@ export function nativeArgv(
         ...command.subcommand.flatMap((part, index) => [part, ...flags[index]]),
         ...(sources.length ? ['--', ...sources] : []),
     ];
+}
+
+// Identify a native leaf command, including the library's parent-level database option.
+export function nativeCommandForArgv(app: App, args: readonly string[]) {
+    for (const name of Object.keys(catalogs[app].commands)) {
+        const command = describe(app, name, catalogs[app].commands[name]);
+        let index = 0;
+        if (
+            command.subcommand.every((part, stage) => {
+                if (args[index++] !== part) {
+                    return false;
+                }
+                for (const argument of command.arguments.filter((item) => item.beforeSubcommand === stage + 1)) {
+                    while (
+                        argument.flags?.some((flag) => args[index] === flag || args[index]?.startsWith(flag + '='))
+                    ) {
+                        index += args[index].includes('=') ? 1 : 2;
+                    }
+                }
+                return true;
+            })
+        ) {
+            return { command, end: index };
+        }
+    }
+}
+
+// Do not guess whether an unknown argument is a path in a scoped invocation.
+// Unrestricted CLI and interactive raw commands still pass it through unchanged.
+export function nativePaths(app: App, args: readonly string[]): string[] {
+    if (args.length === 1 && ['--help', '-h', '--version'].includes(args[0])) {
+        return [];
+    }
+    if (
+        ['--help', '-h'].includes(args.at(-1) ?? '') &&
+        Object.keys(catalogs[app].commands).some((name) => name.startsWith(args.slice(0, -1).join('.') + '.'))
+    ) {
+        return [];
+    }
+    const match = nativeCommandForArgv(app, args);
+    if (!match) {
+        throw new Error(t('Cannot check paths for an unknown native command: {0}', args.join(' ')));
+    }
+    const { command, end } = match;
+    const paths: string[] = [];
+    // Parent-level options are currently used only by the MiniCAD tool library.
+    for (let index = 0; index < end; index++) {
+        const arg = args[index];
+        if (arg === '--database') {
+            paths.push(args[++index]);
+        } else if (arg.startsWith('--database=')) {
+            paths.push(arg.slice('--database='.length));
+        }
+    }
+    const positionals: string[] = [];
+    const flagLike = (value: string) => value.startsWith('-') && !/^-\d/.test(value);
+    const invalid = (arg: string): never => {
+        throw new Error(t('Cannot check paths for native argument: {0}', arg));
+    };
+    for (let index = end; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === '--') {
+            positionals.push(...args.slice(index + 1));
+            break;
+        }
+        if (!flagLike(arg)) {
+            positionals.push(arg);
+            continue;
+        }
+        const name = arg.split('=', 1)[0];
+        let value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined;
+        let argument = command.arguments.find((item) => item.flags?.includes(name) && !item.beforeSubcommand);
+        if (!argument && arg.startsWith('-o') && !arg.startsWith('--')) {
+            argument = command.arguments.find((item) => item.flags?.includes('-o'));
+            value = arg.slice(2).replace(/^=/, '');
+        }
+        if (!argument) {
+            return invalid(arg);
+        }
+        if (argument.type === 'boolean') {
+            continue;
+        }
+        const values = value === undefined ? [] : [value];
+        const count = typeof argument.arity === 'number' ? argument.arity : 1;
+        const multiple = argument.arity === '+' || argument.arity === '*';
+        while ((multiple || values.length < count) && index + 1 < args.length && !flagLike(args[index + 1])) {
+            values.push(args[++index]);
+        }
+        if (values.length < count && argument.arity !== '*') {
+            return invalid(arg);
+        }
+        if (argument.type === 'path') {
+            paths.push(...values);
+        } else if (argument.type === 'path-or-name') {
+            paths.push(...values.filter((value) => !argument.suggestions?.includes(value)));
+        }
+    }
+    const fields = command.arguments.filter((item) => !item.flags);
+    for (const [index, value] of positionals.entries()) {
+        if (!fields[index]) {
+            invalid(value);
+        }
+        if (fields[index].type === 'path') {
+            paths.push(value);
+        }
+    }
+    return paths;
 }

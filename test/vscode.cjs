@@ -8,6 +8,12 @@ exports.run = async function () {
     const extension = vscode.extensions.getExtension('MaestroFusion360.cadcam-vscode');
     assert.ok(extension);
     await extension.activate();
+    const { views, viewsContainers } = extension.packageJSON.contributes;
+    const [container] = viewsContainers.activitybar;
+    assert.ok(container);
+    // Opening each view alone also succeeds if VS Code falls back to Explorer.
+    // Open the Activity Bar container itself to validate its registration.
+    await vscode.commands.executeCommand(`workbench.view.extension.${container.id}`);
     const tested = new Set();
     async function command(id, request) {
         tested.add('cadcam.' + id);
@@ -27,7 +33,13 @@ exports.run = async function () {
         'cadcam.minicad.cliPath',
         'cadcam.minicad.guiPath',
     ]);
-    assert.ok(applicationSettings.every(([, schema]) => schema.type === 'string'));
+    for (const [, schema] of applicationSettings) {
+        assert.deepEqual(
+            schema.oneOf.map(({ type }) => type),
+            ['string', 'object'],
+        );
+        assert.deepEqual(schema.oneOf[1].required, ['path']);
+    }
     const config = vscode.workspace.getConfiguration('cadcam', folder);
     const target = vscode.ConfigurationTarget.Workspace;
     const script = path.join(root, 'cli with spaces.cjs');
@@ -258,6 +270,18 @@ process.stdout.write(JSON.stringify(report));
         const result = await vscode.lm.invokeTool(name, { input, toolInvocationToken: undefined });
         return JSON.parse(result.content[0].value);
     }
+    async function runTool(input, confirm = () => true) {
+        const showWarningMessage = vscode.window.showWarningMessage;
+        try {
+            vscode.window.showWarningMessage = async (message, options, action) => {
+                assert.equal(options.modal, true);
+                return (await confirm(message, options.detail)) ? action : undefined;
+            };
+            return await tool('cadcam_run_command', input);
+        } finally {
+            vscode.window.showWarningMessage = showWarningMessage;
+        }
+    }
     const catalog = await tool('cadcam_list_commands', {});
     assert.equal(catalog.commands.length, cases.length + 4);
     assert.ok(catalog.presets.some((preset) => preset.id === 'local-custom'));
@@ -278,7 +302,7 @@ process.stdout.write(JSON.stringify(report));
             Object.keys(preset.inputs).map((key) => [key, { recipe, scene, drawing, program, project: drawing }[key]]),
         );
         const destination = path.join(root, 'chosen folder', preset.id);
-        const result = await tool('cadcam_run_command', {
+        const result = await runTool({
             command: 'cadcam.runPreset',
             preset: preset.id,
             inputs,
@@ -288,14 +312,146 @@ process.stdout.write(JSON.stringify(report));
         assert.equal(result.runDirectory, destination);
         assert.ok(result.files.length && result.files.every((file) => path.dirname(file) === destination));
     }
-    const bad = await tool('cadcam_run_command', { command: 'inspectDrawing', inputs: { typo: drawing } });
+    const confirmedOutput = path.join(root, 'confirmed.nc');
+    const request = {
+        command: 'runMiniCadCommand',
+        args: ['cam', 'postprocess', drawing, '-o', 'confirmed.nc', '--overwrite'],
+    };
+    await writeFile(confirmedOutput, 'original output');
+    const declined = await runTool(request, () => false);
+    assert.equal(declined.status, 'cancelled');
+    assert.deepEqual(declined.steps, []);
+    assert.equal(await readFile(confirmedOutput, 'utf8'), 'original output');
+    const accepted = await runTool(request, async (title, detail) => {
+        assert.equal(title, vscode.l10n.t('Run CAD/CAM command {0}?', request.command));
+        assert.ok(detail.includes(confirmedOutput));
+        assert.ok(detail.includes(vscode.l10n.t('Existing outputs may be overwritten.')));
+        assert.ok(detail.includes(vscode.l10n.t('This request uses raw CLI arguments.')));
+        await config.update('workingDirectory', 'custom', target);
+        return true;
+    });
+    assert.equal(accepted.status, 'ok', accepted.error);
+    assert.deepEqual(accepted.files, [confirmedOutput]);
+    assert.equal(accepted.steps[0].report.cwd, root);
+    await assert.rejects(access(path.join(root, 'custom', 'confirmed.nc')));
+    await config.update('workingDirectory', undefined, target);
+    const foreign = await vscode.commands.executeCommand('cadcam.inspectDrawing', {
+        workspaceFolder: path.dirname(root),
+        inputs: { source: drawing },
+    });
+    assert.equal(foreign.status, 'error');
+    assert.equal(foreign.steps.length, 0);
+    let asked = false;
+    const bad = await runTool({ command: 'inspectDrawing', inputs: { typo: drawing } }, () => {
+        asked = true;
+        return false;
+    });
+    assert.equal(asked, false);
     assert.equal(bad.status, 'error');
     assert.equal(bad.steps.length, 0);
     await assert.rejects(access(path.join(root, '.cadcam')));
     assert.equal(await readFile(drawing, 'utf8'), 'input retained');
+
+    const existingRecipes = path.join(root, 'custom', 'my-presets.json');
+    const originalRecipes = await readFile(existingRecipes, 'utf8');
+    const databasePath = path.join(root, '.cadcam', 'scenarios.sqlite3');
+    const { showInputBox, showWarningMessage } = vscode.window;
+    try {
+        vscode.window.showInputBox = async () => 'User analysis';
+        await command('addScenario', folder);
+        const editor = vscode.window.activeTextEditor;
+        const document = editor.document;
+        assert.equal(document.uri.scheme, 'cadcam-scenario');
+        assert.equal(document.languageId, 'json');
+        const initial = JSON.parse(document.getText());
+        assert.equal(initial.name, 'User analysis');
+        assert.deepEqual(initial.steps, []);
+        await access(databasePath);
+        assert.ok((await tool('cadcam_list_commands', {})).presets.some(({ id }) => id === initial.id));
+        await assert.rejects(vscode.workspace.fs.writeFile(document.uri, Buffer.from('{')));
+        assert.deepEqual(JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(document.uri))), initial);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+        await command('editScenario', { folder, id: initial.id });
+        assert.deepEqual(JSON.parse(vscode.window.activeTextEditor.document.getText()), initial);
+        await vscode.workspace.fs.writeFile(document.uri, Buffer.from(JSON.stringify(initial, null, 4) + '\n'));
+        const emptyRun = await vscode.commands.executeCommand('cadcam.runPreset', { preset: initial.id });
+        assert.equal(emptyRun.status, 'error');
+        assert.equal(emptyRun.error, vscode.l10n.t('Scenario "{0}" has no steps.', initial.name));
+        assert.deepEqual(emptyRun.steps, []);
+
+        const userRecipe = {
+            ...initial,
+            inputs: { source: { label: 'Program', extensions: ['nc'] } },
+            outputs: { report: { label: 'Report', path: 'analysis.json' } },
+            steps: [
+                { app: 'egp', command: ['analyze'], args: ['${source}', '-o', '${report}'], inputs: ['${source}'] },
+            ],
+        };
+        const definition = JSON.stringify(userRecipe, null, 4) + '\n';
+        async function replace(text) {
+            const active = vscode.window.activeTextEditor;
+            const doc = active.document;
+            const range = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+            assert.ok(await active.edit((builder) => builder.replace(range, text)));
+            assert.ok(await doc.save());
+        }
+        await replace(definition);
+        await access(databasePath);
+        assert.deepEqual(JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(document.uri))), userRecipe);
+        assert.ok((await tool('cadcam_list_commands', {})).presets.some(({ id }) => id === initial.id));
+        await assert.rejects(vscode.workspace.fs.writeFile(document.uri, Buffer.from('{')));
+        assert.deepEqual(JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(document.uri))), userRecipe);
+
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+        await command('editScenario', { folder, id: initial.id });
+        const reopened = vscode.window.activeTextEditor.document;
+        assert.deepEqual(JSON.parse(reopened.getText()), userRecipe);
+        const renamed = { ...userRecipe, name: 'Renamed analysis' };
+        await replace(JSON.stringify(renamed, null, 4) + '\n');
+        assert.ok(
+            (await tool('cadcam_list_commands', {})).presets.some(
+                ({ id, name }) => id === initial.id && name === renamed.name,
+            ),
+        );
+        const fromEditor = path.join(root, 'editor-analysis.json');
+        const fromEditorResult = await command('runPreset', {
+            preset: initial.id,
+            inputs: { source: program },
+            outputs: { report: fromEditor },
+        });
+        assert.deepEqual(fromEditorResult.files, [fromEditor]);
+
+        vscode.window.showWarningMessage = async (_message, options, action) => {
+            assert.equal(options.modal, true);
+            return action;
+        };
+        await command('deleteScenario', { folder, id: initial.id });
+        await assert.rejects(vscode.workspace.fs.writeFile(reopened.uri, Buffer.from(definition)));
+        assert.ok(!(await tool('cadcam_list_commands', {})).presets.some(({ id }) => id === initial.id));
+        await command('clearScenarios', folder);
+        assert.ok(!(await tool('cadcam_list_commands', {})).presets.some(({ id }) => id === 'local-custom'));
+        assert.equal(await readFile(existingRecipes, 'utf8'), originalRecipes);
+        await assert.rejects(access(path.join(root, '.cadcam', 'presets.json')));
+        await command('clearHistory');
+        await access(fromEditor);
+    } finally {
+        vscode.window.showInputBox = showInputBox;
+        vscode.window.showWarningMessage = showWarningMessage;
+    }
+
+    tested.add('cadcam.refreshScenarios');
+    await vscode.commands.executeCommand('cadcam.refreshScenarios');
+    for (const { id } of views[container.id]) {
+        await vscode.commands.executeCommand(`${id}.focus`);
+    }
+    tested.add('cadcam.openSettings');
+    await vscode.commands.executeCommand('cadcam.openSettings');
     assert.deepEqual(
         [...tested].sort(),
         extension.packageJSON.contributes.commands.map(({ command }) => command).sort(),
     );
+    if (process.env.CADCAM_TEST_COMPLETION) {
+        await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
+    }
     console.log(`CAD/CAM extension host passed all ${tested.size} commands and both agent tools.`);
 };

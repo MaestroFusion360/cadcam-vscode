@@ -1,6 +1,6 @@
 import { ChildProcess, spawn } from 'node:child_process';
 import { t } from './localization';
-import { Launcher, ProcessResult } from './model';
+import { Launcher, ProcessResult, reportFromStdout } from './model';
 
 export interface RunContext {
     signal: AbortSignal;
@@ -117,7 +117,14 @@ export async function runProcess(
                     // Retain the original stdout for diagnostics.
                 }
             }
-            resolve({ exitCode, signal, stdout, stderr, report });
+            resolve({
+                exitCode,
+                signal,
+                stdout,
+                stderr,
+                report,
+                ...(report !== undefined && { [reportFromStdout]: true }),
+            });
         };
         child.once('close', finish);
         if (finishOnSuccessfulExit) {

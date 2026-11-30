@@ -2,8 +2,8 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.2.1",
-  "icon": "logo.png",
+  "version": "0.2.2",
+  "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
   "license": "MIT",
   "repository": {
@@ -27,6 +27,7 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onStartupFinished",
+    "onFileSystem:cadcam-scenario",
     "onLanguageModelTool:cadcam_list_commands",
     "onLanguageModelTool:cadcam_run_command"
   ],
@@ -45,7 +46,7 @@
     "format:check": "prettier --check src test",
     "lint": "eslint src test --max-warnings 0",
     "lint:fix": "eslint src test --fix",
-    "test": "npm run compile && node --test test/workflow.test.cjs",
+    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --no-rewrite-relative-links --out dist",
     "vscode:prepublish": "npm run compile"
@@ -64,6 +65,38 @@
     "typescript-eslint": "^8.74.0"
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cadcam-sidebar",
+          "title": "%view.cadcam.title%",
+          "icon": "resources/cube.svg"
+        }
+      ]
+    },
+    "views": {
+      "cadcam-sidebar": [
+        {
+          "id": "cadcam-sidebar-commands",
+          "type": "webview",
+          "name": "%view.commands.name%",
+          "icon": "resources/cube.svg",
+          "visibility": "visible"
+        },
+        {
+          "id": "cadcam-sidebar-history",
+          "name": "%view.history.name%",
+          "icon": "resources/cube.svg",
+          "visibility": "visible"
+        },
+        {
+          "id": "cadcam-sidebar-recipes",
+          "name": "%view.scenarios.name%",
+          "icon": "resources/cube.svg",
+          "visibility": "visible"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "cadcam.inspectDrawing",
@@ -184,9 +217,65 @@
         "command": "cadcam.configureApplications",
         "category": "%command.category%",
         "title": "%command.configureApplications.title%"
+      },
+      {
+        "command": "cadcam.openSettings",
+        "category": "%command.category%",
+        "title": "%command.openSettings.title%",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "cadcam.addScenario",
+        "category": "%command.category%",
+        "title": "%command.addScenario.title%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "cadcam.refreshScenarios",
+        "category": "%command.category%",
+        "title": "%command.refreshScenarios.title%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "cadcam.editScenario",
+        "category": "%command.category%",
+        "title": "%command.editScenario.title%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "cadcam.clearHistory",
+        "category": "%command.category%",
+        "title": "%command.clearHistory.title%",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "cadcam.clearScenarios",
+        "category": "%command.category%",
+        "title": "%command.clearScenarios.title%",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "cadcam.deleteScenario",
+        "category": "%command.category%",
+        "title": "%command.deleteScenario.title%",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "cadcam.refreshScenarios",
+          "when": "false"
+        },
+        {
+          "command": "cadcam.deleteScenario",
+          "when": "false"
+        },
+        {
+          "command": "cadcam.editScenario",
+          "when": "false"
+        }
+      ],
       "explorer/context": [
         {
           "command": "cadcam.inspectDrawing",
@@ -234,25 +323,125 @@
       "title": "%extension.displayName%",
       "properties": {
         "cadcam.minicad.cliPath": {
-          "type": "string",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
           "scope": "resource",
           "default": "",
           "description": "%setting.minicad.cliPath%"
         },
         "cadcam.minicad.guiPath": {
-          "type": "string",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
           "scope": "resource",
           "default": "",
           "description": "%setting.minicad.guiPath%"
         },
         "cadcam.egp.cliPath": {
-          "type": "string",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
           "scope": "resource",
           "default": "",
           "description": "%setting.egp.cliPath%"
         },
         "cadcam.egp.guiPath": {
-          "type": "string",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
           "scope": "resource",
           "default": "",
           "description": "%setting.egp.guiPath%"
@@ -315,7 +504,9 @@
               }
             }
           },
-          "additionalProperties": false
+          "additionalProperties": {
+            "not": {}
+          }
         }
       },
       {
@@ -414,7 +605,10 @@
                   {
                     "type": "array",
                     "items": {
-                      "type": ["string", "number"]
+                      "type": [
+                        "string",
+                        "number"
+                      ]
                     }
                   }
                 ]
@@ -424,7 +618,9 @@
           "required": [
             "command"
           ],
-          "additionalProperties": false
+          "additionalProperties": {
+            "not": {}
+          }
         }
       }
     ]

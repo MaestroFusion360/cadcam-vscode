@@ -1,6 +1,14 @@
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { Destination, cliDestinations, outerDestinations, requireNew, reserve } from './destinations';
+import {
+    Destination,
+    assertWithinRoots,
+    cliDestinations,
+    outerDestinations,
+    requireNew,
+    reserve,
+} from './destinations';
+import { nativePaths } from './nativeCommands';
 import { t } from './localization';
 import {
     App,
@@ -18,6 +26,7 @@ import {
 } from './model';
 import { expand } from './presets';
 import { RunContext, checkCancelled, runProcess } from './processRunner';
+import { resolveWorkingDirectory } from './settings';
 import { writeSimulationBundle } from './simulation';
 
 export interface Prompts {
@@ -27,7 +36,7 @@ export interface Prompts {
     outputDirectory(suggested: string): Promise<string | undefined>;
 }
 
-interface Job {
+export interface Job {
     app: App;
     args: string[];
     cwd: string;
@@ -40,10 +49,15 @@ interface Job {
 }
 
 export async function preparePreset(preset: Preset, settings: Settings, options: RunOptions, prompts?: Prompts) {
+    if (!preset.steps.length) {
+        throw new Error(t('Scenario "{0}" has no steps.', preset.name));
+    }
     const workspace = settings.workspaceFolder;
-    const workingDirectory = options.cwd ? path.resolve(workspace, options.cwd) : settings.workingDirectory;
+    const workingDirectory = resolveWorkingDirectory(settings, options.cwd);
     const outputDirectory = (cwd: string) =>
-        options.outputDirectory ? path.resolve(cwd, options.outputDirectory) : settings.outputDirectory || cwd;
+        options.outputDirectory
+            ? path.resolve(workingDirectory, options.outputDirectory)
+            : settings.outputDirectory || cwd;
     let directory = outputDirectory(workingDirectory);
     const variables: Record<string, string> = Object.assign(Object.create(null), {
         workspaceFolder: workspace,
@@ -99,7 +113,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
         if (!value && !field.optional) {
             throw new Error(t('Supply the input {0} ({1}).', key, field.label));
         }
-        variables[key] = value ? path.resolve(workspace, value) : '';
+        variables[key] = value ? path.resolve(workingDirectory, value) : '';
     }
     // A preset cwd can determine the default output folder unless it refers to an output itself.
     const cwdTemplate = options.cwd ? undefined : preset.cwd;
@@ -135,7 +149,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
         if (!value && !field.optional) {
             throw new Error(t('Supply the output {0} ({1}).', key, field.label));
         }
-        variables[key] = value ? path.resolve(workspace, value) : '';
+        variables[key] = value ? path.resolve(workingDirectory, value) : '';
     }
     const cwd = cwdTemplate ? path.resolve(workspace, expand(cwdTemplate, variables)) : defaultCwd;
     const expandPaths = (value: string) => path.resolve(cwd, expand(value, variables));
@@ -306,6 +320,38 @@ async function verifyBundleSource(job: Job, bundle: NonNullable<Job['bundle']>, 
     return report.source;
 }
 
+export async function planJob(job: Job, settings: Settings) {
+    const cwd = job.launcher.cwd ?? job.cwd;
+    const { outputs, sourceFolders } = await cliDestinations(job.app, job.args, cwd);
+    if (settings.allowedRoots) {
+        // Preserve native path spelling when checking symlink/.. traversal.
+        const absolute = (value: string) => (path.isAbsolute(value) ? value : cwd + path.sep + value);
+        await assertWithinRoots(settings.allowedRoots, [
+            cwd,
+            job.cwd,
+            ...(job.inputs ?? []),
+            ...nativePaths(job.app, job.args).map(absolute),
+            ...outputs.map((output) => output.path),
+            ...(job.report ? [job.report] : []),
+            ...Object.values(job.bundle ?? {}),
+        ]);
+    }
+
+    let postprocess: ReturnType<typeof postprocessOptions> | undefined;
+    if (job.bundle) {
+        const { program, manifest } = job.bundle;
+        if (!outputs.some((output) => output.path === program && !output.jsonReport && output.kind === 'file')) {
+            throw new Error(t('Bundle export requires -o pointing to the NC program.'));
+        }
+        postprocess = postprocessOptions(job.args);
+        outputs.push({ path: manifest, kind: 'file' });
+    }
+    if (job.report) {
+        outputs.push({ path: job.report, kind: 'file' });
+    }
+    return { job, outputs, sourceFolders, postprocess };
+}
+
 export async function execute(
     jobs: Job[],
     settings: Settings,
@@ -316,32 +362,7 @@ export async function execute(
     const result: RunResult = { status: 'ok', steps: [], files: [] };
     let release: (() => void) | undefined;
     try {
-        const planned = await Promise.all(
-            jobs.map(async (job) => {
-                const { outputs, sourceFolders } = await cliDestinations(
-                    job.app,
-                    job.args,
-                    job.launcher.cwd ?? job.cwd,
-                );
-                let postprocess: ReturnType<typeof postprocessOptions> | undefined;
-                if (job.bundle) {
-                    const { program, manifest } = job.bundle;
-                    if (
-                        !outputs.some(
-                            (output) => output.path === program && !output.jsonReport && output.kind === 'file',
-                        )
-                    ) {
-                        throw new Error(t('Bundle export requires -o pointing to the NC program.'));
-                    }
-                    postprocess = postprocessOptions(job.args);
-                    outputs.push({ path: manifest, kind: 'file' });
-                }
-                if (job.report) {
-                    outputs.push({ path: job.report, kind: 'file' });
-                }
-                return { job, outputs, sourceFolders, postprocess };
-            }),
-        );
+        const planned = await Promise.all(jobs.map((job) => planJob(job, settings)));
         release = await reserve(
             planned.flatMap((item) => outerDestinations(item.outputs)),
             planned.flatMap((item) => item.sourceFolders),
@@ -349,10 +370,8 @@ export async function execute(
         );
         for (const [index, { job, outputs, postprocess }] of planned.entries()) {
             checkCancelled(context.signal);
-            progress(
-                `${index + 1}/${jobs.length} ${job.app} ${job.args.slice(0, job.app === 'minicad' && ['3d', 'cad', 'cam'].includes(job.args[0]) ? 2 : 1).join(' ')}`,
-                index,
-            );
+            const label = `${index + 1}/${jobs.length} ${job.app} ${job.args.slice(0, job.app === 'minicad' && ['3d', 'cad', 'cam'].includes(job.args[0]) ? 2 : 1).join(' ')}`;
+            progress(label, index);
             for (const filename of job.inputs ?? []) {
                 await stat(filename).catch((error) => {
                     throw new Error(t('Input is unavailable: {0} ({1})', filename, message(error)));
@@ -428,6 +447,7 @@ export async function execute(
                     context.log(`[output] ${file}\n`);
                 }
             }
+            progress(label, index + 1);
         }
     } catch (error) {
         result.status = context.signal.aborted ? 'cancelled' : 'error';
@@ -453,7 +473,7 @@ export function rawJob(app: App, args: string[], settings: Settings, cwd?: strin
         app,
         args,
         launcher: settings.launchers[app],
-        cwd: cwd ? path.resolve(settings.workspaceFolder, cwd) : settings.workingDirectory,
-        overwrite: args.includes('--overwrite'),
+        cwd: resolveWorkingDirectory(settings, cwd),
+        overwrite: (args.includes('--') ? args.slice(0, args.indexOf('--')) : args).includes('--overwrite'),
     };
 }

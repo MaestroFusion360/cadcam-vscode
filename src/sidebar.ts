@@ -1,0 +1,200 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { registerCommandsView } from './commandView';
+import { cancelled } from './commands';
+import { t } from './localization';
+import { RunResult, message } from './model';
+import { recipeInvocation, recipeSource, registerRecipeCommands } from './recipeCommands';
+import { loadUserPresets } from './recipeStore';
+import { RunEntry, RunHistory } from './runHistory';
+
+interface Item extends vscode.TreeItem {
+    children?: () => Item[] | Promise<Item[]>;
+}
+
+function action(label: string, command: string, args: unknown[] = [], icon?: string): Item {
+    return {
+        label,
+        command: { title: label, command, arguments: args },
+        iconPath: icon ? new vscode.ThemeIcon(icon) : undefined,
+    };
+}
+
+function group(id: string, label: string, children: Item['children']): Item {
+    return { id, label, collapsibleState: vscode.TreeItemCollapsibleState.Collapsed, children };
+}
+
+function registerView(
+    context: vscode.ExtensionContext,
+    id: string,
+    title: string,
+    roots: () => Item[] | Promise<Item[]>,
+    messageForView?: () => string | undefined,
+) {
+    const changes = new vscode.EventEmitter<void>();
+    const view = vscode.window.createTreeView<Item>(id, {
+        treeDataProvider: {
+            onDidChangeTreeData: changes.event,
+            getTreeItem: (item) => item,
+            getChildren: (item) => (item ? (item.children?.() ?? []) : roots()),
+        },
+    });
+    view.title = title;
+    view.message = messageForView?.();
+    context.subscriptions.push(changes, view);
+    return () => {
+        view.message = messageForView?.();
+        changes.fire();
+    };
+}
+
+async function recipes(folder: vscode.WorkspaceFolder): Promise<Item[]> {
+    const add = action(t('Add Scenario'), 'cadcam.addScenario', [folder.uri], 'add');
+    try {
+        const presets = await loadUserPresets(recipeSource(folder));
+        return [
+            add,
+            ...presets.map((preset): Item => {
+                const target = [{ folder: folder.uri, id: preset.id }];
+                return {
+                    ...action(preset.name, 'cadcam.runPreset', [recipeInvocation(folder, preset.id)], 'play'),
+                    id: `scenario:${folder.uri.toString()}:${preset.id}`,
+                    tooltip: preset.description ?? preset.name,
+                    collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+                    children: () => [
+                        action(t('Edit Scenario'), 'cadcam.editScenario', target, 'edit'),
+                        action(t('Delete Scenario'), 'cadcam.deleteScenario', target, 'trash'),
+                    ],
+                };
+            }),
+            ...(presets.length
+                ? [action(t('Clear Scenarios'), 'cadcam.clearScenarios', [folder.uri], 'clear-all')]
+                : []),
+            action(t('Refresh Scenarios'), 'cadcam.refreshScenarios', [], 'refresh'),
+        ];
+    } catch (error) {
+        return [add, { label: t('Could not load scenarios'), description: message(error), tooltip: message(error) }];
+    }
+}
+
+function recipeRoots() {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) {
+        return [action(t('Open Folder'), 'vscode.openFolder', [], 'folder-opened')];
+    }
+    return folders.length === 1
+        ? recipes(folders[0])
+        : folders.map((folder) => group(`recipes:${folder.uri.toString()}`, folder.name, () => recipes(folder)));
+}
+
+function historyItem(entry: RunEntry): Item {
+    const status = {
+        ok: { icon: 'pass', label: t('Succeeded') },
+        error: { icon: 'error', label: t('Failed') },
+        cancelled: { icon: 'circle-slash', label: t('Cancelled') },
+    }[entry.status];
+    const description = `${status.label} · ${new Date(entry.finishedAt).toLocaleString()}`;
+    const fileItem = (label: string, file: string, icon: string) => ({
+        ...action(label, 'cadcam.openHistoryResult', [entry.id, file], icon),
+        tooltip: file,
+    });
+    const children: Item[] = [];
+    if (entry.error) {
+        children.push({ label: entry.error, tooltip: entry.error, iconPath: new vscode.ThemeIcon('error') });
+    }
+    if (entry.directory) {
+        children.push(fileItem(t('Open result folder'), entry.directory, 'folder-opened'));
+    }
+    for (const file of entry.files) {
+        if (file !== entry.directory) {
+            children.push(fileItem(path.basename(file), file, 'file'));
+        }
+    }
+    if (entry.fileCount > entry.files.length) {
+        children.push({ label: t('{0} more results', entry.fileCount - entry.files.length) });
+    }
+    return {
+        id: `run:${entry.id}`,
+        label: entry.title,
+        description,
+        tooltip: [entry.title, description, entry.workspaceFolder, entry.error].filter(Boolean).join('\n'),
+        iconPath: new vscode.ThemeIcon(status.icon),
+        collapsibleState: children.length
+            ? vscode.TreeItemCollapsibleState.Collapsed
+            : vscode.TreeItemCollapsibleState.None,
+        children: () => children,
+    };
+}
+
+interface SidebarActions {
+    requireTrust(): void;
+    openResult(file: string, workspaceFolder: string): Promise<void>;
+    showError(error: unknown, interactive: boolean): RunResult;
+}
+
+export function registerSidebar(context: vscode.ExtensionContext, actions: SidebarActions) {
+    const history = new RunHistory(context.workspaceState);
+    registerCommandsView(context);
+    const refreshRecipes = registerView(context, 'cadcam-sidebar-recipes', t('Custom Scenarios'), recipeRoots);
+    const refreshHistory = registerView(
+        context,
+        'cadcam-sidebar-history',
+        t('Run History'),
+        () =>
+            history.entries.length
+                ? [
+                      action(t('Clear History'), 'cadcam.clearHistory', [], 'clear-all'),
+                      ...history.entries.map(historyItem),
+                  ]
+                : [],
+        () => (history.entries.length ? undefined : t('Completed CAD/CAM runs will appear here.')),
+    );
+    registerRecipeCommands(context, refreshRecipes, actions.requireTrust, actions.showError);
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('cadcam.openSettings', async () => {
+            await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`);
+        }),
+        vscode.commands.registerCommand('cadcam.clearHistory', async () => {
+            try {
+                actions.requireTrust();
+                if (!history.entries.length) {
+                    return cancelled();
+                }
+                const clear = t('Clear History');
+                const choice = await vscode.window.showWarningMessage(
+                    t('Clear CAD/CAM run history?'),
+                    { modal: true, detail: t('Generated files will remain on disk.') },
+                    clear,
+                );
+                if (choice !== clear) {
+                    return cancelled();
+                }
+                await history.clear();
+                refreshHistory();
+                return { status: 'ok', steps: [], files: [] } satisfies RunResult;
+            } catch (error) {
+                return actions.showError(error, true);
+            }
+        }),
+        vscode.commands.registerCommand('cadcam.openHistoryResult', async (id: string, file: string) => {
+            try {
+                actions.requireTrust();
+                const entry = history.entries.find((run) => run.id === id);
+                if (!entry || typeof file !== 'string' || (entry.directory !== file && !entry.files.includes(file))) {
+                    throw new Error(t('This file is no longer in CAD/CAM history.'));
+                }
+                await actions.openResult(file, entry.workspaceFolder);
+                return { status: 'ok', steps: [], files: [file] } satisfies RunResult;
+            } catch (error) {
+                return actions.showError(error, true);
+            }
+        }),
+    );
+
+    return (title: string, workspaceFolder: string, result: RunResult) => {
+        const saved = history.record(title, workspaceFolder, result);
+        refreshHistory();
+        return saved;
+    };
+}
