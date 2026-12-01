@@ -1,7 +1,7 @@
 import { applyOperationVariant, operations } from './adapters';
 import { t } from './localization';
 import * as path from 'node:path';
-import { assertWithinRoots } from './destinations';
+import { assertWithinRoots, repeatCliOutputs } from './destinations';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
 import { NativeValue, listNativeCommands, nativeArgv, nativeCommand } from './nativeCommands';
 import { loadPresets } from './presets';
@@ -337,6 +337,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
         settings: Settings,
         run: Run,
         prompts?: CommandPrompts,
+        repeating = false,
     ) {
         if (settings.allowedRoots) {
             const cwd = resolveWorkingDirectory(settings, request.cwd);
@@ -351,6 +352,19 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     .map((value) => path.resolve(cwd, value)),
             ]);
         }
+        async function nativeJob(app: App, args: string[]) {
+            const job = rawJob(app, args, settings, request.cwd);
+            if (!repeating || !prompts) {
+                return job;
+            }
+            const next = await repeatCliOutputs(app, args, job.launcher.cwd ?? job.cwd, (output, suggested) =>
+                prompts.output(
+                    { label: t('Choose a new path for {0}', path.basename(output.path)), kind: output.kind },
+                    suggested,
+                ),
+            );
+            return next && (next === args ? job : { ...job, args: next, overwrite: false });
+        }
         const id = command.replace(/^cadcam\./, '');
         const native = nativeCommand(id);
         if (native) {
@@ -358,12 +372,14 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 throw new Error(t('Use the named arguments for {0}.', id));
             }
             const args = nativeArgv(native, request.options, request.positionals);
-            const job = rawJob(native.app, args, settings, request.cwd);
-            return run(id, [job], undefined, {
-                options: request.options,
-                positionals: request.positionals,
-                cwd: job.cwd,
-            });
+            const job = await nativeJob(native.app, args);
+            return job
+                ? run(id, [job], undefined, {
+                      options: request.options,
+                      positionals: request.positionals,
+                      cwd: job.cwd,
+                  })
+                : cancelled();
         }
         const app = rawApps.get(id);
         if (app) {
@@ -377,14 +393,42 @@ export function createCommands(builtinPath: string, text: CommandText) {
             if (args === undefined) {
                 throw new Error(t('Supply a native subcommand or an array of CLI arguments.'));
             }
-            const job = rawJob(app, args, settings, request.cwd);
-            return run(text(id).title, [job], undefined, { args, cwd: job.cwd });
+            const job = await nativeJob(app, args);
+            return job ? run(text(id).title, [job], undefined, { args: job.args, cwd: job.cwd }) : cancelled();
         }
 
         const operation = byId.get(id);
         let preset: Preset | undefined;
         if (operation) {
-            preset = localizePreset({ ...applyOperationVariant(operation, request.parameters), name: text(id).title });
+            preset = localizePreset({ ...operation, name: text(id).title });
+            if (preset.parameters?.targetProfile) {
+                const parameters = { ...request.parameters };
+                const option = id === 'exportNc' ? 'mode' : 'format';
+                const field = preset.parameters[option];
+                const selection = parameters[option] ?? (prompts ? await prompts.parameter(field) : field.default);
+                if (selection === undefined) {
+                    return cancelled();
+                }
+                parameters[option] = selection;
+                if (selection === (id === 'exportNc' ? 'expanded' : 'nc')) {
+                    const profile =
+                        parameters.targetProfile ??
+                        (prompts ? await prompts.parameter(preset.parameters.targetProfile) : 'Auto');
+                    if (profile === undefined) {
+                        return cancelled();
+                    }
+                    parameters.targetProfile = profile;
+                } else if (parameters.targetProfile && parameters.targetProfile !== 'Auto') {
+                    throw new Error(t('Target post profiles require expanded NC export.'));
+                } else {
+                    parameters.targetProfile ??= 'Auto';
+                }
+                preset = applyOperationVariant(preset, parameters);
+                if (preset.parameters?.language.prompt === false && parameters.language === 'Auto') {
+                    parameters.language = 'fanuc_mill';
+                }
+                request = { ...request, parameters };
+            }
         } else if (id === 'runPreset') {
             if (request.preset === undefined && !prompts) {
                 throw new Error(t('Supply the preset ID in the preset field.'));

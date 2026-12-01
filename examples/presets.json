@@ -1,47 +1,174 @@
 {
-  "version": 1,
-  "presets": [
-    {
-      "id": "example-drawing-to-analysis",
-      "name": "Example: CAD recipe to EGP analysis",
-      "description": "Create a drawing, generate CAM and analyze the resulting FANUC program.",
-      "cwd": "${workspaceFolder}",
-      "inputs": {
-        "cadRecipe": { "label": "CAD recipe", "path": "examples/drawing.json", "extensions": ["json"] },
-        "camRecipe": { "label": "CAM recipe", "path": "examples/milling.json", "extensions": ["json"] }
-      },
-      "outputs": {
-        "drawing": { "label": "Drawing", "path": "drawing.dxf" },
-        "project": { "label": "CAM project", "path": "cam.cnc" },
-        "program": { "label": "NC program", "path": "program.nc" },
-        "report": { "label": "Analysis", "path": "analysis.json" }
-      },
-      "steps": [
-        { "app": "minicad", "command": ["cad", "apply"], "args": ["--new", "--recipe", "${cadRecipe}", "-o", "${drawing}", "--json"], "inputs": ["${cadRecipe}"] },
-        { "app": "minicad", "command": ["cam", "generate"], "args": ["${drawing}", "--recipe", "${camRecipe}", "-o", "${project}", "--json"], "inputs": ["${drawing}", "${camRecipe}"] },
-        { "app": "minicad", "command": ["cam", "postprocess"], "args": ["${project}", "--postprocessor", "fanuc", "-o", "${program}", "--json"], "inputs": ["${project}"] },
-        { "app": "egp", "command": ["analyze"], "args": ["${program}", "--lang", "fanuc_mill", "-o", "${report}"], "inputs": ["${program}"] }
-      ]
-    },
-    {
-      "id": "example-plate-to-step",
-      "name": "Example: plate recipe to STEP",
-      "description": "Create a plate drawing and extrude it into a STEP model.",
-      "cwd": "${workspaceFolder}",
-      "inputs": {
-        "recipe": { "label": "Plate CAD recipe", "path": "examples/plate.json", "extensions": ["json"] }
-      },
-      "outputs": {
-        "drawing": { "label": "Drawing", "path": "plate.dxf" },
-        "model": { "label": "STEP model", "path": "plate.step" }
-      },
-      "parameters": {
-        "thickness": { "label": "Extrusion depth in mm", "default": "10" }
-      },
-      "steps": [
-        { "app": "minicad", "command": ["cad", "apply"], "args": ["--new", "--recipe", "${recipe}", "-o", "${drawing}", "--json"], "inputs": ["${recipe}"] },
-        { "app": "minicad", "command": ["3d", "extrude"], "args": ["${drawing}", "--thickness", "${thickness}", "-o", "${model}", "--json"], "inputs": ["${drawing}"] }
-      ]
-    }
-  ]
+    "version": 1,
+    "presets": [
+        {
+            "id": "example-drawing-to-analysis",
+            "name": "Example: CAD recipe to EGP analysis",
+            "description": "Create a drawing, generate CAM and analyze the resulting FANUC program.",
+            "cwd": "${workspaceFolder}",
+            "inputs": {
+                "cadRecipe": {
+                    "label": "CAD recipe",
+                    "path": "${workspaceFolder}/examples/drawing.json",
+                    "extensions": ["json"]
+                },
+                "camRecipe": {
+                    "label": "CAM recipe",
+                    "path": "${workspaceFolder}/examples/milling.json",
+                    "extensions": ["json"]
+                }
+            },
+            "outputs": {
+                "drawing": { "label": "Drawing", "path": "drawing.dxf" },
+                "project": { "label": "CAM project", "path": "cam.cnc" },
+                "program": { "label": "NC program", "path": "program.nc" },
+                "report": { "label": "Analysis", "path": "analysis.json" }
+            },
+            "steps": [
+                {
+                    "app": "minicad",
+                    "command": ["cad", "apply"],
+                    "args": ["--new", "--recipe", "${cadRecipe}", "-o", "${drawing}", "--json"],
+                    "inputs": ["${cadRecipe}"]
+                },
+                {
+                    "app": "minicad",
+                    "command": ["cam", "generate"],
+                    "args": ["${drawing}", "--recipe", "${camRecipe}", "-o", "${project}", "--json"],
+                    "inputs": ["${drawing}", "${camRecipe}"]
+                },
+                {
+                    "app": "minicad",
+                    "command": ["cam", "postprocess"],
+                    "args": ["${project}", "--postprocessor", "fanuc", "-o", "${program}", "--json"],
+                    "inputs": ["${project}"]
+                },
+                {
+                    "app": "egp",
+                    "command": ["analyze"],
+                    "args": ["${program}", "--lang", "fanuc_mill", "-o", "${report}"],
+                    "inputs": ["${program}"]
+                }
+            ]
+        },
+        {
+            "id": "example-plate-to-step",
+            "name": "Example: plate recipe to STEP",
+            "description": "Create a plate drawing and extrude it into a STEP model.",
+            "cwd": "${workspaceFolder}",
+            "inputs": {
+                "recipe": {
+                    "label": "Plate CAD recipe",
+                    "path": "${workspaceFolder}/examples/plate.json",
+                    "extensions": ["json"]
+                }
+            },
+            "outputs": {
+                "drawing": { "label": "Drawing", "path": "plate.dxf" },
+                "model": { "label": "STEP model", "path": "plate.step" }
+            },
+            "parameters": {
+                "thickness": { "label": "Extrusion depth in mm", "default": "10" }
+            },
+            "steps": [
+                {
+                    "app": "minicad",
+                    "command": ["cad", "apply"],
+                    "args": ["--new", "--recipe", "${recipe}", "-o", "${drawing}", "--json"],
+                    "inputs": ["${recipe}"]
+                },
+                {
+                    "app": "minicad",
+                    "command": ["3d", "extrude"],
+                    "args": ["${drawing}", "--thickness", "${thickness}", "-o", "${model}", "--json"],
+                    "inputs": ["${drawing}"]
+                }
+            ]
+        },
+        {
+            "id": "example-step-inspection",
+            "name": "Example: export and inspect a STEP body",
+            "description": "Export a selected body from a scene and report the properties of the STEP file read back from disk.",
+            "cwd": "${workspaceFolder}",
+            "inputs": {
+                "scene": {
+                    "label": "3D scene",
+                    "path": "${workspaceFolder}/examples/bracket.json",
+                    "extensions": ["json"]
+                }
+            },
+            "parameters": {
+                "body": { "label": "Body name in scene", "default": "part" }
+            },
+            "outputs": {
+                "model": { "label": "STEP body", "path": "body.step" },
+                "report": { "label": "Imported STEP properties", "path": "step-properties.json" }
+            },
+            "steps": [
+                {
+                    "app": "minicad",
+                    "command": ["3d", "apply"],
+                    "args": ["${scene}", "--object", "${body}", "-o", "${model}", "--json"],
+                    "inputs": ["${scene}"]
+                },
+                {
+                    "app": "minicad",
+                    "command": ["3d", "stats"],
+                    "args": ["--source", "${model}", "--json"],
+                    "inputs": ["${model}"],
+                    "report": "${report}"
+                }
+            ]
+        },
+        {
+            "id": "example-nc-conversion-traces",
+            "name": "Example: trace NC before and after conversion",
+            "description": "Record the source trajectory, convert FANUC milling to a Sinumerik MPF, and record the converted trajectory for review.",
+            "cwd": "${workspaceFolder}",
+            "inputs": {
+                "source": {
+                    "label": "FANUC milling program",
+                    "path": "${workspaceFolder}/examples/fanuc-mill.nc",
+                    "extensions": ["nc"]
+                }
+            },
+            "outputs": {
+                "sourceTrace": { "label": "Source trace", "path": "fanuc-trace.json" },
+                "converted": { "label": "Sinumerik program", "path": "converted.mpf" },
+                "convertedTrace": { "label": "Converted trace", "path": "sinumerik-trace.json" }
+            },
+            "steps": [
+                {
+                    "app": "egp",
+                    "command": ["trace"],
+                    "args": ["${source}", "--lang", "fanuc_mill", "-o", "${sourceTrace}"],
+                    "inputs": ["${source}"]
+                },
+                {
+                    "app": "egp",
+                    "command": ["export"],
+                    "args": [
+                        "${source}",
+                        "--lang",
+                        "fanuc_mill",
+                        "--format",
+                        "nc",
+                        "--mode",
+                        "expanded",
+                        "--target-dialect",
+                        "sinumerik_840d",
+                        "-o",
+                        "${converted}"
+                    ],
+                    "inputs": ["${source}"]
+                },
+                {
+                    "app": "egp",
+                    "command": ["trace"],
+                    "args": ["${converted}", "--lang", "fanuc_mill", "-o", "${convertedTrace}"],
+                    "inputs": ["${converted}"]
+                }
+            ]
+        }
+    ]
 }

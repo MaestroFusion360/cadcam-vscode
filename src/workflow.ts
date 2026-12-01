@@ -198,7 +198,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
         directory = only[1].kind === 'directory' ? output : path.dirname(output);
     }
     const resolved: RunOptions = {
-        cwd: options.cwd === undefined ? undefined : workingDirectory,
+        cwd: options.cwd ? workingDirectory : undefined,
         inputs: Object.fromEntries(Object.keys(preset.inputs ?? {}).map((key) => [key, variables[key]])),
         outputs: Object.fromEntries(fields.map(([key]) => [key, variables[key]])),
         parameters: Object.fromEntries(Object.keys(preset.parameters ?? {}).map((key) => [key, variables[key]])),

@@ -11,6 +11,14 @@ export interface Destination {
     jsonReport?: boolean;
 }
 
+interface OutputArgument {
+    destination: Destination;
+    index: number;
+    prefix?: string;
+    insert?: boolean;
+    sidecar?: Destination;
+}
+
 const active = new Set<string>();
 
 async function exists(filename: string) {
@@ -129,12 +137,18 @@ export async function reserve(
 
 const outputFlags = ['--output', '--output-dir', '--report', '--html'];
 
+function dxfSidecar(filename: string) {
+    return filename.slice(0, -4) + '.cam.json';
+}
+
 export async function cliDestinations(app: App, args: string[], cwd: string) {
     const outputs: Destination[] = [];
     const sourceFolders: string[] = [];
-    const cliArgs = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+    const outputArguments: OutputArgument[] = [];
+    const separator = args.indexOf('--');
+    const cliArgs = separator === -1 ? args : args.slice(0, separator);
     if (cliArgs.length === 0 || cliArgs.includes('--help') || cliArgs.includes('-h')) {
-        return { outputs, sourceFolders };
+        return { outputs, sourceFolders, outputArguments };
     }
     const batch = args[0] === 'batch' || (app === 'egp' && args[0] === 'batch-export');
     const shortOutput = nativeCommandForArgv(app, args)?.command.arguments.some((argument) =>
@@ -162,20 +176,29 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         }
         const main = ['-o', '--output', '--output-dir'].includes(name);
         explicitBatchOutput ||= main;
-        const destination = path.resolve(cwd, value);
         const kind = (main && batch) || (name === '--html' && batch) ? 'directory' : 'file';
         const jsonReport = name === '--report' || (main && app === 'egp' && ['trace', 'analyze'].includes(args[0]));
-        outputs.push({ path: destination, kind, jsonReport });
-        if (main && app === 'minicad' && kind === 'file' && path.extname(destination).toLowerCase() === '.dxf') {
-            outputs.push({
-                path: destination.slice(0, -4) + '.cam.json',
+        const destination: Destination = { path: path.resolve(cwd, value), kind, jsonReport };
+        const output: OutputArgument = {
+            destination,
+            index,
+            prefix: attached === undefined ? undefined : arg.slice(0, -attached.length),
+        };
+        outputs.push(destination);
+        outputArguments.push(output);
+        if (main && app === 'minicad' && kind === 'file' && path.extname(destination.path).toLowerCase() === '.dxf') {
+            output.sidecar = {
+                path: dxfSidecar(destination.path),
                 kind: 'file',
                 sidecar: true,
-            });
+            };
+            outputs.push(output.sidecar);
         }
     }
     if (app === 'egp' && args[0] === 'batch' && !explicitBatchOutput) {
-        outputs.push({ path: path.join(cwd, 'batch-report'), kind: 'directory' });
+        const destination: Destination = { path: path.join(cwd, 'batch-report'), kind: 'directory' };
+        outputs.push(destination);
+        outputArguments.push({ destination, index: cliArgs.length, prefix: '--output-dir=', insert: true });
     }
     if (app === 'egp' && args[0] === 'batch-export' && !explicitBatchOutput) {
         throw new Error(t('Specify a new batch result directory with -o or --output-dir.'));
@@ -198,14 +221,55 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         const offset = databaseFlag ? 1 : libraryArgs[0] === '--database' ? 2 : 0;
         const action = libraryArgs[offset];
         if (action === 'export') {
-            const options = libraryArgs.slice(offset + 1);
+            const start = 3 + offset;
+            const options = args.slice(start);
             const separator = options.indexOf('--');
-            const file = separator === -1 ? options.find((arg) => !arg.startsWith('-')) : options[separator + 1];
+            const index = separator === -1 ? options.findIndex((arg) => !arg.startsWith('-')) : separator + 1;
+            const file = options[index];
             if (!file) {
                 throw new Error(t('Specify the tool library export file.'));
             }
-            outputs.push({ path: path.resolve(cwd, file), kind: 'file' });
+            const destination: Destination = { path: path.resolve(cwd, file), kind: 'file' };
+            outputs.push(destination);
+            outputArguments.push({ destination, index: start + index });
         }
     }
-    return { outputs, sourceFolders };
+    return { outputs, sourceFolders, outputArguments };
+}
+
+export async function repeatCliOutputs(
+    app: App,
+    args: string[],
+    cwd: string,
+    select: (destination: Destination, suggested: string) => Promise<string | undefined>,
+) {
+    const { outputArguments } = await cliDestinations(app, args, cwd);
+    if (!outputArguments.length) {
+        return args;
+    }
+    const next = args.slice();
+    for (const { destination, sidecar, index, prefix = '', insert } of outputArguments) {
+        const extension = destination.kind === 'file' ? path.extname(destination.path) : '';
+        const stem = destination.path.slice(0, destination.path.length - extension.length);
+        let suggested = destination.path;
+        for (
+            let suffix = 2;
+            (await exists(suggested)) || (sidecar && (await exists(dxfSidecar(suggested))));
+            suffix++
+        ) {
+            suggested = `${stem}-${suffix}${extension}`;
+        }
+        const selected = await select(destination, suggested);
+        if (selected === undefined) {
+            return undefined;
+        }
+        const argument = prefix + path.resolve(cwd, selected);
+        if (insert) {
+            next.splice(index, 0, argument);
+        } else {
+            next[index] = argument;
+        }
+    }
+    const separator = next.indexOf('--');
+    return next.filter((arg, index) => arg !== '--overwrite' || (separator !== -1 && index > separator));
 }

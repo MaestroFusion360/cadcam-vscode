@@ -343,7 +343,7 @@ export function activate(context: vscode.ExtensionContext) {
         repeat: (entry) => {
             const replay = repeatInvocation(entry);
             return replay
-                ? invoke(replay.command, replay.request, undefined, false, true)
+                ? invoke(replay.command, replay.request, undefined, false, replay)
                 : Promise.resolve(cancelled());
         },
     });
@@ -353,7 +353,7 @@ export function activate(context: vscode.ExtensionContext) {
         value: unknown,
         token?: vscode.CancellationToken,
         fromTool = false,
-        repeating = false,
+        repeating?: Pick<RunReplay, 'workingDirectory'>,
     ): Promise<RunResult> {
         const requestValue = value instanceof vscode.Uri ? undefined : value;
         const interactive =
@@ -395,6 +395,8 @@ export function activate(context: vscode.ExtensionContext) {
                 (uri && vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath) ??
                 workspaceFolder;
             const settings = await invocationSettings(request, uri, interactive);
+            // Restore the default without overriding a scenario's own cwd template.
+            settings.workingDirectory = repeating?.workingDirectory ?? settings.workingDirectory;
             workspaceFolder = settings.workspaceFolder;
             const selectingPreset = command === 'runPreset' || command === 'cadcam.runPreset';
             const candidate =
@@ -406,7 +408,7 @@ export function activate(context: vscode.ExtensionContext) {
                 async (name, jobs, directory, resolved, preset = false) => {
                     title = name;
                     if (resolved) {
-                        replay = { command, request: resolved, preset };
+                        replay = { command, request: resolved, preset, workingDirectory: settings.workingDirectory };
                     }
                     if (fromTool || repeating) {
                         // Confirm and execute the same jobs. Re-read the scope only to
@@ -424,6 +426,7 @@ export function activate(context: vscode.ExtensionContext) {
                     return run(name, settings, jobs, interactive, directory, token);
                 },
                 interactive ? promptsFor(settings, candidate) : undefined,
+                Boolean(repeating),
             );
             if (started || result.status === 'error') {
                 await saveHistory(result);

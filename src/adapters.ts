@@ -33,6 +33,18 @@ const mode: Parameter = {
     choices: ['expanded', 'full'],
     default: 'expanded',
 };
+const targetExtensions = { sinumerik_840d: 'mpf', heidenhain_itnc530: 'h' };
+const targetProfile: Parameter = {
+    label: 'Target post profile',
+    choices: ['Auto', ...Object.keys(targetExtensions)],
+    default: 'Auto',
+    optional: true,
+};
+const targetProfileArgs = Object.keys(targetExtensions).map((value) => ({
+    when: 'targetProfile',
+    equals: value,
+    values: ['--target-dialect', value],
+}));
 
 function option(name: string, flag: string): Argument {
     return { when: name, values: [flag, `\${${name}}`] };
@@ -249,18 +261,13 @@ export const operations = [
     egp(
         'exportNc',
         'export',
-        ['${source}', '--format', 'nc', '--mode', '${mode}', option('targetProfile', '--target-dialect')],
+        ['${source}', '--format', 'nc', '--mode', '${mode}', ...targetProfileArgs],
         { source: program },
         file('NC export', 'export.nc', 'nc', 'mpf', 'h'),
         {
             language,
             mode,
-            targetProfile: {
-                label: 'Target post profile',
-                choices: ['sinumerik_840d'],
-                optional: true,
-                prompt: false,
-            },
+            targetProfile,
         },
     ),
     egp(
@@ -284,12 +291,13 @@ export const operations = [
     egp(
         'batchExport',
         'batch-export',
-        ['${source}', '--format', '${format}'],
+        ['${source}', '--format', '${format}', ...targetProfileArgs],
         { source: directory },
         { ...folder, path: 'export-results' },
         {
             language,
             format: { label: 'Export format', choices: ['nc', 'dxf'], default: 'nc' },
+            targetProfile,
         },
     ),
     egp(
@@ -302,39 +310,21 @@ export const operations = [
     ),
 ];
 
-interface OperationVariant {
-    parameter: string;
-    equals: string;
-    outputs: Record<string, Partial<PathField>>;
-    parameters: Record<string, Partial<Parameter>>;
-}
-
-const variants: Record<string, OperationVariant[]> = {
-    exportNc: [
-        {
-            parameter: 'targetProfile',
-            equals: 'sinumerik_840d',
-            outputs: { result: { path: 'converted.mpf', extensions: ['mpf'] } },
-            parameters: { language: { default: 'fanuc_mill' } },
-        },
-    ],
-};
-
 export function applyOperationVariant(preset: Preset, parameters: Record<string, string> = {}): Preset {
-    const variant = variants[preset.id]?.find(({ parameter, equals }) => parameters[parameter] === equals);
-    if (!variant) {
+    const profile = parameters.targetProfile;
+    if (!preset.parameters?.targetProfile || !Object.hasOwn(targetExtensions, profile)) {
         return preset;
     }
+    const extension = targetExtensions[profile as keyof typeof targetExtensions];
     return {
         ...preset,
-        outputs: Object.fromEntries(
-            Object.entries(preset.outputs ?? {}).map(([key, field]) => [key, { ...field, ...variant.outputs[key] }]),
-        ),
-        parameters: Object.fromEntries(
-            Object.entries(preset.parameters ?? {}).map(([key, field]) => [
-                key,
-                { ...field, ...variant.parameters[key] },
-            ]),
-        ),
+        outputs:
+            preset.id === 'exportNc'
+                ? { result: { ...preset.outputs!.result, path: `converted.${extension}`, extensions: [extension] } }
+                : preset.outputs,
+        parameters: {
+            ...preset.parameters,
+            language: { ...preset.parameters.language, choices: ['fanuc_mill'], default: 'fanuc_mill', prompt: false },
+        },
     };
 }

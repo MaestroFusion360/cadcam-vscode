@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
   "license": "MIT",

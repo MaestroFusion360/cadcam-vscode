@@ -142,7 +142,7 @@ jobs:
                   retention-days: 14
 
     # Tags do not repeat the checks above: they wait for the CI run of the same
-    # commit on main and only package and publish it.
+    # commit on main and publish its VSIX artifact.
     release:
         name: Publish GitHub Release
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -154,37 +154,30 @@ jobs:
             actions: read
 
         steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              with:
-                  node-version: '22'
-                  cache: npm
-
             - name: Wait for the CI run of this commit on main
+              id: ci-run
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   set -euo pipefail
                   status_of() {
                       gh api \
-                          "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100" \
-                          --jq '([.workflow_runs[] | select(.head_branch == "main" and .event == "push")][0] // {status: "missing", conclusion: "none"}) | "\(.status):\(.conclusion)"' \
+                          "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" \
+                          --jq '(.workflow_runs[0] // {status: "missing"}) | "\(.status):\(.conclusion):\(.id)"' \
                           2>/dev/null || printf 'missing:none'
                   }
                   for _ in $(seq 1 90); do
                       result="$(status_of)"
                       case "$result" in
-                          completed:success)
-                              printf 'CI passed for %s\n' "$GITHUB_SHA"
+                          completed:success:*)
+                              run_id="${result##*:}"
+                              printf 'run_id=%s\n' "$run_id" >> "$GITHUB_OUTPUT"
+                              printf 'CI run %s passed for %s\n' "$run_id" "$GITHUB_SHA"
                               exit 0
                               ;;
                           completed:*)
-                              printf 'CI finished with %s for %s\n' "${result#completed:}" "$GITHUB_SHA" >&2
+                              conclusion="${result#completed:}"
+                              printf 'CI finished with %s for %s\n' "${conclusion%:*}" "$GITHUB_SHA" >&2
                               exit 1
                               ;;
                           missing:*)
@@ -198,17 +191,18 @@ jobs:
                   printf 'Timed out waiting for CI on main for %s\n' "$GITHUB_SHA" >&2
                   exit 1
 
-            - name: Install dependencies
-              run: npm ci
-
-            - name: Build VSIX
-              run: npm run package
+            - name: Download the VSIX built by CI
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CI_RUN_ID: ${{ steps.ci-run.outputs.run_id }}
+              run: gh run download "$CI_RUN_ID" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
 
             - name: Verify the VSIX contains the compiled extension
               run: |
-                  vsix="$(ls dist/*.vsix)"
-                  unzip -l "$vsix" | grep -q 'extension/out/extension.js'
-                  unzip -l "$vsix" | grep -q 'extension/package.nls.ru.json'
+                  vsix="dist/cadcam-vscode-${GITHUB_REF_NAME#v}.vsix"
+                  entries="$(unzip -Z1 "$vsix")"
+                  grep -Fxq 'extension/out/extension.js' <<< "$entries"
+                  grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
 
             - name: Add checksums
               run: |

@@ -100,6 +100,7 @@ test('history replays resolved inputs and parameters without reusing declared ou
     const replay = {
         command: 'runPreset',
         preset: true,
+        workingDirectory: '/workspace/previous',
         request: {
             preset: 'user-scenario',
             inputs: { source: '/workspace/program.nc' },
@@ -114,6 +115,7 @@ test('history replays resolved inputs and parameters without reusing declared ou
     const [entry] = new RunHistory(storage).entries;
     assert.deepEqual(repeatInvocation(entry), {
         command: 'runPreset',
+        workingDirectory: '/workspace/previous',
         request: {
             preset: 'user-scenario',
             inputs: { source: '/workspace/program.nc' },
@@ -124,5 +126,7 @@ test('history replays resolved inputs and parameters without reusing declared ou
         },
     });
     assert.equal(entry.replay.request.outputs.report, '/workspace/analysis.json');
+    delete entry.replay.workingDirectory;
+    assert.equal(repeatInvocation(entry).workingDirectory, undefined);
     assert.equal(repeatInvocation({ ...entry, replay: undefined }), undefined);
 });

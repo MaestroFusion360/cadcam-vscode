@@ -1,6 +1,6 @@
 # Create the release commit and the annotated version tag for this extension.
-# Pushing the tag starts the GitHub Actions "Release" workflow, which verifies
-# the version, runs the checks, builds the VSIX and publishes the GitHub Release.
+# Pushing the tag starts the release job, which verifies the version and publishes
+# the VSIX artifact from the successful CI run for the same commit on main.
 #
 # Usage (from anywhere in the repository):
 #   ./scripts/ps1/release.ps1 -Version 0.2.0
@@ -237,7 +237,7 @@ try {
         }
 
         Write-Host ""
-        Write-Host "The Release workflow now verifies the tag, runs the checks, packages the VSIX and publishes the GitHub Release." -ForegroundColor Green
+        Write-Host "The release job verifies the tag and publishes the VSIX from successful CI on main." -ForegroundColor Green
     }
     else {
         Write-Host ""

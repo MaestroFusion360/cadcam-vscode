@@ -11,6 +11,7 @@ export interface RunReplay {
     command: string;
     request: Invocation;
     preset: boolean;
+    workingDirectory?: string;
 }
 
 export interface RunEntry {
@@ -32,14 +33,14 @@ export function repeatInvocation(entry: RunEntry) {
     if (!entry.replay) {
         return undefined;
     }
-    const { command, request, preset } = structuredClone(entry.replay);
+    const { command, request, preset, workingDirectory } = structuredClone(entry.replay);
     request.workspaceFolder = entry.workspaceFolder;
     request.interactive = true;
     if (preset && Object.keys(request.outputs ?? {}).length) {
         request.outputs = Object.fromEntries(Object.entries(request.outputs ?? {}).filter(([, value]) => !value));
         delete request.outputDirectory;
     }
-    return { command, request };
+    return { command, request, ...(workingDirectory === undefined ? {} : { workingDirectory }) };
 }
 
 export class RunHistory {

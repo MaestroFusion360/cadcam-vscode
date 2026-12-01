@@ -95,6 +95,8 @@ The **CAD/CAM** output channel shows command output, diagnostics, exit codes and
 
 The save dialog starts in the working directory. For presets with several outputs, enter one output folder and the preset writes its files there. Use `cadcam.outputDirectory` to set another default. Choose a new filename or destination when a result already exists. EGP batch export requires a new destination outside the input folder.
 
+For expanded NC export and batch NC export, the **Target post profile** field offers SINUMERIK 840D (`.mpf`) and HEIDENHAIN iTNC 530 (`.h`) for milling programs. Agent and CLI requests use `parameters.targetProfile` with `sinumerik_840d` or `heidenhain_itnc530`. **Auto** leaves the choice of controller to EGP.
+
 Use **CAD/CAM: Open Result** to open a generated file. NC, JSON, SVG, CSV and HTML files open in the VS Code editor. DXF, DWG and CNC files open in MiniCAD if configured, or through the system file association. STEP and STL files use the system file association. Machining simulations open in EGP.
 
 ## Settings
