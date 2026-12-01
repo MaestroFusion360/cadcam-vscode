@@ -197,7 +197,14 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
         const output = variables[only[0]];
         directory = only[1].kind === 'directory' ? output : path.dirname(output);
     }
-    return { jobs, directory };
+    const resolved: RunOptions = {
+        cwd: options.cwd === undefined ? undefined : workingDirectory,
+        inputs: Object.fromEntries(Object.keys(preset.inputs ?? {}).map((key) => [key, variables[key]])),
+        outputs: Object.fromEntries(fields.map(([key]) => [key, variables[key]])),
+        parameters: Object.fromEntries(Object.keys(preset.parameters ?? {}).map((key) => [key, variables[key]])),
+        outputDirectory: variables.outputDirectory,
+    };
+    return { jobs, directory, resolved };
 }
 
 function useGui(job: Job, settings: Settings) {

@@ -1,4 +1,11 @@
 {
+  "Draft": "Черновик",
+  "Save the scenario before running it.": "Сохраните сценарий перед запуском.",
+  "Repeat Run": "Повторить запуск",
+  "Clear Run History": "Очистить историю запусков",
+  "Clear Custom Scenarios": "Очистить пользовательские сценарии",
+  "Create a 3D model from a JSON scene recipe with primitives or STEP/STL sources. DXF profiles are not converted.": "Создать 3D-модель из JSON-сценария сцены с примитивами или источниками STEP/STL. Профили DXF не конвертируются.",
+  "Export a 3D scene recipe body or the whole scene to STEP or STL.": "Экспортировать тело из сценария 3D-сцены или всю сцену в STEP или STL.",
   "Commands": "Команды",
   "Run History": "История запусков",
   "Completed CAD/CAM runs will appear here.": "Здесь появятся завершённые запуски CAD/CAM.",

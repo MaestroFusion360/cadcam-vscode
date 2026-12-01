@@ -1,8 +1,30 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { Preset } from './model';
+import { t } from './localization';
 import { RecipeSource, readUserPresetDefinition, saveUserPresetDefinition } from './recipeStore';
 
 const scheme = 'cadcam-scenario';
+
+export async function savePendingScenario(folder: string, id: string) {
+    const query = (
+        vscode.workspace.workspaceFolders?.find(({ uri }) => path.relative(uri.fsPath, folder) === '')?.uri ??
+        vscode.Uri.file(folder)
+    ).toString();
+    const documents = vscode.workspace.textDocuments.filter(
+        (document) =>
+            document.isDirty &&
+            document.uri.scheme === scheme &&
+            document.uri.query === query &&
+            document.uri.path.startsWith(`/${id}/`),
+    );
+    for (const document of documents) {
+        if (!(await document.save())) {
+            throw new Error(t('Save the scenario before running it.'));
+        }
+    }
+    return documents.length > 0;
+}
 
 // A virtual file system lets VS Code use its normal JSON editor, dirty state,
 // Save and Revert without creating individual files on disk.

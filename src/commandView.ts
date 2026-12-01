@@ -31,7 +31,6 @@ function commandsHtml() {
         `<details><summary>${escapeHtml(label)}</summary>${items.join('\n')}</details>`;
     const nonce = randomBytes(16).toString('base64');
     const filter = escapeHtml(t('Filter commands'));
-    const settings = escapeHtml(t('Open Settings'));
     return `<!DOCTYPE html>
 <html lang="${escapeHtml(vscode.env.language)}">
 <head>
@@ -50,14 +49,13 @@ function commandsHtml() {
     summary, button { cursor: pointer; padding: 4px 8px; }
     button { display: block; box-sizing: border-box; width: 100%; background: transparent; color: inherit;
         border: 0; text-align: start; overflow-wrap: anywhere; font: inherit; }
-    #settings { flex: 0 0 auto; width: 24px; padding: 2px 0; text-align: center; }
     details button { padding-inline-start: 24px; }
     summary:hover, button:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground, inherit); }
     p { margin: 8px; }
 </style>
 </head>
 <body>
-<header><input id="filter" type="search" placeholder="${filter}" aria-label="${filter}"><button id="settings" type="button" title="${settings}" aria-label="${settings}">⚙</button></header>
+<header><input id="filter" type="search" placeholder="${filter}" aria-label="${filter}"></header>
 <main id="commands">
 ${section(t('CAD and 3D'), cad)}
 ${section('CAM', cam)}
@@ -88,7 +86,6 @@ ${other.join('\n')}
         vscode.setState({ query: filter.value });
         applyFilter();
     });
-    document.querySelector('#settings').addEventListener('click', () => vscode.postMessage({ settings: true }));
     commands.addEventListener('click', event => {
         const button = event.target.closest('button[data-command]');
         if (button) vscode.postMessage({ command: button.dataset.command });
@@ -110,9 +107,7 @@ export function registerCommandsView(context: vscode.ExtensionContext) {
                     if (!record(input)) {
                         return;
                     }
-                    if (input.settings === true) {
-                        await vscode.commands.executeCommand('cadcam.openSettings');
-                    } else if (typeof input.command === 'string' && commandIds.includes(input.command)) {
+                    if (typeof input.command === 'string' && commandIds.includes(input.command)) {
                         await vscode.commands.executeCommand(`cadcam.${input.command}`);
                     }
                 });

@@ -4,12 +4,14 @@ import { registerCommandsView } from './commandView';
 import { cancelled } from './commands';
 import { t } from './localization';
 import { RunResult, message } from './model';
-import { recipeInvocation, recipeSource, registerRecipeCommands } from './recipeCommands';
+import { ScenarioTarget, recipeInvocation, recipeSource, registerRecipeCommands } from './recipeCommands';
 import { loadUserPresets } from './recipeStore';
-import { RunEntry, RunHistory } from './runHistory';
+import { RunEntry, RunHistory, RunReplay } from './runHistory';
 
 interface Item extends vscode.TreeItem {
     children?: () => Item[] | Promise<Item[]>;
+    scenarioTarget?: ScenarioTarget;
+    historyId?: string;
 }
 
 function action(label: string, command: string, args: unknown[] = [], icon?: string): Item {
@@ -49,31 +51,25 @@ function registerView(
 }
 
 async function recipes(folder: vscode.WorkspaceFolder): Promise<Item[]> {
-    const add = action(t('Add Scenario'), 'cadcam.addScenario', [folder.uri], 'add');
     try {
         const presets = await loadUserPresets(recipeSource(folder));
-        return [
-            add,
-            ...presets.map((preset): Item => {
-                const target = [{ folder: folder.uri, id: preset.id }];
-                return {
-                    ...action(preset.name, 'cadcam.runPreset', [recipeInvocation(folder, preset.id)], 'play'),
-                    id: `scenario:${folder.uri.toString()}:${preset.id}`,
-                    tooltip: preset.description ?? preset.name,
-                    collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-                    children: () => [
-                        action(t('Edit Scenario'), 'cadcam.editScenario', target, 'edit'),
-                        action(t('Delete Scenario'), 'cadcam.deleteScenario', target, 'trash'),
-                    ],
-                };
-            }),
-            ...(presets.length
-                ? [action(t('Clear Scenarios'), 'cadcam.clearScenarios', [folder.uri], 'clear-all')]
-                : []),
-            action(t('Refresh Scenarios'), 'cadcam.refreshScenarios', [], 'refresh'),
-        ];
+        return presets.map((preset): Item => {
+            const scenarioTarget = { folder: folder.uri, id: preset.id };
+            const draft = !preset.steps.length;
+            return {
+                ...(draft
+                    ? action(preset.name, 'cadcam.editScenario', [scenarioTarget], 'note')
+                    : action(preset.name, 'cadcam.runPreset', [recipeInvocation(folder, preset.id)], 'play')),
+                id: `scenario:${folder.uri.toString()}:${preset.id}`,
+                scenarioTarget,
+                contextValue: 'cadcamScenario',
+                description: draft ? t('Draft') : undefined,
+                tooltip: draft ? t('Scenario "{0}" has no steps.', preset.name) : (preset.description ?? preset.name),
+                collapsibleState: vscode.TreeItemCollapsibleState.None,
+            };
+        });
     } catch (error) {
-        return [add, { label: t('Could not load scenarios'), description: message(error), tooltip: message(error) }];
+        return [{ label: t('Could not load scenarios'), description: message(error), tooltip: message(error) }];
     }
 }
 
@@ -115,6 +111,8 @@ function historyItem(entry: RunEntry): Item {
     }
     return {
         id: `run:${entry.id}`,
+        historyId: entry.id,
+        contextValue: entry.replay ? 'cadcamRepeatableRun' : 'cadcamRun',
         label: entry.title,
         description,
         tooltip: [entry.title, description, entry.workspaceFolder, entry.error].filter(Boolean).join('\n'),
@@ -130,6 +128,7 @@ interface SidebarActions {
     requireTrust(): void;
     openResult(file: string, workspaceFolder: string): Promise<void>;
     showError(error: unknown, interactive: boolean): RunResult;
+    repeat(entry: RunEntry): Promise<RunResult>;
 }
 
 export function registerSidebar(context: vscode.ExtensionContext, actions: SidebarActions) {
@@ -140,13 +139,7 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
         context,
         'cadcam-sidebar-history',
         t('Run History'),
-        () =>
-            history.entries.length
-                ? [
-                      action(t('Clear History'), 'cadcam.clearHistory', [], 'clear-all'),
-                      ...history.entries.map(historyItem),
-                  ]
-                : [],
+        () => history.entries.map(historyItem),
         () => (history.entries.length ? undefined : t('Completed CAD/CAM runs will appear here.')),
     );
     registerRecipeCommands(context, refreshRecipes, actions.requireTrust, actions.showError);
@@ -177,6 +170,18 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
                 return actions.showError(error, true);
             }
         }),
+        vscode.commands.registerCommand('cadcam.repeatHistory', async (item?: Item) => {
+            try {
+                actions.requireTrust();
+                const entry = history.entries.find((run) => run.id === item?.historyId);
+                if (!entry?.replay) {
+                    return cancelled();
+                }
+                return await actions.repeat(entry);
+            } catch (error) {
+                return actions.showError(error, true);
+            }
+        }),
         vscode.commands.registerCommand('cadcam.openHistoryResult', async (id: string, file: string) => {
             try {
                 actions.requireTrust();
@@ -192,8 +197,8 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
         }),
     );
 
-    return (title: string, workspaceFolder: string, result: RunResult) => {
-        const saved = history.record(title, workspaceFolder, result);
+    return (title: string, workspaceFolder: string, result: RunResult, replay?: RunReplay) => {
+        const saved = history.record(title, workspaceFolder, result, replay);
         refreshHistory();
         return saved;
     };

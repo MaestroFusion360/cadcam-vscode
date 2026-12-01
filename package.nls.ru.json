@@ -1,5 +1,5 @@
 {
-  "view.cadcam.title": "CAD/CAM Tools",
+  "view.cadcam.title": "Инструменты CAD/CAM",
   "view.commands.name": "Команды",
   "view.history.name": "История запусков",
   "view.scenarios.name": "Пользовательские сценарии",
@@ -7,6 +7,7 @@
   "command.addScenario.title": "Добавить сценарий",
   "command.refreshScenarios.title": "Обновить список сценариев",
   "command.editScenario.title": "Изменить сценарий",
+  "command.repeatHistory.title": "Повторить запуск",
   "command.clearHistory.title": "Очистить историю запусков",
   "command.clearScenarios.title": "Очистить пользовательские сценарии",
   "command.deleteScenario.title": "Удалить сценарий",

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { RunHistory } = require('../out/runHistory');
+const { RunHistory, repeatInvocation } = require('../out/runHistory');
 const { contributes } = require('../package.json');
 
 test('CAD/CAM contributes three visible views to its own Activity Bar container', () => {
@@ -62,4 +62,67 @@ test('run history survives reopening and keeps the newest runs on concurrent com
         new RunHistory(storage).entries.map(({ title }) => title),
         ['After clear'],
     );
+});
+
+test('sidebar actions use native view title and item menus', () => {
+    const titles = contributes.menus['view/title'];
+    const items = contributes.menus['view/item/context'];
+    for (const [command, view] of [
+        ['openSettings', 'commands'],
+        ['clearHistory', 'history'],
+        ['addScenario', 'recipes'],
+        ['refreshScenarios', 'recipes'],
+        ['clearScenarios', 'recipes'],
+    ]) {
+        assert.ok(
+            titles.some(
+                (item) =>
+                    item.command === `cadcam.${command}` &&
+                    item.when === `view == cadcam-sidebar-${view}` &&
+                    item.group.startsWith('navigation'),
+            ),
+        );
+    }
+    for (const command of ['editScenario', 'deleteScenario', 'repeatHistory']) {
+        assert.ok(items.some((item) => item.command === `cadcam.${command}` && item.group.startsWith('inline')));
+    }
+});
+
+test('history replays resolved inputs and parameters without reusing declared output paths', async () => {
+    let saved;
+    const storage = {
+        get: (_key, fallback) => saved ?? fallback,
+        async update(_key, value) {
+            saved = JSON.parse(JSON.stringify(value));
+        },
+    };
+    const history = new RunHistory(storage);
+    const replay = {
+        command: 'runPreset',
+        preset: true,
+        request: {
+            preset: 'user-scenario',
+            inputs: { source: '/workspace/program.nc' },
+            outputs: { report: '/workspace/analysis.json', optional: '' },
+            parameters: { language: 'fanuc_mill' },
+            outputDirectory: '/workspace',
+        },
+    };
+    const result = { status: 'ok', steps: [], files: ['/workspace/analysis.json'] };
+    await history.record('Analyze', '/workspace', result, replay);
+    replay.request.inputs.source = 'changed';
+    const [entry] = new RunHistory(storage).entries;
+    assert.deepEqual(repeatInvocation(entry), {
+        command: 'runPreset',
+        request: {
+            preset: 'user-scenario',
+            inputs: { source: '/workspace/program.nc' },
+            outputs: { optional: '' },
+            parameters: { language: 'fanuc_mill' },
+            workspaceFolder: '/workspace',
+            interactive: true,
+        },
+    });
+    assert.equal(entry.replay.request.outputs.report, '/workspace/analysis.json');
+    assert.equal(repeatInvocation({ ...entry, replay: undefined }), undefined);
 });

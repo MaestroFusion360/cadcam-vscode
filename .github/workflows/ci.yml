@@ -4,6 +4,7 @@ name: CI
 on:
     push:
         branches: [main]
+        tags: ['v*']
     pull_request:
         branches: [main]
     workflow_dispatch:
@@ -11,13 +12,43 @@ on:
 permissions:
     contents: read
 
+# Branch and pull request runs are cancelled by newer commits; a release is never
+# cancelled, because a half-uploaded release would be worse than a late one.
 concurrency:
     group: ci-${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+    tag:
+        name: Verify release tag
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: '22'
+                  cache: npm
+
+            - name: Verify release tag matches package version
+              run: |
+                  version="$(node -p "require('./package.json').version")"
+                  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+                      printf 'Tag %s does not match package.json version v%s\n' \
+                          "$GITHUB_REF_NAME" "$version" >&2
+                      exit 1
+                  fi
+
     check:
         name: Check (${{ matrix.os }})
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 20
         strategy:
@@ -48,6 +79,7 @@ jobs:
 
     vscode-host:
         name: Extension host tests
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         runs-on: windows-latest
         timeout-minutes: 30
 
@@ -71,7 +103,8 @@ jobs:
 
     package:
         name: Package VSIX
-        needs: [check]
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        needs: [check, vscode-host]
         runs-on: ubuntu-latest
         timeout-minutes: 20
 
@@ -93,6 +126,13 @@ jobs:
             - name: Build VSIX
               run: npm run package
 
+            - name: Verify the VSIX contains the compiled extension
+              run: |
+                  vsix="$(ls dist/*.vsix)"
+                  unzip -l "$vsix"
+                  unzip -l "$vsix" | grep -q 'extension/out/extension.js'
+                  unzip -l "$vsix" | grep -q 'extension/package.nls.ru.json'
+
             - name: Upload VSIX artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
@@ -100,3 +140,108 @@ jobs:
                   path: dist/*.vsix
                   if-no-files-found: error
                   retention-days: 14
+
+    # Tags do not repeat the checks above: they wait for the CI run of the same
+    # commit on main and only package and publish it.
+    release:
+        name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        needs: [tag]
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: write
+            actions: read
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: '22'
+                  cache: npm
+
+            - name: Wait for the CI run of this commit on main
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  status_of() {
+                      gh api \
+                          "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100" \
+                          --jq '([.workflow_runs[] | select(.head_branch == "main" and .event == "push")][0] // {status: "missing", conclusion: "none"}) | "\(.status):\(.conclusion)"' \
+                          2>/dev/null || printf 'missing:none'
+                  }
+                  for _ in $(seq 1 90); do
+                      result="$(status_of)"
+                      case "$result" in
+                          completed:success)
+                              printf 'CI passed for %s\n' "$GITHUB_SHA"
+                              exit 0
+                              ;;
+                          completed:*)
+                              printf 'CI finished with %s for %s\n' "${result#completed:}" "$GITHUB_SHA" >&2
+                              exit 1
+                              ;;
+                          missing:*)
+                              sleep 5
+                              ;;
+                          *)
+                              sleep 10
+                              ;;
+                      esac
+                  done
+                  printf 'Timed out waiting for CI on main for %s\n' "$GITHUB_SHA" >&2
+                  exit 1
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Build VSIX
+              run: npm run package
+
+            - name: Verify the VSIX contains the compiled extension
+              run: |
+                  vsix="$(ls dist/*.vsix)"
+                  unzip -l "$vsix" | grep -q 'extension/out/extension.js'
+                  unzip -l "$vsix" | grep -q 'extension/package.nls.ru.json'
+
+            - name: Add checksums
+              run: |
+                  cd dist
+                  vsix="$(ls ./*.vsix)"
+                  vsix="${vsix#./}"
+                  sha256sum "$vsix" > "$vsix.sha256"
+                  sha256sum -c "$vsix.sha256"
+                  sha256sum "$vsix" "$vsix.sha256" > SHA256SUMS.txt
+                  cat SHA256SUMS.txt
+
+            - name: Create release or replace its assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  tag="$GITHUB_REF_NAME"
+                  shopt -s nullglob
+                  assets=(dist/*.vsix dist/*.vsix.sha256 dist/SHA256SUMS.txt)
+                  if [ "${#assets[@]}" -ne 3 ]; then
+                      printf 'Expected the VSIX and two checksum files, found %s\n' \
+                          "${#assets[@]}" >&2
+                      exit 1
+                  fi
+                  if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+                      gh release upload "$tag" "${assets[@]}" \
+                          --clobber \
+                          --repo "$GITHUB_REPOSITORY"
+                  else
+                      gh release create "$tag" "${assets[@]}" \
+                          --repo "$GITHUB_REPOSITORY" \
+                          --verify-tag \
+                          --generate-notes \
+                          --title "CAD/CAM Tools $tag"
+                  fi
+                  gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"

@@ -10,6 +10,8 @@ import { openInProgram } from './processRunner';
 import { Job, execute, planJob } from './workflow';
 import { assertWithinRoots } from './destinations';
 import { registerSidebar } from './sidebar';
+import { RunReplay, repeatInvocation } from './runHistory';
+import { savePendingScenario } from './scenarioEditor';
 
 let output: vscode.OutputChannel;
 const openFiles = new Map<string, Settings>();
@@ -188,6 +190,7 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): CommandPrompts 
                 )
             )?.preset;
         },
+        savePreset: (id) => savePendingScenario(settings.workspaceFolder, id),
         presetError(error) {
             showError(error, true);
         },
@@ -337,14 +340,39 @@ export function activate(context: vscode.ExtensionContext) {
         requireTrust,
         openResult: (file, workspaceFolder) => openResult(file, settingsFor(vscode.Uri.file(workspaceFolder), true)),
         showError,
+        repeat: (entry) => {
+            const replay = repeatInvocation(entry);
+            return replay
+                ? invoke(replay.command, replay.request, undefined, false, true)
+                : Promise.resolve(cancelled());
+        },
     });
 
-    async function invoke(command: string, value: unknown, token?: vscode.CancellationToken, fromTool = false) {
+    async function invoke(
+        command: string,
+        value: unknown,
+        token?: vscode.CancellationToken,
+        fromTool = false,
+        repeating = false,
+    ): Promise<RunResult> {
         const requestValue = value instanceof vscode.Uri ? undefined : value;
         const interactive =
             !fromTool && (requestValue === undefined || (record(requestValue) && requestValue.interactive === true));
+        let title = t('Run Command');
+        let workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+        let replay: RunReplay | undefined;
+        let started = false;
+        const saveHistory = async (result: RunResult) => {
+            await recordRun(title, workspaceFolder, result, replay).catch((error) => {
+                output.appendLine(t('Could not save CAD/CAM history: {0}', message(error)));
+            });
+        };
         try {
             requireTrust();
+            if (typeof command !== 'string') {
+                throw new Error(t('Unknown CAD/CAM command: {0}', String(command)));
+            }
+            title = commandText(command.replace(/^cadcam\./, '')).title;
             const request = requestValue === undefined ? {} : parseInvocation(requestValue);
             let uri = value instanceof vscode.Uri && value.scheme === 'file' ? value : activeFile();
             if (
@@ -362,35 +390,49 @@ export function activate(context: vscode.ExtensionContext) {
                     return cancelled();
                 }
             }
+            workspaceFolder =
+                request.workspaceFolder ??
+                (uri && vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath) ??
+                workspaceFolder;
             const settings = await invocationSettings(request, uri, interactive);
+            workspaceFolder = settings.workspaceFolder;
             const selectingPreset = command === 'runPreset' || command === 'cadcam.runPreset';
             const candidate =
                 selectingPreset && uri && path.relative(settings.presetsPath, uri.fsPath) === '' ? undefined : uri;
-            return await commands.invoke(
+            const result = await commands.invoke(
                 command,
                 request,
                 settings,
-                async (name, jobs, directory) => {
-                    if (fromTool) {
+                async (name, jobs, directory, resolved, preset = false) => {
+                    title = name;
+                    if (resolved) {
+                        replay = { command, request: resolved, preset };
+                    }
+                    if (fromTool || repeating) {
                         // Confirm and execute the same jobs. Re-read the scope only to
                         // enforce workspace or output root changes made while waiting.
                         if (!(await confirmRun(command, jobs, settings, token))) {
                             return cancelled();
                         }
                         requireTrust();
-                        const workspace = vscode.Uri.file(settings.workspaceFolder);
-                        settings.allowedRoots = (await invocationSettings(request, workspace)).allowedRoots;
+                        if (fromTool) {
+                            const workspace = vscode.Uri.file(settings.workspaceFolder);
+                            settings.allowedRoots = (await invocationSettings(request, workspace)).allowedRoots;
+                        }
                     }
-                    const result = await run(name, settings, jobs, interactive, directory, token);
-                    await recordRun(name, settings.workspaceFolder, result).catch((error) => {
-                        output.appendLine(t('Could not save CAD/CAM history: {0}', message(error)));
-                    });
-                    return result;
+                    started = true;
+                    return run(name, settings, jobs, interactive, directory, token);
                 },
                 interactive ? promptsFor(settings, candidate) : undefined,
             );
+            if (started || result.status === 'error') {
+                await saveHistory(result);
+            }
+            return result;
         } catch (error) {
-            return showError(error, interactive);
+            const result = showError(error, interactive);
+            await saveHistory(result);
+            return result;
         }
     }
 

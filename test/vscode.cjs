@@ -33,12 +33,9 @@ exports.run = async function () {
         'cadcam.minicad.cliPath',
         'cadcam.minicad.guiPath',
     ]);
+    // Plain string schema keeps the path fields editable in the Settings UI.
     for (const [, schema] of applicationSettings) {
-        assert.deepEqual(
-            schema.oneOf.map(({ type }) => type),
-            ['string', 'object'],
-        );
-        assert.deepEqual(schema.oneOf[1].required, ['path']);
+        assert.equal(schema.type, 'string');
     }
     const config = vscode.workspace.getConfiguration('cadcam', folder);
     const target = vscode.ConfigurationTarget.Workspace;
@@ -413,13 +410,23 @@ process.stdout.write(JSON.stringify(report));
                 ({ id, name }) => id === initial.id && name === renamed.name,
             ),
         );
+        const dirty = { ...renamed, name: 'Unsaved analysis' };
+        const active = vscode.window.activeTextEditor;
+        const doc = active.document;
+        const range = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+        assert.ok(await active.edit((builder) => builder.replace(range, JSON.stringify(dirty, null, 4) + '\n')));
+        assert.ok(doc.isDirty);
         const fromEditor = path.join(root, 'editor-analysis.json');
         const fromEditorResult = await command('runPreset', {
             preset: initial.id,
+            workspaceFolder: root,
+            interactive: true,
             inputs: { source: program },
             outputs: { report: fromEditor },
         });
         assert.deepEqual(fromEditorResult.files, [fromEditor]);
+        assert.equal(doc.isDirty, false);
+        assert.deepEqual(JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(doc.uri))), dirty);
 
         vscode.window.showWarningMessage = async (_message, options, action) => {
             assert.equal(options.modal, true);
@@ -439,6 +446,8 @@ process.stdout.write(JSON.stringify(report));
         vscode.window.showWarningMessage = showWarningMessage;
     }
 
+    tested.add('cadcam.repeatHistory');
+    assert.equal((await vscode.commands.executeCommand('cadcam.repeatHistory')).status, 'cancelled');
     tested.add('cadcam.refreshScenarios');
     await vscode.commands.executeCommand('cadcam.refreshScenarios');
     for (const { id } of views[container.id]) {

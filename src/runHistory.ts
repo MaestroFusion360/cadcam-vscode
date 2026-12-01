@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Memento } from 'vscode';
 import type { RunResult } from './model';
+import type { Invocation } from './commands';
 
 const historyKey = 'cadcam.runHistory.v1';
 const maxRuns = 30;
 const maxFiles = 30;
+
+export interface RunReplay {
+    command: string;
+    request: Invocation;
+    preset: boolean;
+}
 
 export interface RunEntry {
     id: string;
@@ -16,6 +23,23 @@ export interface RunEntry {
     fileCount: number;
     directory?: string;
     error?: string;
+    replay?: RunReplay;
+}
+
+// Keep the original input and parameter choices, but use the normal destination
+// prompts for declared outputs instead of reusing paths that may already exist.
+export function repeatInvocation(entry: RunEntry) {
+    if (!entry.replay) {
+        return undefined;
+    }
+    const { command, request, preset } = structuredClone(entry.replay);
+    request.workspaceFolder = entry.workspaceFolder;
+    request.interactive = true;
+    if (preset && Object.keys(request.outputs ?? {}).length) {
+        request.outputs = Object.fromEntries(Object.entries(request.outputs ?? {}).filter(([, value]) => !value));
+        delete request.outputDirectory;
+    }
+    return { command, request };
 }
 
 export class RunHistory {
@@ -34,7 +58,7 @@ export class RunHistory {
         return this.save([]);
     }
 
-    record(title: string, workspaceFolder: string, result: RunResult) {
+    record(title: string, workspaceFolder: string, result: RunResult, replay?: RunReplay) {
         const entry: RunEntry = {
             id: randomUUID(),
             title,
@@ -45,6 +69,7 @@ export class RunHistory {
             fileCount: result.files.length,
             directory: result.runDirectory,
             error: result.error?.slice(0, 500),
+            replay: replay && structuredClone(replay),
         };
         return this.save([entry, ...this.runs].slice(0, maxRuns));
     }

@@ -7,9 +7,15 @@ import { RecipeSource, loadUserPresets, removeUserPresets, saveUserPreset } from
 import { registerScenarioEditor } from './scenarioEditor';
 import { resolvePresetsPath } from './settings';
 
-interface ScenarioTarget {
+export interface ScenarioTarget {
     folder: vscode.Uri;
     id: string;
+}
+
+type ScenarioSelection = ScenarioTarget | { scenarioTarget?: ScenarioTarget };
+
+function selectedScenario(selection?: ScenarioSelection) {
+    return selection && ('folder' in selection ? selection : selection.scenarioTarget);
 }
 
 export function recipeSource(folder: vscode.WorkspaceFolder): RecipeSource {
@@ -26,7 +32,7 @@ async function pickFolder(uri?: vscode.Uri) {
     if (!folders.length) {
         throw new Error(t('Open a workspace folder to manage CAD/CAM scenarios.'));
     }
-    if (uri) {
+    if (uri instanceof vscode.Uri) {
         return folders.find((folder) => folder.uri.toString() === uri.toString());
     }
     return folders.length === 1
@@ -95,7 +101,8 @@ export function registerRecipeCommands(
         return { status: 'ok', steps: [], files: [] };
     });
 
-    register('cadcam.editScenario', async (target?: ScenarioTarget) => {
+    register('cadcam.editScenario', async (selection?: ScenarioSelection) => {
+        const target = selectedScenario(selection);
         const folder = target && (await pickFolder(target.folder));
         if (!target || !folder) {
             return cancelled();
@@ -132,7 +139,8 @@ export function registerRecipeCommands(
         const folder = await pickFolder(uri);
         return folder ? remove(folder) : cancelled();
     });
-    register('cadcam.deleteScenario', async (target?: ScenarioTarget) => {
+    register('cadcam.deleteScenario', async (selection?: ScenarioSelection) => {
+        const target = selectedScenario(selection);
         const folder = target && (await pickFolder(target.folder));
         return folder && target ? remove(folder, target.id) : cancelled();
     });

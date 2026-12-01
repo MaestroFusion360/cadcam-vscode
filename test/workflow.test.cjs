@@ -146,6 +146,12 @@ test('uses the working directory by default and the exact destinations chosen in
             },
         },
     );
+    assert.deepEqual(plan.resolved.inputs, { recipe });
+    assert.deepEqual(plan.resolved.outputs, {
+        drawing: path.join(multi, 'drawing.dxf'),
+        svg: path.join(multi, 'drawing.svg'),
+    });
+    assert.equal(plan.resolved.outputDirectory, multi);
     const result = await run(preset.name, plan.jobs, plan.directory);
     assert.equal(result.status, 'ok', result.error);
     assert.deepEqual(result.files, [path.join(multi, 'drawing.dxf'), path.join(multi, 'drawing.svg')]);

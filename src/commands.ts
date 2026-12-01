@@ -22,9 +22,16 @@ export interface CommandPrompts extends Prompts {
     preset(presets: Preset[]): Promise<Preset | undefined>;
     args(app: App): Promise<string[] | undefined>;
     presetError(error: unknown): void;
+    savePreset?(id: string): Promise<boolean>;
 }
 
-type Run = (name: string, jobs: Job[], directory?: string) => Promise<RunResult>;
+type Run = (
+    name: string,
+    jobs: Job[],
+    directory?: string,
+    resolved?: Invocation,
+    preset?: boolean,
+) => Promise<RunResult>;
 type CommandText = (id: string) => { title: string; description: string };
 
 const byId = new Map(operations.map((operation) => [operation.id, operation]));
@@ -351,7 +358,12 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 throw new Error(t('Use the named arguments for {0}.', id));
             }
             const args = nativeArgv(native, request.options, request.positionals);
-            return run(id, [rawJob(native.app, args, settings, request.cwd)]);
+            const job = rawJob(native.app, args, settings, request.cwd);
+            return run(id, [job], undefined, {
+                options: request.options,
+                positionals: request.positionals,
+                cwd: job.cwd,
+            });
         }
         const app = rawApps.get(id);
         if (app) {
@@ -365,7 +377,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
             if (args === undefined) {
                 throw new Error(t('Supply a native subcommand or an array of CLI arguments.'));
             }
-            return run(text(id).title, [rawJob(app, args, settings, request.cwd)]);
+            const job = rawJob(app, args, settings, request.cwd);
+            return run(text(id).title, [job], undefined, { args, cwd: job.cwd });
         }
 
         const operation = byId.get(id);
@@ -385,11 +398,27 @@ export function createCommands(builtinPath: string, text: CommandText) {
             } else {
                 preset = await prompts?.preset([...available.values()]);
             }
+            // An interactive editor may contain a newer definition than the catalog snapshot.
+            if (preset && (await prompts?.savePreset?.(preset.id))) {
+                const selectedId = preset.id;
+                preset = (await presets(settings)).get(selectedId);
+                if (!preset) {
+                    throw new Error(t('Preset not found: {0}', selectedId));
+                }
+            }
         } else {
             throw new Error(t('Unknown CAD/CAM command: {0}', command));
         }
         const plan = preset && (await preparePreset(preset, settings, request, prompts));
-        return preset && plan ? run(preset.name, plan.jobs, plan.directory) : cancelled();
+        return preset && plan
+            ? run(
+                  preset.name,
+                  plan.jobs,
+                  plan.directory,
+                  { ...plan.resolved, preset: id === 'runPreset' ? preset.id : undefined },
+                  true,
+              )
+            : cancelled();
     }
 
     return { list, invoke };

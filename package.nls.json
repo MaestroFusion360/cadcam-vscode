@@ -7,6 +7,7 @@
   "command.addScenario.title": "Add Scenario",
   "command.refreshScenarios.title": "Refresh Scenarios",
   "command.editScenario.title": "Edit Scenario",
+  "command.repeatHistory.title": "Repeat Run",
   "command.clearHistory.title": "Clear Run History",
   "command.clearScenarios.title": "Clear Custom Scenarios",
   "command.deleteScenario.title": "Delete Scenario",
