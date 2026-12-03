@@ -7,7 +7,7 @@ The extension uses the local MiniCAD and EGP executables. Geometry calculations,
 ## Getting started
 
 1. Open a trusted workspace in VS Code.
-2. Run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
+2. On Windows, MiniCAD installed with setup is detected automatically. For a portable/source build or EGP, run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
 3. Open the Command Palette (`Ctrl+Shift+P`) and type `CAD/CAM:`.
 4. Select a command and follow the prompts to choose input files, parameters and output paths.
 
@@ -105,9 +105,9 @@ Search for `cadcam` in VS Code Settings.
 
 | Setting | Description |
 | --- | --- |
-| `cadcam.minicad.cliPath` | MiniCAD CLI path. The default CLI on `PATH` is `minicad_cli`. |
+| `cadcam.minicad.cliPath` | MiniCAD CLI path. When empty, detect the Windows setup installation, then use `minicad_cli` on `PATH`. |
 | `cadcam.egp.cliPath` | EGP CLI path. The default CLI on `PATH` is `easy_gcode_plot_cli`. |
-| `cadcam.minicad.guiPath` | MiniCAD desktop executable for opening drawings and CNC projects. |
+| `cadcam.minicad.guiPath` | MiniCAD desktop executable for opening drawings and CNC projects. When empty, detect the Windows setup installation. |
 | `cadcam.egp.guiPath` | EGP desktop executable for simulations with an explicitly selected machine language. |
 | `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder. |
 | `cadcam.outputDirectory` | Default results directory. An empty setting uses the working directory. |

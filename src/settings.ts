@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { findMiniCadInstallation } from './minicadInstallation';
 import { t } from './localization';
 import { Launcher, Settings, record, strings } from './model';
 
@@ -47,17 +48,22 @@ export function resolveSettings(workspaceFolder: string, get: (key: string) => u
     }
 
     const suffix = process.platform === 'win32' ? '.exe' : '';
+    const installed: ReturnType<typeof findMiniCadInstallation> = ['minicad.cliPath', 'minicad.guiPath'].some(
+        (key) => get(key) === undefined || get(key) === '',
+    )
+        ? findMiniCadInstallation()
+        : {};
     return {
         workspaceFolder,
         workingDirectory: resolveSettingPath(workspaceFolder, get('workingDirectory'), workspaceFolder),
         outputDirectory: resolveSettingPath(workspaceFolder, get('outputDirectory'), ''),
         presetsPath: resolvePresetsPath(workspaceFolder, get('presetsPath')),
         launchers: {
-            minicad: launcher('minicad.cliPath', `minicad_cli${suffix}`)!,
+            minicad: launcher('minicad.cliPath', installed.cli ?? `minicad_cli${suffix}`)!,
             egp: launcher('egp.cliPath', `easy_gcode_plot_cli${suffix}`)!,
         },
         gui: {
-            minicad: launcher('minicad.guiPath'),
+            minicad: launcher('minicad.guiPath', installed.gui),
             egp: launcher('egp.guiPath'),
         },
     };

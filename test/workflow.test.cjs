@@ -723,6 +723,7 @@ test('native history repeats handle implicit batch output and library export pos
 
 test('configured MiniCAD and EGP launchers take precedence over PATH defaults', async (t) => {
     const { resolveSettings } = require('../out/settings');
+    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', () => ({}));
     const { root } = await workspace(t);
     const suffix = process.platform === 'win32' ? '.exe' : '';
     const defaults = resolveSettings(root, () => undefined);
@@ -746,6 +747,88 @@ test('configured MiniCAD and EGP launchers take precedence over PATH defaults', 
         args: ['-m', 'app'],
         cwd: path.join(root, 'tools'),
     });
+});
+
+test('finds setup executables in LocalAppData without running a registry command', async (t) => {
+    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { root } = await workspace(t);
+    const directory = path.join(root, 'Programs', 'MiniCAD');
+    const cli = path.join(directory, 'minicad_cli', 'minicad_cli.exe');
+    const gui = path.join(directory, 'MiniCAD', 'MiniCAD.exe');
+    for (const file of [cli, gui]) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, 'fixture');
+    }
+    t.mock.method(require('node:child_process'), 'execFileSync', assert.fail);
+    assert.deepEqual(findMiniCadInstallation('win32', { LOCALAPPDATA: root, SystemRoot: root }), { cli, gui });
+    assert.deepEqual(findMiniCadInstallation('linux', { LOCALAPPDATA: root }), {});
+});
+
+test('finds a custom setup directory from its uninstall registration', async (t) => {
+    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { root } = await workspace(t);
+    const directory = path.join(root, 'MiniCAD установка');
+    const cli = path.join(directory, 'minicad_cli', 'minicad_cli.exe');
+    const gui = path.join(directory, 'MiniCAD', 'MiniCAD.exe');
+    for (const file of [cli, gui]) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, 'fixture');
+    }
+    t.mock.method(require('node:child_process'), 'execFileSync', (command, args, options) => {
+        assert.equal(command, path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+        assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
+        assert.ok(args[3].includes('{DE77CBC7-9D1B-4573-A319-CEE92338778C}_is1'));
+        assert.ok(args[3].includes('UTF8Encoding'));
+        assert.equal(options.windowsHide, true);
+        assert.equal(options.timeout, 1500);
+        return `${directory}\r\n`;
+    });
+    assert.deepEqual(findMiniCadInstallation('win32', { LOCALAPPDATA: root, SystemRoot: root }), { cli, gui });
+});
+
+test('ignores stale registrations, executable directories and unavailable registry access', async (t) => {
+    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { root } = await workspace(t);
+    const directory = path.join(root, 'Programs', 'MiniCAD');
+    await mkdir(path.join(directory, 'minicad_cli', 'minicad_cli.exe'), { recursive: true });
+    const query = t.mock.method(require('node:child_process'), 'execFileSync', () => {
+        throw new Error('registry not available');
+    });
+    assert.deepEqual(findMiniCadInstallation('win32', { LOCALAPPDATA: root, SystemRoot: root }), {
+        cli: undefined,
+        gui: undefined,
+    });
+    query.mock.mockImplementation(() => `${path.join(root, 'removed')}\r\n`);
+    assert.deepEqual(findMiniCadInstallation('win32', { LOCALAPPDATA: root, SystemRoot: root }), {
+        cli: undefined,
+        gui: undefined,
+    });
+});
+
+test('uses detected MiniCAD paths for empty settings while preserving explicit launcher objects', (t) => {
+    const { resolveSettings } = require('../out/settings');
+    const detected = {
+        cli: path.join(project, 'installed', 'cli.exe'),
+        gui: path.join(project, 'installed', 'gui.exe'),
+    };
+    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', () => detected);
+    const defaults = resolveSettings(project, () => undefined);
+    assert.deepEqual(defaults.launchers.minicad, { path: detected.cli });
+    assert.deepEqual(defaults.gui.minicad, { path: detected.gui });
+    const config = {
+        'minicad.cliPath': { path: 'python', args: ['cad_cli.py'], cwd: '${workspaceFolder}/source' },
+        'minicad.guiPath': '',
+    };
+    const settings = resolveSettings(project, (key) => config[key]);
+    assert.deepEqual(settings.launchers.minicad, {
+        path: 'python',
+        args: ['cad_cli.py'],
+        cwd: path.join(project, 'source'),
+    });
+    assert.deepEqual(settings.gui.minicad, { path: detected.gui });
+    config['minicad.guiPath'] = 'custom-gui';
+    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', assert.fail);
+    assert.equal(resolveSettings(project, (key) => config[key]).gui.minicad.path, 'custom-gui');
 });
 
 test(
