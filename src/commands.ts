@@ -7,7 +7,7 @@ import { NativeValue, listNativeCommands, nativeArgv, nativeCommand } from './na
 import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
-import { Job, Prompts, preparePreset, rawJob } from './workflow';
+import { Job, Prompts, execute, preparePreset, rawJob } from './workflow';
 
 export interface Invocation extends RunOptions {
     preset?: string;
@@ -40,6 +40,36 @@ const rawApps = new Map<string, App>([
     ['runEgpCommand', 'egp'],
 ]);
 export const commandIds = [...byId.keys(), ...rawApps.keys(), 'runPreset'];
+
+async function postprocessFilename(
+    settings: Settings,
+    request: Invocation,
+    variables: Readonly<Record<string, string>>,
+) {
+    if (variables.programName) {
+        return variables.programName;
+    }
+    let postprocessor: unknown = variables.postprocessor;
+    if (postprocessor === 'Saved Setup') {
+        const job = rawJob(
+            'minicad',
+            ['cam', 'list', '--json', '--summary', '--', variables.source],
+            settings,
+            request.cwd,
+        );
+        const result = await execute([job], settings, { signal: new AbortController().signal, log: () => undefined });
+        if (result.status !== 'ok') {
+            throw new Error(result.error);
+        }
+        const report = result.steps[0]?.report;
+        if (!record(report) || (report.setup !== null && !record(report.setup))) {
+            throw new Error(t('MiniCAD did not report the saved postprocessor.'));
+        }
+        postprocessor = report.setup?.postprocessor;
+    }
+    const extension = postprocessor === 'sin840d' ? 'mpf' : postprocessor === 'itnc530' ? 'h' : 'nc';
+    return `program.${extension}`;
+}
 
 // Recipe formats accepted by the catalog commands. They live in the catalog so an
 // agent can author inputs without reading the MiniCAD or EGP sources.
@@ -453,7 +483,15 @@ export function createCommands(builtinPath: string, text: CommandText) {
         } else {
             throw new Error(t('Unknown CAD/CAM command: {0}', command));
         }
-        const plan = preset && (await preparePreset(preset, settings, request, prompts));
+        const plan =
+            preset &&
+            (await preparePreset(
+                preset,
+                settings,
+                request,
+                prompts,
+                id === 'postprocess' ? (variables) => postprocessFilename(settings, request, variables) : undefined,
+            ));
         return preset && plan
             ? run(
                   preset.name,

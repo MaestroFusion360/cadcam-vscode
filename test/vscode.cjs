@@ -51,6 +51,12 @@ if (app === 'minicad-gui') {
     fs.writeFileSync('minicad-gui.json', JSON.stringify(args));
     process.exit();
 }
+if (app === 'egp-gui') {
+    fs.writeFileSync('egp-gui.json', JSON.stringify(args));
+    setInterval(() => { if (fs.existsSync('egp-gui-close')) process.exit(0); }, 40);
+    setTimeout(() => process.exit(2), 10000);
+    return;
+}
 let report = { app, args, cwd: process.cwd() };
 if (output >= 0) {
     const destination = args[output + 1];
@@ -228,13 +234,38 @@ process.stdout.write(JSON.stringify(report));
         path.join(root, 'drawing.dxf'),
     ]);
 
-    const simulation = await command('simulateNc', {
-        inputs: { source: program },
-        parameters: { language: 'fanuc_turn' },
-    });
-    assert.equal(simulation.steps[0].report.app, 'egp-gui');
-    assert.deepEqual(simulation.steps[0].args, ['--simulate', program, '--lang', 'fanuc_turn']);
-    assert.equal(simulation.steps[0].simulation.status, 'submitted');
+    const manifest = path.join(root, 'simulation.json');
+    const simulationRequest = { inputs: { source: program, bundle: manifest }, parameters: { language: 'fanuc_turn' } };
+    const missingBundle = await vscode.commands.executeCommand('cadcam.simulateNc', simulationRequest);
+    assert.equal(missingBundle.status, 'error');
+    assert.match(missingBundle.error, /simulation\.json/);
+    await writeFile(manifest, JSON.stringify({ version: 2, dialect: 'fanuc_mill' }));
+    const wrongLanguage = await vscode.commands.executeCommand('cadcam.simulateNc', simulationRequest);
+    assert.equal(wrongLanguage.status, 'error');
+    assert.deepEqual(wrongLanguage.steps, []);
+    await writeFile(manifest, JSON.stringify({ version: 2, dialect: 'fanuc_turn' }));
+    const expectedArgs = ['--simulate', program, '--lang', 'fanuc_turn', '--bundle', manifest];
+    const desktopLog = path.join(root, 'egp-gui.json');
+    try {
+        const simulation = await command('simulateNc', simulationRequest);
+        assert.deepEqual(simulation.steps[0].args, expectedArgs);
+        assert.equal(simulation.steps[0].exitCode, null);
+        assert.deepEqual(simulation.steps[0].simulation, { status: 'submitted', completion: 'unreported' });
+        for (let attempt = 0; attempt < 50; attempt++) {
+            if (
+                await access(desktopLog).then(
+                    () => true,
+                    () => false,
+                )
+            ) {
+                break;
+            }
+            await delay(40);
+        }
+        assert.deepEqual(JSON.parse(await readFile(desktopLog, 'utf8')), expectedArgs);
+    } finally {
+        await writeFile(path.join(root, 'egp-gui-close'), '');
+    }
     const automatic = await command('simulateNc', { inputs: { source: program } });
     assert.equal(automatic.steps[0].report.app, 'egp');
 

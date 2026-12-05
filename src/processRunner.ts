@@ -150,18 +150,33 @@ export async function runProcess(
     });
 }
 
-export async function openInProgram(launcher: Launcher, file: string, cwd: string) {
-    await new Promise<void>((resolve, reject) => {
-        const child = spawn(launcher.path, [...(launcher.args ?? []), file], {
-            cwd: launcher.cwd ?? cwd,
+export async function launchProgram(
+    launcher: Launcher,
+    args: string[],
+    cwd: string,
+    context?: RunContext,
+): Promise<ProcessResult> {
+    const argv = [...(launcher.args ?? []), ...args];
+    const workdir = launcher.cwd ?? cwd;
+    if (context) {
+        checkCancelled(context.signal);
+        context.log(`\n> ${JSON.stringify([launcher.path, ...argv])}\n  cwd: ${workdir}\n`);
+    }
+    return new Promise((resolve, reject) => {
+        const child = spawn(launcher.path, argv, {
+            cwd: workdir,
             shell: false,
             detached: true,
             stdio: 'ignore',
         });
-        child.once('error', reject);
+        child.once('error', (error) => {
+            reject(
+                new Error(t('Could not run {0} in {1}: {2}', launcher.path, workdir, error.message), { cause: error }),
+            );
+        });
         child.once('spawn', () => {
             child.unref();
-            resolve();
+            resolve({ exitCode: null, signal: null, stdout: '', stderr: '' });
         });
     });
 }

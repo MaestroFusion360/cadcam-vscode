@@ -87,6 +87,7 @@ export interface RunResult {
     status: 'ok' | 'error' | 'cancelled';
     steps: StepResult[];
     files: string[];
+    warnings?: string[];
     runDirectory?: string;
     error?: string;
 }

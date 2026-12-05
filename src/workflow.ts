@@ -8,6 +8,7 @@ import {
     requireNew,
     reserve,
 } from './destinations';
+import { manifestLanguage, resolveEgpLanguage } from './egp';
 import { nativePaths } from './nativeCommands';
 import { t } from './localization';
 import {
@@ -25,7 +26,7 @@ import {
     strings,
 } from './model';
 import { expand } from './presets';
-import { RunContext, checkCancelled, runProcess } from './processRunner';
+import { RunContext, checkCancelled, launchProgram, runProcess } from './processRunner';
 import { resolveWorkingDirectory } from './settings';
 import { writeSimulationBundle } from './simulation';
 
@@ -45,10 +46,16 @@ export interface Job {
     report?: string;
     overwrite?: boolean;
     bundle?: { source: string; program: string; manifest: string };
-    allowGui?: boolean;
+    prepared?: boolean;
 }
 
-export async function preparePreset(preset: Preset, settings: Settings, options: RunOptions, prompts?: Prompts) {
+export async function preparePreset(
+    preset: Preset,
+    settings: Settings,
+    options: RunOptions,
+    prompts?: Prompts,
+    suggestOutput?: (variables: Readonly<Record<string, string>>) => Promise<string>,
+) {
     if (!preset.steps.length) {
         throw new Error(t('Scenario "{0}" has no steps.', preset.name));
     }
@@ -137,12 +144,15 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
     variables.outputDirectory = directory;
     variables.runDirectory = directory;
     for (const [key, field] of fields) {
-        const suggested = path.resolve(directory, expand(field.path ?? key, variables));
-        const value = Object.hasOwn(outputValues, key)
-            ? outputValues[key]
-            : prompts && !options.outputDirectory && missing.length === 1
-              ? await prompts.output(field, suggested)
-              : suggested;
+        let value: string | undefined = outputValues[key];
+        if (!Object.hasOwn(outputValues, key)) {
+            const name = suggestOutput ? await suggestOutput(variables) : expand(field.path ?? key, variables);
+            const suggested = path.resolve(directory, name);
+            value =
+                prompts && !options.outputDirectory && missing.length === 1
+                    ? await prompts.output(field, suggested)
+                    : suggested;
+        }
         if (value === undefined) {
             return;
         }
@@ -184,7 +194,7 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
             cwd: stepCwd,
             launcher,
             bundle,
-            allowGui: true,
+            prepared: true,
             report: step.report && stepPath(step.report),
             inputs: step.inputs
                 ?.map((value) => expand(value, variables))
@@ -207,40 +217,43 @@ export async function preparePreset(preset: Preset, settings: Settings, options:
     return { jobs, directory, resolved };
 }
 
-function useGui(job: Job, settings: Settings) {
+async function simulationDesktop(job: Job, settings: Settings): Promise<Job | undefined> {
     const gui = settings.gui.egp;
-    if (!job.allowGui || job.app !== 'egp' || job.args[0] !== 'simulate' || !gui) {
-        return job;
+    if (!job.prepared || job.app !== 'egp' || job.args[0] !== 'simulate' || !gui || job.report) {
+        return;
     }
-    // The desktop entry point requires an explicit language. Let the CLI detect it for Auto.
+    // Keep Auto on the CLI so EGP can validate the bundle before starting its desktop app.
     const [, source, ...options] = job.args;
     if (!source || source.startsWith('-') || ![2, 4].includes(options.length)) {
-        return job;
+        return;
     }
     const parameters = new Map<string, string>();
     for (let index = 0; index < options.length; index += 2) {
         const [flag, value] = options.slice(index, index + 2);
         if (!['--lang', '--bundle'].includes(flag) || !value || value.startsWith('-') || parameters.has(flag)) {
-            return job;
+            return;
         }
         parameters.set(flag, value);
     }
     const language = parameters.get('--lang');
     if (language !== 'fanuc_mill' && language !== 'fanuc_turn') {
-        return job;
+        return;
     }
     const cwd = job.launcher.cwd ?? job.cwd;
     const bundle = parameters.get('--bundle');
+    const program = path.resolve(cwd, source);
+    const manifest = bundle && path.resolve(cwd, bundle);
+    if (manifest) {
+        const dialect = await manifestLanguage(manifest);
+        if (dialect !== language) {
+            throw new Error(t('The EGP simulation manifest requires {0}.', dialect));
+        }
+    }
     return {
         ...job,
         launcher: gui,
-        args: [
-            '--simulate',
-            path.resolve(cwd, source),
-            '--lang',
-            language,
-            ...(bundle ? ['--bundle', path.resolve(cwd, bundle)] : []),
-        ],
+        args: ['--simulate', program, '--lang', language, ...(manifest ? ['--bundle', manifest] : [])],
+        inputs: [...new Set([...(job.inputs ?? []), program, ...(manifest ? [manifest] : [])])],
     };
 }
 
@@ -379,7 +392,9 @@ export async function execute(
             checkCancelled(context.signal);
             const label = `${index + 1}/${jobs.length} ${job.app} ${job.args.slice(0, job.app === 'minicad' && ['3d', 'cad', 'cam'].includes(job.args[0]) ? 2 : 1).join(' ')}`;
             progress(label, index);
-            for (const filename of job.inputs ?? []) {
+            const desktop = await simulationDesktop(job, settings);
+            const launch = desktop ?? job;
+            for (const filename of launch.inputs ?? []) {
                 await stat(filename).catch((error) => {
                     throw new Error(t('Input is unavailable: {0} ({1})', filename, message(error)));
                 });
@@ -392,36 +407,48 @@ export async function execute(
             for (const output of outerDestinations(outputs)) {
                 await mkdir(path.dirname(output.path), { recursive: true });
             }
-            const run = async (job: Job, args = job.args, simulate = false) => {
-                const details = await runProcess(job.launcher, args, job.cwd, context, simulate);
+            const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation') => {
+                const details =
+                    mode === 'desktop'
+                        ? await launchProgram(job.launcher, args, job.cwd, context)
+                        : await runProcess(job.launcher, args, job.cwd, context, mode === 'simulation');
                 const step: StepResult = { app: job.app, args, ...details };
                 result.steps.push(step);
-                if (simulate && step.exitCode === 0) {
+                if (mode === 'desktop' || (mode === 'simulation' && step.exitCode === 0)) {
                     step.simulation = { status: 'submitted', completion: 'unreported' };
                     context.log('[simulation] Request submitted to EGP. Playback completion is unreported.\n');
                 }
                 checkCancelled(context.signal);
-                if (step.exitCode !== 0) {
+                if (mode !== 'desktop' && step.exitCode !== 0) {
                     throw new Error(failure(step));
                 }
                 return step;
             };
             try {
-                const launch = useGui(job, settings);
-                const step = await run(launch, postprocess?.args ?? launch.args, simulationRequest(job));
+                const mode = desktop ? 'desktop' : simulationRequest(job) ? 'simulation' : undefined;
+                const args =
+                    !desktop && job.prepared && job.app === 'egp'
+                        ? await resolveEgpLanguage(job.args, job.launcher.cwd ?? job.cwd)
+                        : (postprocess?.args ?? launch.args);
+                const step = await run(launch, args, mode);
                 if (job.bundle && postprocess) {
                     const source = await verifyBundleSource(job, job.bundle, step.report);
                     const listArgs = [
                         'cam',
                         'list',
                         '--json',
+                        '--summary',
                         ...(postprocess.units === undefined ? [] : [`--units=${postprocess.units}`]),
                         '--',
                         source,
                     ];
                     const { report } = await run(job, listArgs);
                     checkCancelled(context.signal);
-                    await writeSimulationBundle(report, job.bundle.program, job.bundle.manifest);
+                    const warning = await writeSimulationBundle(report, job.bundle.program, job.bundle.manifest);
+                    if (warning) {
+                        (result.warnings ??= []).push(warning);
+                        context.log(`[warning] ${warning}\n`);
+                    }
                 }
                 if (job.report) {
                     if (step.report === undefined) {

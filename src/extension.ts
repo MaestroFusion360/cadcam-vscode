@@ -6,7 +6,7 @@ import { cancelled, commandIds, CommandPrompts, createCommands, Invocation, pars
 import { configureApplications, settingsFor } from './configuration';
 import { setTranslator, t } from './localization';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
-import { openInProgram } from './processRunner';
+import { launchProgram } from './processRunner';
 import { Job, execute, planJob } from './workflow';
 import { assertWithinRoots } from './destinations';
 import { registerSidebar } from './sidebar';
@@ -52,7 +52,7 @@ async function openResult(file: string, settings: Settings) {
     } else if (editors.has(extension)) {
         await vscode.window.showTextDocument(uri, { preview: true });
     } else if (drawings.has(extension) && settings.gui.minicad) {
-        await openInProgram(settings.gui.minicad, file, settings.workingDirectory);
+        await launchProgram(settings.gui.minicad, [file], settings.workingDirectory);
     } else if (!(await vscode.env.openExternal(uri))) {
         throw new Error(t('Could not open {0} with the system file association.', file));
     }
@@ -268,7 +268,11 @@ async function run(
         const summary = [saved, simulation].filter(Boolean).join(' ') || t('CAD/CAM finished.');
         const open = commandText('openResult').title;
         const show = t('Show Output');
-        void vscode.window.showInformationMessage(summary, ...(files.length ? [open, show] : [show])).then((action) => {
+        const actions = files.length ? [open, show] : [show];
+        const notification = result.warnings?.length
+            ? vscode.window.showWarningMessage([...result.warnings, summary].join(' '), ...actions)
+            : vscode.window.showInformationMessage(summary, ...actions);
+        void notification.then((action) => {
             if (action === open) {
                 void pickResult(result.files).catch((error) => showError(error, true));
             }

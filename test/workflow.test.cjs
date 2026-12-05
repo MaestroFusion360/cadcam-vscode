@@ -33,7 +33,11 @@ async function workspace(t) {
             '    process.exit(0);',
             '}',
             'if (action === "cam" && args[0] === "list") {',
-            '    console.log(JSON.stringify({ setup: { machine: "milling", lcs: "wcs", wcs: "G54", stock: [0, 1, 0, 1, -1, 0] },',
+            '    const project = fs.readFileSync(args.at(-1), "utf8");',
+            '    const postprocessor = ["sin840d", "itnc530"].includes(project) ? project : "fanuc";',
+            '    const milling_cylinder = project === "cylinder" ? [0.5, 0.5, 1, -1, 0] : null;',
+            '    console.log(JSON.stringify({ setup: { machine: "milling", lcs: "wcs", wcs: "G54", stock: [0, 1, 0, 1, -1, 0],',
+            '        postprocessor, milling_cylinder },',
             '        operations: [{ lcs: "wcs", parameters: { tool: 1 } }], tools: [{ number: 1, type: "mill_flat" }] }));',
             '    process.exit(0);',
             '}',
@@ -285,12 +289,32 @@ test('uses the reported postprocess source and rejects a different bundle projec
     });
     const accepted = await execute(right.jobs, settings, context());
     assert.equal(accepted.status, 'ok', accepted.error);
-    assert.deepEqual(accepted.steps[1].args, ['cam', 'list', '--json', '--units=4', '--', path.basename(source)]);
+    assert.deepEqual(accepted.steps[1].args, [
+        'cam',
+        'list',
+        '--json',
+        '--summary',
+        '--units=4',
+        '--',
+        path.basename(source),
+    ]);
     assert.ok(accepted.files.includes(path.join(right.directory, 'simulation.json')));
+    assert.equal(accepted.warnings, undefined);
     assert.deepEqual(accepted.steps[2].simulation, {
         status: 'submitted',
         completion: 'unreported',
     });
+
+    await writeFile(source, 'cylinder');
+    const round = await preparePreset(preset, settings, { inputs: { project: source }, outputDirectory: 'round' });
+    const logs = [];
+    const boxed = await execute(round.jobs, settings, { ...context(), log: (line) => logs.push(line) });
+    assert.equal(boxed.status, 'ok', boxed.error);
+    assert.equal(boxed.warnings.length, 1);
+    assert.match(boxed.warnings[0], /rectangular box enclosing the cylindrical/);
+    assert.ok(logs.some((line) => line.includes(boxed.warnings[0])));
+    const manifest = JSON.parse(await readFile(path.join(round.directory, 'simulation.json'), 'utf8'));
+    assert.deepEqual(manifest.stock, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, zmin: -1, zmax: 0 });
 });
 
 test('reports EGP handoff as submission and preserves diagnostics on failure', async (t) => {
@@ -574,6 +598,85 @@ test('NC export uses the selected controller extension and preserves automatic d
     assert.deepEqual(regular.files, [path.join(settings.outputDirectory, 'export.nc')]);
     assert.ok(!regular.steps[0].args.includes('--lang'));
     assert.ok(!regular.steps[0].args.includes('--target-dialect'));
+});
+
+test('CAM postprocess suggests controller extensions for explicit and saved postprocessors', async (t) => {
+    const { root, settings } = await workspace(t);
+    const commands = createCommands(builtinPath, commandText);
+    const source = path.join(root, 'project.cnc');
+    const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+    for (const [postprocessor, extension] of [
+        ['itnc530', 'h'],
+        ['sin840d', 'mpf'],
+    ]) {
+        await writeFile(source, postprocessor);
+        for (const parameters of [{ postprocessor }, undefined]) {
+            const outputDirectory = path.join(root, `${postprocessor}-${parameters ? 'explicit' : 'saved'}`);
+            const result = await commands.invoke(
+                'postprocess',
+                { inputs: { source }, parameters, outputDirectory },
+                settings,
+                run,
+            );
+            assert.equal(result.status, 'ok', result.error);
+            assert.deepEqual(result.files, [path.join(outputDirectory, `program.${extension}`)]);
+            assert.equal(result.steps[0].args.includes('--postprocessor'), !!parameters);
+        }
+    }
+    const explicit = path.join(root, 'custom.nc');
+    const result = await commands.invoke(
+        'postprocess',
+        { inputs: { source }, outputs: { result: explicit } },
+        settings,
+        run,
+    );
+    assert.equal(result.status, 'ok', result.error);
+    assert.deepEqual(result.files, [explicit]);
+    const named = await commands.invoke(
+        'postprocess',
+        { inputs: { source }, parameters: { programName: 'named.h' } },
+        settings,
+        run,
+    );
+    assert.equal(named.status, 'ok', named.error);
+    assert.deepEqual(named.files, [path.join(settings.outputDirectory, 'named.h')]);
+});
+
+test('EGP Auto uses the NC milling header or simulation manifest and respects an explicit language', async (t) => {
+    const { root, settings } = await workspace(t);
+    const commands = createCommands(builtinPath, commandText);
+    const source = path.join(root, 'program.nc');
+    const manifest = path.join(root, 'simulation.json');
+    const run = (_, jobs, directory) => execute(jobs, settings, context(), undefined, directory);
+    await writeFile(source, 'N10G21G017G90\nG1 X20 Y10\nM30\n');
+    const analyze = await commands.invoke('analyzeGCode', { inputs: { source } }, settings, run);
+    assert.equal(analyze.status, 'ok', analyze.error);
+    assert.deepEqual(analyze.steps[0].args.slice(-2), ['--lang', 'fanuc_mill']);
+    await writeFile(source, '(G17 MILLING)\nG18 G96\nG1 X20 Z-10\nM30\n');
+    const turn = await commands.invoke('simulateNc', { inputs: { source } }, settings, run);
+    assert.deepEqual(turn.steps[0].args, ['simulate', source]);
+    for (const [data, language] of [
+        [{ version: 1 }, 'fanuc_mill'],
+        [{ version: 2, dialect: 'fanuc_mill' }, 'fanuc_mill'],
+        [{ version: 2, dialect: 'fanuc_turn' }, 'fanuc_turn'],
+    ]) {
+        await writeFile(manifest, JSON.stringify(data));
+        const simulated = await commands.invoke('simulateNc', { inputs: { source, bundle: manifest } }, settings, run);
+        assert.equal(simulated.status, 'ok', simulated.error);
+        assert.deepEqual(simulated.steps[0].args, ['simulate', source, '--bundle', manifest, '--lang', language]);
+    }
+    const explicit = await commands.invoke(
+        'simulateNc',
+        { inputs: { source, bundle: manifest }, parameters: { language: 'fanuc_mill' } },
+        settings,
+        run,
+    );
+    assert.deepEqual(explicit.steps[0].args.slice(-2), ['--lang', 'fanuc_mill']);
+    await writeFile(manifest, '{');
+    const invalid = await commands.invoke('simulateNc', { inputs: { source, bundle: manifest } }, settings, run);
+    assert.equal(invalid.status, 'error');
+    assert.match(invalid.error, /Could not read the EGP simulation manifest/);
+    assert.deepEqual(invalid.steps, []);
 });
 
 test('batch NC export passes the milling profile and DXF uses its ordinary options', async (t) => {

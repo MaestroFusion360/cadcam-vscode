@@ -110,5 +110,7 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         encoding: 'utf8',
         flag: 'wx',
     });
-    return bundle;
+    if (Array.isArray(setup.milling_cylinder)) {
+        return t('EGP will simulate a rectangular box enclosing the cylindrical milling stock.');
+    }
 }

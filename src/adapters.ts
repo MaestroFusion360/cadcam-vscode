@@ -237,14 +237,14 @@ export const operations = [
             })),
         ],
         { source: drawing },
-        file('NC program', '${programName}', ...program.extensions!, 'iso', 'gcode'),
+        file('NC program', 'program.nc', ...program.extensions!, 'iso', 'gcode'),
         {
             postprocessor: {
                 label: 'Postprocessor',
                 choices: ['Saved Setup', 'fanuc', 'itnc530', 'sin840d', 'amada_laser'],
                 default: 'Saved Setup',
             },
-            programName: { label: 'Suggested NC filename', default: 'program.nc', prompt: false },
+            programName: { label: 'Suggested NC filename', optional: true, prompt: false },
         },
     ),
     // EGP analyzes, exports, and simulates the generated NC files.
