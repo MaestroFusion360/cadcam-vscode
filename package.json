@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
   "license": "MIT",
@@ -41,30 +41,81 @@
   "scripts": {
     "build": "npm ci && npm run package",
     "check": "npm run lint && npm run format:check && npm run compile",
-    "compile": "tsc -p .",
-    "format": "prettier --write src test",
-    "format:check": "prettier --check src test",
-    "lint": "eslint src test --max-warnings 0",
-    "lint:fix": "eslint src test --fix",
+    "compile": "tsc -p . && node scripts/prepare-preview.cjs",
+    "format": "prettier --write src test resources/preview/*.{js,css} scripts/prepare-preview.cjs",
+    "format:check": "prettier --check src test resources/preview/*.{js,css} scripts/prepare-preview.cjs",
+    "lint": "eslint src test resources/preview/*.js scripts/prepare-preview.cjs --max-warnings 0",
+    "lint:fix": "eslint src test resources/preview/*.js scripts/prepare-preview.cjs --fix",
     "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
-    "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --no-rewrite-relative-links --out dist",
+    "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "npm run compile"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@fontsource/arimo": "5.3.0",
+    "@mlightcad/cad-simple-viewer": "1.8.2",
+    "@mlightcad/cad-svg-plugin": "1.8.2",
     "@types/node": "^22.0.0",
     "@types/vscode": "1.100.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.9.1",
+    "esbuild": "0.27.2",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.14.0",
+    "pdfjs-dist": "6.5.438",
     "prettier": "^3.10.1",
+    "three": "0.186.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0"
   },
   "contributes": {
+    "configurationDefaults": {
+      "workbench.editorAssociations": {
+        "*.pdf": "cadcam.engineeringPreview"
+      }
+    },
+    "customEditors": [
+      {
+        "viewType": "cadcam.engineeringPreview",
+        "displayName": "CAD/CAM",
+        "selector": [
+          {
+            "filenamePattern": "*.dxf"
+          },
+          {
+            "filenamePattern": "*.cnc"
+          },
+          {
+            "filenamePattern": "*.step"
+          },
+          {
+            "filenamePattern": "*.stp"
+          },
+          {
+            "filenamePattern": "*.stl"
+          },
+          {
+            "filenamePattern": "*.pdf"
+          },
+          {
+            "filenamePattern": "*.{[nN][cC],[mM][pP][fF],[sS][pP][fF],[pP][tT][pP],[tT][aA][pP],[gG][cC][oO][dD][eE]}"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "cadcam.engineeringNcPreview",
+        "displayName": "CAD/CAM",
+        "selector": [
+          {
+            "filenamePattern": "*.{[hH],[iI][sS][oO]}"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {

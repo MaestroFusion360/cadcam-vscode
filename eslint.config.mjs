@@ -29,5 +29,9 @@ export default [
             '@typescript-eslint/no-require-imports': 'off',
         },
     },
+    {
+        files: ['resources/preview/*.js'],
+        languageOptions: { globals: { ...globals.browser, acquireVsCodeApi: 'readonly', occtimportjs: 'readonly' } },
+    },
     prettier,
 ];

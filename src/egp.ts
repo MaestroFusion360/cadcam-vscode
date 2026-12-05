@@ -46,7 +46,7 @@ async function hasMillingHeader(filename: string) {
 
 export async function resolveEgpLanguage(args: string[], cwd: string) {
     const [command, source] = args;
-    if (!['analyze', 'export', 'simulate'].includes(command) || !source || source.startsWith('-')) {
+    if (!['analyze', 'export', 'simulate', 'trace'].includes(command) || !source || source.startsWith('-')) {
         return args;
     }
     const separator = args.indexOf('--');

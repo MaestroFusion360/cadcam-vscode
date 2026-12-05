@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { activeFileKind } from './activeFile';
 import { operations } from './adapters';
 import { commandText } from './commandText';
-import { commandIds } from './commands';
+import { commandApplication, commandIds, commandScope } from './commands';
 import { t } from './localization';
 import { record } from './model';
 
@@ -13,7 +14,9 @@ function escapeHtml(value: string) {
 
 function commandButton(id: string) {
     const { title, description } = commandText(id);
-    return `<button type="button" data-command="${escapeHtml(id)}" title="${escapeHtml(description)}">${escapeHtml(title)}</button>`;
+    const app = commandApplication(id);
+    const scope = commandScope(id);
+    return `<button type="button" data-command="${escapeHtml(id)}"${app ? ` data-app="${app}"` : ''}${scope ? ` data-scope="${scope}"` : ''} title="${escapeHtml(description)}">${escapeHtml(title)}</button>`;
 }
 
 function commandsHtml() {
@@ -70,11 +73,17 @@ ${other.join('\n')}
     const buttons = [...commands.querySelectorAll('button')];
     const groups = [...commands.querySelectorAll('details')];
     filter.value = vscode.getState()?.query ?? '';
+    let activeKind = '';
+    function matchesKind(button) {
+        if (!activeKind) return true;
+        const app = button.dataset.app;
+        return !app || app === activeKind || button.dataset.scope === 'folder';
+    }
     function applyFilter() {
         const query = filter.value.trim().toLocaleLowerCase();
         for (const button of buttons) {
             const text = [button.textContent, button.title, button.dataset.command].join(' ').toLocaleLowerCase();
-            button.hidden = !text.includes(query);
+            button.hidden = !matchesKind(button) || !text.includes(query);
         }
         for (const group of groups) {
             group.hidden = !group.querySelector('button:not([hidden])');
@@ -82,6 +91,11 @@ ${other.join('\n')}
         }
         document.querySelector('#empty').hidden = buttons.some(button => !button.hidden);
     }
+    window.addEventListener('message', event => {
+        if (event.data?.type !== 'activeKind') return;
+        activeKind = event.data.kind || '';
+        applyFilter();
+    });
     filter.addEventListener('input', () => {
         vscode.setState({ query: filter.value });
         applyFilter();
@@ -91,6 +105,7 @@ ${other.join('\n')}
         if (button) vscode.postMessage({ command: button.dataset.command });
     });
     applyFilter();
+    vscode.postMessage({ ready: true });
 </script>
 </body>
 </html>`;
@@ -103,15 +118,31 @@ export function registerCommandsView(context: vscode.ExtensionContext) {
                 view.title = t('Commands');
                 view.webview.options = { enableScripts: true, localResourceRoots: [] };
                 view.webview.html = commandsHtml();
+                const refreshKind = async () => {
+                    const kind = (await activeFileKind()) ?? '';
+                    await view.webview.postMessage({ type: 'activeKind', kind }).then(undefined, () => undefined);
+                };
+                const tabListener = vscode.window.tabGroups.onDidChangeTabs(() => void refreshKind());
+                const groupListener = vscode.window.tabGroups.onDidChangeTabGroups(() => void refreshKind());
+                const editorListener = vscode.window.onDidChangeActiveTextEditor(() => void refreshKind());
                 const listener = view.webview.onDidReceiveMessage(async (input: unknown) => {
                     if (!record(input)) {
+                        return;
+                    }
+                    if (input.ready === true) {
+                        await refreshKind();
                         return;
                     }
                     if (typeof input.command === 'string' && commandIds.includes(input.command)) {
                         await vscode.commands.executeCommand(`cadcam.${input.command}`);
                     }
                 });
-                view.onDidDispose(() => listener.dispose());
+                view.onDidDispose(() => {
+                    listener.dispose();
+                    tabListener.dispose();
+                    groupListener.dispose();
+                    editorListener.dispose();
+                });
             },
         }),
     );

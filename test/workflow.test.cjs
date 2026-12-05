@@ -9,6 +9,7 @@ const { execute, planJob, preparePreset, rawJob } = require('../out/workflow');
 const { createCommands } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { loadPresets, parsePresets } = require('../out/presets');
+const { previewTrace } = require('../out/previewTrace');
 
 const project = path.resolve(__dirname, '..');
 const fixtures = path.join(project, 'examples');
@@ -61,6 +62,46 @@ async function workspace(t) {
 const context = (controller = new AbortController()) => ({
     signal: controller.signal,
     log() {},
+});
+
+test('engineering preview preserves resolved EGP helices and physical lathe coordinates', () => {
+    const report = previewTrace({
+        ok: false,
+        complete: false,
+        diagnostics: [{ line: 7, message: 'Unsupported operation' }],
+        motions: [
+            { move: 0, start_x: 0, start_y: 0, start_z: 0, end_x: 20, end_y: 0, end_z: 0, x_scale: 0.5 },
+            {
+                move: 3,
+                start_x: 20,
+                start_y: 0,
+                start_z: 0,
+                end_x: 0,
+                end_y: 0,
+                end_z: -10,
+                x_scale: 0.5,
+                arc: { center: [0, 0, 0], plane: 18, sweep: Math.PI / 2, clockwise: true },
+            },
+            {
+                move: 3,
+                start_x: 10,
+                start_y: 0,
+                start_z: 0,
+                end_x: 10,
+                end_y: 0,
+                end_z: -4,
+                arc: { center: [0, 0, 0], plane: 17, sweep: Math.PI * 2, clockwise: false },
+            },
+        ],
+    });
+    assert.deepEqual([...new Float64Array(report.rapid)], [0, 0, 0, 10, 0, 0]);
+    const cut = new Float64Array(report.cutting);
+    const vertices = Array.from({ length: cut.length / 3 }, (_, index) => cut.slice(index * 3, index * 3 + 3));
+    assert.ok(vertices.some(([x, y, z]) => Math.abs(x - Math.sqrt(50)) < 1e-8 && y === 0 && Math.abs(z + x) < 1e-8));
+    assert.ok(vertices.some(([x, y, z]) => Math.abs(x) < 1e-8 && Math.abs(y - 10) < 1e-8 && Math.abs(z + 1) < 1e-8));
+    assert.deepEqual([...cut.slice(-3)], [10, 0, -4]);
+    assert.equal(report.complete, false);
+    assert.deepEqual(report.diagnostics, ['Line 7: Unsupported operation']);
 });
 
 test('passes each argument unchanged and returns stdout JSON and output paths', async (t) => {

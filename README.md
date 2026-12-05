@@ -1,13 +1,61 @@
 # CAD/CAM Tools for VS Code
 
-CAD/CAM Tools is a Visual Studio Code extension for working with drawings, 3D models, CAM projects and NC programs. It connects VS Code to [MiniCAD](https://github.com/MaestroFusion360/minicad-site) and [Easy G-Code Plot (EGP)](https://github.com/MaestroFusion360/easy_gcode_plot), allowing engineering workflows to be run directly from the workspace.
+<!-- markdownlint-disable MD033 -->
 
-The extension uses the local MiniCAD and EGP executables. Geometry calculations, toolpath generation and G-code analysis are performed by those applications. Commands work offline.
+<p align="center">
+  <img src="resources/cadcam-vscode.png" alt="CAD/CAM Tools">
+</p>
+
+CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engineering drawings, 3D models and PDF documentation, and optional integration with CAD/CAM applications for automated engineering workflows.
+
+**DXF, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
+
+## Features and application requirements
+
+| Feature | External application required |
+| --- | --- |
+| View DXF drawings | None — built-in MLightCAD viewer |
+| View STEP and STP models | None — built-in OCCT WASM viewer |
+| View binary and ASCII STL models | None — built-in Three.js viewer |
+| View PDF documents | None — built-in PDF.js viewer |
+| View saved MiniCAD `.cnc` projects | None — reads saved toolpaths or the embedded DXF |
+| CAD and 3D commands, CAM operations, toolpath generation and postprocessing | MiniCAD CLI |
+| G-code analysis, NC toolpath previews and NC/DXF exports | EGP CLI |
+| Open a CNC project in MiniCAD | MiniCAD desktop application |
+| Launch machining simulations or open an NC program in EGP | EGP desktop application; EGP CLI where required by the operation |
+| Combined MiniCAD-to-EGP workflows | Both MiniCAD and EGP |
+
+[MiniCAD](https://github.com/MaestroFusion360/minicad-site) and [Easy G-Code Plot (EGP)](https://github.com/MaestroFusion360/easy_gcode_plot) are optional installations. Install only the application needed for the engineering operations you intend to use. Commands that invoke MiniCAD or EGP cannot run without the corresponding executable. Geometry calculations, toolpath generation and G-code analysis are performed by those applications, not by the extension itself. All these operations work offline.
+
+## Built-in viewers — no MiniCAD or EGP required
+
+In the Explorer, open DXF, STEP, STP, STL or PDF files directly in the built-in viewers. No external CAD/CAM application is needed. Split or move the tab to view documentation beside drawings and models.
+
+- DXF drawings open directly in MLightCAD. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing.
+- STEP, STP and STL models open with orbit, pan and zoom. **Wireframe** shows boundary and crease edges. STEP and STP use OCCT WASM. Binary and ASCII STL use the local Three.js loader. Click a face of the view cube to change the projection, or a corner to return to isometric view.
+- In PDF previews, **Ctrl+wheel** (or **Command+wheel** on macOS) zooms around the pointer. The wheel alone scrolls through the document.
+- PDF documentation opens locally in PDF.js with scrolling, selectable text, page navigation and zoom.
+- **Export TXT** (at the end of the left toolbar group, before zoom) extracts the PDF text layer into a `.txt` file. Scanned PDFs without a text layer report that no extractable text was found.
+
+## CNC project and NC program previews
+
+Open CNC, NC, MPF, SPF, PTP, TAP or GCODE files from the Explorer. For `.h` and `.iso` programs, select **Open With → CAD/CAM** to keep their usual editor associations.
+
+MiniCAD `.cnc` project archives open offline in the built-in viewer without installing MiniCAD or EGP. The viewer reads saved toolpaths from `cam.json` and displays `drawing.dxf` if the archive has no usable trajectories. Generating new toolpaths and postprocessing require MiniCAD CLI. The **Open in MiniCAD** button launches the MiniCAD desktop application; it is disabled with a setup hint until the executable is found.
+
+Plain-text `.cnc` files are handled as NC programs. They require EGP CLI (`easy_gcode_plot_cli trace`) to calculate the preview trajectory, just like `.nc`, `.mpf` and other NC programs.
+
+- CNC and NC toolpaths open in **XY**. CNC uses the plane selector next to zoom. NC uses the view cube. The slider below either view scrubs through movements in execution order.
+- **G0** toggles rapid moves. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
+
+**Export SVG** writes the displayed DXF or MiniCAD CNC drawing as vectors. Other CAD/CAM exports capture the visible view at up to three times its displayed size. 3D models and NC trajectories retain the current orientation and zoom in both export formats.
 
 ## Getting started
 
+For standalone viewing, simply install the extension and open a supported file from the Explorer. To run CAD/CAM or G-code commands, follow these steps:
+
 1. Open a trusted workspace in VS Code.
-2. On Windows, MiniCAD installed with setup is detected automatically. For a portable/source build or EGP, run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
+2. Install MiniCAD, EGP or both, depending on the commands you need. On Windows, MiniCAD installed with setup is detected automatically. For a portable/source build or EGP, run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
 3. Open the Command Palette (`Ctrl+Shift+P`) and type `CAD/CAM:`.
 4. Select a command and follow the prompts to choose input files, parameters and output paths.
 
@@ -27,7 +75,9 @@ In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the 
 
 All commands use the `CAD/CAM:` prefix.
 
-### CAD and 3D
+Commands use the file from the active editor or preview tab as their default input. When an NC program is open in the preview, **Analyze G-Code**, **Export NC**, **Export DXF**, **Simulate NC** and the other EGP commands take it without asking for a file. DXF, MiniCAD `.cnc` project, STEP and STL previews do the same for MiniCAD commands. The Commands list is filtered by the active file type: MiniCAD commands for drawings and 3D models, EGP commands for NC programs. Batch analysis and batch export remain folder-based and are always shown.
+
+### CAD and 3D — requires MiniCAD CLI
 
 | Command | Description |
 | --- | --- |
@@ -41,7 +91,7 @@ All commands use the `CAD/CAM:` prefix.
 | Export 3D Model | Export a scene or selected body as STEP or STL. |
 | Transfer 3D to CAM | Transfer a scene body to a CAM project. |
 
-### CAM
+### CAM — requires MiniCAD CLI
 
 | Command | Description |
 | --- | --- |
@@ -51,7 +101,9 @@ All commands use the `CAD/CAM:` prefix.
 | Postprocess | Generate an NC program using the saved Setup or a selected postprocessor. |
 | Run MiniCAD Command | Run a MiniCAD command with custom arguments. |
 
-### G-code
+### G-code — requires EGP
+
+Analysis, export and raw CLI commands require EGP CLI. **Simulate NC** launches the EGP desktop application.
 
 | Command | Description |
 | --- | --- |
@@ -65,6 +117,8 @@ All commands use the `CAD/CAM:` prefix.
 
 ### Workflows and results
 
+Presets require the applications used by their steps. Opening an existing result in a standalone viewer and configuring application paths do not require both applications.
+
 | Command | Description |
 | --- | --- |
 | Run Preset | Run a sequence of engineering operations. |
@@ -75,15 +129,15 @@ All commands use the `CAD/CAM:` prefix.
 
 Use **CAD/CAM: Run Preset** to select a built-in workflow.
 
-| Preset | Result |
-| --- | --- |
-| CAD recipe → DXF → SVG | DXF drawing and SVG preview from a CAD recipe. |
-| 3D recipe → model → STEP | STEP model and geometry report from a 3D scene recipe. |
-| Drawing → 3D model → STEP | STEP model from closed DXF profiles, extruded to the chosen thickness. |
-| 3D scene → CAM project | CNC project with reference geometry from a selected scene body. |
-| Drawing → CAM → NC | CAM project and FANUC NC program from a drawing and CAM recipe. |
-| NC → EGP analysis | JSON report for an NC program. |
-| MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations. |
+| Preset | Result | Required application(s) |
+| --- | --- | --- |
+| CAD recipe → DXF → SVG | DXF drawing and SVG preview from a CAD recipe. | MiniCAD |
+| 3D recipe → model → STEP | STEP model and geometry report from a 3D scene recipe. | MiniCAD |
+| Drawing → 3D model → STEP | STEP model from closed DXF profiles, extruded to the chosen thickness. | MiniCAD |
+| 3D scene → CAM project | CNC project with reference geometry from a selected scene body. | MiniCAD |
+| Drawing → CAM → NC | CAM project and FANUC NC program from a drawing and CAM recipe. | MiniCAD |
+| NC → EGP analysis | JSON report for an NC program. | EGP |
+| MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations. | MiniCAD and EGP |
 
 For example, use **CAD recipe → DXF → SVG** to create a drawing, then use **Drawing → CAM → NC** with the generated DXF and a CAM recipe. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
 
@@ -97,7 +151,7 @@ The save dialog starts in the working directory. For presets with several output
 
 For expanded NC export and batch NC export, the **Target post profile** field offers SINUMERIK 840D (`.mpf`) and HEIDENHAIN iTNC 530 (`.h`) for milling programs. Agent and CLI requests use `parameters.targetProfile` with `sinumerik_840d` or `heidenhain_itnc530`. **Auto** leaves the choice of controller to EGP.
 
-Use **CAD/CAM: Open Result** to open a generated file. NC, JSON, SVG, CSV and HTML files open in the VS Code editor. DXF, DWG and CNC files open in MiniCAD if configured, or through the system file association. STEP and STL files use the system file association. Machining simulations open in EGP.
+Use **CAD/CAM: Open Result** for generated files. JSON, CSV, TXT and HTML results open in the editor. DWG files open through their configured desktop application or system association. STL files can be viewed in the built-in 3D viewer. Machining simulations open in EGP.
 
 ## Settings
 
@@ -119,7 +173,7 @@ Catalog operations and presets always require new output paths, even if a custom
 
 ## Chat
 
-The same commands are available in VS Code Chat in **Agent** mode. Describe the task in natural language, for example "postprocess part.cnc with the saved Setup" or "create a STEP model from plate.dxf, 10 mm thick", and the assistant selects and runs the matching command. Use `#cadcamListCommands` to ask for the commands and their fields, and `#cadcamRunCommand` to run a specific command. Chat uses the same settings and result handling as the command palette.
+The same commands are available in VS Code Chat in **Agent** mode and require the same MiniCAD or EGP executables as commands run from the Command Palette. Describe the task in natural language, for example "postprocess part.cnc with the saved Setup" or "create a STEP model from plate.dxf, 10 mm thick", and the assistant selects and runs the matching command. Use `#cadcamListCommands` to ask for the commands and their fields, and `#cadcamRunCommand` to run a specific command. Chat uses the same settings and result handling as the command palette.
 
 Chat support requires a chat that can use VS Code language model tools, for example GitHub Copilot Chat in Agent mode.
 
@@ -128,8 +182,9 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 ## Requirements and limitations
 
 - VS Code 1.100 or later on Windows or Linux. macOS is not tested or officially supported.
-- Local MiniCAD and EGP executables for their respective commands.
-- A trusted VS Code workspace.
+- No MiniCAD or EGP installation is required for the built-in DXF, STEP/STP, STL, PDF and MiniCAD `.cnc` project viewers.
+- Local MiniCAD and/or EGP executables are required only for the corresponding engineering operations, NC toolpath previews and external application launches.
+- A trusted VS Code workspace for previews and engineering commands.
 - Automatic stock and tooling exchange between MiniCAD and EGP supports FANUC milling projects with saved Setup, stock bounds, tools and machining operations in the WCS.
 - Existing milling and turning simulation manifests can be used with **Simulate NC**.
 - A successful simulation launch does not indicate that playback has completed. Check the simulation in EGP. Simulation does not replace verification on the actual CNC machine.

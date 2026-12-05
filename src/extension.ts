@@ -1,9 +1,19 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { activeUri, fileKind } from './activeFile';
 import { commandText } from './commandText';
 import { forAgent } from './agentResult';
-import { cancelled, commandIds, CommandPrompts, createCommands, Invocation, parseInvocation } from './commands';
+import {
+    cancelled,
+    commandApplication,
+    commandIds,
+    CommandPrompts,
+    createCommands,
+    Invocation,
+    parseInvocation,
+} from './commands';
 import { configureApplications, settingsFor } from './configuration';
+import { EngineeringPreview, supportsEngineeringPreview } from './engineeringPreview';
 import { setTranslator, t } from './localization';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
 import { launchProgram } from './processRunner';
@@ -14,33 +24,14 @@ import { RunReplay, repeatInvocation } from './runHistory';
 import { savePendingScenario } from './scenarioEditor';
 
 let output: vscode.OutputChannel;
+let engineeringPreview: EngineeringPreview;
 const openFiles = new Map<string, Settings>();
-const editors = new Set([
-    '.json',
-    '.svg',
-    '.nc',
-    '.mpf',
-    '.spf',
-    '.ptp',
-    '.tap',
-    '.h',
-    '.iso',
-    '.gcode',
-    '.csv',
-    '.txt',
-    '.html',
-]);
-const drawings = new Set(['.dxf', '.dwg', '.cnc']);
+const editors = new Set(['.json', '.csv', '.txt', '.html']);
 
 function requireTrust() {
     if (!vscode.workspace.isTrusted) {
         throw new Error(t('CAD/CAM commands require a trusted workspace.'));
     }
-}
-
-function activeFile() {
-    const uri = vscode.window.activeTextEditor?.document.uri;
-    return uri?.scheme === 'file' ? uri : undefined;
 }
 
 async function openResult(file: string, settings: Settings) {
@@ -49,9 +40,11 @@ async function openResult(file: string, settings: Settings) {
     const extension = path.extname(file).toLowerCase();
     if (kind.type & vscode.FileType.Directory) {
         await vscode.commands.executeCommand('revealFileInOS', uri);
+    } else if (supportsEngineeringPreview(uri)) {
+        await engineeringPreview.open(uri, settings);
     } else if (editors.has(extension)) {
         await vscode.window.showTextDocument(uri, { preview: true });
-    } else if (drawings.has(extension) && settings.gui.minicad) {
+    } else if (extension === '.dwg' && settings.gui.minicad) {
         await launchProgram(settings.gui.minicad, [file], settings.workingDirectory);
     } else if (!(await vscode.env.openExternal(uri))) {
         throw new Error(t('Could not open {0} with the system file association.', file));
@@ -338,7 +331,8 @@ async function confirmRun(command: string, jobs: Job[], settings: Settings, toke
 export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     output = vscode.window.createOutputChannel('CAD/CAM');
-    context.subscriptions.push(output, { dispose: () => openFiles.clear() });
+    engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
+    context.subscriptions.push(output, engineeringPreview.register(), { dispose: () => openFiles.clear() });
     const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
     const recordRun = registerSidebar(context, {
         requireTrust,
@@ -378,7 +372,7 @@ export function activate(context: vscode.ExtensionContext) {
             }
             title = commandText(command.replace(/^cadcam\./, '')).title;
             const request = requestValue === undefined ? {} : parseInvocation(requestValue);
-            let uri = value instanceof vscode.Uri && value.scheme === 'file' ? value : activeFile();
+            let uri = value instanceof vscode.Uri && value.scheme === 'file' ? value : activeUri();
             if (
                 !uri &&
                 !request.workspaceFolder &&
@@ -403,8 +397,14 @@ export function activate(context: vscode.ExtensionContext) {
             settings.workingDirectory = repeating?.workingDirectory ?? settings.workingDirectory;
             workspaceFolder = settings.workspaceFolder;
             const selectingPreset = command === 'runPreset' || command === 'cadcam.runPreset';
+            // Do not feed a MiniCAD project to an EGP command (or the reverse) from the active tab.
+            const application = commandApplication(command.replace(/^cadcam\./, ''));
+            const kind = uri ? await fileKind(uri) : undefined;
+            const candidateFile = application && kind && kind !== application ? undefined : uri;
             const candidate =
-                selectingPreset && uri && path.relative(settings.presetsPath, uri.fsPath) === '' ? undefined : uri;
+                selectingPreset && candidateFile && path.relative(settings.presetsPath, candidateFile.fsPath) === ''
+                    ? undefined
+                    : candidateFile;
             const result = await commands.invoke(
                 command,
                 request,
@@ -451,7 +451,7 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('cadcam.configureApplications', async (value) => {
             try {
                 requireTrust();
-                return await configureApplications(activeFile() ?? vscode.workspace.workspaceFolders?.[0]?.uri, value);
+                return await configureApplications(activeUri() ?? vscode.workspace.workspaceFolders?.[0]?.uri, value);
             } catch (error) {
                 return showError(error, !record(value));
             }
@@ -481,7 +481,7 @@ export function activate(context: vscode.ExtensionContext) {
                 try {
                     requireTrust();
                     const request = parseInvocation(input);
-                    const settings = await invocationSettings(request, activeFile());
+                    const settings = await invocationSettings(request, activeUri());
                     return toolResult(await commands.list(settings, request));
                 } catch (error) {
                     return toolResult(showError(error, false));

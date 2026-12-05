@@ -41,6 +41,15 @@ const rawApps = new Map<string, App>([
 ]);
 export const commandIds = [...byId.keys(), ...rawApps.keys(), 'runPreset'];
 
+export function commandApplication(id: string): App | undefined {
+    return byId.get(id)?.steps[0]?.app ?? rawApps.get(id);
+}
+
+// Folder commands (batch analysis/export) never take the active file as an input.
+export function commandScope(id: string): 'folder' | undefined {
+    return byId.get(id)?.inputs?.source?.kind === 'directory' ? 'folder' : undefined;
+}
+
 async function postprocessFilename(
     settings: Settings,
     request: Invocation,

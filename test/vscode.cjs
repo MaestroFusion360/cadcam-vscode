@@ -64,7 +64,14 @@ if (output >= 0) {
         fs.mkdirSync(destination);
         fs.writeFileSync(path.join(destination, 'batch.json'), JSON.stringify(report));
     } else {
-        fs.writeFileSync(destination, JSON.stringify(report));
+        if (args[0] === 'render') {
+            fs.writeFileSync(destination, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" /></svg>');
+        } else if (args[0] === 'trace') {
+            fs.writeFileSync(destination, JSON.stringify({ ok: true, complete: true, diagnostics: [],
+                motions: [{ move: 1, start_x: 0, start_y: 0, start_z: 0, end_x: 10, end_y: 3, end_z: 0 }] }));
+        } else {
+            fs.writeFileSync(destination, JSON.stringify(report));
+        }
     }
     if (args[0] === 'cam' && args[1] === 'postprocess') {
         report.source = args[2];
@@ -218,21 +225,27 @@ process.stdout.write(JSON.stringify(report));
 
     const opened = await command('openResult', path.join(root, 'drawing-report.json'));
     assert.deepEqual(opened.files, [vscode.window.activeTextEditor.document.uri.fsPath]);
-    await command('openResult', path.join(root, 'drawing.dxf'));
-    for (let attempt = 0; attempt < 50; attempt++) {
-        if (
-            await access(path.join(root, 'minicad-gui.json')).then(
-                () => true,
-                () => false,
-            )
-        ) {
-            break;
-        }
-        await delay(40);
-    }
-    assert.deepEqual(JSON.parse(await readFile(path.join(root, 'minicad-gui.json'), 'utf8')), [
-        path.join(root, 'drawing.dxf'),
-    ]);
+    const openedDrawing = await command('openResult', path.join(root, 'drawing.dxf'));
+    assert.deepEqual(openedDrawing.files, [path.join(root, 'drawing.dxf')]);
+    const drawingTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+    assert.ok(drawingTab instanceof vscode.TabInputCustom);
+    assert.equal(drawingTab.viewType, 'cadcam.engineeringPreview');
+    const openedProgram = await command('openResult', program);
+    assert.deepEqual(openedProgram.files, [program]);
+    const programTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+    assert.ok(programTab instanceof vscode.TabInputCustom);
+    assert.equal(programTab.viewType, 'cadcam.engineeringPreview');
+    assert.equal(programTab.uri.fsPath, program);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(program), { preview: true });
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.input.viewType, 'cadcam.engineeringPreview');
+    // A plain click on a drawing or model opens the preview editor directly.
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(root, 'dimensioned.dxf')), {
+        preview: true,
+    });
+    const clickedTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+    assert.ok(clickedTab instanceof vscode.TabInputCustom);
+    assert.equal(clickedTab.viewType, 'cadcam.engineeringPreview');
 
     const manifest = path.join(root, 'simulation.json');
     const simulationRequest = { inputs: { source: program, bundle: manifest }, parameters: { language: 'fanuc_turn' } };

@@ -1,0 +1,296 @@
+import { encodeJpeg } from './raster.js';
+
+const api = acquireVsCodeApi();
+const { format, pdf, loading, error: defaultError, empty, partial, filename, drawingArchive } = document.body.dataset;
+const byId = (id) => document.getElementById(id);
+const viewport = byId('viewport');
+const status = byId('status');
+const refresh = byId('refresh');
+const source = byId('source');
+const openNative = byId('open-native');
+const nativeLabel = openNative?.textContent;
+const sourceLabel = source.textContent;
+const exports = [byId('export-svg'), byId('export-pdf')].filter(Boolean);
+const textExport = byId('export-txt');
+const language = byId('language');
+const automatic = language?.options[0];
+const automaticLabel = automatic?.textContent;
+const rapid = byId('rapid');
+const layers = byId('layers');
+const layerList = byId('layer-list');
+const wireframe = byId('wireframe');
+const plane = byId('plane');
+const traceControls = byId('trace-controls');
+const tracePosition = byId('trace-position');
+const traceCount = byId('trace-count');
+const pdfControls = {
+    group: byId('pagination'),
+    next: byId('next'),
+    previous: byId('previous'),
+    page: byId('page'),
+    pages: byId('pages'),
+};
+let current = 0;
+let controller;
+let viewer;
+let effectiveLanguage;
+let orientation = plane || format === 'nc' ? 'xy' : 'iso';
+let showWireframe = false;
+wireframe?.setAttribute('aria-pressed', 'false');
+
+function saveOrientation(value) {
+    orientation = value;
+    if (plane) plane.value = value.replace(/^-/, '');
+}
+
+function setViewControls(enabled) {
+    if (plane) plane.disabled = !enabled || !viewer?.setOrientation;
+    if (wireframe) wireframe.disabled = !enabled;
+}
+
+function showTraceControls(count) {
+    if (!traceControls || !count) return;
+    tracePosition.max = String(count);
+    tracePosition.value = tracePosition.max;
+    traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+    traceControls.hidden = false;
+}
+
+function showStatus(text = '', isError = false) {
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle('error', isError);
+}
+
+function reportError(error) {
+    viewer?.dispose();
+    viewer = undefined;
+    for (const button of exports) button.disabled = true;
+    if (textExport) textExport.disabled = true;
+    setViewControls(false);
+    if (traceControls) traceControls.hidden = true;
+    refresh.title = document.body.dataset.retry;
+    refresh.setAttribute('aria-label', refresh.title);
+    source.hidden = document.body.dataset.drawingArchive === 'true';
+    source.textContent = document.body.dataset.openSource;
+    const text = error?.message || (typeof error === 'string' && error) || defaultError;
+    if (format === 'nc') {
+        showStatus(text, true);
+        api.postMessage({ type: 'sourceText', id: current });
+    } else {
+        showStatus();
+        const notice = document.createElement('p');
+        notice.className = 'preview-error';
+        notice.setAttribute('role', 'alert');
+        notice.textContent = text;
+        viewport.replaceChildren(notice);
+    }
+}
+
+function reset() {
+    controller?.abort();
+    viewer?.dispose();
+    viewer = undefined;
+    effectiveLanguage = undefined;
+    setViewControls(false);
+    if (traceControls) traceControls.hidden = true;
+    if (layers) {
+        layers.hidden = true;
+        layers.open = false;
+        layerList.replaceChildren();
+    }
+    for (const button of exports) button.disabled = true;
+    if (textExport) textExport.disabled = true;
+    viewport.replaceChildren();
+}
+
+function load() {
+    reset();
+    controller = new AbortController();
+    refresh.title = document.body.dataset.refresh;
+    refresh.setAttribute('aria-label', refresh.title);
+    source.hidden = document.body.dataset.canOpen !== 'true';
+    source.textContent = sourceLabel;
+    showStatus(loading);
+    api.postMessage({ type: 'load', id: ++current, language: language?.value });
+    if (openNative) api.postMessage({ type: 'nativeState', id: current, language: language?.value });
+}
+
+window.addEventListener('message', async ({ data: result }) => {
+    if (result?.id !== current) return;
+    if (result.type === 'exportDone') {
+        for (const button of exports) button.disabled = !viewer;
+        if (textExport) textExport.disabled = !viewer;
+        return;
+    }
+    if (result.type === 'nativeState') {
+        if (openNative) {
+            openNative.disabled = !result.available;
+            openNative.title = result.available ? nativeLabel : result.message || nativeLabel;
+        }
+        return;
+    }
+    if (result.type === 'nativeError') {
+        showStatus(result.message || defaultError, true);
+        return;
+    }
+    if (result.type === 'sourceText') {
+        const pre = document.createElement('pre');
+        pre.className = 'source-fallback';
+        pre.tabIndex = 0;
+        pre.setAttribute('aria-label', document.body.dataset.openSource);
+        pre.textContent = result.text ?? document.body.dataset.sourceError;
+        viewport.replaceChildren(pre);
+        return;
+    }
+    if (result.type === 'error') {
+        reportError(new Error(result.message || defaultError));
+        return;
+    }
+    if (result.type !== 'data') return;
+    const { signal } = controller;
+    try {
+        const trace = result.trace;
+        if (format === 'nc') {
+            effectiveLanguage = trace.language;
+            automatic.textContent = trace.controller ? `${automaticLabel} · ${trace.controller}` : automaticLabel;
+            if (!trace.cutting.byteLength && !trace.rapid.byteLength) {
+                reportError(new Error(empty));
+                return;
+            }
+            const { traceViewer } = await import('./geometry.js');
+            signal.throwIfAborted();
+            viewer = traceViewer(viewport, trace, orientation, rapid.checked, saveOrientation);
+            showTraceControls(viewer.motionCount);
+            setViewControls(true);
+            showStatus(trace.complete ? '' : partial, !trace.complete);
+            for (const button of exports) button.disabled = false;
+            return;
+        }
+        if (format === 'step' || format === 'stl') {
+            const { modelViewer, stepModel, stlModel } = await import('./geometry.js');
+            signal.throwIfAborted();
+            const model = await (format === 'step' ? stepModel : stlModel)(result.data, signal);
+            signal.throwIfAborted();
+            viewer = modelViewer(viewport, model, orientation, saveOrientation);
+            if (showWireframe) viewer.setWireframe(true);
+        } else if (format === 'drawing') {
+            const drawingView =
+                drawingArchive === 'true'
+                    ? (await import('./cnc-viewer.js')).cncViewer
+                    : (await import('./drawing-viewer.js')).drawingViewer;
+            signal.throwIfAborted();
+            const drawing = await drawingView(viewport, result.data, signal);
+            if (signal.aborted) return drawing.dispose();
+            viewer = drawing;
+            if (drawing.traceError) {
+                api.postMessage({
+                    type: 'previewError',
+                    detail: drawing.traceError.stack || String(drawing.traceError),
+                });
+            }
+            const entries = Array.from(drawing.layers ?? [], ([name, visible]) => {
+                const row = document.createElement('label');
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = visible;
+                checkbox.addEventListener('change', () => {
+                    checkbox.checked = drawing.setLayer(name, checkbox.checked);
+                });
+                row.append(checkbox, name);
+                return row;
+            });
+            layerList.replaceChildren(...entries);
+            layers.hidden = entries.length === 0;
+            if (plane) plane.value = 'xy';
+        } else if (format === 'pdf') {
+            const { pdfViewer } = await import('./pdf-view.js');
+            const pageViewer = await pdfViewer(viewport, result.data, pdf, pdfControls, signal, reportError);
+            if (signal.aborted) return pageViewer.dispose();
+            viewer = pageViewer;
+            if (textExport) textExport.disabled = false;
+        }
+        showTraceControls(viewer.motionCount);
+        showStatus(viewer.notice, Boolean(viewer.traceError));
+        setViewControls(true);
+        for (const button of exports) button.disabled = false;
+    } catch (error) {
+        if (!signal.aborted) {
+            api.postMessage({
+                type: 'previewError',
+                detail: [error?.stack || String(error), error?.cause?.stack].filter(Boolean).join('\n'),
+            });
+            reportError(error);
+        }
+    }
+});
+
+async function exportPreview(target) {
+    if (!viewer) return;
+    const id = current;
+    for (const button of exports) button.disabled = true;
+    try {
+        const data =
+            target === 'svg' && viewer.exportSvg
+                ? { kind: 'svg', bytes: await viewer.exportSvg() }
+                : await encodeJpeg(await viewer.capture());
+        if (id === current)
+            api.postMessage({ type: 'export', id, format: target, name: `${filename}-preview.${target}`, data });
+    } catch (error) {
+        if (id === current) {
+            showStatus(document.body.dataset.exportError.replace('{0}', error.message || defaultError), true);
+            for (const button of exports) button.disabled = !viewer;
+        }
+    }
+}
+
+async function exportPdfText() {
+    if (!viewer?.exportText) return;
+    const id = current;
+    if (textExport) textExport.disabled = true;
+    try {
+        const text = await viewer.exportText();
+        if (id !== current) return;
+        if (!text) {
+            showStatus(document.body.dataset.pdfEmpty, true);
+            return;
+        }
+        api.postMessage({ type: 'export', id, format: 'txt', name: `${filename}.txt`, data: { kind: 'text', text } });
+    } catch (error) {
+        if (id === current) {
+            showStatus(document.body.dataset.exportError.replace('{0}', error?.message || defaultError), true);
+        }
+    } finally {
+        if (id === current && textExport) textExport.disabled = !viewer;
+    }
+}
+
+refresh.addEventListener('click', load);
+source.addEventListener('click', () => api.postMessage({ type: 'source' }));
+openNative?.addEventListener('click', () =>
+    api.postMessage({
+        type: 'openNative',
+        id: current,
+        language: language?.value === 'auto' ? effectiveLanguage : language?.value,
+    }),
+);
+byId('export-svg')?.addEventListener('click', () => void exportPreview('svg'));
+byId('export-pdf')?.addEventListener('click', () => void exportPreview('pdf'));
+textExport?.addEventListener('click', () => void exportPdfText());
+byId('fit').addEventListener('click', () => viewer?.fit());
+byId('plus').addEventListener('click', () => viewer?.zoom(1.25));
+byId('minus').addEventListener('click', () => viewer?.zoom(0.8));
+language?.addEventListener('change', load);
+rapid?.addEventListener('change', () => viewer?.showRapid(rapid.checked));
+tracePosition?.addEventListener('input', () => {
+    traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+    viewer?.seek(tracePosition.valueAsNumber);
+});
+wireframe?.addEventListener('click', () => {
+    showWireframe = !showWireframe;
+    wireframe.setAttribute('aria-pressed', String(showWireframe));
+    viewer?.setWireframe(showWireframe);
+});
+plane?.addEventListener('change', () => viewer?.setOrientation(plane.value));
+window.addEventListener('pagehide', reset, { once: true });
+load();

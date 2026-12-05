@@ -4,6 +4,7 @@
 .cadcam/**
 node_modules/**
 src/**
+resources/preview/**
 test/**
 scripts/**
 dist/**
