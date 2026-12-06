@@ -1,4 +1,4 @@
-﻿import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Invocation } from '../commands';
@@ -69,27 +69,33 @@ function withDirectModel(preset: Preset, source: string): Preset {
 async function prepareProfiles(preset: Preset, request: Invocation, cwd: string, prompts: Prompts, ui: RecipePrompts) {
     const inputs = { ...request.inputs };
     inputs.source = path.resolve(cwd, inputs.source ?? required(await prompts.input(preset.inputs!.source)));
+    ui.activeFile = inputs.source;
     const parameters = { ...request.parameters };
     if (parameters.handles === undefined) {
         const { drawing } = await inspectDrawing(ui, inputs.source);
         const contours = contourOptions(drawing, true);
-        const method = await pick(
-            ui,
-            'Closed profiles to use',
-            choices({
-                all: 'All closed profiles',
-                ...(contours.length ? { pick: 'Select profiles' } : {}),
-                handles: 'Enter entity handles',
-            }),
-        );
-        parameters.handles =
-            method === 'all'
-                ? ''
-                : method === 'pick'
-                  ? (await pickContours(ui, contours)).join(' ')
-                  : await enter(ui, 'Entity handles', (value) =>
-                        parseHandles(value) ? undefined : t('Enter hexadecimal entity handles.'),
-                    );
+        if (ui.selectEntities) {
+            parameters.handles = (await pickContours(ui, contours, 'Select closed profiles')).join(' ');
+        } else {
+            const method = await pick(
+                ui,
+                'Closed profiles to use',
+                choices({
+                    all: 'All closed profiles',
+                    ...(contours.length ? { pick: 'Select profiles' } : {}),
+                    handles: 'Enter entity handles',
+                }),
+            );
+            if (method !== 'all') {
+                parameters.handles =
+                    method === 'pick'
+                        ? (await pickContours(ui, contours)).join(' ')
+                        : await enter(ui, 'Entity handles', (value) =>
+                              parseHandles(value) ? undefined : t('Enter hexadecimal entity handles.'),
+                          );
+            }
+        }
+        if (!parameters.handles) delete parameters.handles;
     }
     parameters.plane ??= await pick(ui, 'Construction plane', choices({ XY: 'XY', XZ: 'XZ', YZ: 'YZ' }));
     if (preset.id === 'extrudeProfiles') {

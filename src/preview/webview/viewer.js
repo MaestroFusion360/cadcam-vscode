@@ -74,6 +74,171 @@ function showStatus(text = '', isError = false) {
     status.classList.toggle('error', isError);
 }
 
+let selection;
+
+function selectionMarker(viewport, x, y) {
+    const marker = document.createElement('span');
+    marker.className = 'cadcam-marker';
+    marker.style.left = `${x}px`;
+    marker.style.top = `${y}px`;
+    viewport.append(marker);
+    return marker;
+}
+
+function finishSelection(cancelled = false) {
+    const active = selection;
+    if (!active) return;
+    selection = undefined;
+    active.canvas.removeEventListener('click', active.onClick);
+    window.removeEventListener('keydown', active.onKey);
+    active.bar.remove();
+    for (const marker of active.markers) marker.remove();
+    viewer?.clearHighlight?.();
+    api.postMessage({
+        type: 'selection',
+        id: active.id,
+        cancelled,
+        points: active.points,
+        picks: active.picks,
+    });
+}
+
+function startSelection(request) {
+    if (selection) finishSelection(true);
+    if (
+        !viewer?.pick ||
+        !(request.mode === 'points' || request.mode === 'entities') ||
+        !Number.isSafeInteger(request.id)
+    ) {
+        showStatus(document.body.dataset.selectionError, true);
+        api.postMessage({ type: 'selection', id: request.id, cancelled: true });
+        return;
+    }
+    const canvas = viewer.canvas ?? viewport.querySelector('canvas');
+    if (!canvas) {
+        showStatus(document.body.dataset.selectionError, true);
+        api.postMessage({ type: 'selection', id: request.id, cancelled: true });
+        return;
+    }
+    const mode = request.mode;
+    const max = Number.isSafeInteger(request.count) && request.count > 0 ? request.count : mode === 'points' ? 1 : 0;
+    const min = Math.max(1, Math.min(max || Infinity, Number.isSafeInteger(request.min) ? request.min : max || 1));
+    const bar = document.createElement('div');
+    bar.className = 'selection-bar';
+    bar.setAttribute('role', 'dialog');
+    bar.setAttribute('aria-label', request.title || document.body.dataset.selectGeometry);
+    const prompt = document.createElement('span');
+    prompt.className = 'selection-prompt';
+    prompt.textContent = request.title || document.body.dataset.selectGeometry;
+    const counter = document.createElement('span');
+    counter.className = 'selection-count';
+    const x = document.createElement('input');
+    x.type = 'number';
+    x.step = 'any';
+    x.placeholder = 'X';
+    x.setAttribute('aria-label', 'X');
+    const y = document.createElement('input');
+    y.type = 'number';
+    y.step = 'any';
+    y.placeholder = 'Y';
+    y.setAttribute('aria-label', 'Y');
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = document.body.dataset.addPoint;
+    const finish = document.createElement('button');
+    finish.type = 'button';
+    finish.textContent = document.body.dataset.finish;
+    finish.className = 'primary';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = document.body.dataset.cancel;
+    if (mode !== 'points') {
+        x.hidden = true;
+        y.hidden = true;
+        add.hidden = true;
+    }
+    bar.append(prompt, counter, x, y, add, finish, cancel);
+    document.body.append(bar);
+
+    const state = {
+        id: request.id,
+        mode,
+        min,
+        max,
+        points: [],
+        picks: [],
+        markers: [],
+        bar,
+        canvas,
+        prompt,
+        counter,
+        x,
+        y,
+        add,
+        finish,
+        onKey: undefined,
+        onClick: undefined,
+    };
+    selection = state;
+    const update = () => {
+        const count = mode === 'points' ? state.points.length : state.picks.length;
+        counter.textContent = max ? `${count} / ${max}` : String(count);
+        finish.disabled = count < min;
+        if (max && count >= max) finishSelection();
+    };
+    const addPoint = (world, screen) => {
+        if (!Number.isFinite(world.x) || !Number.isFinite(world.y)) return;
+        state.points.push({ x: world.x, y: world.y });
+        if (screen) state.markers.push(selectionMarker(viewport, screen.x, screen.y));
+        update();
+    };
+    state.onClick = (event) => {
+        if (event.target !== canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        const picked = viewer.pick(screen.x, screen.y);
+        if (mode === 'points') {
+            addPoint(picked, screen);
+            return;
+        }
+        const handle = picked.ids?.[0];
+        if (!handle) {
+            showStatus(document.body.dataset.selectEntity, true);
+            return;
+        }
+        const segment = picked.segments?.[handle];
+        if (state.picks.some((item) => item.handle === handle && item.segment === segment)) return;
+        state.picks.push({ handle, x: picked.x, y: picked.y, ...(segment === undefined ? {} : { segment }) });
+        viewer.highlight([...new Set(state.picks.map((item) => item.handle))]);
+        state.markers.push(selectionMarker(viewport, screen.x, screen.y));
+        update();
+    };
+    state.onKey = (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            finishSelection(true);
+        } else if (event.key === 'Enter' && !(event.target instanceof HTMLInputElement)) {
+            event.preventDefault();
+            if (!finish.disabled) finishSelection();
+        }
+    };
+    add.addEventListener('click', () => {
+        const values = [Number(x.value), Number(y.value)];
+        if (!values.every(Number.isFinite) || !x.value.trim() || !y.value.trim()) {
+            showStatus(document.body.dataset.invalidPoint, true);
+            return;
+        }
+        const world = { x: values[0], y: values[1] };
+        const screen = viewer.worldToScreen?.(world.x, world.y);
+        addPoint(world, screen);
+    });
+    finish.addEventListener('click', () => finishSelection());
+    cancel.addEventListener('click', () => finishSelection(true));
+    canvas.addEventListener('click', state.onClick);
+    window.addEventListener('keydown', state.onKey);
+    update();
+}
+
 async function updateWireframe() {
     const id = current;
     try {
@@ -142,6 +307,10 @@ function load() {
 }
 
 window.addEventListener('message', async ({ data: result }) => {
+    if (result?.type === 'select') {
+        startSelection(result);
+        return;
+    }
     if (result?.type === 'nativeState') {
         if (result.id !== undefined && result.id !== current) return;
         if (openNative) {
@@ -253,6 +422,7 @@ window.addEventListener('message', async ({ data: result }) => {
         showStatus(viewer.notice, Boolean(viewer.traceError));
         setViewControls(true);
         for (const button of exports) button.disabled = false;
+        api.postMessage({ type: 'ready', id: current });
     } catch (error) {
         if (!signal.aborted) {
             logError(error);

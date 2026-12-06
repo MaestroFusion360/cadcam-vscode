@@ -1,6 +1,6 @@
-﻿import { t } from '../localization';
+import { t } from '../localization';
 import { record, strings } from '../model';
-import { RecipePrompts, choices, enter, pick, rows, select, textValue } from './recipePrompts';
+import { RecipeCancelled, RecipePrompts, choices, enter, pick, rows, select, textValue } from './recipePrompts';
 
 export type Selection = { handles: string[] } | { layers: string[]; types?: string[] };
 
@@ -49,6 +49,13 @@ export function contourOptions(drawing: DrawingInfo, closed = false, editable = 
 }
 
 export async function pickContours(ui: RecipePrompts, contours: DrawingInfo['contours'], title = 'Select profiles') {
+    const picked = await ui.selectEntities?.(title, ui.activeFile, { min: 1 });
+    if (picked === null) throw new RecipeCancelled();
+    if (picked?.length) {
+        const selected = new Set(picked.map(({ handle }) => handle));
+        const matched = contours.filter((contour) => contour.handles.some((handle) => selected.has(handle)));
+        return matched.length ? [...new Set(matched.flatMap(({ handles }) => handles))] : [...selected];
+    }
     const indexes = await select(
         ui,
         title,
@@ -82,6 +89,9 @@ export async function selectGeometry(
     drawing: DrawingInfo,
     options: { closed?: boolean; editable?: boolean; types?: readonly string[] } = {},
 ): Promise<Selection> {
+    const picked = await ui.selectEntities?.('Select geometry', ui.activeFile, { min: 1 });
+    if (picked === null) throw new RecipeCancelled();
+    if (picked?.length) return { handles: [...new Set(picked.map(({ handle }) => handle))] };
     const layers = drawing.layers.filter(
         (layer) =>
             layer.visible &&

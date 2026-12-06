@@ -134,6 +134,48 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
                 layerStore.setLayerOn(name, visible);
                 return layerStore.getLayers().some((layer) => layer.name === name && layer.isOn && !layer.isFrozen);
             },
+            pick(screenX, screenY) {
+                const hits = view.pickFromScreen({ x: screenX, y: screenY }, 8, false);
+                const ids = [...new Set(hits.map((hit) => hit.id))];
+                const world = view.screenToWorld({ x: screenX, y: screenY });
+                const segments = {};
+                for (const id of ids) {
+                    const entity = database.getObjectById(id);
+                    if (typeof entity?.getPoint2dAt !== 'function' || !entity.numberOfVertices) continue;
+                    let best = Infinity;
+                    let index;
+                    const count = entity.numberOfVertices;
+                    for (let next = 1; next < count + (entity.closed ? 1 : 0); next++) {
+                        const a = entity.getPoint2dAt(next - 1);
+                        const b = entity.getPoint2dAt(next % count);
+                        const dx = b.x - a.x;
+                        const dy = b.y - a.y;
+                        const length = dx * dx + dy * dy;
+                        const t = length
+                            ? Math.max(0, Math.min(1, ((world.x - a.x) * dx + (world.y - a.y) * dy) / length))
+                            : 0;
+                        const distance = (world.x - (a.x + dx * t)) ** 2 + (world.y - (a.y + dy * t)) ** 2;
+                        if (distance < best) {
+                            best = distance;
+                            index = next - 1;
+                        }
+                    }
+                    if (index !== undefined) segments[id] = index;
+                }
+                return { ids, x: world.x, y: world.y, segments };
+            },
+            highlight(ids) {
+                view.selectionSet.clear();
+                if (ids.length) view.selectionSet.add(ids);
+            },
+            clearHighlight() {
+                view.selectionSet.clear();
+            },
+            canvas: renderer.domElement,
+            worldToScreen(x, y) {
+                const point = view.worldToScreen({ x, y });
+                return { x: point.x, y: point.y };
+            },
             fit: () => view.zoomToFitDrawing(),
             zoom,
             capture() {

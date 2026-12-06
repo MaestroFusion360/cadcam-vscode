@@ -1,10 +1,20 @@
-﻿import { t } from '../localization';
+import { t } from '../localization';
 import { PathField, record } from '../model';
 
 export interface Choice<T extends string = string> {
     value: T;
     label: string;
     description?: string;
+}
+
+export interface PointPick {
+    x: number;
+    y: number;
+}
+
+export interface EntityPick extends PointPick {
+    handle: string;
+    segment?: number;
 }
 
 export interface RecipePrompts {
@@ -14,6 +24,15 @@ export interface RecipePrompts {
     text(title: string, validate: (value: string) => string | undefined, help?: string): Promise<string | undefined>;
     file(field: PathField): Promise<string | undefined>;
     inspect(args: string[]): Promise<unknown>;
+    inspectPanel?(source: string, report: unknown): Promise<void>;
+    /** Returns `null` when the user cancels, `undefined` when the preview cannot pick. */
+    selectPoints?(title: string, count: number, file?: string): Promise<PointPick[] | null | undefined>;
+    /** Returns `null` when the user cancels, `undefined` when the preview cannot pick. */
+    selectEntities?(
+        title: string,
+        file: string | undefined,
+        options: { count?: number; min?: number },
+    ): Promise<EntityPick[] | null | undefined>;
 }
 
 export class RecipeCancelled extends Error {}

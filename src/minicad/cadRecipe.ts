@@ -1,6 +1,7 @@
 import { t } from '../localization';
 import { record } from '../model';
 import {
+    RecipeCancelled,
     RecipePrompts,
     choices,
     enter,
@@ -48,8 +49,20 @@ const editActions = {
     table_edit: 'Edit table cells',
 } as const;
 
-const point = (ui: RecipePrompts, title: string) => numbers(ui, title, 2);
+const point = async (ui: RecipePrompts, title: string) => {
+    const picked = await ui.selectPoints?.(title, 1, ui.activeFile);
+    if (picked === null) throw new RecipeCancelled();
+    if (picked?.length) return [picked[0].x, picked[0].y];
+    return numbers(ui, title, 2);
+};
 const different = ([x, y]: number[], [a, b]: number[]) => x !== a || y !== b;
+
+async function displacement(ui: RecipePrompts) {
+    const picked = await ui.selectPoints?.('Select move start and end', 2, ui.activeFile);
+    if (picked === null) throw new RecipeCancelled();
+    if (picked?.length === 2) return [picked[1].x - picked[0].x, picked[1].y - picked[0].y];
+    return point(ui, 'Displacement (dX dY in mm)');
+}
 
 async function targetLayer(ui: RecipePrompts, layers: string[]) {
     return pick(ui, 'Target layer', [
@@ -59,6 +72,16 @@ async function targetLayer(ui: RecipePrompts, layers: string[]) {
 }
 
 async function edgePick(ui: RecipePrompts) {
+    const picked = await ui.selectEntities?.('Select edge', ui.activeFile, { count: 1, min: 1 });
+    if (picked === null) throw new RecipeCancelled();
+    if (picked?.length) {
+        const pick = picked[0];
+        return {
+            handle: pick.handle,
+            point: [pick.x, pick.y],
+            ...(pick.segment === undefined ? {} : { segment: pick.segment }),
+        };
+    }
     const value = await enter(ui, 'Entity handle for the edge', (value) =>
         parseHandles(value)?.length === 1 ? undefined : t('Enter one hexadecimal handle.'),
     );
@@ -213,7 +236,7 @@ async function actionFields(
         case 'move':
             return {
                 select,
-                delta: await point(ui, 'Displacement (dX dY in mm)'),
+                delta: await displacement(ui),
                 copy: await yesNo(ui, 'Keep the original?'),
             };
         case 'rotate':
@@ -274,6 +297,7 @@ async function actionFields(
 }
 
 export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promise<CadRecipe> {
+    ui.activeFile = source;
     const drawing = source ? (await inspectDrawing(ui, source)).drawing : undefined;
     const layers = drawing?.layers.filter((layer) => !layer.locked).map(({ name }) => name) ?? ['0'];
     const actions: CadRecipe['actions'] = [];

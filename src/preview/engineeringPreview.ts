@@ -232,7 +232,10 @@ function previewHtml(
     data-cam-empty="${label('This CNC project has no saved toolpaths.')}"
     data-cam-error="${label('Could not display the saved CNC toolpaths.')}"
     data-step-error="${label('Could not read the STEP geometry.')}" data-stl-error="${label('Could not read the STL geometry.')}"
-    data-pdf-empty="${label('The PDF contains no extractable text.')}">
+    data-pdf-empty="${label('The PDF contains no extractable text.')}"
+    data-selection-error="${label('Geometry selection is not available for this preview.')}" data-select-geometry="${label('Select geometry')}"
+    data-select-entity="${label('No drawable entity at this point.')}" data-add-point="${label('Add point')}"
+    data-finish="${label('Finish')}" data-cancel="${label('Cancel')}" data-invalid-point="${label('Enter finite X and Y coordinates.')}">
     <header class="toolbar" aria-label="${label('Preview controls')}">
         <div class="group">
             ${iconButton('refresh', 'Refresh', 'refresh')}
@@ -298,8 +301,38 @@ function previewHtml(
 </html>`;
 }
 
+export interface PreviewSelectionPoint {
+    x: number;
+    y: number;
+}
+
+export interface PreviewSelectionPick extends PreviewSelectionPoint {
+    handle: string;
+    segment?: number;
+}
+
+export interface PreviewSelection {
+    points: PreviewSelectionPoint[];
+    picks: PreviewSelectionPick[];
+}
+
+export interface PreviewSelectionOptions {
+    mode: 'points' | 'entities';
+    title: string;
+    count: number;
+    min?: number;
+}
+
 export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<Document> {
     readonly #settings = new Map<string, Settings>();
+    readonly #panels = new Map<string, vscode.WebviewPanel>();
+    readonly #panelWaiters = new Map<string, (panel: vscode.WebviewPanel) => void>();
+    readonly #ready = new Map<vscode.WebviewPanel, { promise: Promise<void>; resolve: () => void }>();
+    readonly #selections = new Map<
+        number,
+        { panel: vscode.WebviewPanel; resolve: (value: PreviewSelection | undefined) => void }
+    >();
+    #selectionId = 0;
 
     constructor(
         private readonly extension: vscode.Uri,
@@ -331,6 +364,51 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         }
     }
 
+    async select(uri: vscode.Uri, options: PreviewSelectionOptions): Promise<PreviewSelection | undefined> {
+        const panel = await this.#panel(uri);
+        const ready = this.#ready.get(panel);
+        if (ready) {
+            await Promise.race([ready.promise, new Promise<void>((resolve) => setTimeout(resolve, 15000))]);
+        }
+        const id = ++this.#selectionId;
+        return new Promise((resolve) => {
+            this.#selections.set(id, { panel, resolve });
+            setTimeout(() => {
+                if (this.#selections.delete(id)) resolve(undefined);
+            }, 120000);
+            void panel.webview.postMessage({ type: 'select', id, ...options }).then(
+                (sent) => {
+                    if (!sent && this.#selections.delete(id)) resolve(undefined);
+                },
+                () => {
+                    if (this.#selections.delete(id)) resolve(undefined);
+                },
+            );
+        });
+    }
+
+    async #panel(uri: vscode.Uri) {
+        const key = uri.toString();
+        const existing = this.#panels.get(key);
+        if (existing) return existing;
+        const ready = new Promise<vscode.WebviewPanel>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                if (this.#panelWaiters.delete(key)) reject(new Error(t('Could not open the drawing preview.')));
+            }, 5000);
+            this.#panelWaiters.set(key, (panel) => {
+                clearTimeout(timer);
+                resolve(panel);
+            });
+        });
+        try {
+            await this.open(uri);
+        } catch (error) {
+            this.#panelWaiters.delete(key);
+            throw error;
+        }
+        return this.#panels.get(key) ?? ready;
+    }
+
     async openCustomDocument(uri: vscode.Uri): Promise<Document> {
         this.requireTrust();
         if (!supportsEngineeringPreview(uri)) throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
@@ -344,9 +422,27 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     async resolveCustomEditor(document: Document, panel: vscode.WebviewPanel, token: vscode.CancellationToken) {
         let closed = false;
         let controller: AbortController | undefined;
+        const key = document.uri.toString();
+        let resolveReady: (() => void) | undefined;
+        const ready = new Promise<void>((resolve) => (resolveReady = resolve));
+        this.#ready.set(panel, { promise: ready, resolve: resolveReady! });
+        this.#panels.set(key, panel);
+        const waiter = this.#panelWaiters.get(key);
+        if (waiter) {
+            this.#panelWaiters.delete(key);
+            waiter(panel);
+        }
         panel.onDidDispose(() => {
             closed = true;
             controller?.abort();
+            if (this.#panels.get(key) === panel) this.#panels.delete(key);
+            this.#ready.get(panel)?.resolve();
+            this.#ready.delete(panel);
+            for (const [id, pending] of this.#selections) {
+                if (pending.panel !== panel) continue;
+                this.#selections.delete(id);
+                pending.resolve(undefined);
+            }
         });
         const webview = panel.webview;
         const post = (data: Record<string, unknown>) => (closed ? undefined : webview.postMessage(data));
@@ -383,6 +479,47 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             if (closed || !record(request)) return;
             try {
                 this.requireTrust();
+                if (request.type === 'ready') {
+                    this.#ready.get(panel)?.resolve();
+                    return;
+                }
+                if (request.type === 'selection' && Number.isSafeInteger(request.id)) {
+                    const pending = this.#selections.get(request.id as number);
+                    if (!pending || pending.panel !== panel) return;
+                    this.#selections.delete(request.id as number);
+                    if (request.cancelled) {
+                        pending.resolve(undefined);
+                        return;
+                    }
+                    const points = Array.isArray(request.points)
+                        ? request.points.flatMap((point) =>
+                              record(point) && Number.isFinite(point.x) && Number.isFinite(point.y)
+                                  ? [{ x: point.x as number, y: point.y as number }]
+                                  : [],
+                          )
+                        : [];
+                    const picks = Array.isArray(request.picks)
+                        ? request.picks.flatMap((pick) =>
+                              record(pick) &&
+                              typeof pick.handle === 'string' &&
+                              Number.isFinite(pick.x) &&
+                              Number.isFinite(pick.y)
+                                  ? [
+                                        {
+                                            handle: pick.handle,
+                                            x: pick.x as number,
+                                            y: pick.y as number,
+                                            ...(Number.isSafeInteger(pick.segment)
+                                                ? { segment: pick.segment as number }
+                                                : {}),
+                                        },
+                                    ]
+                                  : [],
+                          )
+                        : [];
+                    pending.resolve({ points, picks });
+                    return;
+                }
                 const exportFormat: 'svg' | 'pdf' | 'txt' | undefined =
                     request.type === 'export' &&
                     (request.format === 'svg' || request.format === 'pdf' || request.format === 'txt')

@@ -661,5 +661,22 @@
   "Import the active STEP": "Импортировать активный STEP",
   "Import a STEP file": "Импортировать файл STEP",
   "Select a STEP file.": "Выберите файл STEP.",
-  "The FANUC preset requires a milling or turning project.": "Для сценария FANUC нужен фрезерный или токарный проект."
+  "The FANUC preset requires a milling or turning project.": "Для сценария FANUC нужен фрезерный или токарный проект.",
+  "Drawing properties": "Свойства чертежа",
+  "Save JSON…": "Сохранить JSON…",
+  "Entities": "Объекты",
+  "Types": "Типы",
+  "Visible": "Виден",
+  "Locked": "Заблокирован",
+  "No layers reported.": "Слои не обнаружены.",
+  "Contours": "Контуры",
+  "Area": "Площадь",
+  "Handles": "Дескрипторы",
+  "Bounds": "Границы",
+  "No contours reported.": "Контуры не обнаружены.",
+  "Could not open the drawing preview.": "Не удалось открыть предпросмотр чертежа.",
+  "Layer": "Слой",
+  "Add point": "Добавить точку",
+  "Finish": "Готово",
+  "Cancel": "Отмена"
 }

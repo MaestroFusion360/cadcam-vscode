@@ -14,6 +14,7 @@ import {
 } from './commands';
 import { configureApplications, settingsFor } from './configuration';
 import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
+import { previewFormat } from './preview/previewFormats';
 import { setTranslator, t } from './localization';
 import { RecipeCancelled } from './minicad/recipePrompts';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
@@ -43,6 +44,14 @@ async function openResult(file: string, settings: Settings) {
         await vscode.commands.executeCommand('revealFileInOS', uri);
     } else if (supportsEngineeringPreview(uri)) {
         await engineeringPreview.open(uri, settings);
+    } else if (extension === '.svg') {
+        try {
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'imagePreview.previewEditor', {
+                preview: true,
+            });
+        } catch {
+            await vscode.window.showTextDocument(uri, { preview: true });
+        }
     } else if (editors.has(extension)) {
         await vscode.window.showTextDocument(uri, { preview: true });
     } else if (extension === '.dwg' && settings.gui.minicad) {
@@ -75,6 +84,116 @@ async function pickResult(files: string[]) {
 
 function matches(uri: vscode.Uri, field: PathField) {
     return !field.extensions || field.extensions.includes(path.extname(uri.fsPath).slice(1).toLowerCase());
+}
+
+function escapeHtml(value: unknown) {
+    return String(value).replace(
+        /[&<>"']/g,
+        (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!,
+    );
+}
+
+async function showPointPicker(title: string, count: number): Promise<{ x: number; y: number }[] | null> {
+    const panel = vscode.window.createWebviewPanel('cadcam.pointPicker', title, vscode.ViewColumn.Active, {
+        enableScripts: true,
+    });
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>html,body{height:100%;margin:0}body{overflow:hidden;background:var(--vscode-editor-background);color:var(--vscode-foreground);font-family:var(--vscode-font-family)}#sheet{display:block;width:100%;height:100%;cursor:crosshair}header{position:absolute;left:12px;right:12px;top:10px;display:flex;gap:8px;align-items:center;padding:8px;background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:6px}input{width:9ch}button.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}</style>
+</head><body><canvas id="sheet"></canvas><header><strong>${escapeHtml(title)}</strong><span id="count"></span><input id="x" type="number" step="any" placeholder="X"><input id="y" type="number" step="any" placeholder="Y"><button id="add">${t('Add point')}</button><button id="finish" class="primary" disabled>${t('Finish')}</button><button id="cancel">${t('Cancel')}</button></header>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi(),canvas=document.getElementById('sheet'),ctx=canvas.getContext('2d'),points=[],max=${Math.max(
+        1,
+        count,
+    )},min=1;let scale=4;
+function resize(){const r=canvas.getBoundingClientRect(),d=devicePixelRatio||1;canvas.width=r.width*d;canvas.height=r.height*d;ctx.setTransform(d,0,0,d,0,0);draw()}function world(event){const r=canvas.getBoundingClientRect();return{x:(event.clientX-r.left-r.width/2)/scale,y:-(event.clientY-r.top-r.height/2)/scale}}
+function draw(){const r=canvas.getBoundingClientRect(),w=r.width,h=r.height;ctx.clearRect(0,0,w,h);ctx.strokeStyle=getComputedStyle(document.body).getPropertyValue('--vscode-panel-border')||'#555';ctx.lineWidth=1;ctx.beginPath();for(let x=w/2% (10*scale);x<w;x+=10*scale){ctx.moveTo(x,0);ctx.lineTo(x,h)}for(let y=h/2%(10*scale);y<h;y+=10*scale){ctx.moveTo(0,y);ctx.lineTo(w,y)}ctx.stroke();ctx.strokeStyle=getComputedStyle(document.body).getPropertyValue('--vscode-focusBorder')||'#0a84ff';ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.moveTo(w/2,0);ctx.lineTo(w/2,h);ctx.stroke();ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--vscode-charts-orange')||'#f90';for(const p of points){ctx.beginPath();ctx.arc(w/2+p.x*scale,h/2-p.y*scale,4,0,Math.PI*2);ctx.fill()}}
+function add(p){if(points.length>=max)return;points.push(p);document.getElementById('count').textContent=points.length+' / '+max;document.getElementById('finish').disabled=points.length<min;draw();if(points.length>=max)finish()}
+function finish(){vscode.postMessage({type:'done',points})}document.getElementById('sheet').addEventListener('click',e=>add(world(e)));document.getElementById('add').addEventListener('click',()=>{const x=Number(document.getElementById('x').value),y=Number(document.getElementById('y').value);if(Number.isFinite(x)&&Number.isFinite(y))add({x,y})});document.getElementById('finish').addEventListener('click',finish);document.getElementById('cancel').addEventListener('click',()=>vscode.postMessage({type:'cancel'}));addEventListener('resize',resize);resize();</script></body></html>`;
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value: { x: number; y: number }[] | null) => {
+            if (settled) return;
+            settled = true;
+            subscription.dispose();
+            panel.dispose();
+            resolve(value);
+        };
+        const subscription = panel.webview.onDidReceiveMessage((request: unknown) => {
+            if (!record(request)) return;
+            if (request.type === 'cancel') finish(null);
+            if (request.type === 'done' && Array.isArray(request.points)) {
+                const points = request.points.filter(
+                    (point): point is { x: number; y: number } =>
+                        record(point) && Number.isFinite(point.x) && Number.isFinite(point.y),
+                );
+                if (points.length) finish(points);
+            }
+        });
+        panel.onDidDispose(() => finish(null));
+    });
+}
+
+async function showDrawingInspector(source: string, report: unknown) {
+    const panel = vscode.window.createWebviewPanel(
+        'cadcam.drawingInspector',
+        t('Drawing properties'),
+        vscode.ViewColumn.Beside,
+        { enableScripts: true },
+    );
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    const data = record(report) ? report : {};
+    const layers = Array.isArray(data.layers) ? data.layers.filter(record) : [];
+    const contours = Array.isArray(data.contour_details) ? data.contour_details.filter(record) : [];
+    const layerRows = layers
+        .map(
+            (layer) =>
+                `<tr><td>${escapeHtml(layer.name)}</td><td>${escapeHtml(layer.count)}</td><td>${escapeHtml(
+                    record(layer.types) ? Object.keys(layer.types).join(', ') : '',
+                )}</td><td>${layer.visible === false ? t('No') : t('Yes')}</td><td>${
+                    layer.locked === true ? t('Yes') : t('No')
+                }</td></tr>`,
+        )
+        .join('');
+    const contourRows = contours
+        .map(
+            (contour) =>
+                `<tr><td>${escapeHtml(contour.layer)}</td><td>${contour.closed === true ? t('Yes') : t('No')}</td><td>${escapeHtml(
+                    typeof contour.area === 'number' ? contour.area.toFixed(3) : '',
+                )}</td><td>${escapeHtml(Array.isArray(contour.handles) ? contour.handles.join(', ') : '')}</td><td>${escapeHtml(
+                    Array.isArray(contour.bbox)
+                        ? contour.bbox.map((value) => Number(value).toFixed(3)).join(' / ')
+                        : '',
+                )}</td></tr>`,
+        )
+        .join('');
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>body{font-family:var(--vscode-font-family);padding:16px;color:var(--vscode-foreground)}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid var(--vscode-panel-border);padding:4px 6px;text-align:left;vertical-align:top}th{font-weight:600}button{margin-right:8px}</style>
+</head><body><h1>${t('Drawing properties')}</h1><p>${escapeHtml(source)}</p>
+<p><button id="save">${t('Save JSON…')}</button></p>
+<h2>${t('Layers')}</h2><table><thead><tr><th>${t('Layer')}</th><th>${t('Entities')}</th><th>${t(
+        'Types',
+    )}</th><th>${t('Visible')}</th><th>${t('Locked')}</th></tr></thead><tbody>${
+        layerRows || `<tr><td colspan="5">${t('No layers reported.')}</td></tr>`
+    }</tbody></table>
+<h2>${t('Contours')}</h2><table><thead><tr><th>${t('Layer')}</th><th>${t(
+        'Closed',
+    )}</th><th>${t('Area')}</th><th>${t('Handles')}</th><th>${t('Bounds')}</th></tr></thead><tbody>${
+        contourRows || `<tr><td colspan="5">${t('No contours reported.')}</td></tr>`
+    }</tbody></table>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi();document.getElementById('save').addEventListener('click',()=>vscode.postMessage({type:'save'}));</script>
+</body></html>`;
+    const subscription = panel.webview.onDidReceiveMessage(async (request: unknown) => {
+        if (!record(request) || request.type !== 'save') return;
+        const target = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(path.join(path.dirname(source), 'drawing-report.json')),
+            filters: { JSON: ['json'] },
+        });
+        if (!target) return;
+        await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`));
+    });
+    panel.onDidDispose(() => subscription.dispose());
 }
 
 function promptsFor(settings: Settings, candidate?: vscode.Uri, cwd?: string): CommandPrompts {
@@ -150,6 +269,29 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri, cwd?: string): C
                         }
                     },
                 ),
+            async selectPoints(title, count, file) {
+                const target = file ?? candidate?.fsPath;
+                if (!target || previewFormat(target) !== 'drawing') {
+                    return process.env.CADCAM_TEST_NODE ? undefined : showPointPicker(title, count);
+                }
+                const result = await engineeringPreview.select(vscode.Uri.file(target), {
+                    mode: 'points',
+                    title,
+                    count,
+                });
+                return result ? result.points : null;
+            },
+            async selectEntities(title, file, options) {
+                if (!file || previewFormat(file) !== 'drawing') return undefined;
+                const result = await engineeringPreview.select(vscode.Uri.file(file), {
+                    mode: 'entities',
+                    title,
+                    count: options.count ?? 0,
+                    min: options.min ?? 1,
+                });
+                return result ? result.picks : null;
+            },
+            inspectPanel: (source, report) => showDrawingInspector(source, report),
         },
         async input(field) {
             if (candidate && matches(candidate, field)) {

@@ -154,6 +154,32 @@ test('builds ordered CAD actions with their entered layer and coordinates', asyn
     await assert.rejects(buildCadRecipe(scripted(['circle', undefined])), RecipeCancelled);
 });
 
+test('graphical edge selection builds a fillet without handles or segment prompts', async () => {
+    const ui = scripted(['fillet', '5', '', 'no']);
+    let edge = 0;
+    ui.activeFile = 'ignored.dxf';
+    ui.selectEntities = async (title, file, options) => {
+        assert.equal(title, 'Select edge');
+        assert.equal(file, 'input.dxf');
+        assert.deepEqual(options, { count: 1, min: 1 });
+        return edge++ === 0 ? [{ handle: 'AB', x: 1, y: 2, segment: 0 }] : [{ handle: 'AC', x: 3, y: 4 }];
+    };
+    assert.deepEqual(await buildCadRecipe(ui, 'input.dxf'), {
+        version: 1,
+        actions: [
+            {
+                op: 'fillet',
+                picks: [
+                    { handle: 'AB', point: [1, 2], segment: 0 },
+                    { handle: 'AC', point: [3, 4] },
+                ],
+                radius: 5,
+            },
+        ],
+    });
+    ui.done();
+});
+
 test('CAM builder uses MiniCAD contour handles and the specified machining setup', async () => {
     const ui = scripted(camAnswers());
     assert.deepEqual(await buildCamRecipe(ui, 'input.dxf'), {
