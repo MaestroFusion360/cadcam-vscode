@@ -230,15 +230,18 @@ process.stdout.write(JSON.stringify(report));
     const drawingTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
     assert.ok(drawingTab instanceof vscode.TabInputCustom);
     assert.equal(drawingTab.viewType, 'cadcam.engineeringPreview');
-    const openedProgram = await command('openResult', program);
-    assert.deepEqual(openedProgram.files, [program]);
+    const openedNc = await command('openResult', path.join(root, 'export.nc'));
+    assert.deepEqual(openedNc.files, [path.join(root, 'export.nc')]);
+    const ncTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+    assert.ok(ncTab instanceof vscode.TabInputCustom);
+    assert.equal(ncTab.viewType, 'cadcam.engineeringPreview');
+    assert.equal(ncTab.uri.fsPath, path.join(root, 'export.nc'));
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(program), { preview: true });
     const programTab = vscode.window.tabGroups.activeTabGroup.activeTab.input;
     assert.ok(programTab instanceof vscode.TabInputCustom);
     assert.equal(programTab.viewType, 'cadcam.engineeringPreview');
     assert.equal(programTab.uri.fsPath, program);
-    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(program), { preview: true });
-    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.input.viewType, 'cadcam.engineeringPreview');
     // A plain click on a drawing or model opens the preview editor directly.
     await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(root, 'dimensioned.dxf')), {
         preview: true,

@@ -43,6 +43,7 @@
   "Next page": "Следующая страница",
   "Could not display the preview.": "Не удалось показать файл.",
   "Could not read the DXF drawing.": "Не удалось прочитать чертёж DXF.",
+  "Could not read the DWG drawing.": "Не удалось прочитать чертёж DWG.",
   "The DXF contains no supported model geometry.": "В DXF нет геометрии модели, которую можно отобразить.",
   "The preview supports text DXF files. Save this drawing as ASCII DXF to view it here.": "Для просмотра сохраните чертёж в текстовом формате ASCII DXF.",
   "Could not read drawing.dxf from the CNC project.": "Не удалось прочитать drawing.dxf из проекта CNC.",

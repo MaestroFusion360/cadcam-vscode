@@ -117,17 +117,18 @@ function load() {
 }
 
 window.addEventListener('message', async ({ data: result }) => {
-    if (result?.id !== current) return;
-    if (result.type === 'exportDone') {
-        for (const button of exports) button.disabled = !viewer;
-        if (textExport) textExport.disabled = !viewer;
-        return;
-    }
-    if (result.type === 'nativeState') {
+    if (result?.type === 'nativeState') {
+        if (result.id !== undefined && result.id !== current) return;
         if (openNative) {
             openNative.disabled = !result.available;
             openNative.title = result.available ? nativeLabel : result.message || nativeLabel;
         }
+        return;
+    }
+    if (result?.id !== current) return;
+    if (result.type === 'exportDone') {
+        for (const button of exports) button.disabled = !viewer;
+        if (textExport) textExport.disabled = !viewer;
         return;
     }
     if (result.type === 'nativeError') {
@@ -150,12 +151,18 @@ window.addEventListener('message', async ({ data: result }) => {
     if (result.type !== 'data') return;
     const { signal } = controller;
     try {
+        const data = result.url
+            ? await fetch(result.url, { signal }).then((response) => {
+                  if (!response.ok) throw new Error(defaultError);
+                  return response.arrayBuffer();
+              })
+            : result.data;
         const trace = result.trace;
         if (format === 'nc') {
             effectiveLanguage = trace.language;
             automatic.textContent = trace.controller ? `${automaticLabel} · ${trace.controller}` : automaticLabel;
             if (!trace.cutting.byteLength && !trace.rapid.byteLength) {
-                reportError(new Error(empty));
+                reportError(new Error([empty, ...(trace.diagnostics ?? [])].join('\n')));
                 return;
             }
             const { traceViewer } = await import('./geometry.js');
@@ -163,14 +170,17 @@ window.addEventListener('message', async ({ data: result }) => {
             viewer = traceViewer(viewport, trace, orientation, rapid.checked, saveOrientation);
             showTraceControls(viewer.motionCount);
             setViewControls(true);
-            showStatus(trace.complete ? '' : partial, !trace.complete);
+            showStatus(
+                [...(trace.complete ? [] : [partial]), ...(trace.diagnostics ?? [])].join('\n'),
+                !trace.complete,
+            );
             for (const button of exports) button.disabled = false;
             return;
         }
         if (format === 'step' || format === 'stl') {
             const { modelViewer, stepModel, stlModel } = await import('./geometry.js');
             signal.throwIfAborted();
-            const model = await (format === 'step' ? stepModel : stlModel)(result.data, signal);
+            const model = await (format === 'step' ? stepModel : stlModel)(data, signal);
             signal.throwIfAborted();
             viewer = modelViewer(viewport, model, orientation, saveOrientation);
             if (showWireframe) viewer.setWireframe(true);
@@ -180,7 +190,7 @@ window.addEventListener('message', async ({ data: result }) => {
                     ? (await import('./cnc-viewer.js')).cncViewer
                     : (await import('./drawing-viewer.js')).drawingViewer;
             signal.throwIfAborted();
-            const drawing = await drawingView(viewport, result.data, signal);
+            const drawing = await drawingView(viewport, data, signal);
             if (signal.aborted) return drawing.dispose();
             viewer = drawing;
             if (drawing.traceError) {
@@ -205,7 +215,7 @@ window.addEventListener('message', async ({ data: result }) => {
             if (plane) plane.value = 'xy';
         } else if (format === 'pdf') {
             const { pdfViewer } = await import('./pdf-view.js');
-            const pageViewer = await pdfViewer(viewport, result.data, pdf, pdfControls, signal, reportError);
+            const pageViewer = await pdfViewer(viewport, data, pdf, pdfControls, signal, reportError);
             if (signal.aborted) return pageViewer.dispose();
             viewer = pageViewer;
             if (textExport) textExport.disabled = false;

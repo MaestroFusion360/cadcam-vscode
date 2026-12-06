@@ -26,7 +26,7 @@ import { savePendingScenario } from './scenarioEditor';
 let output: vscode.OutputChannel;
 let engineeringPreview: EngineeringPreview;
 const openFiles = new Map<string, Settings>();
-const editors = new Set(['.json', '.csv', '.txt', '.html']);
+const editors = new Set(['.json', '.csv', '.txt', '.html', '.svg']);
 
 function requireTrust() {
     if (!vscode.workspace.isTrusted) {

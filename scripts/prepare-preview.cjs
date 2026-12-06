@@ -20,7 +20,6 @@ const dependency = (name, ...parts) => path.join(root, 'node_modules', name, ...
 
 async function cadAssets() {
     const output = path.join(webview, 'cad-assets');
-    let mtextFixed = false;
     const { outputFiles, metafile } = await build({
         absWorkingDir: root,
         entryPoints: { 'cad/cad': path.join(__dirname, 'cad-preview.mjs') },
@@ -35,34 +34,7 @@ async function cadAssets() {
         write: false,
         metafile: true,
         alias: { 'three/examples/jsm/libs/stats.module': 'three/examples/jsm/libs/stats.module.js' },
-        plugins: [
-            {
-                name: 'dxf-mtext-direction',
-                setup(builder) {
-                    builder.onLoad({ filter: /[/\\]entity[/\\]AcDbMText\.js$/ }, ({ path: file }) => {
-                        if (file !== dependency('@mlightcad/data-model', 'lib', 'entity', 'AcDbMText.js')) return;
-                        const input = readFileSync(file, 'utf8');
-                        // Group 50 sets the rotation, but the renderer prefers the default X direction.
-                        const original =
-                            'this.normal.copy(normal.normalize());\n        }\n    };\n    /** The entity type name */';
-                        const patched = `this.normal.copy(normal.normalize());
-        }
-        if (!hasDirection && this.rotation !== 0) {
-            const { xAxis, yAxis } = acdbGetOcsAxes(this.normal);
-            this.direction = xAxis.clone().multiplyScalar(Math.cos(this.rotation))
-                .addScaledVector(yAxis, Math.sin(this.rotation));
-        }
-    };
-    /** The entity type name */`;
-                        if (!input.includes(original)) throw new Error('Review the MLightCAD MTEXT direction fix.');
-                        mtextFixed = true;
-                        return { contents: input.replace(original, patched), loader: 'js' };
-                    });
-                },
-            },
-        ],
     });
-    if (!mtextFixed) throw new Error('Review the MLightCAD MTEXT module path.');
     const assets = new Map(outputFiles.map((file) => [path.relative(output, file.path), file.contents]));
     assets.set(path.join('cad', 'fonts', 'fonts.json'), Buffer.from('[]'));
     for (const script of ['mtext-renderer-worker.js']) {
@@ -71,9 +43,13 @@ async function cadAssets() {
     for (const font of ['arimo-latin-400-normal.woff', 'arimo-cyrillic-400-normal.woff']) {
         assets.set(path.join('cad', font), readFileSync(dependency('@fontsource/arimo', 'files', font)));
     }
+    for (const file of ['libredwg-parser-worker.js', 'libredwg-web.wasm']) {
+        assets.set(path.join('cad', file), readFileSync(dependency('@mlightcad/libredwg-converter', 'dist', file)));
+    }
     const packages = new Set([
         '@fontsource/arimo',
         '@mlightcad/cad-simple-viewer',
+        '@mlightcad/libredwg-converter',
         '@mlightcad/mtext-renderer',
         'three',
     ]);

@@ -21,7 +21,11 @@ export function resolvePresetsPath(workspaceFolder: string, value: unknown) {
 }
 
 // VS Code and the standalone CLI use the same launcher and path rules.
-export function resolveSettings(workspaceFolder: string, get: (key: string) => unknown): Settings {
+export function resolveSettings(
+    workspaceFolder: string,
+    get: (key: string) => unknown,
+    installed?: { cli?: string; gui?: string },
+): Settings {
     const replaceWorkspace = (value: string) => value.replaceAll('${workspaceFolder}', () => workspaceFolder);
     const resolve = (value: string) => path.resolve(workspaceFolder, replaceWorkspace(value));
 
@@ -48,22 +52,22 @@ export function resolveSettings(workspaceFolder: string, get: (key: string) => u
     }
 
     const suffix = process.platform === 'win32' ? '.exe' : '';
-    const installed: ReturnType<typeof findMiniCadInstallation> = ['minicad.cliPath', 'minicad.guiPath'].some(
-        (key) => get(key) === undefined || get(key) === '',
-    )
-        ? findMiniCadInstallation()
-        : {};
+    const detected =
+        installed ??
+        (['minicad.cliPath', 'minicad.guiPath'].some((key) => get(key) === undefined || get(key) === '')
+            ? findMiniCadInstallation()
+            : {});
     return {
         workspaceFolder,
         workingDirectory: resolveSettingPath(workspaceFolder, get('workingDirectory'), workspaceFolder),
         outputDirectory: resolveSettingPath(workspaceFolder, get('outputDirectory'), ''),
         presetsPath: resolvePresetsPath(workspaceFolder, get('presetsPath')),
         launchers: {
-            minicad: launcher('minicad.cliPath', installed.cli ?? `minicad_cli${suffix}`)!,
+            minicad: launcher('minicad.cliPath', detected.cli ?? `minicad_cli${suffix}`)!,
             egp: launcher('egp.cliPath', `easy_gcode_plot_cli${suffix}`)!,
         },
         gui: {
-            minicad: launcher('minicad.guiPath', installed.gui),
+            minicad: launcher('minicad.guiPath', detected.gui),
             egp: launcher('egp.guiPath'),
         },
     };

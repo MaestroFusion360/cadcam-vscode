@@ -5,7 +5,7 @@
   "version": "0.3.0",
   "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "https://github.com/MaestroFusion360/cadcam-vscode.git"
@@ -54,8 +54,12 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@fontsource/arimo": "5.3.0",
-    "@mlightcad/cad-simple-viewer": "1.8.2",
-    "@mlightcad/cad-svg-plugin": "1.8.2",
+    "@mlightcad/cad-simple-viewer": "file:vendor/mlightcad/mlightcad-cad-simple-viewer-1.8.2.tgz",
+    "@mlightcad/cad-svg-plugin": "file:vendor/mlightcad/mlightcad-cad-svg-plugin-1.8.2.tgz",
+    "@mlightcad/data-model": "1.16.16",
+    "@mlightcad/libredwg-converter": "3.16.16",
+    "@mlightcad/libredwg-web": "0.9.10",
+    "@mlightcad/mtext-renderer": "0.13.13",
     "@types/node": "^22.0.0",
     "@types/vscode": "1.100.0",
     "@vscode/test-electron": "^2.5.2",
@@ -68,7 +72,9 @@
     "prettier": "^3.10.1",
     "three": "0.186.1",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "@mlightcad/three-renderer": "file:vendor/mlightcad/mlightcad-three-renderer-1.8.2.tgz",
+    "@mlightcad/mtext-parser": "1.5.8"
   },
   "contributes": {
     "configurationDefaults": {
@@ -81,6 +87,9 @@
         "viewType": "cadcam.engineeringPreview",
         "displayName": "CAD/CAM",
         "selector": [
+          {
+            "filenamePattern": "*.dwg"
+          },
           {
             "filenamePattern": "*.dxf"
           },

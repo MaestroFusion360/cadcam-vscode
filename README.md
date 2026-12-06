@@ -8,13 +8,14 @@
 
 CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engineering drawings, 3D models and PDF documentation, and optional integration with CAD/CAM applications for automated engineering workflows.
 
-**DXF, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
+**DXF, DWG, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
 
 ## Features and application requirements
 
 | Feature | External application required |
 | --- | --- |
 | View DXF drawings | None — built-in MLightCAD viewer |
+| View DWG drawings | None — built-in MLightCAD viewer with the LibreDWG converter (GPL-3.0) |
 | View STEP and STP models | None — built-in OCCT WASM viewer |
 | View binary and ASCII STL models | None — built-in Three.js viewer |
 | View PDF documents | None — built-in PDF.js viewer |
@@ -29,9 +30,9 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 
 ## Built-in viewers — no MiniCAD or EGP required
 
-In the Explorer, open DXF, STEP, STP, STL or PDF files directly in the built-in viewers. No external CAD/CAM application is needed. Split or move the tab to view documentation beside drawings and models.
+In the Explorer, open DXF, DWG, STEP, STP, STL or PDF files directly in the built-in viewers. No external CAD/CAM application is needed. Split or move the tab to view documentation beside drawings and models.
 
-- DXF drawings open directly in MLightCAD. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing.
+- DXF and DWG drawings open directly in MLightCAD. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing. DWG support uses the LibreDWG converter, which is GPL-3.0 licensed; this extension is distributed under GPL-3.0 as a result.
 - STEP, STP and STL models open with orbit, pan and zoom. **Wireframe** shows boundary and crease edges. STEP and STP use OCCT WASM. Binary and ASCII STL use the local Three.js loader. Click a face of the view cube to change the projection, or a corner to return to isometric view.
 - In PDF previews, **Ctrl+wheel** (or **Command+wheel** on macOS) zooms around the pointer. The wheel alone scrolls through the document.
 - PDF documentation opens locally in PDF.js with scrolling, selectable text, page navigation and zoom.
@@ -151,7 +152,7 @@ The save dialog starts in the working directory. For presets with several output
 
 For expanded NC export and batch NC export, the **Target post profile** field offers SINUMERIK 840D (`.mpf`) and HEIDENHAIN iTNC 530 (`.h`) for milling programs. Agent and CLI requests use `parameters.targetProfile` with `sinumerik_840d` or `heidenhain_itnc530`. **Auto** leaves the choice of controller to EGP.
 
-Use **CAD/CAM: Open Result** for generated files. JSON, CSV, TXT and HTML results open in the editor. DWG files open through their configured desktop application or system association. STL files can be viewed in the built-in 3D viewer. Machining simulations open in EGP.
+Use **CAD/CAM: Open Result** for generated files. DXF, DWG, STEP/STP, STL, PDF and saved MiniCAD CNC projects open in the built-in viewers. JSON, CSV, TXT and HTML results open in the editor. Machining simulations open in EGP.
 
 ## Settings
 
@@ -182,7 +183,7 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 ## Requirements and limitations
 
 - VS Code 1.100 or later on Windows or Linux. macOS is not tested or officially supported.
-- No MiniCAD or EGP installation is required for the built-in DXF, STEP/STP, STL, PDF and MiniCAD `.cnc` project viewers.
+- No MiniCAD or EGP installation is required for the built-in DXF, DWG, STEP/STP, STL, PDF and MiniCAD `.cnc` project viewers.
 - Local MiniCAD and/or EGP executables are required only for the corresponding engineering operations, NC toolpath previews and external application launches.
 - A trusted VS Code workspace for previews and engineering commands.
 - Automatic stock and tooling exchange between MiniCAD and EGP supports FANUC milling projects with saved Setup, stock bounds, tools and machining operations in the WCS.
@@ -191,4 +192,6 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) for details
+GNU General Public License v3.0 only. See [LICENSE](LICENSE) for the full text,
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components, and
+[SOURCE.md](SOURCE.md) for the corresponding source and build instructions.

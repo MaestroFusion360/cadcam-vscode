@@ -1,0 +1,53 @@
+# Third-party notices
+
+CAD/CAM Tools is distributed under the GNU General Public License v3.0 only
+(`GPL-3.0-only`). The complete license text is in [LICENSE](LICENSE). The
+extension combines the components below; their licenses are compatible with
+GPL-3.0-only, and the copyleft DWG converter is the reason this extension is
+distributed under GPL-3.0 rather than MIT.
+
+The full license texts for the bundled runtime components are also installed in
+the VSIX:
+
+- `out/preview/webview/<revision>/cad/licenses/` — MLightCAD, data-model,
+  mtext-renderer, three-renderer, fontsource and DWG converter notices.
+- `out/preview/webview/<revision>/vendor/` — Three.js, OCCT, navigation cube,
+  fflate and Lucide notices.
+- `out/preview/pdfjs/LICENSE` — PDF.js.
+
+## Runtime components
+
+| Component | Version / source | License |
+| --- | --- | --- |
+| MLightCAD `@mlightcad/cad-simple-viewer` | fork `MaestroFusion360/mlightcad` commit `4e2c380d11b2b97282a4b333847002f409fc77a9`, local tarball | MIT |
+| MLightCAD `@mlightcad/cad-svg-plugin` | same fork commit, local tarball | MIT |
+| MLightCAD `@mlightcad/three-renderer` | same fork commit, local tarball | MIT |
+| MLightCAD `@mlightcad/data-model` | 1.16.16 (npm) | MIT |
+| MLightCAD `@mlightcad/mtext-renderer` | 0.13.13 (npm) | MIT |
+| MLightCAD `@mlightcad/mtext-parser` | 1.5.8 (npm) | MIT |
+| `@mlightcad/libredwg-converter` | 3.16.16 (npm), source: https://github.com/mlightcad/realdwg-web | GPL-3.0 |
+| `@mlightcad/libredwg-web` | 0.9.10 (npm), source: https://github.com/mlightcad/libredwg-web | GPL-3.0 |
+| Three.js and Three.js addons (`OrbitControls`, `STLLoader`, NURBS helpers) | 0.186.1 / bundled copies | MIT |
+| `threejs-navigationcube` | 1.0.0, bundled copy | MIT |
+| `fflate` (ZIP reader for MiniCAD `.cnc` archives) | 0.8.2 | MIT |
+| Lucide icons | inline SVG paths | ISC, with Feather-derived MIT notice |
+| PDF.js (`pdfjs-dist`) | 6.5.438 | Apache-2.0 |
+| Arimo fonts (`@fontsource/arimo`) | 5.3.0 | SIL Open Font License 1.1 |
+| OCCT / `occt-import-js` WASM | bundled copy | LGPL-2.1 (see the bundled OCCT license texts) |
+
+## Build-time components
+
+The VSIX is built with TypeScript, esbuild, `@vscode/vsce`, Prettier, ESLint
+and `@vscode/test-electron`. These tools are not part of the runtime bundle.
+
+## GPL-3.0 corresponding source
+
+The corresponding source for the GPL-3.0 components is available from the
+upstream repositories above. The fork used for the MLightCAD packages is
+published at:
+
+- https://github.com/MaestroFusion360/mlightcad/tree/4e2c380d11b2b97282a4b333847002f409fc77a9
+
+The complete source of this extension, including the exact MLightCAD tarballs
+and the commands used to produce them, is in this repository. See
+[SOURCE.md](SOURCE.md).

@@ -1,6 +1,34 @@
-﻿import { raster } from './raster.js';
+import { raster } from './raster.js';
 
 let closing = Promise.resolve();
+let dwgRegistered = false;
+let dwgWorkerUrl;
+
+async function ensureDwgConverter(engine, read) {
+    if (dwgRegistered) return dwgWorkerUrl;
+    const { AcDbDatabaseConverterManager, AcDbFileType, AcDbLibreDwgConverter } = engine;
+    // The worker is cross-origin when served from the VS Code resource host.
+    // Inline the wasm URL and run the worker from a same-origin Blob URL.
+    const wasm = await read('libredwg-web.wasm');
+    const wasmUrl = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' }));
+    const script = new TextDecoder().decode(await read('libredwg-parser-worker.js'));
+    const patched = script.replace(
+        /new URL\("libredwg-web\.wasm",\s*import\.meta\.url\)\.href/,
+        JSON.stringify(wasmUrl),
+    );
+    if (patched === script) throw new Error('Unexpected DWG parser worker layout');
+    dwgWorkerUrl = URL.createObjectURL(new Blob([patched], { type: 'text/javascript' }));
+    AcDbDatabaseConverterManager.instance.register(
+        AcDbFileType.DWG,
+        new AcDbLibreDwgConverter({
+            convertByEntityType: false,
+            useWorker: true,
+            parserWorkerUrl: dwgWorkerUrl,
+        }),
+    );
+    dwgRegistered = true;
+    return dwgWorkerUrl;
+}
 
 export async function cncMember(data, name, signal) {
     const { unzipSync } = await import('./vendor/dxf/unzip.min.js');
@@ -65,6 +93,13 @@ export async function drawingViewer(viewport, data, signal) {
     try {
         const { AcApDocManager, AcApOpenViewMode, AcApSettingManager, AcEdOpenMode, AcEdViewMode, FontManager } =
             engine;
+        const sourceName =
+            document.body.dataset.drawingArchive === 'true'
+                ? `${document.body.dataset.filename}.dxf`
+                : (document.body.dataset.sourceName ?? `${document.body.dataset.filename}.dxf`);
+        const dwgWorker = sourceName.toLowerCase().endsWith('.dwg')
+            ? await ensureDwgConverter(engine, read)
+            : undefined;
         AcApSettingManager.instance.apply(
             { isShowCommandLine: false, isShowCoordinate: false, isShowViewCubeCompass: false },
             { persist: false },
@@ -78,7 +113,10 @@ export async function drawingViewer(viewport, data, signal) {
             disableExport: true,
             notificationCenter: false,
             simpleUi: false,
-            webworkerFileUrls: { mtextRender: workerUrl },
+            webworkerFileUrls: {
+                mtextRender: workerUrl,
+                ...(dwgWorker ? { dwgParser: dwgWorker } : {}),
+            },
         });
         const fontManager = FontManager.instance;
         fontManager.enableFontCache = false;
@@ -90,7 +128,7 @@ export async function drawingViewer(viewport, data, signal) {
             await fontManager.cacheFont(latin, 'arimo-latin.woff', ['arial', 'txt']);
             await fontManager.cacheFont(cyrillic, 'arimo-cyrillic.woff');
             signal.throwIfAborted();
-            return manager.openDocument(`${document.body.dataset.filename}.dxf`, bytes, {
+            return manager.openDocument(sourceName, bytes, {
                 mode: AcEdOpenMode.Read,
                 openViewMode: AcApOpenViewMode.Extents,
                 progressiveRendering: false,
@@ -98,7 +136,13 @@ export async function drawingViewer(viewport, data, signal) {
                 sysVars: { modelbkcolor: engine.layoutBackgroundColorFromRgb(background), ucsicon: 0 },
             });
         })();
-        if (!(await pending)) throw new Error(document.body.dataset.dxfError);
+        if (!(await pending)) {
+            throw new Error(
+                sourceName.toLowerCase().endsWith('.dwg')
+                    ? document.body.dataset.dwgError
+                    : document.body.dataset.dxfError,
+            );
+        }
         signal.throwIfAborted();
 
         const view = manager.curView;

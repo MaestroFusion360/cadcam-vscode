@@ -4,14 +4,14 @@ import { t } from './localization';
 import { RunResult, record } from './model';
 import { resolveSettings } from './settings';
 
-export function settingsFor(uri?: vscode.Uri, directory = false) {
+export function settingsFor(uri?: vscode.Uri, directory = false, installed?: { cli?: string; gui?: string }) {
     const folders = vscode.workspace.workspaceFolders;
     const folder =
         (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? (!uri || folders?.length === 1 ? folders?.[0] : undefined);
     const workspace =
         directory && uri ? uri.fsPath : (folder?.uri.fsPath ?? (uri ? path.dirname(uri.fsPath) : process.cwd()));
     const config = vscode.workspace.getConfiguration('cadcam', uri ?? folder?.uri);
-    return resolveSettings(workspace, (key) => config.get(key));
+    return resolveSettings(workspace, (key) => config.get(key), installed);
 }
 
 export async function configureApplications(uri: vscode.Uri | undefined, value: unknown): Promise<RunResult> {

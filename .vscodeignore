@@ -4,6 +4,7 @@
 .cadcam/**
 node_modules/**
 src/**
+vendor/**
 resources/preview/**
 test/**
 scripts/**
@@ -17,3 +18,4 @@ eslint.config.mjs
 .prettierignore
 
 .gitattributes
+.playwright-mcp/**

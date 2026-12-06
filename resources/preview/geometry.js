@@ -93,7 +93,7 @@ export function modelViewer(viewport, model, initialView, onOrientation, fixedPl
         draw,
         setOrientation,
         setWireframe(enabled) {
-            if (enabled && !wireframe) {
+            if (enabled && !model.userData.edges && !wireframe) {
                 wireframe = new THREE.Group();
                 wireMaterial = new THREE.LineBasicMaterial({ color: color('--vscode-charts-blue', '#59bce3') });
                 model.updateWorldMatrix(true, true);
@@ -106,7 +106,14 @@ export function modelViewer(viewport, model, initialView, onOrientation, fixedPl
                 });
                 scene.add(wireframe);
             }
-            model.visible = !enabled;
+            if (model.userData.edges) {
+                model.traverse((object) => {
+                    if (object.isMesh) object.visible = !enabled;
+                });
+                model.userData.edges.visible = true;
+            } else {
+                model.visible = !enabled;
+            }
             if (wireframe) wireframe.visible = enabled;
             draw();
         },
@@ -185,6 +192,8 @@ export async function stepModel(data, signal) {
     const result = occt.ReadStepFile(new Uint8Array(data), null);
     if (!result.success || !result.meshes?.length) throw new Error(document.body.dataset.stepError);
     const group = new THREE.Group();
+    const edges = new THREE.Group();
+    group.userData.edges = edges;
     for (const mesh of result.meshes) {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3));
@@ -201,9 +210,14 @@ export async function stepModel(data, signal) {
             side: THREE.DoubleSide,
         });
         group.add(new THREE.Mesh(geometry, material));
-        const edges = new THREE.LineBasicMaterial({ color: 0x49576d, transparent: true, opacity: 0.55 });
-        group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 35), edges));
+        const edgeMaterial = new THREE.LineBasicMaterial({
+            color: 0x49576d,
+            transparent: true,
+            opacity: 0.55,
+        });
+        edges.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 35), edgeMaterial));
     }
+    group.add(edges);
     return group;
 }
 
