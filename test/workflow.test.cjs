@@ -1033,7 +1033,13 @@ test('shipped adapter and preset plans remain usable with workspace path restric
                 path.join(root, field.kind === 'directory' ? key : `${key}.${field.extensions?.[0] ?? 'json'}`),
             ]),
         );
-        const plan = await preparePreset(preset, settings, { inputs });
+        const parameters =
+            preset.id === 'extrudeProfiles'
+                ? { thickness: '10' }
+                : preset.id === 'revolveProfiles'
+                  ? { axis: 'X', angle: '180' }
+                  : undefined;
+        const plan = await preparePreset(preset, settings, { inputs, parameters });
         assert.ok(plan, preset.id);
         for (const job of plan.jobs) {
             await planJob(job, settings);

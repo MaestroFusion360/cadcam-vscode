@@ -21,8 +21,3 @@ export function fileKind(uri: vscode.Uri): FileKind | undefined {
     if (format === 'pdf') return undefined;
     return format === 'nc' ? 'egp' : 'minicad';
 }
-
-export function activeFileKind() {
-    const uri = activeUri();
-    return uri ? fileKind(uri) : undefined;
-}

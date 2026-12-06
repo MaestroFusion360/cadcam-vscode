@@ -1,5 +1,15 @@
 import { applyOperationVariant, operations } from './adapters';
 import { t } from './localization';
+import {
+    directModelPreset,
+    GeneratedRecipe,
+    prepareMiniCad,
+    profileArguments,
+    validationArguments,
+    withRecipeFile,
+    writeRecipe,
+} from './minicad/interactive';
+import { RecipeCancelled, RecipePrompts } from './minicad/recipePrompts';
 import * as path from 'node:path';
 import { assertWithinRoots, repeatCliOutputs } from './destinations';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
@@ -16,9 +26,11 @@ export interface Invocation extends RunOptions {
     subcommand?: string[];
     positionals?: string[];
     options?: Record<string, NativeValue>;
+    generatedRecipe?: GeneratedRecipe;
 }
 
 export interface CommandPrompts extends Prompts {
+    miniCad?: RecipePrompts;
     preset(presets: Preset[]): Promise<Preset | undefined>;
     args(app: App): Promise<string[] | undefined>;
     presetError(error: unknown): void;
@@ -48,6 +60,15 @@ export function commandApplication(id: string): App | undefined {
 // Folder commands (batch analysis/export) never take the active file as an input.
 export function commandScope(id: string): 'folder' | undefined {
     return byId.get(id)?.inputs?.source?.kind === 'directory' ? 'folder' : undefined;
+}
+
+// Only restrict contextual commands. Commands that start a new document can
+// still run with an unrelated editor open.
+export function miniCadCommandFormats(id: string): string[] | undefined {
+    if (commandApplication(id) !== 'minicad') return;
+    if (id === 'inspect3DModel' || id === 'export3DModel') return ['json', 'step', 'stp', 'stl'];
+    if (['postprocess', 'regenerateToolpath', 'calculateStockRemoval'].includes(id)) return ['dxf', 'cnc'];
+    return byId.get(id)?.inputs?.source?.extensions;
 }
 
 async function postprocessFilename(
@@ -266,8 +287,10 @@ function localizePreset(preset: Preset): Preset {
 }
 
 export function createCommands(builtinPath: string, text: CommandText) {
+    const builtInPresets = new WeakSet<Preset>();
     async function presets(settings: Settings, onError?: (error: unknown) => void) {
         const builtIn = (await loadPresets(builtinPath)).map(localizePreset);
+        for (const preset of builtIn) builtInPresets.add(preset);
         const byId = new Map(builtIn.map((preset) => [preset.id, preset]));
         try {
             for (const preset of await loadUserPresets(settings)) {
@@ -492,24 +515,63 @@ export function createCommands(builtinPath: string, text: CommandText) {
         } else {
             throw new Error(t('Unknown CAD/CAM command: {0}', command));
         }
-        const plan =
-            preset &&
-            (await preparePreset(
-                preset,
-                settings,
-                request,
-                prompts,
-                id === 'postprocess' ? (variables) => postprocessFilename(settings, request, variables) : undefined,
-            ));
-        return preset && plan
-            ? run(
-                  preset.name,
-                  plan.jobs,
-                  plan.directory,
-                  { ...plan.resolved, preset: id === 'runPreset' ? preset.id : undefined },
-                  true,
-              )
-            : cancelled();
+        if (!preset) return cancelled();
+        const key = id === 'runPreset' && builtInPresets.has(preset) ? preset.id : id;
+        if (operation) preset = directModelPreset(preset, request);
+        try {
+            const prepared =
+                prompts?.miniCad &&
+                (await prepareMiniCad(
+                    preset,
+                    request,
+                    settings,
+                    prompts,
+                    prompts.miniCad,
+                    key,
+                    repeating ? request.generatedRecipe : undefined,
+                ));
+            const selected = prepared ? prepared.preset : preset;
+            const invocation = prepared ? prepared.request : request;
+            const draft = prepared ? prepared.draft : undefined;
+            const submit = async (file?: string) => {
+                const plan = await preparePreset(
+                    selected,
+                    settings,
+                    file && draft
+                        ? { ...invocation, inputs: { ...invocation.inputs, [draft.field]: file } }
+                        : invocation,
+                    prompts,
+                    id === 'postprocess'
+                        ? (variables) => postprocessFilename(settings, invocation, variables)
+                        : undefined,
+                );
+                if (!plan) return cancelled();
+                profileArguments(id, plan.jobs, plan.resolved.parameters ?? {});
+                const resolved: Invocation = { ...plan.resolved, preset: id === 'runPreset' ? selected.id : undefined };
+                if (file && draft) {
+                    await writeRecipe(draft, file);
+                    delete resolved.inputs?.[draft.field];
+                    resolved.generatedRecipe = draft;
+                    const source = resolved.inputs?.source || resolved.inputs?.drawing;
+                    const args = validationArguments(draft, file, source);
+                    if (args) {
+                        const first = plan.jobs[0];
+                        plan.jobs.unshift({
+                            app: 'minicad',
+                            args,
+                            cwd: first.cwd,
+                            launcher: first.launcher,
+                            inputs: [file, ...(source ? [source] : [])],
+                        });
+                    }
+                }
+                return run(selected.name, plan.jobs, plan.directory, resolved, true);
+            };
+            return draft ? await withRecipeFile(submit) : await submit();
+        } catch (error) {
+            if (error instanceof RecipeCancelled) return cancelled();
+            throw error;
+        }
     }
 
     return { list, invoke };

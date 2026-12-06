@@ -201,6 +201,31 @@ export const operations = [
         { ...project, path: 'reference.cnc' },
         { object },
     ),
+    mini(
+        'extrudeProfiles',
+        ['3d', 'extrude'],
+        ['${source}', '--thickness', '${thickness}', option('plane', '--plane')],
+        { source: { label: 'DXF drawing or CNC project', extensions: ['dxf', 'cnc'] } },
+        { ...solid, path: 'extruded.step' },
+        {
+            thickness: { label: 'Extrusion depth (mm)' },
+            plane: { label: 'Construction plane', choices: ['XY', 'XZ', 'YZ'], default: 'XY' },
+            handles: { label: 'Entity handles (optional)', optional: true },
+        },
+    ),
+    mini(
+        'revolveProfiles',
+        ['3d', 'revolve'],
+        ['${source}', '--axis', '${axis}', '--angle', '${angle}', option('plane', '--plane')],
+        { source: { label: 'DXF drawing or CNC project', extensions: ['dxf', 'cnc'] } },
+        { ...solid, path: 'revolved.step' },
+        {
+            axis: { label: 'Revolution axis in the profile plane', choices: ['X', 'Y'] },
+            angle: { label: 'Revolution angle (degrees)' },
+            plane: { label: 'Construction plane', choices: ['XY', 'XZ', 'YZ'], default: 'XY' },
+            handles: { label: 'Entity handles (optional)', optional: true },
+        },
+    ),
     // CAM generation starts from a recipe. Recalculation and postprocessing use saved operations.
     mini(
         'generateCamOperations',

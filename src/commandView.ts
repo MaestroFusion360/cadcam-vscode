@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activeFileKind } from './activeFile';
+import { activeUri, fileKind } from './activeFile';
 import { operations } from './adapters';
 import { commandText } from './commandText';
-import { commandApplication, commandIds, commandScope } from './commands';
+import { commandApplication, commandIds, commandScope, miniCadCommandFormats } from './commands';
 import { t } from './localization';
 import { record } from './model';
 
@@ -16,7 +17,8 @@ function commandButton(id: string) {
     const { title, description } = commandText(id);
     const app = commandApplication(id);
     const scope = commandScope(id);
-    return `<button type="button" data-command="${escapeHtml(id)}"${app ? ` data-app="${app}"` : ''}${scope ? ` data-scope="${scope}"` : ''} title="${escapeHtml(description)}">${escapeHtml(title)}</button>`;
+    const formats = miniCadCommandFormats(id);
+    return `<button type="button" data-command="${escapeHtml(id)}"${app ? ` data-app="${app}"` : ''}${scope ? ` data-scope="${scope}"` : ''}${formats ? ` data-formats="${formats.join(' ')}"` : ''} title="${escapeHtml(description)}">${escapeHtml(title)}</button>`;
 }
 
 function commandsHtml() {
@@ -74,9 +76,13 @@ ${other.join('\n')}
     const groups = [...commands.querySelectorAll('details')];
     filter.value = vscode.getState()?.query ?? '';
     let activeKind = '';
+    let activeExtension = '';
     function matchesKind(button) {
         if (!activeKind) return true;
         const app = button.dataset.app;
+        if (activeKind === 'minicad' && button.dataset.formats) {
+            return button.dataset.formats.split(' ').includes(activeExtension);
+        }
         return !app || app === activeKind || button.dataset.scope === 'folder';
     }
     function applyFilter() {
@@ -94,6 +100,7 @@ ${other.join('\n')}
     window.addEventListener('message', event => {
         if (event.data?.type !== 'activeKind') return;
         activeKind = event.data.kind || '';
+        activeExtension = event.data.extension || '';
         applyFilter();
     });
     filter.addEventListener('input', () => {
@@ -119,8 +126,12 @@ export function registerCommandsView(context: vscode.ExtensionContext) {
                 view.webview.options = { enableScripts: true, localResourceRoots: [] };
                 view.webview.html = commandsHtml();
                 const refreshKind = async () => {
-                    const kind = (await activeFileKind()) ?? '';
-                    await view.webview.postMessage({ type: 'activeKind', kind }).then(undefined, () => undefined);
+                    const uri = activeUri();
+                    const kind = uri ? fileKind(uri) : undefined;
+                    const extension = uri && path.extname(uri.fsPath).slice(1).toLowerCase();
+                    await view.webview
+                        .postMessage({ type: 'activeKind', kind, extension })
+                        .then(undefined, () => undefined);
                 };
                 const tabListener = vscode.window.tabGroups.onDidChangeTabs(() => void refreshKind());
                 const groupListener = vscode.window.tabGroups.onDidChangeTabGroups(() => void refreshKind());

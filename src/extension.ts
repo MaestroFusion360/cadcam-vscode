@@ -15,9 +15,10 @@ import {
 import { configureApplications, settingsFor } from './configuration';
 import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
 import { setTranslator, t } from './localization';
+import { RecipeCancelled } from './minicad/recipePrompts';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
 import { launchProgram } from './processRunner';
-import { Job, execute, planJob } from './workflow';
+import { Job, execute, planJob, rawJob } from './workflow';
 import { assertWithinRoots } from './destinations';
 import { registerSidebar } from './sidebar';
 import { RunReplay, repeatInvocation } from './runHistory';
@@ -76,7 +77,19 @@ function matches(uri: vscode.Uri, field: PathField) {
     return !field.extensions || field.extensions.includes(path.extname(uri.fsPath).slice(1).toLowerCase());
 }
 
-function promptsFor(settings: Settings, candidate?: vscode.Uri): CommandPrompts {
+function promptsFor(settings: Settings, candidate?: vscode.Uri, cwd?: string): CommandPrompts {
+    async function inputFile(field: PathField) {
+        const files = await vscode.window.showOpenDialog({
+            title: field.label,
+            defaultUri: vscode.Uri.file(settings.workingDirectory),
+            canSelectFiles: field.kind !== 'directory',
+            canSelectFolders: field.kind === 'directory',
+            canSelectMany: false,
+            filters: field.extensions ? { [t('Supported files')]: field.extensions } : undefined,
+        });
+        return files?.[0]?.fsPath;
+    }
+
     function folderPath(title: string, suggested: string) {
         return vscode.window.showInputBox({
             title,
@@ -88,6 +101,56 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): CommandPrompts 
     }
 
     return {
+        miniCad: {
+            activeFile: candidate?.fsPath,
+            async pick(title, choices) {
+                return (
+                    await vscode.window.showQuickPick(choices, {
+                        title,
+                        ignoreFocusOut: true,
+                        matchOnDescription: true,
+                    })
+                )?.value;
+            },
+            async select(title, choices) {
+                const picked = await vscode.window.showQuickPick(choices, {
+                    title,
+                    canPickMany: true,
+                    ignoreFocusOut: true,
+                    matchOnDescription: true,
+                    placeHolder: t('Select one or more items and press Enter'),
+                });
+                return picked?.map(({ value }) => value);
+            },
+            text: async (title, validateInput, prompt) =>
+                vscode.window.showInputBox({ title, validateInput, prompt, ignoreFocusOut: true }),
+            file: (field) => inputFile({ ...field, label: t(field.label) }),
+            inspect: async (args) =>
+                vscode.window.withProgress(
+                    {
+                        title: t('Reading MiniCAD input'),
+                        location: vscode.ProgressLocation.Notification,
+                        cancellable: true,
+                    },
+                    async (_progress, token) => {
+                        const controller = new AbortController();
+                        const subscription = token.onCancellationRequested(() => controller.abort());
+                        if (token.isCancellationRequested) controller.abort();
+                        try {
+                            const job = rawJob('minicad', args, settings, cwd);
+                            const result = await execute([job], settings, {
+                                signal: controller.signal,
+                                log: (value) => output.append(value),
+                            });
+                            if (result.status === 'cancelled') throw new RecipeCancelled();
+                            if (result.status !== 'ok') throw new Error(result.error);
+                            return result.steps[0]?.report;
+                        } finally {
+                            subscription.dispose();
+                        }
+                    },
+                ),
+        },
         async input(field) {
             if (candidate && matches(candidate, field)) {
                 const type = await vscode.workspace.fs.stat(candidate).then(
@@ -107,15 +170,7 @@ function promptsFor(settings: Settings, candidate?: vscode.Uri): CommandPrompts 
                     ignoreFocusOut: true,
                 });
             }
-            const files = await vscode.window.showOpenDialog({
-                title: field.label,
-                defaultUri: vscode.Uri.file(settings.workingDirectory),
-                canSelectFiles: field.kind !== 'directory',
-                canSelectFolders: field.kind === 'directory',
-                canSelectMany: false,
-                filters: field.extensions ? { [t('Supported files')]: field.extensions } : undefined,
-            });
-            return files?.[0]?.fsPath;
+            return inputFile(field);
         },
         async parameter(field) {
             if (field.choices) {
@@ -429,7 +484,7 @@ export function activate(context: vscode.ExtensionContext) {
                     started = true;
                     return run(name, settings, jobs, interactive, directory, token);
                 },
-                interactive ? promptsFor(settings, candidate) : undefined,
+                interactive ? promptsFor(settings, candidate, request.cwd) : undefined,
                 Boolean(repeating),
             );
             if (started || result.status === 'error') {

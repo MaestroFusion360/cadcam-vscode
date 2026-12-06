@@ -85,6 +85,11 @@ if (args[0] === 'cam' && args[1] === 'list') {
         tools: [{ number: 1, type: 'mill_flat' }],
     });
 }
+const recipe = args.indexOf('--recipe');
+if (recipe >= 0) {
+    const data = fs.readFileSync(args[recipe + 1], 'utf8');
+    if (data.startsWith('{')) report.recipe = JSON.parse(data);
+}
 process.stdout.write(JSON.stringify(report));
 `,
     );
@@ -167,6 +172,22 @@ process.stdout.write(JSON.stringify(report));
             'reference.cnc',
         ],
         [
+            'extrudeProfiles',
+            'minicad',
+            ['3d', 'extrude', source, '--thickness', '5', '--plane', 'XZ'],
+            { source },
+            'extruded.step',
+            { thickness: '5', plane: 'XZ', handles: 'AB AC' },
+        ],
+        [
+            'revolveProfiles',
+            'minicad',
+            ['3d', 'revolve', source, '--axis', 'Y', '--angle', '180'],
+            { source },
+            'revolved.step',
+            { axis: 'Y', angle: '180' },
+        ],
+        [
             'generateCamOperations',
             'minicad',
             ['cam', 'generate', source, '--recipe', recipe],
@@ -221,6 +242,47 @@ process.stdout.write(JSON.stringify(report));
         if (!id.startsWith('batch')) {
             assert.ok((await readFile(result.files[0], 'utf8')).length, id);
         }
+    }
+
+    const { showQuickPick, showInputBox: originalInputBox, showSaveDialog } = vscode.window;
+    try {
+        const selected = ['build', 'rectangle', '', 'no'];
+        const values = ['0 0', '70 50'];
+        vscode.window.showQuickPick = async (items) => {
+            const value = selected.shift();
+            const item = (await items).find((choice) => choice.value === value);
+            assert.ok(item, value);
+            return item;
+        };
+        vscode.window.showInputBox = async (options) => {
+            const value = values.shift();
+            assert.equal(await options.validateInput(value), undefined);
+            return value;
+        };
+        const destination = path.join(root, 'interactive drawing.dxf');
+        vscode.window.showSaveDialog = async () => vscode.Uri.file(destination);
+        const built = await command('createDrawing', { interactive: true });
+        assert.deepEqual(built.files, [destination]);
+        assert.deepEqual(
+            built.steps.map(({ args }) => args.slice(0, 2)),
+            [
+                ['cad', 'validate'],
+                ['cad', 'apply'],
+            ],
+        );
+        assert.deepEqual(built.steps[1].report.recipe, {
+            version: 1,
+            actions: [{ op: 'rectangle', start: [0, 0], end: [70, 50] }],
+        });
+        assert.deepEqual(selected, []);
+        assert.deepEqual(values, []);
+        vscode.window.showQuickPick = async () => undefined;
+        const cancelledRecipe = await vscode.commands.executeCommand('cadcam.createDrawing', { interactive: true });
+        assert.deepEqual(cancelledRecipe, { status: 'cancelled', steps: [], files: [] });
+    } finally {
+        vscode.window.showQuickPick = showQuickPick;
+        vscode.window.showInputBox = originalInputBox;
+        vscode.window.showSaveDialog = showSaveDialog;
     }
 
     const opened = await command('openResult', path.join(root, 'drawing-report.json'));

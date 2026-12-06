@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -46,7 +46,7 @@
     "format:check": "prettier --check src test scripts/prepare-preview.cjs",
     "lint": "eslint src test scripts/prepare-preview.cjs --max-warnings 0",
     "lint:fix": "eslint src test scripts/prepare-preview.cjs --fix",
-    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs",
+    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "npm run compile"
@@ -202,6 +202,16 @@
         "command": "cadcam.transfer3DToCam",
         "category": "%command.category%",
         "title": "%command.transfer3DToCam.title%"
+      },
+      {
+        "command": "cadcam.extrudeProfiles",
+        "category": "%command.category%",
+        "title": "%command.extrudeProfiles.title%"
+      },
+      {
+        "command": "cadcam.revolveProfiles",
+        "category": "%command.category%",
+        "title": "%command.revolveProfiles.title%"
       },
       {
         "command": "cadcam.generateCamOperations",
@@ -392,6 +402,36 @@
       ],
       "explorer/context": [
         {
+          "command": "cadcam.applyCadRecipe",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "group": "cadcam@2"
+        },
+        {
+          "command": "cadcam.extrudeProfiles",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|cnc)$/i",
+          "group": "cadcam@3"
+        },
+        {
+          "command": "cadcam.revolveProfiles",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|cnc)$/i",
+          "group": "cadcam@3"
+        },
+        {
+          "command": "cadcam.inspect3DModel",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(step|stp|stl)$/i",
+          "group": "cadcam@1"
+        },
+        {
+          "command": "cadcam.export3DModel",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(step|stp|stl)$/i",
+          "group": "cadcam@2"
+        },
+        {
+          "command": "cadcam.transfer3DToCam",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(step|stp|stl)$/i",
+          "group": "cadcam@3"
+        },
+        {
           "command": "cadcam.inspectDrawing",
           "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
           "group": "cadcam@1"
@@ -408,7 +448,7 @@
         },
         {
           "command": "cadcam.postprocess",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|dwg|cnc)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(dxf|cnc)$/i",
           "group": "cadcam@4"
         },
         {

@@ -1,0 +1,294 @@
+import { t } from '../localization';
+import { record } from '../model';
+import {
+    RecipePrompts,
+    choices,
+    enter,
+    integer,
+    number,
+    numbers,
+    pick,
+    positive,
+    rows,
+    textValue,
+    yesNo,
+} from './recipePrompts';
+import { DrawingInfo, inspectDrawing, parseHandles, selectGeometry } from './selection';
+
+export interface CadRecipe {
+    version: 1;
+    actions: { op: string; [key: string]: unknown }[];
+}
+
+const createActions = {
+    line: 'Line',
+    circle: 'Circle',
+    arc: 'Arc',
+    rectangle: 'Rectangle',
+    lwpolyline: 'Polyline',
+    layer: 'Create or configure layer',
+    hatch: 'Hatch',
+    requirements: 'Technical requirements',
+    table: 'Table',
+    fastener: 'Standard fastener',
+} as const;
+const editActions = {
+    move: 'Move geometry',
+    rotate: 'Rotate geometry',
+    scale: 'Scale geometry',
+    mirror: 'Mirror geometry',
+    offset: 'Offset geometry',
+    join: 'Join geometry',
+    delete: 'Delete geometry',
+    trim: 'Trim geometry',
+    fillet: 'Fillet corner',
+    chamfer: 'Chamfer corner',
+    hatch_edit: 'Edit hatch',
+    requirements_edit: 'Edit technical requirements',
+    table_edit: 'Edit table cells',
+} as const;
+
+const point = (ui: RecipePrompts, title: string) => numbers(ui, title, 2);
+const different = ([x, y]: number[], [a, b]: number[]) => x !== a || y !== b;
+
+async function targetLayer(ui: RecipePrompts, layers: string[]) {
+    return pick(ui, 'Target layer', [
+        { value: '', label: t('Use the drawing default') },
+        ...layers.map((layer) => ({ value: layer, label: layer })),
+    ]);
+}
+
+async function edgePick(ui: RecipePrompts) {
+    const value = await enter(ui, 'Entity handle for the edge', (value) =>
+        parseHandles(value)?.length === 1 ? undefined : t('Enter one hexadecimal handle.'),
+    );
+    const handle = parseHandles(value)![0];
+    const pointOnEdge = await point(ui, 'Point on the kept edge (X Y in mm)');
+    const segment = await enter(ui, 'Polyline segment index (empty for a line or arc)', (value) =>
+        !value.trim() || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)))
+            ? undefined
+            : t('Enter a nonnegative integer.'),
+    );
+    return { handle, point: pointOnEdge, ...(segment ? { segment: Number(segment) } : {}) };
+}
+
+async function annotation(ui: RecipePrompts, kind: 'requirements' | 'table') {
+    if (kind === 'requirements') {
+        const items = [await enter(ui, 'Requirement text')];
+        while (await yesNo(ui, 'Add another requirement?')) items.push(await enter(ui, 'Requirement text'));
+        return { items };
+    }
+    const cells: string[][] = [];
+    do {
+        const row = await enter(ui, 'Table row (separate cells with |)', (value) => {
+            const count = value.split('|').length;
+            return count > 50 || (cells.length && count !== cells[0].length)
+                ? t('Use the same number of columns in each row, up to 50.')
+                : undefined;
+        });
+        cells.push(row.split('|').map((cell) => cell.trim()));
+    } while (cells.length < 100 && (await yesNo(ui, 'Add another table row?')));
+    return { cells };
+}
+
+async function fastener(ui: RecipePrompts) {
+    const report = await ui.inspect(['cad', 'fasteners', '--json']);
+    if (!record(report) || !record(report.standards))
+        throw new Error(t('MiniCAD did not return the fastener catalogue.'));
+    const standard = await pick(
+        ui,
+        'Fastener standard',
+        Object.keys(report.standards).map((value) => ({ value, label: value })),
+    );
+    const sizes = rows(report.standards[standard]);
+    if (!sizes.length) throw new Error(t('MiniCAD did not return fastener sizes.'));
+    const size = await pick(
+        ui,
+        'Fastener size',
+        sizes.map(({ size }) => ({ value: textValue(size), label: textValue(size) })),
+    );
+    const definition = sizes.find((row) => row.size === size)!;
+    const lengths = Array.isArray(definition.lengths_mm) ? definition.lengths_mm.filter(Number.isFinite) : [];
+    const length = lengths.length
+        ? Number(
+              await pick(
+                  ui,
+                  'Fastener length (mm)',
+                  lengths.map((n) => ({
+                      value: String(n),
+                      label: String(n),
+                  })),
+              ),
+          )
+        : undefined;
+    const [x, y] = await point(ui, 'Fastener origin (X Y in mm)');
+    const representation = await pick(
+        ui,
+        'Fastener views',
+        choices({ front: 'Front', side: 'Side', both: 'Both views' }),
+    );
+    return { standard, size, ...(length === undefined ? {} : { length }), x, y, representation };
+}
+
+async function actionFields(
+    ui: RecipePrompts,
+    op: keyof typeof createActions | keyof typeof editActions,
+    drawing?: DrawingInfo,
+): Promise<Record<string, unknown>> {
+    switch (op) {
+        case 'line':
+        case 'rectangle': {
+            const start = await point(ui, 'Start (X Y in mm)');
+            const end = await numbers(ui, 'End (X Y in mm)', 2, (end) =>
+                op === 'line' ? different(start, end) : end.every((value, index) => value !== start[index]),
+            );
+            return { start, end };
+        }
+        case 'circle':
+        case 'arc': {
+            const center = await point(ui, 'Centre (X Y in mm)');
+            const radius = await number(ui, 'Radius (mm)', positive);
+            if (op === 'circle') return { center, radius };
+            const [start_angle, sweep] = await numbers(
+                ui,
+                'Start angle and signed sweep (degrees)',
+                2,
+                ([, sweep]) => sweep !== 0 && Math.abs(sweep) < 360,
+            );
+            return { center, radius, start_angle, sweep };
+        }
+        case 'lwpolyline': {
+            const vertices = [
+                await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
+                await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
+            ];
+            while (await yesNo(ui, 'Add another vertex?')) {
+                vertices.push(await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3));
+            }
+            return { vertices, closed: await yesNo(ui, 'Close the polyline?') };
+        }
+        case 'layer':
+            return {
+                name: await enter(ui, 'Layer name'),
+                color: await number(ui, 'DXF layer colour (ACI 1–255)', integer(1, 255)),
+            };
+        case 'fastener':
+            return fastener(ui);
+        case 'requirements':
+        case 'table': {
+            const fields = await annotation(ui, op);
+            const [x, y] = await point(ui, 'Annotation origin (X Y in mm)');
+            return op === 'table'
+                ? { ...fields, x, y, height: await number(ui, 'Table text height (mm)', positive) }
+                : { ...fields, origin: [x, y], width: await number(ui, 'Requirements width (mm)', positive) };
+        }
+        case 'trim': {
+            const mode = await pick(
+                ui,
+                'Trim mode',
+                choices({ first: 'Trim the first edge', both: 'Trim both edges', segment: 'Remove a segment' }),
+            );
+            const picks = [await edgePick(ui)];
+            if (mode === 'segment')
+                return { mode, picks, cutters: await selectGeometry(ui, drawing!, { editable: true }) };
+            picks.push(await edgePick(ui));
+            return { mode, picks };
+        }
+        case 'fillet':
+        case 'chamfer': {
+            const picks = [await edgePick(ui), await edgePick(ui)];
+            const key = op === 'fillet' ? 'radius' : 'distance';
+            return {
+                picks,
+                [key]: await number(ui, op === 'fillet' ? 'Fillet radius (mm)' : 'Chamfer distance (mm)', positive),
+            };
+        }
+        default:
+            break;
+    }
+    const types =
+        op === 'hatch_edit' ? ['HATCH'] : op === 'table_edit' || op === 'requirements_edit' ? ['INSERT'] : undefined;
+    const select = await selectGeometry(ui, drawing!, { editable: true, types, closed: op === 'hatch' });
+    switch (op) {
+        case 'move':
+            return {
+                select,
+                delta: await point(ui, 'Displacement (dX dY in mm)'),
+                copy: await yesNo(ui, 'Keep the original?'),
+            };
+        case 'rotate':
+        case 'scale': {
+            const center = await point(ui, 'Centre (X Y in mm)');
+            const value = await number(
+                ui,
+                op === 'rotate' ? 'Rotation angle (degrees)' : 'Scale factor',
+                op === 'scale' ? positive : undefined,
+            );
+            return {
+                select,
+                center,
+                [op === 'rotate' ? 'angle' : 'factor']: value,
+                copy: await yesNo(ui, 'Keep the original?'),
+            };
+        }
+        case 'mirror': {
+            const start = await point(ui, 'Axis start (X Y in mm)');
+            const end = await numbers(ui, 'Axis end (X Y in mm)', 2, (end) => different(start, end));
+            return { select, axis: [start, end], copy: await yesNo(ui, 'Keep the original?') };
+        }
+        case 'offset':
+            return {
+                select,
+                distance: await number(ui, 'Offset distance (mm)', positive),
+                side: await pick(
+                    ui,
+                    'Offset side',
+                    choices({ left: 'Left', right: 'Right', inside: 'Inside', outside: 'Outside' }),
+                ),
+                method: await pick(
+                    ui,
+                    'Offset method',
+                    choices({ contour: 'Connected contour', curve: 'Individual curve' }),
+                ),
+                corner: await pick(ui, 'Offset corner', choices({ round: 'Round', cut: 'Cut' })),
+                replace: !(await yesNo(ui, 'Keep the original?')),
+            };
+        case 'hatch':
+        case 'hatch_edit': {
+            const solid = await yesNo(ui, 'Use solid fill?');
+            if (solid) return { select, solid };
+            return {
+                select,
+                solid,
+                pattern: await enter(ui, 'Hatch pattern name (for example ANSI31)'),
+                scale: await number(ui, 'Hatch scale', positive),
+                angle: await number(ui, 'Hatch angle (degrees)'),
+            };
+        }
+        case 'table_edit':
+        case 'requirements_edit':
+            return { select, ...(await annotation(ui, op === 'table_edit' ? 'table' : 'requirements')) };
+        default:
+            return { select };
+    }
+}
+
+export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promise<CadRecipe> {
+    const drawing = source ? (await inspectDrawing(ui, source)).drawing : undefined;
+    const layers = drawing?.layers.filter((layer) => !layer.locked).map(({ name }) => name) ?? ['0'];
+    const actions: CadRecipe['actions'] = [];
+    do {
+        const available = { ...createActions, ...editActions };
+        const items = choices(available).filter(
+            ({ value }) => drawing || (!(value in editActions) && value !== 'hatch'),
+        );
+        const op = await pick(ui, 'Add drawing action', items);
+        const fields = await actionFields(ui, op, drawing);
+        if (op === 'layer' && !layers.includes(String(fields.name))) layers.push(String(fields.name));
+        const layer = ['layer', 'delete', 'hatch_edit', 'table_edit', 'requirements_edit'].includes(op)
+            ? ''
+            : await targetLayer(ui, layers);
+        actions.push({ op, ...fields, ...(layer ? { layer } : {}) });
+    } while (await yesNo(ui, 'Add another drawing action?'));
+    return { version: 1, actions };
+}

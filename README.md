@@ -76,29 +76,38 @@ In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the 
 
 All commands use the `CAD/CAM:` prefix.
 
-Commands use the file from the active editor or preview tab as their default input. When an NC program is open in the preview, **Analyze G-Code**, **Export NC**, **Export DXF**, **Simulate NC** and the other EGP commands take it without asking for a file. DXF, MiniCAD `.cnc` project, STEP and STL previews do the same for MiniCAD commands. The Commands list is filtered by the active file type: MiniCAD commands for drawings and 3D models, EGP commands for NC programs. Batch analysis and batch export remain folder-based and are always shown.
+Commands use a compatible file from the active editor or preview as the default input. The sidebar filters file-specific MiniCAD commands by format. Use the Command Palette to pick another input file. EGP commands still take the active NC program, while batch analysis and batch export ask for a folder.
+
+### MiniCAD without a recipe file
+
+1. Use **Create Drawing** to add geometry and layers, or open a drawing and use **Edit Drawing Geometry** to select profiles, layers or entity types and apply edits. Add actions in the order MiniCAD should execute them.
+2. Use **Build 3D Model** to specify primitives, import STEP/STL files, position bodies or combine exact bodies. Use **Extrude Closed Profiles** or **Revolve Closed Profiles** for drawing profiles. Select the outer profile and its inner boundaries to preserve holes.
+3. Use **Generate CAM Toolpaths** from a drawing or CNC project. Reuse its saved Setup and tools when available, or enter stock, tooling and machining parameters. Choose the geometry for each operation. MiniCAD validates the selection and calculates the toolpath.
+4. Choose a new output path. **Repeat Run** retains the entered recipe and lets you choose a new destination. **Use an existing recipe file** is available for CAD, CAM and 3D scenes. Custom scenarios and agent calls can continue supplying their existing `inputs.recipe` and `inputs.scene` paths.
 
 ### CAD and 3D — requires MiniCAD CLI
 
 | Command | Description |
 | --- | --- |
 | Inspect Drawing | Inspect drawing geometry and properties. |
-| Create Drawing | Create a drawing from a JSON CAD recipe. |
-| Apply CAD Recipe | Apply a recipe to an existing drawing or project. |
-| Generate Dimensions | Generate coordinate dimensions, a dimension table, or both. |
+| Create Drawing | Enter geometry and dimensions for a new drawing. |
+| Edit Drawing Geometry | Select geometry and apply ordered edits to a drawing or project. |
+| Dimension Plate Drawing | Recognize a plate and add coordinate dimensions or a dimension table. |
 | Render Drawing | Export a drawing or selected sheet as SVG. |
-| Create 3D Model | Create a model from a JSON scene recipe with primitives or STEP/STL sources. |
-| Inspect 3D Model | Display scene or body properties in a JSON report. |
-| Export 3D Model | Export a scene or selected body as STEP or STL. |
-| Transfer 3D to CAM | Transfer a scene body to a CAM project. |
+| Build 3D Model | Assemble primitives and imported bodies into a 3D model. |
+| Inspect 3D Model | Report properties of a STEP/STL file or bodies in a scene. |
+| Export 3D Model | Export a model file, scene or selected body as STEP or STL. |
+| Insert 3D Reference into CNC Project | Insert a reference mesh and, for an exact body, its projected outline. |
+| Extrude Closed Profiles | Extrude selected DXF/CNC profiles by a specified depth. |
+| Revolve Closed Profiles | Revolve selected DXF/CNC profiles around a specified axis. |
 
 ### CAM — requires MiniCAD CLI
 
 | Command | Description |
 | --- | --- |
-| Generate CAM Operations | Generate machining operations from a CAM recipe. |
+| Generate CAM Toolpaths | Select geometry, tools and machining parameters, then generate toolpaths. |
 | Regenerate Toolpath | Recalculate saved machining operations. |
-| Calculate Stock Removal | Generate a stock-removal report. |
+| Analyze Remaining Milling Stock | Generate a report of remaining stock from saved milling toolpaths. |
 | Postprocess | Generate an NC program using the saved Setup or a selected postprocessor. |
 | Run MiniCAD Command | Run a MiniCAD command with custom arguments. |
 
@@ -140,7 +149,7 @@ Use **CAD/CAM: Run Preset** to select a built-in workflow.
 | NC → EGP analysis | JSON report for an NC program. | EGP |
 | MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations. | MiniCAD and EGP |
 
-For example, use **CAD recipe → DXF → SVG** to create a drawing, then use **Drawing → CAM → NC** with the generated DXF and a CAM recipe. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
+For example, create a drawing with **CAD recipe → DXF → SVG**, then select its geometry and enter machining parameters in **Drawing → CAM → NC**. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
 
 Custom workflows are defined as individual JSON objects in the Custom Scenarios editor. Workflow steps run in sequence and stop on the first error. Completed results remain available.
 

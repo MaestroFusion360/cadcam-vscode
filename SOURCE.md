@@ -48,7 +48,8 @@ build.
 To verify a produced VSIX:
 
 ```bash
-unzip -l dist/cadcam-vscode-0.3.0.vsix | grep -E 'out/preview/(webview-revision|webview/[a-f0-9]{16}/(viewer\.js|cad/cad\.js|cad/libredwg-parser-worker\.js|cad/libredwg-web\.wasm|vendor/occt/occt-import-js\.wasm)|pdfjs/pdf\.min\.mjs|pdfjs/pdf\.worker\.min\.mjs)'
+version="$(node -p "require('./package.json').version")"
+unzip -l "dist/cadcam-vscode-${version}.vsix" | grep -E 'out/preview/(webview-revision|webview/[a-f0-9]{16}/(viewer\.js|cad/cad\.js|cad/libredwg-parser-worker\.js|cad/libredwg-web\.wasm|vendor/occt/occt-import-js\.wasm)|pdfjs/pdf\.min\.mjs|pdfjs/pdf\.worker\.min\.mjs)'
 ```
 
 CI performs the same checks before uploading the VSIX.
