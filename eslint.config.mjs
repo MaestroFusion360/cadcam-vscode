@@ -30,8 +30,8 @@ export default [
         },
     },
     {
-        files: ['resources/preview/*.js'],
-        languageOptions: { globals: { ...globals.browser, acquireVsCodeApi: 'readonly', occtimportjs: 'readonly' } },
+        files: ['src/preview/webview/*.{js,mjs}'],
+        languageOptions: { globals: { ...globals.browser, acquireVsCodeApi: 'readonly' } },
     },
     prettier,
 ];

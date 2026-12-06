@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { previewExtensions, previewFormat } from './previewFormats';
+import { isPreviewExtension, previewFormat } from './preview/previewFormats';
 
 export type FileKind = 'minicad' | 'egp';
 
@@ -15,11 +15,11 @@ export function activeUri() {
 }
 
 export function fileKind(uri: vscode.Uri): FileKind | undefined {
-    const extension = path.extname(uri.fsPath).slice(1).toLowerCase();
-    // A .cnc file is always a MiniCAD project. NC programs use the NC extensions.
-    if (extension === 'cnc' || extension === 'dwg') return 'minicad';
-    if (extension === 'txt') return 'egp';
-    return previewExtensions.includes(extension) ? (previewFormat(uri.fsPath) === 'nc' ? 'egp' : 'minicad') : undefined;
+    if (path.extname(uri.fsPath).toLowerCase() === '.txt') return 'egp';
+    if (!isPreviewExtension(uri.fsPath)) return undefined;
+    const format = previewFormat(uri.fsPath);
+    if (format === 'pdf') return undefined;
+    return format === 'nc' ? 'egp' : 'minicad';
 }
 
 export function activeFileKind() {

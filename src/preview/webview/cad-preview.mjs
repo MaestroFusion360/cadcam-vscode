@@ -9,6 +9,7 @@ export {
 export { AcDbDatabaseConverterManager, AcDbFileType } from '@mlightcad/data-model';
 export { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter';
 export { FontManager } from '@mlightcad/mtext-renderer';
+export { AcTrMTextRenderer } from '@mlightcad/three-renderer';
 
 export async function svgExportEngine() {
     return import('@mlightcad/cad-svg-plugin');

@@ -13,7 +13,7 @@ import {
     parseInvocation,
 } from './commands';
 import { configureApplications, settingsFor } from './configuration';
-import { EngineeringPreview, supportsEngineeringPreview } from './engineeringPreview';
+import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
 import { setTranslator, t } from './localization';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
 import { launchProgram } from './processRunner';

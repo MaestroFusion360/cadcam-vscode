@@ -1,53 +1,77 @@
-export async function pdfViewer(viewport, data, assets, controls, signal, reportError) {
-    const resource = (name) => new URL(name, assets).href;
-    const [pdfjs, response] = await Promise.all([
-        import(resource('pdf.min.mjs')),
-        fetch(resource('pdf.worker.min.mjs'), { signal }),
-    ]);
-    if (!response.ok) throw new Error(document.body.dataset.error);
-    globalThis.pdfjsLib = pdfjs;
-    const script = await response.arrayBuffer();
-    signal.throwIfAborted();
+import { readPreviewResource } from './worker-task.js';
 
-    // VS Code serves local resources to the webview, not to workers created from a Blob.
-    const workerUrl = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
-    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-    const loading = pdfjs.getDocument({
-        data: new Uint8Array(data),
-        cMapUrl: resource('cmaps/'),
-        cMapPacked: true,
-        iccUrl: resource('iccs/'),
-        standardFontDataUrl: resource('standard_fonts/'),
-        wasmUrl: resource('wasm/'),
-        useWorkerFetch: false,
-        isEvalSupported: false,
-        disableAutoFetch: true,
-        enableHWA: true,
-    });
+export async function pdfViewer(viewport, url, assets, controls, signal, state, reportError) {
+    const resource = (name) => new URL(name, assets).href;
+    const [pdfjs, script] = await Promise.all([
+        import(resource('pdf.min.mjs')),
+        readPreviewResource(resource('pdf.worker.min.mjs'), signal),
+    ]);
+    signal.throwIfAborted();
+    globalThis.pdfjsLib = pdfjs;
+    const { EventBus, LinkTarget, PDFLinkService, PDFViewer } = await import(resource('pdf_viewer.mjs'));
+    signal.throwIfAborted();
     const lifecycle = new AbortController();
     const events = { signal: lifecycle.signal };
-    const firstPage = Promise.withResolvers();
+    const initialized = Promise.withResolvers();
+    const workerUrl = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
     const { group, previous, next, page, pages } = controls;
+    let port;
+    let worker;
+    let loading;
     let viewer;
-    let firstPaint = true;
+    let ready = false;
+
     function dispose() {
         if (lifecycle.signal.aborted) return;
         lifecycle.abort();
         group.hidden = true;
         viewer?.setDocument(null);
-        void loading.destroy().catch(() => undefined);
+        void Promise.resolve(loading?.destroy())
+            .catch((error) => console.error(error))
+            .finally(() => {
+                worker?.destroy();
+                port?.terminate();
+            });
         URL.revokeObjectURL(workerUrl);
         signal.removeEventListener('abort', dispose);
     }
     signal.addEventListener('abort', dispose, { once: true });
     try {
-        const [documentHandle, { EventBus, PDFLinkService, PDFViewer }] = await Promise.all([
-            loading.promise,
-            import(resource('pdf_viewer.mjs')),
-        ]);
+        port = new Worker(workerUrl, { type: 'module', name: 'cadcam-pdf' });
+        const failed = new Promise((_, reject) => {
+            port.addEventListener(
+                'error',
+                (event) => {
+                    const error = new Error(event.message || document.body.dataset.error);
+                    worker?.destroy();
+                    port.terminate();
+                    reject(error);
+                    if (ready) reportError(error);
+                },
+                events,
+            );
+            lifecycle.signal.addEventListener(
+                'abort',
+                () => reject(signal.reason ?? new DOMException('PDF preview disposed', 'AbortError')),
+                { once: true },
+            );
+        });
+        worker = pdfjs.PDFWorker.create({ port });
+        loading = pdfjs.getDocument({
+            url,
+            worker,
+            cMapUrl: resource('cmaps/'),
+            cMapPacked: true,
+            iccUrl: resource('iccs/'),
+            standardFontDataUrl: resource('standard_fonts/'),
+            wasmUrl: resource('wasm/'),
+            useWorkerFetch: false,
+            isEvalSupported: false,
+        });
+        const documentHandle = await Promise.race([loading.promise, failed]);
         signal.throwIfAborted();
         const eventBus = new EventBus();
-        const linkService = new PDFLinkService({ eventBus });
+        const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK });
         const container = document.createElement('div');
         container.className = 'pdf-document';
         const pagesElement = document.createElement('div');
@@ -95,25 +119,23 @@ export async function pdfViewer(viewport, data, assets, controls, signal, report
         eventBus.on(
             'pagesinit',
             () => {
-                viewer.currentScaleValue = 'page-fit';
+                viewer.currentScaleValue = state.initial?.scale ?? 'page-fit';
+                viewer.currentPageNumber = Math.min(state.initial?.page ?? 1, documentHandle.numPages);
+                const save = () => state.save({ page: viewer.currentPageNumber, scale: viewer.currentScaleValue });
+                eventBus.on('pagechanging', save, events);
+                eventBus.on('scalechanging', save, events);
+                initialized.resolve();
             },
             events,
         );
         eventBus.on('pagechanging', ({ pageNumber }) => showPage(pageNumber), events);
         eventBus.on(
             'pagerendered',
-            ({ error, cssTransform, pageNumber }) => {
-                if (firstPaint && pageNumber === 1 && !cssTransform) {
-                    firstPaint = false;
-                    if (error) firstPage.reject(error);
-                    else firstPage.resolve();
-                } else if (error) {
-                    reportError(error);
-                }
+            ({ error }) => {
+                if (error) reportError(error);
             },
             events,
         );
-        lifecycle.signal.addEventListener('abort', () => firstPage.resolve(), { once: true });
         previous.addEventListener('click', () => viewer.previousPage(), events);
         next.addEventListener('click', () => viewer.nextPage(), events);
         page.addEventListener(
@@ -134,8 +156,9 @@ export async function pdfViewer(viewport, data, assets, controls, signal, report
         );
         viewer.setDocument(documentHandle);
         linkService.setDocument(documentHandle);
-        await firstPage.promise;
+        await Promise.race([initialized.promise, viewer.pagesPromise, failed]);
         signal.throwIfAborted();
+        ready = true;
         group.hidden = false;
         async function exportText() {
             const pagesText = [];

@@ -1,5 +1,5 @@
-import { t } from './localization';
-import { record } from './model';
+import { t } from '../localization';
+import { record } from '../model';
 
 type Point = [number, number, number];
 

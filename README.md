@@ -32,8 +32,8 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 
 In the Explorer, open DXF, DWG, STEP, STP, STL or PDF files directly in the built-in viewers. No external CAD/CAM application is needed. Split or move the tab to view documentation beside drawings and models.
 
-- DXF and DWG drawings open directly in MLightCAD. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing. DWG support uses the LibreDWG converter, which is GPL-3.0 licensed; this extension is distributed under GPL-3.0 as a result.
-- STEP, STP and STL models open with orbit, pan and zoom. **Wireframe** shows boundary and crease edges. STEP and STP use OCCT WASM. Binary and ASCII STL use the local Three.js loader. Click a face of the view cube to change the projection, or a corner to return to isometric view.
+- DXF and DWG drawings open directly in MLightCAD. DXF supports ASCII and binary files. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing. DWG support uses the GPL-3.0-licensed LibreDWG converter.
+- STEP, STP and STL models open with orbit, pan and zoom. **Wireframe** shows boundary and crease edges. STEP and STP use OCCT WASM and retain the body and face colors returned by OCCT. Binary and ASCII STL use the Three.js loader. Click a face, edge or corner of the view cube to select its direction, or drag the cube to orbit the model.
 - In PDF previews, **Ctrl+wheel** (or **Command+wheel** on macOS) zooms around the pointer. The wheel alone scrolls through the document.
 - PDF documentation opens locally in PDF.js with scrolling, selectable text, page navigation and zoom.
 - **Export TXT** (at the end of the left toolbar group, before zoom) extracts the PDF text layer into a `.txt` file. Scanned PDFs without a text layer report that no extractable text was found.

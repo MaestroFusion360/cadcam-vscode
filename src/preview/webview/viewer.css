@@ -174,7 +174,7 @@ input[type='number'] {
 .view-cube canvas {
     display: block;
     cursor: pointer;
-    touch-action: manipulation;
+    touch-action: none;
 }
 
 .view-cube > div {

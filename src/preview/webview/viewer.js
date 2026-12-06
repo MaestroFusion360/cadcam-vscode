@@ -1,6 +1,17 @@
 import { encodeJpeg } from './raster.js';
+import { readPreviewResource } from './worker-task.js';
 
 const api = acquireVsCodeApi();
+const state = api.getState() ?? {};
+function savedView(key) {
+    return {
+        initial: state[key],
+        save(value) {
+            state[key] = value;
+            api.setState(state);
+        },
+    };
+}
 const { format, pdf, loading, error: defaultError, empty, partial, filename, drawingArchive } = document.body.dataset;
 const byId = (id) => document.getElementById(id);
 const viewport = byId('viewport');
@@ -34,13 +45,14 @@ let current = 0;
 let controller;
 let viewer;
 let effectiveLanguage;
-let orientation = plane || format === 'nc' ? 'xy' : 'iso';
 let showWireframe = false;
 wireframe?.setAttribute('aria-pressed', 'false');
 
-function saveOrientation(value) {
-    orientation = value;
-    if (plane) plane.value = value.replace(/^-/, '');
+function logError(error) {
+    api.postMessage({
+        type: 'previewError',
+        detail: [error?.stack || String(error), error?.cause?.stack].filter(Boolean).join('\n'),
+    });
 }
 
 function setViewControls(enabled) {
@@ -60,6 +72,19 @@ function showStatus(text = '', isError = false) {
     status.textContent = text;
     status.hidden = !text;
     status.classList.toggle('error', isError);
+}
+
+async function updateWireframe() {
+    const id = current;
+    try {
+        await viewer.setWireframe(showWireframe);
+    } catch (error) {
+        if (id !== current) return;
+        logError(error);
+        showStatus(defaultError, true);
+        showWireframe = false;
+        wireframe.setAttribute('aria-pressed', 'false');
+    }
 }
 
 function reportError(error) {
@@ -151,12 +176,7 @@ window.addEventListener('message', async ({ data: result }) => {
     if (result.type !== 'data') return;
     const { signal } = controller;
     try {
-        const data = result.url
-            ? await fetch(result.url, { signal }).then((response) => {
-                  if (!response.ok) throw new Error(defaultError);
-                  return response.arrayBuffer();
-              })
-            : result.data;
+        const data = result.url && format !== 'pdf' ? await readPreviewResource(result.url, signal) : undefined;
         const trace = result.trace;
         if (format === 'nc') {
             effectiveLanguage = trace.language;
@@ -167,7 +187,7 @@ window.addEventListener('message', async ({ data: result }) => {
             }
             const { traceViewer } = await import('./geometry.js');
             signal.throwIfAborted();
-            viewer = traceViewer(viewport, trace, orientation, rapid.checked, saveOrientation);
+            viewer = traceViewer(viewport, trace, 'xy', rapid.checked);
             showTraceControls(viewer.motionCount);
             setViewControls(true);
             showStatus(
@@ -178,27 +198,22 @@ window.addEventListener('message', async ({ data: result }) => {
             return;
         }
         if (format === 'step' || format === 'stl') {
-            const { modelViewer, stepModel, stlModel } = await import('./geometry.js');
+            const { solidViewer } = await import('./geometry.js');
             signal.throwIfAborted();
-            const model = await (format === 'step' ? stepModel : stlModel)(data, signal);
-            signal.throwIfAborted();
-            viewer = modelViewer(viewport, model, orientation, saveOrientation);
-            if (showWireframe) viewer.setWireframe(true);
+            const model = await solidViewer(viewport, format, data, signal, savedView('camera'));
+            if (signal.aborted) return model.dispose();
+            viewer = model;
+            if (showWireframe) void updateWireframe();
         } else if (format === 'drawing') {
             const drawingView =
                 drawingArchive === 'true'
                     ? (await import('./cnc-viewer.js')).cncViewer
                     : (await import('./drawing-viewer.js')).drawingViewer;
             signal.throwIfAborted();
-            const drawing = await drawingView(viewport, data, signal);
+            const drawing = await drawingView(viewport, data, signal, document.body.dataset.sourceName);
             if (signal.aborted) return drawing.dispose();
             viewer = drawing;
-            if (drawing.traceError) {
-                api.postMessage({
-                    type: 'previewError',
-                    detail: drawing.traceError.stack || String(drawing.traceError),
-                });
-            }
+            if (drawing.traceError) logError(drawing.traceError);
             const entries = Array.from(drawing.layers ?? [], ([name, visible]) => {
                 const row = document.createElement('label');
                 const checkbox = document.createElement('input');
@@ -210,12 +225,26 @@ window.addEventListener('message', async ({ data: result }) => {
                 row.append(checkbox, name);
                 return row;
             });
-            layerList.replaceChildren(...entries);
+            const fragment = document.createDocumentFragment();
+            for (const entry of entries) fragment.append(entry);
+            layerList.replaceChildren(fragment);
             layers.hidden = entries.length === 0;
             if (plane) plane.value = 'xy';
         } else if (format === 'pdf') {
             const { pdfViewer } = await import('./pdf-view.js');
-            const pageViewer = await pdfViewer(viewport, data, pdf, pdfControls, signal, reportError);
+            const pageViewer = await pdfViewer(
+                viewport,
+                result.url,
+                pdf,
+                pdfControls,
+                signal,
+                savedView('pdf'),
+                (error) => {
+                    if (signal.aborted) return;
+                    logError(error);
+                    reportError(error);
+                },
+            );
             if (signal.aborted) return pageViewer.dispose();
             viewer = pageViewer;
             if (textExport) textExport.disabled = false;
@@ -226,10 +255,7 @@ window.addEventListener('message', async ({ data: result }) => {
         for (const button of exports) button.disabled = false;
     } catch (error) {
         if (!signal.aborted) {
-            api.postMessage({
-                type: 'previewError',
-                detail: [error?.stack || String(error), error?.cause?.stack].filter(Boolean).join('\n'),
-            });
+            logError(error);
             reportError(error);
         }
     }
@@ -299,7 +325,7 @@ tracePosition?.addEventListener('input', () => {
 wireframe?.addEventListener('click', () => {
     showWireframe = !showWireframe;
     wireframe.setAttribute('aria-pressed', String(showWireframe));
-    viewer?.setWireframe(showWireframe);
+    void updateWireframe();
 });
 plane?.addEventListener('change', () => viewer?.setOrientation(plane.value));
 window.addEventListener('pagehide', reset, { once: true });

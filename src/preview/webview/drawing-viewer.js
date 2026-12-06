@@ -1,105 +1,73 @@
 import { raster } from './raster.js';
+import { readPreviewResource } from './worker-task.js';
 
 let closing = Promise.resolve();
-let dwgRegistered = false;
-let dwgWorkerUrl;
 
-async function ensureDwgConverter(engine, read) {
-    if (dwgRegistered) return dwgWorkerUrl;
-    const { AcDbDatabaseConverterManager, AcDbFileType, AcDbLibreDwgConverter } = engine;
-    // The worker is cross-origin when served from the VS Code resource host.
-    // Inline the wasm URL and run the worker from a same-origin Blob URL.
-    const wasm = await read('libredwg-web.wasm');
-    const wasmUrl = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' }));
-    const script = new TextDecoder().decode(await read('libredwg-parser-worker.js'));
-    const patched = script.replace(
-        /new URL\("libredwg-web\.wasm",\s*import\.meta\.url\)\.href/,
-        JSON.stringify(wasmUrl),
-    );
-    if (patched === script) throw new Error('Unexpected DWG parser worker layout');
-    dwgWorkerUrl = URL.createObjectURL(new Blob([patched], { type: 'text/javascript' }));
-    AcDbDatabaseConverterManager.instance.register(
-        AcDbFileType.DWG,
-        new AcDbLibreDwgConverter({
-            convertByEntityType: false,
-            useWorker: true,
-            parserWorkerUrl: dwgWorkerUrl,
-        }),
-    );
-    dwgRegistered = true;
-    return dwgWorkerUrl;
-}
-
-export async function cncMember(data, name, signal) {
-    const { unzipSync } = await import('./vendor/dxf/unzip.min.js');
-    signal.throwIfAborted();
-    const contents = unzipSync(new Uint8Array(data), {
-        filter: (file) => file.name === name && file.originalSize <= 512 * 1024 * 1024,
-    });
-    return contents[name];
-}
-
-async function dxfBytes(data, signal) {
-    if (document.body.dataset.drawingArchive !== 'true') return data;
-    try {
-        const drawing = await cncMember(data, 'drawing.dxf', signal);
-        if (!drawing?.length) throw new Error('Missing drawing.dxf');
-        return drawing.buffer.slice(drawing.byteOffset, drawing.byteOffset + drawing.byteLength);
-    } catch (error) {
-        throw new Error(document.body.dataset.cncError, { cause: error });
-    }
-}
-
-export async function drawingViewer(viewport, data, signal) {
+export async function drawingViewer(viewport, bytes, signal, sourceName) {
     const assets = new URL('./cad/', import.meta.url);
-    const resource = (file) => new URL(file, assets).href;
-    const read = async (file) => {
-        const response = await fetch(resource(file), { signal });
-        if (!response.ok) throw new Error(`${file}: ${response.status}`);
-        return response.arrayBuffer();
-    };
-    const [engine, bytes, latin, cyrillic, textWorker] = await Promise.all([
-        import(resource('cad.js')),
-        dxfBytes(data, signal),
+    const resource = (file) => new URL(file, assets);
+    const read = (file) => readPreviewResource(resource(file), signal);
+    const blob = (bytes, type) => URL.createObjectURL(new Blob([bytes], { type }));
+    const dwg = /\.dwg$/i.test(sourceName);
+    const [engine, latin, cyrillic, dwgAssets] = await Promise.all([
+        import(resource('cad.js').href),
         read('arimo-latin-400-normal.woff'),
         read('arimo-cyrillic-400-normal.woff'),
-        read('mtext-renderer-worker.js'),
+        dwg ? Promise.all([read('libredwg-parser-worker.js'), read('libredwg-web.wasm')]) : undefined,
         closing,
     ]);
     signal.throwIfAborted();
-    if (new TextDecoder().decode(bytes.slice(0, 22)).startsWith('AutoCAD Binary DXF')) {
-        throw new Error(document.body.dataset.dxfBinary);
-    }
+
     const host = document.createElement('div');
     host.className = 'cad-drawing';
     viewport.replaceChildren(host);
-    const workerUrl = URL.createObjectURL(new Blob([textWorker], { type: 'text/javascript' }));
+    const urls = [];
+    function workerUrl(bytes, type = 'text/javascript') {
+        const url = blob(bytes, type);
+        urls.push(url);
+        return url;
+    }
+    const { AcDbDatabaseConverterManager, AcDbFileType, AcDbLibreDwgConverter } = engine;
     let manager;
-    let pending = Promise.resolve();
+    let renderer;
+    let pending;
     let disposed = false;
     function dispose() {
         if (disposed) return;
         disposed = true;
         host.remove();
         signal.removeEventListener('abort', dispose);
-        closing = pending
+        closing = Promise.resolve(pending)
             .catch(() => undefined)
             .then(() => manager?.destroy())
             .catch((error) => console.error(error))
-            .finally(() => URL.revokeObjectURL(workerUrl));
+            .finally(() => {
+                if (dwg) AcDbDatabaseConverterManager.instance.unregister(AcDbFileType.DWG);
+                for (const url of urls) URL.revokeObjectURL(url);
+            });
     }
     signal.addEventListener('abort', dispose, { once: true });
 
     try {
         const { AcApDocManager, AcApOpenViewMode, AcApSettingManager, AcEdOpenMode, AcEdViewMode, FontManager } =
             engine;
-        const sourceName =
-            document.body.dataset.drawingArchive === 'true'
-                ? `${document.body.dataset.filename}.dxf`
-                : (document.body.dataset.sourceName ?? `${document.body.dataset.filename}.dxf`);
-        const dwgWorker = sourceName.toLowerCase().endsWith('.dwg')
-            ? await ensureDwgConverter(engine, read)
-            : undefined;
+        const webworkerFileUrls = {};
+        if (dwgAssets) {
+            const [script, wasm] = dwgAssets;
+            const wasmUrl = workerUrl(wasm, 'application/wasm');
+            const source = new TextDecoder()
+                .decode(script)
+                .replace('"__CADCAM_DWG_WASM_URL__"', JSON.stringify(wasmUrl));
+            webworkerFileUrls.dwgParser = workerUrl(source);
+            AcDbDatabaseConverterManager.instance.register(
+                AcDbFileType.DWG,
+                new AcDbLibreDwgConverter({
+                    convertByEntityType: false,
+                    useWorker: true,
+                    parserWorkerUrl: webworkerFileUrls.dwgParser,
+                }),
+            );
+        }
         AcApSettingManager.instance.apply(
             { isShowCommandLine: false, isShowCoordinate: false, isShowViewCubeCompass: false },
             { persist: false },
@@ -113,12 +81,12 @@ export async function drawingViewer(viewport, data, signal) {
             disableExport: true,
             notificationCenter: false,
             simpleUi: false,
-            webworkerFileUrls: {
-                mtextRender: workerUrl,
-                ...(dwgWorker ? { dwgParser: dwgWorker } : {}),
-            },
+            webworkerFileUrls,
         });
+        renderer = manager.curView?.renderer.internalRenderer;
         const fontManager = FontManager.instance;
+        // The layout's drawing extents omit the scene-wide glyph batch. Keep text in its entities for Fit.
+        engine.AcTrMTextRenderer.getInstance().setMeshGlyphInstancing(false);
         fontManager.enableFontCache = false;
         fontManager.setDefaultFonts(['arimo-latin', 'arimo-cyrillic']);
         fontManager.setSymbolFonts(['arimo-latin']);
@@ -128,24 +96,23 @@ export async function drawingViewer(viewport, data, signal) {
             await fontManager.cacheFont(latin, 'arimo-latin.woff', ['arial', 'txt']);
             await fontManager.cacheFont(cyrillic, 'arimo-cyrillic.woff');
             signal.throwIfAborted();
-            return manager.openDocument(sourceName, bytes, {
+            const opened = await manager.openDocument(sourceName, bytes, {
                 mode: AcEdOpenMode.Read,
                 openViewMode: AcApOpenViewMode.Extents,
                 progressiveRendering: false,
                 drawNoPlotLayers: true,
                 sysVars: { modelbkcolor: engine.layoutBackgroundColorFromRgb(background), ucsicon: 0 },
             });
+            if (opened && !signal.aborted) await manager.curView.waitUntilIdle();
+            return opened;
         })();
         if (!(await pending)) {
-            throw new Error(
-                sourceName.toLowerCase().endsWith('.dwg')
-                    ? document.body.dataset.dwgError
-                    : document.body.dataset.dxfError,
-            );
+            throw new Error(dwg ? document.body.dataset.dwgError : document.body.dataset.dxfError);
         }
         signal.throwIfAborted();
 
         const view = manager.curView;
+        renderer = view.renderer.internalRenderer;
         const { layerStore, database } = manager.curDocument;
         view.backgroundColor = background;
         view.mode = AcEdViewMode.PAN;
@@ -153,11 +120,11 @@ export async function drawingViewer(viewport, data, signal) {
         const redraw = () => view.activeLayoutView.render(view.cadScene);
         function zoom(factor) {
             const camera = view.activeLayoutView.internalCamera;
-            camera.zoom *= factor;
+            camera.zoom = Math.max(0.001, Math.min(1000, camera.zoom * factor));
             camera.updateProjectionMatrix();
             redraw();
         }
-        view.canvas.addEventListener('dblclick', () => view.zoomToFitDrawing());
+        view.canvas.addEventListener('dblclick', () => view.zoomToFitDrawing(), { signal });
         return {
             layers,
             setLayer(name, visible) {
@@ -170,7 +137,6 @@ export async function drawingViewer(viewport, data, signal) {
             fit: () => view.zoomToFitDrawing(),
             zoom,
             capture() {
-                const renderer = view.renderer.internalRenderer;
                 const canvas = renderer.domElement;
                 const width = Math.max(1, canvas.clientWidth);
                 const height = Math.max(1, canvas.clientHeight);

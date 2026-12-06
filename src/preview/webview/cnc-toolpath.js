@@ -1,4 +1,4 @@
-import { EllipseCurve, MathUtils } from './vendor/three/three.module.min.js';
+import { EllipseCurve, MathUtils } from 'three';
 
 const arcPlanes = new Map([
     [17, [0, 1, 2]],

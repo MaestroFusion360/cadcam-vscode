@@ -129,16 +129,17 @@ jobs:
             - name: Verify the VSIX contains the compiled extension
               run: |
                   vsix="$(ls dist/*.vsix)"
-                  unzip -l "$vsix"
-                  unzip -l "$vsix" | grep -q 'extension/out/extension.js'
-                  unzip -l "$vsix" | grep -q 'extension/package.nls.ru.json'
-                  unzip -l "$vsix" | grep -q 'extension/out/preview/webview-revision'
-                  unzip -l "$vsix" | grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/viewer.js'
-                  unzip -l "$vsix" | grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/cad.js'
-                  unzip -l "$vsix" | grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/vendor/occt/occt-import-js.wasm'
-                  unzip -l "$vsix" | grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-parser-worker\.js'
-                  unzip -l "$vsix" | grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-web\.wasm'
-                  unzip -l "$vsix" | grep -q 'extension/out/preview/pdfjs/pdf.min.mjs'
+                  entries="$(unzip -Z1 "$vsix")"
+                  grep -Fxq 'extension/out/extension.js' <<< "$entries"
+                  grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
+                  grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/viewer\.js$' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/preview-worker\.js$' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/cad\.js$' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/vendor/occt/occt-import-js\.wasm$' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-parser-worker\.js$' <<< "$entries"
+                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-web\.wasm$' <<< "$entries"
+                  grep -Fxq 'extension/out/preview/pdfjs/pdf.min.mjs' <<< "$entries"
 
             - name: Upload VSIX artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -212,6 +213,7 @@ jobs:
                   grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
                   grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
                   grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/viewer.js' <<< "$entries"
+                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/preview-worker\.js' <<< "$entries"
                   grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/cad.js' <<< "$entries"
                   grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/vendor/occt/occt-import-js.wasm' <<< "$entries"
                   grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-parser-worker\.js' <<< "$entries"

@@ -1,22 +1,14 @@
-﻿import { FACES, ViewCube } from './vendor/navigation-cube/index.js';
+import { ViewCube } from './vendor/navigation-cube/index.js';
 
-const views = new Map([
-    [FACES.TOP, 'xy'],
-    [FACES.BOTTOM, '-xy'],
-    [FACES.FRONT, 'xz'],
-    [FACES.BACK, '-xz'],
-    [FACES.RIGHT, 'yz'],
-    [FACES.LEFT, '-yz'],
-]);
+let documentCube;
 
-export function viewCube(viewport, select) {
+function createCube() {
     const host = document.createElement('div');
     host.className = 'view-cube';
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', document.body.dataset.viewCube);
     const container = document.createElement('div');
     host.append(container);
-    viewport.append(host);
     const cube = new ViewCube({
         container,
         coordinateSystem: 'Z-up',
@@ -28,14 +20,26 @@ export function viewCube(viewport, select) {
     const canvas = host.querySelector('canvas');
     canvas.title = document.body.dataset.viewCube;
     canvas.setAttribute('aria-label', document.body.dataset.viewCube);
-    cube.on('faceClick', (face) => select(views.get(face) ?? 'iso'));
+    const binding = { host, cube, select: undefined, rotate: undefined };
+    cube.on('faceClick', (_face, { position }) => binding.select?.(position));
+    cube.on('drag', (x, y) => binding.rotate?.(x, y));
+    window.addEventListener('pagehide', () => cube.dispose(), { once: true });
+    return binding;
+}
+
+export function viewCube(viewport, select, rotate) {
+    const binding = (documentCube ??= createCube());
+    binding.select = select;
+    binding.rotate = rotate;
+    viewport.append(binding.host);
     return {
         draw(camera) {
-            cube.update(camera);
+            binding.cube.update(camera);
         },
         dispose() {
-            cube.dispose();
-            host.remove();
+            binding.select = undefined;
+            binding.rotate = undefined;
+            binding.host.remove();
         },
     };
 }

@@ -9,7 +9,7 @@ const { execute, planJob, preparePreset, rawJob } = require('../out/workflow');
 const { createCommands } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { loadPresets, parsePresets } = require('../out/presets');
-const { previewTrace } = require('../out/previewTrace');
+const { previewTrace } = require('../out/preview/previewTrace');
 
 const project = path.resolve(__dirname, '..');
 const fixtures = path.join(project, 'examples');

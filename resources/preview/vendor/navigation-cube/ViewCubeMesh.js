@@ -1,4 +1,4 @@
-import * as THREE from '../three/three.module.min.js';
+import * as THREE from '../../three-view.js';
 import { FACES } from './faces.js';
 import { createTextTexture } from './utils.js';
 

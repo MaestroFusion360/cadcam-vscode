@@ -1,4 +1,4 @@
-import * as THREE from '../three/three.module.min.js';
+import * as THREE from '../../three-view.js';
 import { ViewCubeMesh } from './ViewCubeMesh.js';
 import { FACES, getFaceConfigs } from './faces.js';
 
@@ -57,7 +57,7 @@ export class ViewCube {
 
         this._eventListeners = {};
         this._isDragging = false;
-        this._previousMousePosition = { x: 0, y: 0 };
+        this._pointerEvents = new AbortController();
 
         this._init();
     }
@@ -85,7 +85,7 @@ export class ViewCube {
 
         // Create renderer
         this._renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-        this._renderer.setPixelRatio(THREE.MathUtils.clamp(window.devicePixelRatio || 1, 2, 3));
+        this._renderer.setPixelRatio(THREE.MathUtils.clamp(window.devicePixelRatio || 1, 1, 2));
         this._renderer.setSize(size, size);
         this._renderer.setClearColor(0x000000, 0);
         this._containerDiv.appendChild(this._renderer.domElement);
@@ -138,13 +138,38 @@ export class ViewCube {
     _setupEventListeners() {
         const canvas = this._renderer.domElement;
 
-        canvas.addEventListener('mousemove', this._onMouseMove.bind(this));
-        canvas.addEventListener('click', this._onClick.bind(this));
-        canvas.addEventListener('mousedown', this._onMouseDown.bind(this));
-
-        // Document-level listeners for drag continuation
-        this._onDocumentMouseMove = this._onDocumentMouseMove.bind(this);
-        this._onDocumentMouseUp = this._onDocumentMouseUp.bind(this);
+        const options = { signal: this._pointerEvents.signal };
+        let start;
+        let previous;
+        canvas.addEventListener('pointerdown', (event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            start = previous = event;
+            this._isDragging = false;
+            canvas.setPointerCapture(event.pointerId);
+        }, options);
+        canvas.addEventListener('pointermove', (event) => {
+            if (!start || event.pointerId !== start.pointerId) {
+                this._onMouseMove(event);
+                return;
+            }
+            if (!this._isDragging && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 3) return;
+            this._isDragging = true;
+            canvas.style.cursor = 'grabbing';
+            this._emit('drag', event.clientX - previous.clientX, event.clientY - previous.clientY);
+            previous = event;
+        }, options);
+        canvas.addEventListener('pointerup', (event) => {
+            if (event.pointerId === start?.pointerId && !this._isDragging) this._onClick(event);
+        }, options);
+        canvas.addEventListener('lostpointercapture', () => {
+            start = previous = undefined;
+            this._isDragging = false;
+            canvas.style.cursor = 'default';
+        }, options);
+        canvas.addEventListener('pointerleave', () => {
+            this._cube.clearHover();
+            this.update();
+        }, options);
     }
 
     _getNormalizedCoords(event) {
@@ -174,11 +199,13 @@ export class ViewCube {
                 if (object.name) {
                     this._cube.setHover(object.name);
                     this._renderer.domElement.style.cursor = 'pointer';
+                    this.update();
                     return;
                 }
             }
         }
         this._renderer.domElement.style.cursor = 'default';
+        this.update();
     }
 
     _onClick(event) {
@@ -199,40 +226,6 @@ export class ViewCube {
                 }
             }
         }
-    }
-
-    _onMouseDown(event) {
-        this._isDragging = true;
-        this._previousMousePosition = {
-            x: event.clientX,
-            y: event.clientY
-        };
-        this._renderer.domElement.style.cursor = 'grabbing';
-
-        document.addEventListener('mousemove', this._onDocumentMouseMove);
-        document.addEventListener('mouseup', this._onDocumentMouseUp);
-    }
-
-    _onDocumentMouseMove(event) {
-        if (!this._isDragging) return;
-
-        const deltaX = event.clientX - this._previousMousePosition.x;
-        const deltaY = event.clientY - this._previousMousePosition.y;
-
-        this._emit('drag', deltaX, deltaY);
-
-        this._previousMousePosition = {
-            x: event.clientX,
-            y: event.clientY
-        };
-    }
-
-    _onDocumentMouseUp() {
-        this._isDragging = false;
-        this._renderer.domElement.style.cursor = 'default';
-
-        document.removeEventListener('mousemove', this._onDocumentMouseMove);
-        document.removeEventListener('mouseup', this._onDocumentMouseUp);
     }
 
     /**
@@ -327,12 +320,10 @@ export class ViewCube {
      * Dispose of the ViewCube and clean up resources
      */
     dispose() {
-        // Remove event listeners
-        document.removeEventListener('mousemove', this._onDocumentMouseMove);
-        document.removeEventListener('mouseup', this._onDocumentMouseUp);
-
-        // Dispose Three.js resources
+        this._pointerEvents.abort();
+        this._eventListeners = {};
         this._renderer.dispose();
+        this._renderer.forceContextLoss();
         this._scene.traverse((object) => {
             if (object.geometry) object.geometry.dispose();
             if (object.material) {

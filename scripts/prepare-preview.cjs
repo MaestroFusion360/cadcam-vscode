@@ -14,17 +14,21 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const preview = path.join(root, 'out', 'preview');
-const source = path.join(root, 'resources', 'preview');
+const source = path.join(root, 'src', 'preview', 'webview');
+const resources = path.join(root, 'resources', 'preview');
 const webview = path.join(preview, 'webview');
 const dependency = (name, ...parts) => path.join(root, 'node_modules', name, ...parts);
 
-async function cadAssets() {
-    const output = path.join(webview, 'cad-assets');
+async function browserAssets() {
+    const output = path.join(webview, 'bundles');
     const { outputFiles, metafile } = await build({
         absWorkingDir: root,
-        entryPoints: { 'cad/cad': path.join(__dirname, 'cad-preview.mjs') },
+        entryPoints: {
+            'cad/cad': path.join(source, 'cad-preview.mjs'),
+            'three-view': path.join(source, 'three-preview.mjs'),
+        },
         outdir: output,
-        chunkNames: 'cad/chunks/[name]-[hash]',
+        chunkNames: 'chunks/[name]-[hash]',
         platform: 'browser',
         format: 'esm',
         target: 'chrome132',
@@ -37,15 +41,22 @@ async function cadAssets() {
     });
     const assets = new Map(outputFiles.map((file) => [path.relative(output, file.path), file.contents]));
     assets.set(path.join('cad', 'fonts', 'fonts.json'), Buffer.from('[]'));
-    for (const script of ['mtext-renderer-worker.js']) {
-        assets.set(path.join('cad', script), readFileSync(dependency('@mlightcad/cad-simple-viewer', 'dist', script)));
-    }
     for (const font of ['arimo-latin-400-normal.woff', 'arimo-cyrillic-400-normal.woff']) {
         assets.set(path.join('cad', font), readFileSync(dependency('@fontsource/arimo', 'files', font)));
     }
-    for (const file of ['libredwg-parser-worker.js', 'libredwg-web.wasm']) {
-        assets.set(path.join('cad', file), readFileSync(dependency('@mlightcad/libredwg-converter', 'dist', file)));
-    }
+    // VS Code requires a same-origin Blob worker. Inject the WASM Blob URL at runtime.
+    const dwg = 'libredwg-parser-worker.js';
+    const script = readFileSync(dependency('@mlightcad/libredwg-converter', 'dist', dwg), 'utf8');
+    const worker = script.replace(
+        /new URL\("libredwg-web\.wasm",\s*import\.meta\.url\)\.href/,
+        '"__CADCAM_DWG_WASM_URL__"',
+    );
+    if (worker === script) throw new Error('Unsupported LibreDWG worker build');
+    assets.set(path.join('cad', dwg), Buffer.from(worker));
+    assets.set(
+        path.join('cad', 'libredwg-web.wasm'),
+        readFileSync(dependency('@mlightcad/libredwg-converter', 'dist', 'libredwg-web.wasm')),
+    );
     const packages = new Set([
         '@fontsource/arimo',
         '@mlightcad/cad-simple-viewer',
@@ -68,19 +79,40 @@ async function cadAssets() {
 }
 
 async function prepare() {
-    const assets = await cadAssets();
+    const [assets, worker] = await Promise.all([
+        browserAssets(),
+        build({
+            entryPoints: [path.join(source, 'preview-worker.mjs')],
+            bundle: true,
+            minify: true,
+            platform: 'browser',
+            format: 'iife',
+            external: ['fs', 'path'],
+            write: false,
+        }),
+    ]);
+    assets.set('preview-worker.js', worker.outputFiles[0].contents);
     const hash = createHash('sha256');
-    for (const name of readdirSync(source, { recursive: true }).sort()) {
-        const file = path.join(source, name);
-        if (statSync(file).isFile()) {
-            hash.update(name).update('\0').update(readFileSync(file)).update('\0');
+    for (const directory of [source, resources]) {
+        for (const name of readdirSync(directory, { recursive: true }).sort()) {
+            const file = path.join(directory, name);
+            if (statSync(file).isFile()) {
+                hash.update(name).update('\0').update(readFileSync(file)).update('\0');
+            }
         }
     }
     for (const [file, contents] of assets) hash.update(file).update('\0').update(contents).update('\0');
     const revision = hash.digest('hex').slice(0, 16);
     const builtAssets = path.join(webview, revision);
     mkdirSync(webview, { recursive: true });
-    cpSync(source, builtAssets, { recursive: true });
+    cpSync(source, builtAssets, {
+        recursive: true,
+        filter: (file) => !file.endsWith('.mjs') && !file.endsWith('cnc-toolpath.js'),
+    });
+    cpSync(resources, builtAssets, {
+        recursive: true,
+        filter: (file) => !['occt-import-js.js', 'unzip.min.js'].includes(path.basename(file)),
+    });
     for (const [file, contents] of assets) {
         const destination = path.join(builtAssets, file);
         mkdirSync(path.dirname(destination), { recursive: true });

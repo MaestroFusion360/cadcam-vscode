@@ -1,10 +1,10 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import * as path from 'node:path';
-import { resolveEgpLanguage } from './egp';
-import { t } from './localization';
-import { Launcher, Settings } from './model';
-import { launchProgram, runProcess, RunContext } from './processRunner';
+import { resolveEgpLanguage } from '../egp';
+import { t } from '../localization';
+import { Launcher, Settings } from '../model';
+import { launchProgram, runProcess, RunContext } from '../processRunner';
 
 export type PreviewLanguage = 'auto' | 'fanuc_mill' | 'fanuc_turn';
 type Application = 'minicad' | 'egp';
