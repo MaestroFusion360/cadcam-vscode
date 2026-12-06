@@ -17,6 +17,15 @@ export interface EntityPick extends PointPick {
     segment?: number;
 }
 
+export interface EntitySelectionOptions {
+    count?: number;
+    min?: number;
+    groups?: string[][];
+    edges?: boolean;
+    editable?: boolean;
+    types?: readonly string[];
+}
+
 export interface RecipePrompts {
     activeFile?: string;
     pick<T extends string>(title: string, choices: readonly Choice<T>[]): Promise<T | undefined>;
@@ -25,13 +34,16 @@ export interface RecipePrompts {
     file(field: PathField): Promise<string | undefined>;
     inspect(args: string[]): Promise<unknown>;
     inspectPanel?(source: string, report: unknown): Promise<void>;
+    drawingEditor?(): Promise<unknown>;
+    editEditor?(source: string): Promise<unknown>;
     /** Returns `null` when the user cancels, `undefined` when the preview cannot pick. */
     selectPoints?(title: string, count: number, file?: string): Promise<PointPick[] | null | undefined>;
+    selectEdges?(title: string, count: number, file?: string): Promise<EntityPick[] | null | undefined>;
     /** Returns `null` when the user cancels, `undefined` when the preview cannot pick. */
     selectEntities?(
         title: string,
         file: string | undefined,
-        options: { count?: number; min?: number },
+        options: EntitySelectionOptions,
     ): Promise<EntityPick[] | null | undefined>;
 }
 

@@ -9,7 +9,14 @@ import { Job, Prompts } from '../workflow';
 import { buildCadRecipe, CadRecipe } from './cadRecipe';
 import { buildCamRecipe, CamRecipe } from './camRecipe';
 import { RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
-import { contourOptions, inspectDrawing, modelNames, parseHandles, pickContours } from './selection';
+import {
+    contourOptions,
+    inspectDrawing,
+    modelNames,
+    parseHandles,
+    pickContours,
+    pickDrawingContours,
+} from './selection';
 import { buildSceneRecipe, importedScene, isModelFile, modelFile, SceneRecipe } from './sceneRecipe';
 
 export type GeneratedRecipe =
@@ -69,13 +76,14 @@ function withDirectModel(preset: Preset, source: string): Preset {
 async function prepareProfiles(preset: Preset, request: Invocation, cwd: string, prompts: Prompts, ui: RecipePrompts) {
     const inputs = { ...request.inputs };
     inputs.source = path.resolve(cwd, inputs.source ?? required(await prompts.input(preset.inputs!.source)));
-    ui.activeFile = inputs.source;
+    ui = { ...ui, activeFile: inputs.source };
     const parameters = { ...request.parameters };
     if (parameters.handles === undefined) {
         const { drawing } = await inspectDrawing(ui, inputs.source);
         const contours = contourOptions(drawing, true);
-        if (ui.selectEntities) {
-            parameters.handles = (await pickContours(ui, contours, 'Select closed profiles')).join(' ');
+        const handles = await pickDrawingContours(ui, contours, 'Select closed profiles');
+        if (handles) {
+            parameters.handles = handles.join(' ');
         } else {
             const method = await pick(
                 ui,

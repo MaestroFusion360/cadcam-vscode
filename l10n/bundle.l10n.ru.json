@@ -671,12 +671,20 @@
   "No layers reported.": "Слои не обнаружены.",
   "Contours": "Контуры",
   "Area": "Площадь",
-  "Handles": "Дескрипторы",
   "Bounds": "Границы",
   "No contours reported.": "Контуры не обнаружены.",
   "Could not open the drawing preview.": "Не удалось открыть предпросмотр чертежа.",
   "Layer": "Слой",
   "Add point": "Добавить точку",
+  "Select edge": "Выберите кромку",
+  "Select two edges in order": "Выберите две кромки по порядку",
+  "Select closed profiles": "Выберите замкнутые профили",
+  "Select move start and end": "Выберите начальную и конечную точки перемещения",
+  "{0} · Profile {1}": "{0} · Профиль {1}",
+  "Geometry selection is not available for this preview.": "В этом предпросмотре выбор геометрии недоступен.",
+  "No drawable entity at this point.": "В этой точке нет подходящего объекта.",
+  "Enter finite X and Y coordinates.": "Введите конечные числа для координат X и Y.",
   "Finish": "Готово",
-  "Cancel": "Отмена"
+  "Cancel": "Отмена",
+  "Enter two different points.": "Введите две разные точки."
 }

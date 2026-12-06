@@ -3,6 +3,58 @@ import { readPreviewResource } from './worker-task.js';
 
 let closing = Promise.resolve();
 
+// DXF $INSUNITS, expressed in millimeters for MiniCAD's recipe coordinates.
+const millimetersPerUnit = [
+    1,
+    25.4,
+    304.8,
+    1609344,
+    1,
+    10,
+    1000,
+    1e6,
+    25.4e-6,
+    0.0254,
+    914.4,
+    1e-7,
+    1e-6,
+    0.001,
+    100,
+    1e4,
+    1e5,
+    1e12,
+    149597870700000,
+    9.46e18,
+    3.09e19,
+    1200000 / 3937,
+    100000 / 3937,
+    3600000 / 3937,
+    6336000000 / 3937,
+];
+
+function nearestSegment(entity, x, y) {
+    if (typeof entity.getPoint2dAt !== 'function') return undefined;
+    const count = entity.numberOfVertices;
+    if (!Number.isInteger(count) || count < 2) return undefined;
+    const closed = entity.closed === true;
+    let best = Infinity;
+    let index;
+    for (let next = 1; next < count + (closed ? 1 : 0); next++) {
+        const a = entity.getPoint2dAt(next - 1);
+        const b = entity.getPoint2dAt(next % count);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = dx * dx + dy * dy;
+        const t = length ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / length)) : 0;
+        const distance = (x - (a.x + dx * t)) ** 2 + (y - (a.y + dy * t)) ** 2;
+        if (distance < best) {
+            best = distance;
+            index = next - 1;
+        }
+    }
+    return index;
+}
+
 export async function drawingViewer(viewport, bytes, signal, sourceName) {
     const assets = new URL('./cad/', import.meta.url);
     const resource = (file) => new URL(file, assets);
@@ -114,17 +166,26 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
         const view = manager.curView;
         renderer = view.renderer.internalRenderer;
         const { layerStore, database } = manager.curDocument;
+        const modelSpace = database.tables.blockTable.modelSpace;
+        const unit = millimetersPerUnit[database.insunits] ?? 1;
         view.backgroundColor = background;
         view.mode = AcEdViewMode.PAN;
         const layers = new Map(layerStore.getLayers().map((layer) => [layer.name, layer.isOn && !layer.isFrozen]));
         const redraw = () => view.activeLayoutView.render(view.cadScene);
+        let highlighted = new Set();
+        let drawingIds;
         function zoom(factor) {
             const camera = view.activeLayoutView.internalCamera;
             camera.zoom = Math.max(0.001, Math.min(1000, camera.zoom * factor));
             camera.updateProjectionMatrix();
             redraw();
+            view.events.viewChanged.dispatch();
         }
-        view.canvas.addEventListener('dblclick', () => view.zoomToFitDrawing(), { signal });
+        function fit() {
+            view.zoomToFitDrawing();
+            view.events.viewChanged.dispatch();
+        }
+        view.canvas.addEventListener('dblclick', fit, { signal });
         return {
             layers,
             setLayer(name, visible) {
@@ -134,49 +195,57 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
                 layerStore.setLayerOn(name, visible);
                 return layerStore.getLayers().some((layer) => layer.name === name && layer.isOn && !layer.isFrozen);
             },
-            pick(screenX, screenY) {
-                const hits = view.pickFromScreen({ x: screenX, y: screenY }, 8, false);
-                const ids = [...new Set(hits.map((hit) => hit.id))];
-                const world = view.screenToWorld({ x: screenX, y: screenY });
-                const segments = {};
-                for (const id of ids) {
+            pick(screen, options) {
+                const { x, y, z } = view.screenToWorld(screen);
+                const point = { x: x * unit, y: y * unit };
+                if (!options) return point;
+                const hits = view.pickFromScreen(screen, 8, false);
+                for (const { id } of hits) {
                     const entity = database.getObjectById(id);
-                    if (typeof entity?.getPoint2dAt !== 'function' || !entity.numberOfVertices) continue;
-                    let best = Infinity;
-                    let index;
-                    const count = entity.numberOfVertices;
-                    for (let next = 1; next < count + (entity.closed ? 1 : 0); next++) {
-                        const a = entity.getPoint2dAt(next - 1);
-                        const b = entity.getPoint2dAt(next % count);
-                        const dx = b.x - a.x;
-                        const dy = b.y - a.y;
-                        const length = dx * dx + dy * dy;
-                        const t = length
-                            ? Math.max(0, Math.min(1, ((world.x - a.x) * dx + (world.y - a.y) * dy) / length))
-                            : 0;
-                        const distance = (world.x - (a.x + dx * t)) ** 2 + (world.y - (a.y + dy * t)) ** 2;
-                        if (distance < best) {
-                            best = distance;
-                            index = next - 1;
-                        }
+                    const key = id.toUpperCase();
+                    if (options.allowed && !options.allowed.has(key)) continue;
+                    const type = entity?.dxfTypeName;
+                    if (
+                        !options.edges &&
+                        options.editable &&
+                        layerStore.getLayers().find(({ name }) => name === entity?.layer)?.isLocked
+                    ) {
+                        continue;
                     }
-                    if (index !== undefined) segments[id] = index;
+                    if (options.types && !options.types.includes(type)) continue;
+                    let segment;
+                    if (options.edges && (type === 'LWPOLYLINE' || type === 'POLYLINE')) {
+                        segment = nearestSegment(entity, x, y);
+                    }
+                    return { id, handle: key, ...point, segment };
                 }
-                return { ids, x: world.x, y: world.y, segments };
+            },
+            drawingIds(handles) {
+                drawingIds ??= new Map(
+                    Array.from(modelSpace.newIterator(), ({ objectId }) => [objectId.toUpperCase(), objectId]),
+                );
+                return handles.map((handle) => drawingIds.get(handle)).filter(Boolean);
             },
             highlight(ids) {
-                view.selectionSet.clear();
-                if (ids.length) view.selectionSet.add(ids);
-            },
-            clearHighlight() {
-                view.selectionSet.clear();
+                const next = new Set(ids);
+                const removed = [...highlighted].filter((id) => !next.has(id));
+                const added = [...next].filter((id) => !highlighted.has(id));
+                if (removed.length) view.unhighlight(removed);
+                if (added.length) view.highlight(added);
+                if (removed.length || added.length) redraw();
+                highlighted = next;
             },
             canvas: renderer.domElement,
+            onViewChange(callback) {
+                const event = view.events.viewChanged;
+                event.addEventListener(callback);
+                return () => event.removeEventListener(callback);
+            },
             worldToScreen(x, y) {
-                const point = view.worldToScreen({ x, y });
+                const point = view.worldToScreen({ x: x / unit, y: y / unit });
                 return { x: point.x, y: point.y };
             },
-            fit: () => view.zoomToFitDrawing(),
+            fit,
             zoom,
             capture() {
                 const canvas = renderer.domElement;

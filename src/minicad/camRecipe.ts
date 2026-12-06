@@ -406,6 +406,7 @@ async function cuttingOperation(ui: RecipePrompts, drawing: DrawingInfo, name: s
 }
 
 export async function buildCamRecipe(ui: RecipePrompts, source: string, fanucExport = false): Promise<CamRecipe> {
+    ui = { ...ui, activeFile: source };
     const { drawing, report } = await inspectDrawing(ui, source);
     if (!record(report)) throw new Error(t('MiniCAD did not return drawing information.'));
     const { machine, setup, top } = await setupFor(ui, report.setup, fanucExport);

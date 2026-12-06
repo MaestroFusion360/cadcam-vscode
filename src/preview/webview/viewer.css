@@ -286,6 +286,7 @@ input[type='number'] {
     bottom: 16px;
     transform: translateX(-50%);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     max-width: calc(100vw - 32px);
@@ -309,6 +310,15 @@ input[type='number'] {
     min-width: 5ch;
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
+}
+
+.selection-feedback {
+    flex-basis: 100%;
+    color: var(--vscode-errorForeground);
+}
+
+.selection-feedback:empty {
+    display: none;
 }
 
 .selection-bar input {

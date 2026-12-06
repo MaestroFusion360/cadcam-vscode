@@ -314,6 +314,7 @@ export interface PreviewSelectionPick extends PreviewSelectionPoint {
 export interface PreviewSelection {
     points: PreviewSelectionPoint[];
     picks: PreviewSelectionPick[];
+    release(): void;
 }
 
 export interface PreviewSelectionOptions {
@@ -321,17 +322,33 @@ export interface PreviewSelectionOptions {
     title: string;
     count: number;
     min?: number;
+    groups?: string[][];
+    edges?: boolean;
+    editable?: boolean;
+    types?: readonly string[];
+}
+
+interface PendingSelection {
+    id: number;
+    options: PreviewSelectionOptions;
+    complete(value: PreviewSelection | null | undefined): void;
+    fail(error: unknown): void;
+}
+
+interface SelectionState {
+    loadId?: unknown;
+    ready?: { canSelect: boolean; error?: string };
+    pending?: PendingSelection;
 }
 
 export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<Document> {
     readonly #settings = new Map<string, Settings>();
-    readonly #panels = new Map<string, vscode.WebviewPanel>();
-    readonly #panelWaiters = new Map<string, (panel: vscode.WebviewPanel) => void>();
-    readonly #ready = new Map<vscode.WebviewPanel, { promise: Promise<void>; resolve: () => void }>();
-    readonly #selections = new Map<
-        number,
-        { panel: vscode.WebviewPanel; resolve: (value: PreviewSelection | undefined) => void }
+    readonly #panels = new Map<string, Set<vscode.WebviewPanel>>();
+    readonly #opening = new Map<
+        string,
+        { panel: Promise<vscode.WebviewPanel>; resolve: (panel: vscode.WebviewPanel) => void }
     >();
+    readonly #selectionStates = new WeakMap<vscode.WebviewPanel, SelectionState>();
     #selectionId = 0;
 
     constructor(
@@ -364,49 +381,82 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         }
     }
 
-    async select(uri: vscode.Uri, options: PreviewSelectionOptions): Promise<PreviewSelection | undefined> {
+    async select(uri: vscode.Uri, options: PreviewSelectionOptions): Promise<PreviewSelection | null | undefined> {
         const panel = await this.#panel(uri);
-        const ready = this.#ready.get(panel);
-        if (ready) {
-            await Promise.race([ready.promise, new Promise<void>((resolve) => setTimeout(resolve, 15000))]);
-        }
-        const id = ++this.#selectionId;
-        return new Promise((resolve) => {
-            this.#selections.set(id, { panel, resolve });
-            setTimeout(() => {
-                if (this.#selections.delete(id)) resolve(undefined);
-            }, 120000);
-            void panel.webview.postMessage({ type: 'select', id, ...options }).then(
-                (sent) => {
-                    if (!sent && this.#selections.delete(id)) resolve(undefined);
+        const state = this.#selectionStates.get(panel);
+        if (!state) return null;
+        panel.reveal(panel.viewColumn);
+        if (state.pending) this.#dismiss(panel, state.pending);
+        return new Promise((resolve, reject) => {
+            const id = ++this.#selectionId;
+            let timer: ReturnType<typeof setTimeout> | undefined = undefined;
+            const pending: PendingSelection = {
+                id,
+                options,
+                complete(value) {
+                    if (timer) clearTimeout(timer);
+                    if (state.pending !== pending) return;
+                    state.pending = undefined;
+                    resolve(value);
                 },
-                () => {
-                    if (this.#selections.delete(id)) resolve(undefined);
+                fail(error) {
+                    if (timer) clearTimeout(timer);
+                    if (state.pending !== pending) return;
+                    state.pending = undefined;
+                    reject(error);
                 },
-            );
+            };
+            state.pending = pending;
+            timer = setTimeout(() => this.#dismiss(panel, pending), 120000);
+            this.#sendSelection(panel, state);
         });
+    }
+
+    // Drop a pending or retained selection and make sure its overlay is removed.
+    #dismiss(panel: vscode.WebviewPanel, pending: PendingSelection) {
+        pending.complete(null);
+        void panel.webview.postMessage({ type: 'selectionClear', id: pending.id }).then(undefined, () => undefined);
+    }
+
+    #sendSelection(panel: vscode.WebviewPanel, state: SelectionState) {
+        const { ready, pending } = state;
+        if (!ready || !pending) return;
+        if (ready.error) {
+            pending.fail(new Error(ready.error));
+        } else if (!ready.canSelect) {
+            pending.complete(undefined);
+        } else {
+            void panel.webview.postMessage({ type: 'select', id: pending.id, ...pending.options }).then(
+                (sent) => {
+                    if (!sent) pending.complete(null);
+                },
+                (error) => pending.fail(error),
+            );
+        }
     }
 
     async #panel(uri: vscode.Uri) {
         const key = uri.toString();
-        const existing = this.#panels.get(key);
+        const panels = [...(this.#panels.get(key) ?? [])];
+        const existing = panels.find((panel) => panel.active) ?? panels.find((panel) => panel.visible) ?? panels.at(-1);
         if (existing) return existing;
-        const ready = new Promise<vscode.WebviewPanel>((resolve, reject) => {
-            const timer = setTimeout(() => {
-                if (this.#panelWaiters.delete(key)) reject(new Error(t('Could not open the drawing preview.')));
-            }, 5000);
-            this.#panelWaiters.set(key, (panel) => {
-                clearTimeout(timer);
-                resolve(panel);
-            });
+        const opening = this.#opening.get(key);
+        if (opening) return opening.panel;
+        let resolvePanel!: (panel: vscode.WebviewPanel) => void;
+        let timer: ReturnType<typeof setTimeout>;
+        const panel = new Promise<vscode.WebviewPanel>((resolve, reject) => {
+            resolvePanel = resolve;
+            timer = setTimeout(() => reject(new Error(t('Could not open the drawing preview.'))), 15000);
         });
+        this.#opening.set(key, { panel, resolve: resolvePanel });
+        // The resolver and the open command can fail independently.
         try {
-            await this.open(uri);
-        } catch (error) {
-            this.#panelWaiters.delete(key);
-            throw error;
+            const [opened] = await Promise.all([panel, this.open(uri)]);
+            return opened;
+        } finally {
+            clearTimeout(timer!);
+            this.#opening.delete(key);
         }
-        return this.#panels.get(key) ?? ready;
     }
 
     async openCustomDocument(uri: vscode.Uri): Promise<Document> {
@@ -423,26 +473,15 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         let closed = false;
         let controller: AbortController | undefined;
         const key = document.uri.toString();
-        let resolveReady: (() => void) | undefined;
-        const ready = new Promise<void>((resolve) => (resolveReady = resolve));
-        this.#ready.set(panel, { promise: ready, resolve: resolveReady! });
-        this.#panels.set(key, panel);
-        const waiter = this.#panelWaiters.get(key);
-        if (waiter) {
-            this.#panelWaiters.delete(key);
-            waiter(panel);
-        }
+        const selection: SelectionState = {};
         panel.onDidDispose(() => {
             closed = true;
             controller?.abort();
-            if (this.#panels.get(key) === panel) this.#panels.delete(key);
-            this.#ready.get(panel)?.resolve();
-            this.#ready.delete(panel);
-            for (const [id, pending] of this.#selections) {
-                if (pending.panel !== panel) continue;
-                this.#selections.delete(id);
-                pending.resolve(undefined);
-            }
+            const panels = this.#panels.get(key);
+            panels?.delete(panel);
+            if (!panels?.size) this.#panels.delete(key);
+            this.#selectionStates.delete(panel);
+            selection.pending?.complete(null);
         });
         const webview = panel.webview;
         const post = (data: Record<string, unknown>) => (closed ? undefined : webview.postMessage(data));
@@ -480,44 +519,58 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             try {
                 this.requireTrust();
                 if (request.type === 'ready') {
-                    this.#ready.get(panel)?.resolve();
+                    if (request.id !== selection.loadId) return;
+                    selection.ready = {
+                        canSelect: request.canSelect === true,
+                        error: typeof request.error === 'string' ? request.error : undefined,
+                    };
+                    this.#sendSelection(panel, selection);
                     return;
                 }
-                if (request.type === 'selection' && Number.isSafeInteger(request.id)) {
-                    const pending = this.#selections.get(request.id as number);
-                    if (!pending || pending.panel !== panel) return;
-                    this.#selections.delete(request.id as number);
-                    if (request.cancelled) {
-                        pending.resolve(undefined);
+                if (request.type === 'selection') {
+                    const { pending } = selection;
+                    if (!pending || request.id !== pending.id) return;
+                    if (request.cancelled === true) {
+                        pending.complete(null);
                         return;
                     }
-                    const points = Array.isArray(request.points)
-                        ? request.points.flatMap((point) =>
-                              record(point) && Number.isFinite(point.x) && Number.isFinite(point.y)
-                                  ? [{ x: point.x as number, y: point.y as number }]
-                                  : [],
-                          )
-                        : [];
-                    const picks = Array.isArray(request.picks)
-                        ? request.picks.flatMap((pick) =>
-                              record(pick) &&
-                              typeof pick.handle === 'string' &&
-                              Number.isFinite(pick.x) &&
-                              Number.isFinite(pick.y)
-                                  ? [
-                                        {
-                                            handle: pick.handle,
-                                            x: pick.x as number,
-                                            y: pick.y as number,
-                                            ...(Number.isSafeInteger(pick.segment)
-                                                ? { segment: pick.segment as number }
-                                                : {}),
-                                        },
-                                    ]
-                                  : [],
-                          )
-                        : [];
-                    pending.resolve({ points, picks });
+                    if (request.unavailable === true) {
+                        // A hidden editor can be recreated between reveal and message delivery.
+                        // Its next ready message will retry the same request.
+                        selection.ready = undefined;
+                        return;
+                    }
+                    const release = () => {
+                        void post({ type: 'selectionClear', id: pending.id })?.then(undefined, () => undefined);
+                    };
+                    const validPoint = (value: unknown) =>
+                        record(value) && Number.isFinite(value.x) && Number.isFinite(value.y);
+                    const { points, picks } = request;
+                    const values = pending.options.mode === 'points' ? points : picks;
+                    const { count, min = count || 1 } = pending.options;
+                    if (
+                        !Array.isArray(values) ||
+                        values.length < min ||
+                        (count > 0 && values.length > count) ||
+                        !values.every(
+                            (value) =>
+                                validPoint(value) &&
+                                (pending.options.mode === 'points' ||
+                                    (typeof value.handle === 'string' &&
+                                        /^[\dA-F]+$/i.test(value.handle) &&
+                                        (value.segment === undefined ||
+                                            (Number.isSafeInteger(value.segment) && value.segment >= 0)))),
+                        )
+                    ) {
+                        release();
+                        pending.fail(new Error(t('Geometry selection is not available for this preview.')));
+                        return;
+                    }
+                    pending.complete({
+                        points: pending.options.mode === 'points' ? values : [],
+                        picks: pending.options.mode === 'entities' ? values : [],
+                        release,
+                    });
                     return;
                 }
                 const exportFormat: 'svg' | 'pdf' | 'txt' | undefined =
@@ -605,6 +658,8 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         });
                     }
                 } else if (request.type === 'load') {
+                    selection.loadId = request.id;
+                    selection.ready = undefined;
                     const language = requestedLanguage(request.language);
                     controller?.abort();
                     const active = new AbortController();
@@ -643,9 +698,17 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             }
         });
         panel.onDidChangeViewState(({ webviewPanel }) => {
-            if (!webviewPanel.visible) controller?.abort();
+            if (!webviewPanel.visible) {
+                controller?.abort();
+                if (selection.pending) this.#dismiss(panel, selection.pending);
+            }
         });
         panel.onDidDispose(() => listener.dispose());
+        this.#selectionStates.set(panel, selection);
+        const panels = this.#panels.get(key) ?? new Set();
+        panels.add(panel);
+        this.#panels.set(key, panels);
         webview.html = previewHtml(panel, assets, pdf, document, nativeApp);
+        this.#opening.get(key)?.resolve(panel);
     }
 }

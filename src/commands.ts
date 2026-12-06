@@ -516,19 +516,25 @@ export function createCommands(builtinPath: string, text: CommandText) {
             throw new Error(t('Unknown CAD/CAM command: {0}', command));
         }
         if (!preset) return cancelled();
-        if (id === 'inspectDrawing' && prompts?.miniCad?.inspectPanel) {
-            const field = preset.inputs?.source;
-            let source = request.inputs?.source ?? prompts.miniCad.activeFile;
-            if (!source && field) source = await prompts.input(field);
-            if (!source) return cancelled();
-            const resolved = path.resolve(resolveWorkingDirectory(settings, request.cwd), source);
-            const report = await prompts.miniCad.inspect(['inspect', '--geometry', '--json', '--', resolved]);
-            await prompts.miniCad.inspectPanel(resolved, report);
-            return { status: 'ok' as const, steps: [], files: [] };
-        }
         const key = id === 'runPreset' && builtInPresets.has(preset) ? preset.id : id;
         if (operation) preset = directModelPreset(preset, request);
         try {
+            const inspector = prompts?.miniCad;
+            if (
+                id === 'inspectDrawing' &&
+                prompts &&
+                inspector?.inspectPanel &&
+                !request.outputs &&
+                request.outputDirectory === undefined
+            ) {
+                const field = preset.inputs!.source;
+                const source = request.inputs?.source ?? (await prompts.input(field));
+                if (!source) return cancelled();
+                const resolved = path.resolve(resolveWorkingDirectory(settings, request.cwd), source);
+                const report = await inspector.inspect(['inspect', '--geometry', '--json', '--', resolved]);
+                await inspector.inspectPanel(resolved, report);
+                return { status: 'ok' as const, steps: [], files: [] };
+            }
             const prepared =
                 prompts?.miniCad &&
                 (await prepareMiniCad(

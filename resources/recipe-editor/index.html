@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAD recipe editor</title>
+<link rel="stylesheet" href="{{style}}">
+</head>
+<body>
+<header id="toolbar">
+    <div class="tools" role="toolbar" aria-label="Drawing tools">
+        <button type="button" data-tool="select" title="Select (Esc)">Select</button>
+        <button type="button" data-tool="line" class="active" title="Line">Line</button>
+        <button type="button" data-tool="polyline" title="Polyline (Enter to finish)">Polyline</button>
+        <button type="button" data-tool="rectangle" title="Rectangle">Rectangle</button>
+        <button type="button" data-tool="circle" title="Circle">Circle</button>
+        <button type="button" data-tool="arc" title="Arc">Arc</button>
+        <button type="button" data-tool="text" title="Text">Text</button>
+        <button type="button" data-tool="hatch" title="Hatch a closed profile">Hatch</button>
+        <button type="button" data-tool="fillet" title="Fillet two edges">Fillet</button>
+        <button type="button" data-tool="chamfer" title="Chamfer two edges">Chamfer</button>
+    </div>
+    <div class="tools">
+        <button type="button" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button type="button" id="redo" title="Redo (Ctrl+Y)">Redo</button>
+        <button type="button" id="delete" title="Delete selected (Del)">Delete</button>
+        <button type="button" id="fit" title="Fit (F)">Fit</button>
+        <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
+        <label class="check"><input type="checkbox" id="closed"> Closed polyline</label>
+    </div>
+    <div class="tools">
+        <label class="field">Layer <input id="layer" value="0" size="8"></label>
+        <span id="coords" aria-live="polite">0, 0</span>
+    </div>
+</header>
+<main>
+    <div id="stage"><canvas id="canvas" tabindex="0"></canvas><div id="cursor" hidden></div></div>
+    <aside id="sidebar">
+        <h2>Recipe</h2>
+        <p id="hint">Click points. Enter finishes a polyline; Esc cancels the current command.</p>
+        <textarea id="json" readonly spellcheck="false" aria-label="Recipe JSON"></textarea>
+        <div class="actions">
+            <button type="button" id="apply" class="primary">Apply recipe</button>
+            <button type="button" id="save">Save JSON</button>
+            <button type="button" id="copy">Copy JSON</button>
+            <button type="button" id="cancel">Cancel</button>
+        </div>
+        <p id="message" role="status"></p>
+    </aside>
+</main>
+<script src="{{script}}"></script>
+</body>
+</html>

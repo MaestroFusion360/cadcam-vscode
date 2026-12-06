@@ -1,6 +1,7 @@
 import { t } from '../localization';
 import { record } from '../model';
 import {
+    EntityPick,
     RecipeCancelled,
     RecipePrompts,
     choices,
@@ -57,6 +58,17 @@ const point = async (ui: RecipePrompts, title: string) => {
 };
 const different = ([x, y]: number[], [a, b]: number[]) => x !== a || y !== b;
 
+async function points(ui: RecipePrompts, title: string, count: number) {
+    const picked = await ui.selectPoints?.(title, count, ui.activeFile);
+    if (picked === null) throw new RecipeCancelled();
+    if (picked && (count === 0 ? picked.length >= 2 : picked.length === count)) {
+        return picked.map(({ x, y }) => [x, y]);
+    }
+    const result: number[][] = [];
+    for (let index = 0; index < count; index++) result.push(await point(ui, title));
+    return result;
+}
+
 async function displacement(ui: RecipePrompts) {
     const picked = await ui.selectPoints?.('Select move start and end', 2, ui.activeFile);
     if (picked === null) throw new RecipeCancelled();
@@ -71,17 +83,31 @@ async function targetLayer(ui: RecipePrompts, layers: string[]) {
     ]);
 }
 
-async function edgePick(ui: RecipePrompts) {
-    const picked = await ui.selectEntities?.('Select edge', ui.activeFile, { count: 1, min: 1 });
+async function edgePicks(ui: RecipePrompts, count: number) {
+    const picked = await ui.selectEdges?.(
+        count === 1 ? 'Select edge' : 'Select two edges in order',
+        count,
+        ui.activeFile,
+    );
     if (picked === null) throw new RecipeCancelled();
-    if (picked?.length) {
-        const pick = picked[0];
-        return {
-            handle: pick.handle,
-            point: [pick.x, pick.y],
-            ...(pick.segment === undefined ? {} : { segment: pick.segment }),
-        };
+    if (picked !== undefined) {
+        if (picked.length !== count) throw new Error(t('Geometry selection is not available for this preview.'));
+        return picked.map(edgeFields);
     }
+    const picks = [];
+    for (let i = 0; i < count; i++) {
+        const edge = await ui.selectEntities?.('Select edge', ui.activeFile, { count: 1, min: 1 });
+        if (edge === null) throw new RecipeCancelled();
+        picks.push(edge?.length ? edgeFields(edge[0]) : await enteredEdge(ui));
+    }
+    return picks;
+}
+
+function edgeFields({ handle, x, y, segment }: EntityPick) {
+    return { handle, point: [x, y], ...(segment === undefined ? {} : { segment }) };
+}
+
+async function enteredEdge(ui: RecipePrompts) {
     const value = await enter(ui, 'Entity handle for the edge', (value) =>
         parseHandles(value)?.length === 1 ? undefined : t('Enter one hexadecimal handle.'),
     );
@@ -161,10 +187,14 @@ async function actionFields(
     switch (op) {
         case 'line':
         case 'rectangle': {
-            const start = await point(ui, 'Start (X Y in mm)');
-            const end = await numbers(ui, 'End (X Y in mm)', 2, (end) =>
-                op === 'line' ? different(start, end) : end.every((value, index) => value !== start[index]),
-            );
+            const [start, end] = await points(ui, op === 'line' ? 'Line start and end' : 'Rectangle corners', 2);
+            if (
+                op === 'line'
+                    ? !different(start, end)
+                    : !end.every((value, index) => value !== start[index])
+            ) {
+                throw new Error(t('Enter two different points.'));
+            }
             return { start, end };
         }
         case 'circle':
@@ -181,6 +211,14 @@ async function actionFields(
             return { center, radius, start_angle, sweep };
         }
         case 'lwpolyline': {
+            const drawn = await ui.selectPoints?.('Draw polyline vertices', 0, ui.activeFile);
+            if (drawn === null) throw new RecipeCancelled();
+            if (drawn && drawn.length >= 2) {
+                return {
+                    vertices: drawn.map(({ x, y }) => [x, y, 0]),
+                    closed: await yesNo(ui, 'Close the polyline?'),
+                };
+            }
             const vertices = [
                 await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
                 await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
@@ -211,15 +249,14 @@ async function actionFields(
                 'Trim mode',
                 choices({ first: 'Trim the first edge', both: 'Trim both edges', segment: 'Remove a segment' }),
             );
-            const picks = [await edgePick(ui)];
+            const picks = await edgePicks(ui, mode === 'segment' ? 1 : 2);
             if (mode === 'segment')
                 return { mode, picks, cutters: await selectGeometry(ui, drawing!, { editable: true }) };
-            picks.push(await edgePick(ui));
             return { mode, picks };
         }
         case 'fillet':
         case 'chamfer': {
-            const picks = [await edgePick(ui), await edgePick(ui)];
+            const picks = await edgePicks(ui, 2);
             const key = op === 'fillet' ? 'radius' : 'distance';
             return {
                 picks,
@@ -297,7 +334,21 @@ async function actionFields(
 }
 
 export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promise<CadRecipe> {
-    ui.activeFile = source;
+    const editorRecipe = source
+        ? ui.editEditor
+            ? await ui.editEditor(source)
+            : undefined
+        : ui.drawingEditor
+          ? await ui.drawingEditor()
+          : undefined;
+    if (editorRecipe !== undefined) {
+        if (!editorRecipe) throw new RecipeCancelled();
+        if (!record(editorRecipe) || editorRecipe.version !== 1 || !Array.isArray(editorRecipe.actions)) {
+            throw new Error(t('The drawing editor returned an invalid recipe.'));
+        }
+        return editorRecipe as unknown as CadRecipe;
+    }
+    ui = { ...ui, activeFile: source };
     const drawing = source ? (await inspectDrawing(ui, source)).drawing : undefined;
     const layers = drawing?.layers.filter((layer) => !layer.locked).map(({ name }) => name) ?? ['0'];
     const actions: CadRecipe['actions'] = [];

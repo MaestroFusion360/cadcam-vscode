@@ -48,20 +48,32 @@ export function contourOptions(drawing: DrawingInfo, closed = false, editable = 
     });
 }
 
-export async function pickContours(ui: RecipePrompts, contours: DrawingInfo['contours'], title = 'Select profiles') {
-    const picked = await ui.selectEntities?.(title, ui.activeFile, { min: 1 });
+export async function pickDrawingContours(
+    ui: RecipePrompts,
+    contours: DrawingInfo['contours'],
+    title: string,
+    editable = false,
+) {
+    if (!contours.length) return undefined;
+    const groups = contours.map(({ handles }) => handles.map((handle) => handle.toUpperCase()));
+    const picked = await ui.selectEntities?.(title, ui.activeFile, { min: 1, groups, editable });
     if (picked === null) throw new RecipeCancelled();
-    if (picked?.length) {
-        const selected = new Set(picked.map(({ handle }) => handle));
-        const matched = contours.filter((contour) => contour.handles.some((handle) => selected.has(handle)));
-        return matched.length ? [...new Set(matched.flatMap(({ handles }) => handles))] : [...selected];
+    if (!picked) return undefined;
+    const selected = new Set(picked.map(({ handle }) => handle.toUpperCase()));
+    const matched = groups.filter((group) => group.some((handle) => selected.has(handle)));
+    if (!matched.length || [...selected].some((handle) => !matched.some((group) => group.includes(handle)))) {
+        throw new Error(t('MiniCAD found no matching geometry.'));
     }
+    return [...new Set(matched.flat())];
+}
+
+export async function pickContours(ui: RecipePrompts, contours: DrawingInfo['contours'], title = 'Select profiles') {
     const indexes = await select(
         ui,
         title,
         contours.map((contour, index) => ({
             value: String(index),
-            label: t('{0} · {1}', contour.layer, contour.handles.join(', ')),
+            label: t('{0} · Profile {1}', contour.layer, String(index + 1)),
             description: [
                 contour.closed ? t('Closed') : t('Open'),
                 contour.area === undefined || !contour.closed ? '' : t('{0} mm²', String(Math.abs(contour.area))),
@@ -89,16 +101,25 @@ export async function selectGeometry(
     drawing: DrawingInfo,
     options: { closed?: boolean; editable?: boolean; types?: readonly string[] } = {},
 ): Promise<Selection> {
-    const picked = await ui.selectEntities?.('Select geometry', ui.activeFile, { min: 1 });
-    if (picked === null) throw new RecipeCancelled();
-    if (picked?.length) return { handles: [...new Set(picked.map(({ handle }) => handle))] };
+    const contours = options.types ? [] : contourOptions(drawing, options.closed, options.editable);
+    if (options.closed) {
+        const handles = await pickDrawingContours(ui, contours, 'Select closed profiles', options.editable);
+        if (handles) return { handles };
+    } else {
+        const picked = await ui.selectEntities?.('Select geometry', ui.activeFile, {
+            min: 1,
+            editable: options.editable,
+            types: options.types,
+        });
+        if (picked === null) throw new RecipeCancelled();
+        if (picked?.length) return { handles: [...new Set(picked.map(({ handle }) => handle))] };
+    }
     const layers = drawing.layers.filter(
         (layer) =>
             layer.visible &&
             (!options.editable || !layer.locked) &&
             (options.types?.length ? layer.types.some((type) => options.types?.includes(type)) : layer.count > 0),
     );
-    const contours = options.types ? [] : contourOptions(drawing, options.closed, options.editable);
     const methods = choices({
         contours: 'Select profiles',
         layers: 'Select layers and entity types',
