@@ -17,6 +17,10 @@ function appendArc(start, end, { center, plane = 17, code }, append) {
     const [u, v, axial] = arcPlanes.get(plane);
     const radius = Math.hypot(start[u] - center[0], start[v] - center[1]);
     if (!Number.isFinite(radius) || radius <= 0) throw new Error('Invalid CAM arc radius');
+    const endRadius = Math.hypot(end[u] - center[0], end[v] - center[1]);
+    if (!Number.isFinite(endRadius) || Math.abs(endRadius - radius) > Math.max(1e-6, radius * 1e-4)) {
+        throw new Error('CAM arc start and end radii do not match');
+    }
     const first = Math.atan2(start[v] - center[1], start[u] - center[0]);
     const last = Math.atan2(end[v] - center[1], end[u] - center[0]);
     // The native MiniCAD G18 plane has reversed handedness in XZ coordinates.
@@ -78,6 +82,7 @@ export function cncToolpath(project) {
     const rapid = [];
     const cutting = [];
     const progress = [0, 0];
+    let complete = true;
     const recordMove = () => {
         const rapidCount = rapid.length / 3;
         const cuttingCount = cutting.length / 3;
@@ -87,7 +92,10 @@ export function cncToolpath(project) {
     };
     for (const operation of project.operations) {
         const motions = operation?.result_cache?.toolpath?.motions;
-        if (!Array.isArray(motions) || operation.calculation_current === false) continue;
+        if (!Array.isArray(motions) || operation.calculation_current === false) {
+            complete = false;
+            continue;
+        }
         const turning = (operation.machine ?? project.setup?.machine) === 'turning';
         const origin = operation.origin ?? [0, 0];
         if (!coordinates(origin, 2)) throw new Error('Invalid CAM operation origin');
@@ -133,5 +141,6 @@ export function cncToolpath(project) {
         rapid: Float64Array.from(rapid).buffer,
         cutting: Float64Array.from(cutting).buffer,
         progress: Uint32Array.from(progress).buffer,
+        complete,
     };
 }

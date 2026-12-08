@@ -35,6 +35,7 @@
         <button type="button" class="tool toggle active" id="snap" data-i18n-title="Snap" data-i18n-aria="Snap" title="Snap" aria-label="Snap" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/></svg></button>
         <select id="grid-size" data-i18n-title="Grid size" data-i18n-aria="Grid size" title="Grid size" aria-label="Grid size"><option value="0" data-i18n="Auto">Auto</option><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
     </div>
+    <button type="button" id="native-preview" data-i18n="Preview in MiniCAD" hidden>Preview in MiniCAD</button>
     <span id="coords">0, 0</span>
 </header>
 
@@ -47,6 +48,7 @@
             <p id="three-status" class="three-status"></p>
         </div>
         <div id="stage-hint" class="stage-hint"></div>
+        <p id="geometry-warning" class="geometry-warning" role="status" hidden></p>
         <div id="corner" class="corner-panel" role="group" aria-labelledby="corner-title" hidden>
             <div class="corner-head">
                 <strong id="corner-title"></strong>

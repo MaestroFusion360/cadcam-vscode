@@ -12,7 +12,8 @@ export async function cncViewer(viewport, data, signal, name) {
     if (trace) {
         const { traceViewer } = await import('./geometry.js');
         signal.throwIfAborted();
-        return traceViewer(viewport, trace, 'xy', true, true);
+        const view = traceViewer(viewport, trace, 'xy', true, true);
+        return { ...view, notice: trace.complete ? undefined : document.body.dataset.camPartial };
     }
     const { drawingViewer } = await import('./drawing-viewer.js');
     const view = await drawingViewer(viewport, drawing.buffer, signal, name.replace(/\.cnc$/i, '.dxf'));

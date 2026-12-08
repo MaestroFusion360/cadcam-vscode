@@ -42,11 +42,51 @@ function nearestSegment(entity, x, y) {
     for (let next = 1; next < count + (closed ? 1 : 0); next++) {
         const a = entity.getPoint2dAt(next - 1);
         const b = entity.getPoint2dAt(next % count);
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const length = dx * dx + dy * dy;
-        const t = length ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / length)) : 0;
-        const distance = (x - (a.x + dx * t)) ** 2 + (y - (a.y + dy * t)) ** 2;
+        const bulge = typeof entity.getBulgeAt === 'function' ? Number(entity.getBulgeAt(next - 1)) || 0 : 0;
+        let distance;
+        if (Math.abs(bulge) > 1e-9) {
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const chord = Math.hypot(dx, dy);
+            if (chord > 1e-9) {
+                const theta = 4 * Math.atan(bulge);
+                const radius = chord / (2 * Math.sin(Math.abs(theta) / 2));
+                const midpoint = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+                const normal = [-dy / chord, dx / chord];
+                const offset = Math.sign(bulge) * radius * Math.cos(theta / 2);
+                const cx = midpoint[0] + normal[0] * offset;
+                const cy = midpoint[1] + normal[1] * offset;
+                const start = Math.atan2(a.y - cy, a.x - cx);
+                const end = Math.atan2(b.y - cy, b.x - cx);
+                const pointAngle = Math.atan2(y - cy, x - cx);
+                const normalize = (value) => ((value % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                const sweep = normalize(end - start);
+                const current = normalize(pointAngle - start);
+                const inside =
+                    bulge > 0
+                        ? current <= (Math.abs(end - start) >= Math.PI * 2 - 1e-9 ? Math.PI * 2 : sweep) + 1e-9
+                        : normalize(start - pointAngle) <=
+                          (Math.abs(end - start) >= Math.PI * 2 - 1e-9 ? Math.PI * 2 : normalize(start - end)) + 1e-9;
+                if (inside) {
+                    const length = Math.hypot(x - cx, y - cy);
+                    if (length > 1e-9) {
+                        distance =
+                            (x - (cx + ((x - cx) / length) * radius)) ** 2 +
+                            (y - (cy + ((y - cy) / length) * radius)) ** 2;
+                    }
+                }
+                if (distance === undefined) {
+                    distance = Math.min((x - a.x) ** 2 + (y - a.y) ** 2, (x - b.x) ** 2 + (y - b.y) ** 2);
+                }
+            }
+        }
+        if (distance === undefined) {
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const length = dx * dx + dy * dy;
+            const t = length ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / length)) : 0;
+            distance = (x - (a.x + dx * t)) ** 2 + (y - (a.y + dy * t)) ** 2;
+        }
         if (distance < best) {
             best = distance;
             index = next - 1;
@@ -206,7 +246,6 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
                     if (options.allowed && !options.allowed.has(key)) continue;
                     const type = entity?.dxfTypeName;
                     if (
-                        !options.edges &&
                         options.editable &&
                         layerStore.getLayers().find(({ name }) => name === entity?.layer)?.isLocked
                     ) {

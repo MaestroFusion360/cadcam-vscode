@@ -556,6 +556,14 @@ export function validateField(value: unknown, field: FieldDef): string | undefin
                 : `${label}: ${t('each pick needs a handle, a point and an optional segment index')}`;
         }
         case 'selection':
+            if (
+                record(value) &&
+                value.handles !== undefined &&
+                (!Array.isArray(value.handles) ||
+                    !value.handles.every((handle) => typeof handle === 'string' && /^[0-9A-F]+$/i.test(handle)))
+            ) {
+                return `${label}: ${t('Selection handles must be hexadecimal entity handles.')}`;
+            }
             return selectionEmpty(selectionOf(value)) ? `${label}: ${t('choose handles, layers or types')}` : undefined;
         case 'items': {
             if (!Array.isArray(value) || !value.length) return `${label}: ${t('at least one text line required')}`;
@@ -628,7 +636,15 @@ export function validateCad(recipe: unknown, mode: 'create' | 'edit'): string[] 
             return;
         }
         for (const field of operation.fields) {
-            const error = validateField(action[field.key], field);
+            const spec =
+                action.op === 'trim' && action.mode === 'segment'
+                    ? field.key === 'picks'
+                        ? { ...field, count: 1 }
+                        : field.key === 'cutters'
+                          ? { ...field, required: true }
+                          : field
+                    : field;
+            const error = validateField(action[field.key], spec);
             if (error) errors.push(t('Operation {0}: {1}', index + 1, error));
         }
     });

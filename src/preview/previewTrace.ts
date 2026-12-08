@@ -83,6 +83,11 @@ export function previewTrace(report: unknown, turning = false) {
     if (!record(report) || !Array.isArray(report.motions)) {
         throw new Error(t('EGP did not return a motion trace.'));
     }
+    const maxVertices = 4_000_000;
+    const maxMotions = 1_000_000;
+    if (report.motions.length > maxMotions) {
+        throw new Error(t('EGP returned a trajectory that is too large.'));
+    }
     const cutting: number[] = [];
     const rapid: number[] = [];
     const progress = new Uint32Array((report.motions.length + 1) * 2);
@@ -112,6 +117,10 @@ export function previewTrace(report: unknown, turning = false) {
         end[0] *= scale;
         const machinePoints = motion.arc ? arcPoints(start, end, motion.arc, motion.orientation) : [start, end];
         const points = turning ? machinePoints.map(([x, y, z]) => [z, x, y]) : machinePoints;
+        const added = (points.length - 1) * 2;
+        if ((cutting.length + rapid.length) / 3 + added > maxVertices) {
+            throw new Error(t('EGP returned a trajectory that is too large.'));
+        }
         const vertices = motion.move === 0 ? rapid : cutting;
         for (let index = 1; index < points.length; index++) {
             vertices.push(...points[index - 1], ...points[index]);

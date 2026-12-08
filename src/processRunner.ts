@@ -15,19 +15,40 @@ export function checkCancelled(signal: AbortSignal) {
 
 function stopProcess(child: ChildProcess): NodeJS.Timeout | undefined {
     const pid = child.pid;
-    if (!pid || child.exitCode !== null || child.signalCode !== null) {
+    if (!pid) {
         return;
     }
     if (process.platform === 'win32') {
+        // The parent may already have exited while its children still hold the
+        // console handles; taskkill is still the only tree-wide primitive here.
         const kill = spawn('taskkill.exe', ['/pid', String(pid), '/t', '/f'], {
             windowsHide: true,
             stdio: 'ignore',
         });
         kill.on('error', () => child.kill());
         kill.on('exit', (code) => {
-            if (code !== 0) {
-                child.kill();
-            }
+            if (code === 0) return;
+            child.kill();
+            if (child.exitCode === null && child.signalCode === null) return;
+            // Windows keeps the original ParentProcessId after the parent exits.
+            // Walk that relation once more so orphaned grandchildren do not survive.
+            const script = [
+                `$root = ${pid}`,
+                '$all = Get-CimInstance Win32_Process',
+                '$ids = New-Object System.Collections.Generic.List[int]',
+                'function Add-Children($parent) {',
+                '  foreach ($process in $all | Where-Object ParentProcessId -eq $parent) {',
+                '    Add-Children $process.ProcessId',
+                '    $ids.Add($process.ProcessId)',
+                '  }',
+                '}',
+                'Add-Children $root',
+                '$ids | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }',
+            ].join('; ');
+            spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+                windowsHide: true,
+                stdio: 'ignore',
+            }).on('error', () => undefined);
         });
         return;
     }
@@ -87,7 +108,9 @@ export async function runProcess(
             killTimer = stopProcess(child);
         };
         const cleanup = () => {
-            clearTimeout(killTimer);
+            // A cancelled launcher may close its pipes before a descendant exits.
+            // Keep the process-group escalation alive after cancellation.
+            if (!context.signal.aborted) clearTimeout(killTimer);
             context.signal.removeEventListener('abort', cancel);
         };
         child.once('error', (error) => {

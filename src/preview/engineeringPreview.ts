@@ -231,11 +231,13 @@ function previewHtml(
     data-cnc-error="${label('Could not read drawing.dxf from the CNC project.')}"
     data-cam-empty="${label('This CNC project has no saved toolpaths.')}"
     data-cam-error="${label('Could not display the saved CNC toolpaths.')}"
+    data-cam-partial="${label('Some CAM operations have no current calculation.')}"
     data-step-error="${label('Could not read the STEP geometry.')}" data-stl-error="${label('Could not read the STL geometry.')}"
     data-pdf-empty="${label('The PDF contains no extractable text.')}"
     data-selection-error="${label('Geometry selection is not available for this preview.')}" data-select-geometry="${label('Select geometry')}"
     data-select-entity="${label('No drawable entity at this point.')}" data-add-point="${label('Add point')}"
-    data-finish="${label('Finish')}" data-cancel="${label('Cancel')}" data-invalid-point="${label('Enter finite X and Y coordinates.')}">
+    data-finish="${label('Finish')}" data-cancel="${label('Cancel')}" data-invalid-point="${label('Enter finite X and Y coordinates.')}"
+    data-hide-errors="${label('Hide errors')}" data-show-errors="${label('Show errors')}">
     <header class="toolbar" aria-label="${label('Preview controls')}">
         <div class="group">
             ${iconButton('refresh', 'Refresh', 'refresh')}
@@ -249,6 +251,7 @@ function previewHtml(
         ${
             format === 'nc'
                 ? `<div class="group">
+            <button type="button" class="icon" id="diagnostics" aria-label="${label('Hide errors')}" title="${label('Hide errors')}" aria-pressed="true" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></button>
             <select id="language" title="${label('Machining mode')}" aria-label="${label('Machining mode')}"><option value="auto">${label('Auto')}</option><option value="fanuc_mill">${label('Milling')}</option><option value="fanuc_turn">${label('Turning')}</option></select>
             <label class="rapid" title="${label('Rapid moves')}"><input type="checkbox" id="rapid" aria-label="${label('Rapid moves')}" checked>G0</label>
         </div>`
@@ -593,7 +596,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     } catch (error) {
                         this.output.appendLine(message(error));
                     }
-                    await post({ type: 'sourceText', id: request.id, text });
+                    await post({ type: 'sourceText', id: request.id, text, diagnostic: request.diagnostic === true });
                 } else if (request.type === 'previewError' && typeof request.detail === 'string') {
                     this.output.appendLine(
                         `[${document.format}] ${document.uri.fsPath}\n${request.detail.slice(0, 4096)}`,

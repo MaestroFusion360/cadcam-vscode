@@ -98,9 +98,24 @@ export function readZipEntry(data: Buffer, name: string): Buffer | undefined {
             const localExtraLength = data.readUInt16LE(localOffset + 28);
             const start = localOffset + 30 + localNameLength + localExtraLength;
             if (start + compressed > data.length) throw new Error('ZIP entry is truncated');
+            if (method === 0) {
+                if (compressed > MAX_ENTRY_SIZE) throw new Error('ZIP entry is too large');
+                if (uncompressed !== 0xffffffff && uncompressed !== compressed) {
+                    throw new Error('ZIP entry size does not match its directory record');
+                }
+            }
             const raw = data.subarray(start, start + compressed);
-            const output = method === 0 ? Buffer.from(raw) : method === 8 ? inflateRawSync(raw) : undefined;
+            const output =
+                method === 0
+                    ? Buffer.from(raw)
+                    : method === 8
+                      ? inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_SIZE })
+                      : undefined;
             if (!output) throw new Error(`Unsupported ZIP compression method ${method}`);
+            if (output.length > MAX_ENTRY_SIZE) throw new Error('ZIP entry is too large');
+            if (uncompressed !== 0xffffffff && output.length !== uncompressed) {
+                throw new Error('ZIP entry size does not match its directory record');
+            }
             return output;
         }
         cursor += 46 + nameLength + extraLength + commentLength;

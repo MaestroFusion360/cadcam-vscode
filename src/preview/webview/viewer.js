@@ -28,6 +28,7 @@ const language = byId('language');
 const automatic = language?.options[0];
 const automaticLabel = automatic?.textContent;
 const rapid = byId('rapid');
+const diagnostics = byId('diagnostics');
 const layers = byId('layers');
 const layerList = byId('layer-list');
 const wireframe = byId('wireframe');
@@ -47,6 +48,11 @@ let controller;
 let viewer;
 let effectiveLanguage;
 let showWireframe = false;
+let diagnosticsVisible = true;
+let diagnosticsText = '';
+let diagnosticsError = false;
+let sourceLines = [];
+let sourceLinesRequested = false;
 wireframe?.setAttribute('aria-pressed', 'false');
 
 function logError(error) {
@@ -69,11 +75,41 @@ function showTraceControls(count) {
     traceControls.hidden = false;
 }
 
-function showStatus(text = '', isError = false) {
-    status.textContent = text;
-    status.hidden = !text;
-    status.classList.toggle('error', isError);
+function updateDiagnosticsButton() {
+    if (!diagnostics) return;
+    diagnostics.hidden = !diagnosticsText || diagnosticsText === loading;
+    diagnostics.setAttribute('aria-pressed', String(diagnosticsVisible));
+    const label = diagnosticsVisible ? document.body.dataset.hideErrors : document.body.dataset.showErrors;
+    diagnostics.title = label;
+    diagnostics.setAttribute('aria-label', label);
 }
+function formatDiagnostics(text) {
+    if (!sourceLines.length) return text;
+    return text
+        .split('\n')
+        .map((line) => {
+            const match = /^(Line|Строка)\s+(\d+)\s*:\s*(.*)$/i.exec(line);
+            if (!match) return line;
+            const frame = sourceLines[Number(match[2]) - 1]?.trim();
+            if (!frame) return line;
+            const reason = match[3].trim();
+            return `${match[1]} ${match[2]}: ${frame}${reason ? ` — ${reason}` : ''}`;
+        })
+        .join('\n');
+}
+function showStatus(text = '', isError = false) {
+    diagnosticsText = text;
+    diagnosticsError = isError;
+    const formatted = formatDiagnostics(text);
+    status.textContent = formatted;
+    status.hidden = !formatted || !diagnosticsVisible;
+    status.classList.toggle('error', isError);
+    updateDiagnosticsButton();
+}
+diagnostics?.addEventListener('click', () => {
+    diagnosticsVisible = !diagnosticsVisible;
+    showStatus(diagnosticsText, diagnosticsError);
+});
 
 const selection = drawingSelection(viewport, api, showStatus, logError);
 
@@ -142,6 +178,11 @@ function load() {
     refresh.setAttribute('aria-label', refresh.title);
     source.hidden = document.body.dataset.canOpen !== 'true';
     source.textContent = sourceLabel;
+    sourceLines = [];
+    sourceLinesRequested = false;
+    diagnosticsVisible = true;
+    diagnosticsText = '';
+    diagnosticsError = false;
     showStatus(loading);
     api.postMessage({ type: 'load', id: ++current, language: language?.value });
     if (openNative) api.postMessage({ type: 'nativeState', id: current, language: language?.value });
@@ -175,6 +216,12 @@ window.addEventListener('message', async ({ data: result }) => {
         return;
     }
     if (result.type === 'sourceText') {
+        if (result.id !== current) return;
+        if (result.diagnostic) {
+            sourceLines = String(result.text ?? '').split(/\r?\n/);
+            showStatus(diagnosticsText, diagnosticsError);
+            return;
+        }
         const pre = document.createElement('pre');
         pre.className = 'source-fallback';
         pre.tabIndex = 0;
@@ -204,6 +251,10 @@ window.addEventListener('message', async ({ data: result }) => {
             viewer = traceViewer(viewport, trace, 'xy', rapid.checked);
             showTraceControls(viewer.motionCount);
             setViewControls(true);
+            if (!sourceLinesRequested) {
+                sourceLinesRequested = true;
+                api.postMessage({ type: 'sourceText', id: current, diagnostic: true });
+            }
             showStatus(
                 [...(trace.complete ? [] : [partial]), ...(trace.diagnostics ?? [])].join('\n'),
                 !trace.complete,

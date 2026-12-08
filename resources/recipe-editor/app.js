@@ -30,7 +30,7 @@
         dirty: false,
         savedSnapshot: null,
         picked: new Set(),
-        pickedPoint: null,
+        pickedPoints: new Map(),
         hiddenLayers: new Set(),
         currentLayer: '0',
         pickMode: null,
@@ -45,6 +45,9 @@
         editTimer: 0,
         theme: null,
         drawQueued: false,
+        nativePreview: null,
+        nativePreviewRequest: null,
+        nativePreviewId: 0,
         loading: true,
         paletteFocus: null,
     };
@@ -71,12 +74,21 @@
     }
 
     const L = (key, fallback) => state.labels[key] || fallback || key;
-    const template = (key, ...args) => L(key).replace(/\{(\d+)\}/g, (match, index) => String(args[Number(index)] ?? match));
+    const template = (key, ...args) =>
+        L(key).replace(/\{(\d+)\}/g, (match, index) => String(args[Number(index)] ?? match));
     const post = (value) => vscode.postMessage(value);
     const clone = (value) => JSON.parse(JSON.stringify(value));
-    const isPoint = (value) => Array.isArray(value) && value.length === 2 && value.every((item) => typeof item === 'number' && Number.isFinite(item));
+    const isPoint = (value) =>
+        Array.isArray(value) &&
+        value.length === 2 &&
+        value.every((item) => typeof item === 'number' && Number.isFinite(item));
     const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
-    const num = (value) => (value === '' || value === null || value === undefined ? undefined : Number.isFinite(Number(value)) ? Number(value) : undefined);
+    const num = (value) =>
+        value === '' || value === null || value === undefined
+            ? undefined
+            : Number.isFinite(Number(value))
+              ? Number(value)
+              : undefined;
     const opDef = (op) => state.operations.find((item) => item.op === op);
     const primitiveDef = (id) => state.primitives.find((item) => item.id === id);
     const isProfileMode = () => state.mode === 'extrude' || state.mode === 'revolve';
@@ -127,13 +139,35 @@
         updateHistory();
     }
     function flushEdit() {
-        if (state.editTimer) { clearTimeout(state.editTimer); state.editTimer = 0; }
-        if (state.editSnapshot) { pushHistory(state.editSnapshot); state.editSnapshot = null; }
+        if (state.editTimer) {
+            clearTimeout(state.editTimer);
+            state.editTimer = 0;
+        }
+        if (state.editSnapshot) {
+            pushHistory(state.editSnapshot);
+            state.editSnapshot = null;
+        }
+    }
+    function clearGeometrySelection() {
+        state.picked.clear();
+        state.pickedPoints.clear();
+        state.pendingPicks = [];
+        state.hoverEdge = null;
+        if (state.pickMode) {
+            state.pickKind = 'auto';
+            updateCornerPanel();
+        }
+        for (const button of document.querySelectorAll('[data-use-picked]')) {
+            button.disabled = true;
+            button.textContent = `${L('Use picked')} (0)`;
+        }
+        state.nativePreview = null;
     }
     function commit(mutate, select) {
         flushEdit();
         const previous = serialize();
         mutate();
+        clearGeometrySelection();
         pushHistory(previous);
         if (select !== undefined) state.selected = select;
         refreshDirty();
@@ -143,6 +177,7 @@
     function edit(mutate) {
         if (!state.editSnapshot) state.editSnapshot = serialize();
         mutate();
+        clearGeometrySelection();
         refreshDirty();
         renderList();
         renderJson();
@@ -153,7 +188,10 @@
         if (state.editTimer) clearTimeout(state.editTimer);
         state.editTimer = setTimeout(() => {
             state.editTimer = 0;
-            if (state.editSnapshot) { pushHistory(state.editSnapshot); state.editSnapshot = null; }
+            if (state.editSnapshot) {
+                pushHistory(state.editSnapshot);
+                state.editSnapshot = null;
+            }
             persistDraft();
         }, 600);
     }
@@ -163,6 +201,7 @@
         if (!previous) return;
         state.future.push(serialize());
         Object.assign(state, JSON.parse(previous));
+        clearGeometrySelection();
         state.selected = Math.min(state.selected, currentList().length - 1);
         refreshDirty();
         persistDraft();
@@ -174,6 +213,7 @@
         if (!next) return;
         state.history.push(serialize());
         Object.assign(state, JSON.parse(next));
+        clearGeometrySelection();
         state.selected = Math.min(state.selected, currentList().length - 1);
         refreshDirty();
         persistDraft();
@@ -201,7 +241,11 @@
             revolve: L('Revolve Closed Profiles'),
         };
         $('mode-title').textContent = titles[state.mode] ?? state.mode;
-        const kind = isSceneMode() ? L('scene recipe v1') : isProfileMode() ? L('native 3d command') : L('CAD recipe v1');
+        const kind = isSceneMode()
+            ? L('scene recipe v1')
+            : isProfileMode()
+              ? L('native 3d command')
+              : L('CAD recipe v1');
         $('mode-kind').textContent = state.source ? `${kind} · ${state.source.split(/[\\/]/).pop()}` : kind;
         $('list-title').textContent = isSceneMode() ? L('Bodies') : isProfileMode() ? L('Profiles') : L('Steps');
         $('add-item').hidden = isProfileMode();
@@ -220,7 +264,11 @@
         $('snap').disabled = isSceneMode();
         $('delete').disabled = isProfileMode();
         $('coords').hidden = isSceneMode();
-        $('list-empty').textContent = isSceneMode() ? L('No bodies yet.') : isProfileMode() ? L('No profiles yet.') : L('No operations yet.');
+        $('list-empty').textContent = isSceneMode()
+            ? L('No bodies yet.')
+            : isProfileMode()
+              ? L('No profiles yet.')
+              : L('No operations yet.');
         document.body.classList.toggle('scene-mode', isSceneMode());
         update3dNotice();
     }
@@ -254,7 +302,10 @@
                 item.append(number, main);
                 item.addEventListener('click', () => toggleProfile(profile.handles));
                 item.addEventListener('keydown', (event) => {
-                    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProfile(profile.handles); }
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        toggleProfile(profile.handles);
+                    }
                 });
                 list.append(item);
             });
@@ -282,14 +333,21 @@
                 summary.textContent = sceneSummary(item);
             } else {
                 const definition = opDef(item.op);
-                title.textContent = definition ? L(definition.label, definition.label) : item.op ? String(item.op) : L('invalid object');
+                title.textContent = definition
+                    ? L(definition.label, definition.label)
+                    : item.op
+                      ? String(item.op)
+                      : L('invalid object');
                 summary.textContent = actionSummary(item);
             }
             main.append(title, summary);
             li.append(number, main);
             li.addEventListener('click', () => select(index));
             li.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(index); }
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    select(index);
+                }
             });
             list.append(li);
         });
@@ -297,17 +355,24 @@
     function updateButtons() {
         const selected = isProfileMode() ? null : currentList()[state.selected];
         $('dirty').hidden = !state.dirty;
+        const native = $('native-preview');
+        native.hidden = isSceneMode() || isProfileMode();
+        native.disabled = state.loading || Boolean(state.nativePreviewRequest) || !state.actions.length;
+        native.textContent = L(state.nativePreview ? 'Return to recipe preview' : 'Preview in MiniCAD');
         $('duplicate-item').disabled = !selected || isProfileMode();
         $('move-up').disabled = !selected || state.selected <= 0;
         $('move-down').disabled = !selected || state.selected >= currentList().length - 1;
         $('delete-item').disabled = !selected || isProfileMode();
         let editorTitle = isProfileMode() ? L('Profiles') : L('Parameters');
         if (selected) {
-            const label = isSceneMode() ? selected.name || L('Body') : opDef(selected.op)?.label ?? selected.op ?? L('invalid object');
+            const label = isSceneMode()
+                ? selected.name || L('Body')
+                : (opDef(selected.op)?.label ?? selected.op ?? L('invalid object'));
             editorTitle = `${state.selected + 1}. ${L(label, label)}`;
         }
         $('editor-title').textContent = editorTitle;
-        $('editor-badge').textContent = selected && !isSceneMode() ? L(opDef(selected.op)?.mode ?? '', opDef(selected.op)?.mode ?? '') : '';
+        $('editor-badge').textContent =
+            selected && !isSceneMode() ? L(opDef(selected.op)?.mode ?? '', opDef(selected.op)?.mode ?? '') : '';
         updateHistory();
     }
     function select(index) {
@@ -400,7 +465,8 @@
                     option.textContent = L(choice.label, choice.label);
                     select.append(option);
                 }
-                const initial = value === undefined ? String(field.default ?? field.choices?.[0]?.value ?? '') : String(value);
+                const initial =
+                    value === undefined ? String(field.default ?? field.choices?.[0]?.value ?? '') : String(value);
                 select.value = initial;
                 if (initial && select.value !== initial) {
                     const option = document.createElement('option');
@@ -441,8 +507,14 @@
                 break;
             }
             case 'axis': {
-                const validAxis = Array.isArray(value) && value.length === 2 && value.every((item) => Array.isArray(item));
-                let current = validAxis ? value.map((item) => [...item]) : [[0, 0], [100, 0]];
+                const validAxis =
+                    Array.isArray(value) && value.length === 2 && value.every((item) => Array.isArray(item));
+                let current = validAxis
+                    ? value.map((item) => [...item])
+                    : [
+                          [0, 0],
+                          [100, 0],
+                      ];
                 const grid = document.createElement('div');
                 grid.className = 'number-grid';
                 grid.style.gridTemplateColumns = '1fr 1fr';
@@ -474,7 +546,10 @@
             case 'vertices': {
                 let current = Array.isArray(value)
                     ? value.map((vertex) => (Array.isArray(vertex) ? [...vertex] : [0, 0, 0]))
-                    : [[0, 0, 0], [50, 0, 0]];
+                    : [
+                          [0, 0, 0],
+                          [50, 0, 0],
+                      ];
                 const table = document.createElement('table');
                 table.className = 'vertex-table';
                 const head = document.createElement('thead');
@@ -497,7 +572,11 @@
                         const input = document.createElement('input');
                         input.type = 'number';
                         input.step = 'any';
-                        input.value = isNumber(Number(vertex[axis])) ? String(Number(vertex[axis])) : axis === 2 ? '0' : '';
+                        input.value = isNumber(Number(vertex[axis]))
+                            ? String(Number(vertex[axis]))
+                            : axis === 2
+                              ? '0'
+                              : '';
                         input.addEventListener('input', () => {
                             const next = current.map((item) => [...item]);
                             next[index][axis] = num(input.value);
@@ -546,7 +625,14 @@
             case 'items': {
                 const textarea = document.createElement('textarea');
                 textarea.value = Array.isArray(value) ? value.join('\n') : '';
-                textarea.addEventListener('input', () => change(textarea.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)));
+                textarea.addEventListener('input', () =>
+                    change(
+                        textarea.value
+                            .split(/\r?\n/)
+                            .map((line) => line.trim())
+                            .filter(Boolean),
+                    ),
+                );
                 row.append(label, textarea);
                 break;
             }
@@ -555,12 +641,14 @@
                 textarea.value = Array.isArray(value)
                     ? value.map((cells) => (Array.isArray(cells) ? cells.join(' | ') : String(cells))).join('\n')
                     : '';
-                textarea.addEventListener('input', () => change(
-                    textarea.value
-                        .split(/\r?\n/)
-                        .filter((line) => line.length)
-                        .map((line) => line.split('|').map((cell) => cell.trim())),
-                ));
+                textarea.addEventListener('input', () =>
+                    change(
+                        textarea.value
+                            .split(/\r?\n/)
+                            .filter((line) => line.length)
+                            .map((line) => line.split('|').map((cell) => cell.trim())),
+                    ),
+                );
                 row.append(label, textarea);
                 break;
             }
@@ -603,7 +691,13 @@
         handles.placeholder = 'AB, AC';
         handles.value = Array.isArray(selection.handles) ? selection.handles.join(', ') : '';
         handles.addEventListener('input', () => {
-            const next = { ...selection, handles: handles.value.split(/[\s,]+/).filter(Boolean).map((item) => item.toUpperCase()) };
+            const next = {
+                ...selection,
+                handles: handles.value
+                    .split(/[\s,]+/)
+                    .filter(Boolean)
+                    .map((item) => item.toUpperCase()),
+            };
             if (!next.handles.length) delete next.handles;
             selection = next;
             change(next);
@@ -611,6 +705,7 @@
         manual.append(manualLabel, handles);
         const usePicked = document.createElement('button');
         usePicked.type = 'button';
+        usePicked.dataset.usePicked = '';
         usePicked.textContent = `${L('Use picked')} (${state.picked.size})`;
         usePicked.disabled = !state.picked.size;
         usePicked.addEventListener('click', () => {
@@ -628,7 +723,13 @@
         layersInput.placeholder = 'OUTLINE, HOLES';
         layersInput.value = Array.isArray(selection.layers) ? selection.layers.join(', ') : '';
         layersInput.addEventListener('input', () => {
-            const next = { ...selection, layers: layersInput.value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean) };
+            const next = {
+                ...selection,
+                layers: layersInput.value
+                    .split(/[,;\n]+/)
+                    .map((item) => item.trim())
+                    .filter(Boolean),
+            };
             if (!next.layers.length) delete next.layers;
             selection = next;
             change(next);
@@ -643,7 +744,13 @@
         typesInput.placeholder = 'CIRCLE, LWPOLYLINE';
         typesInput.value = Array.isArray(selection.types) ? selection.types.join(', ') : '';
         typesInput.addEventListener('input', () => {
-            const next = { ...selection, types: typesInput.value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean) };
+            const next = {
+                ...selection,
+                types: typesInput.value
+                    .split(/[,;\n]+/)
+                    .map((item) => item.trim())
+                    .filter(Boolean),
+            };
             if (!next.types.length) delete next.types;
             selection = next;
             change(next);
@@ -676,15 +783,17 @@
         let picks = Array.isArray(value) ? value.map((pick) => ({ ...pick })) : [];
         const box = document.createElement('div');
         box.className = 'selection-box pick-list';
-        if (state.picked.size && state.pickedPoint && picks.length < count) {
+        if (state.picked.size && picks.length < count) {
             const usePicked = document.createElement('button');
             usePicked.type = 'button';
+            usePicked.dataset.usePicked = '';
             usePicked.textContent = `${L('Use picked')} (${state.picked.size})`;
             usePicked.addEventListener('click', () => {
                 const next = [...picks];
                 for (const handle of state.picked) {
                     if (next.length >= count) break;
-                    next.push({ handle, point: [...state.pickedPoint] });
+                    const picked = state.pickedPoints.get(handle);
+                    if (picked) next.push({ ...picked, point: [...picked.point] });
                 }
                 change(next);
                 renderForm();
@@ -700,17 +809,26 @@
             handle.type = 'text';
             handle.placeholder = 'AB';
             handle.value = pick.handle ?? '';
-            handle.addEventListener('input', () => { picks[index].handle = handle.value.trim().toUpperCase(); change(picks); });
+            handle.addEventListener('input', () => {
+                picks[index].handle = handle.value.trim().toUpperCase();
+                change(picks);
+            });
             const x = document.createElement('input');
             x.type = 'number';
             x.placeholder = 'X';
             x.value = pick.point?.[0] ?? '';
-            x.addEventListener('input', () => { picks[index].point = [num(x.value), num(picks[index].point?.[1])]; change(picks); });
+            x.addEventListener('input', () => {
+                picks[index].point = [num(x.value), num(picks[index].point?.[1])];
+                change(picks);
+            });
             const y = document.createElement('input');
             y.type = 'number';
             y.placeholder = 'Y';
             y.value = pick.point?.[1] ?? '';
-            y.addEventListener('input', () => { picks[index].point = [num(picks[index].point?.[0]), num(y.value)]; change(picks); });
+            y.addEventListener('input', () => {
+                picks[index].point = [num(picks[index].point?.[0]), num(y.value)];
+                change(picks);
+            });
             const segment = document.createElement('input');
             segment.type = 'number';
             segment.step = '1';
@@ -753,19 +871,27 @@
         heading.textContent = L(definition.label, definition.label);
         section.append(heading);
         for (const field of definition.fields) {
-            section.append(renderField(field, action[field.key], (value) => setActionField(field.key, value)));
+            const spec = cadField(action, field);
+            section.append(renderField(spec, action[field.key], (value) => setActionField(field.key, value)));
         }
         form.append(section);
         const help = hint(L(definition.description, definition.description));
         if (help) form.append(help);
     }
+    function cadField(action, field) {
+        if (action.op === 'trim' && field.key === 'picks' && action.mode === 'segment') return { ...field, count: 1 };
+        if (action.op === 'trim' && field.key === 'cutters' && action.mode === 'segment') return { ...field, required: true };
+        return field;
+    }
     function setActionField(key, value) {
         const action = state.actions[state.selected];
         if (!action) return;
         edit(() => {
-            if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete action[key];
+            if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length))
+                delete action[key];
             else action[key] = value;
         });
+        if (action.op === 'trim' && key === 'mode') renderForm();
     }
     function setObjectField(key, value) {
         const object = state.objects[state.selected];
@@ -780,18 +906,28 @@
         const point = (value) => (isPoint(value) ? `${round(value[0])} / ${round(value[1])}` : '');
         switch (action.op) {
             case 'line':
-            case 'rectangle': return `${point(action.start)} → ${point(action.end)}`;
+            case 'rectangle':
+                return `${point(action.start)} → ${point(action.end)}`;
             case 'circle':
-            case 'arc': return `${point(action.center)} · R ${round(action.radius)}`;
-            case 'lwpolyline': return `${Array.isArray(action.vertices) ? action.vertices.length : 0} ${L('vertices')}`;
-            case 'fillet': return `${L('Fillet')} · R ${round(action.radius)}`;
-            case 'chamfer': return `${L('Chamfer')} · ${round(action.distance)}`;
-            case 'layer': return action.name ?? '';
-            case 'fastener': return [action.standard, action.size].filter(Boolean).join(' · ');
-            default: return action.op;
+            case 'arc':
+                return `${point(action.center)} · R ${round(action.radius)}`;
+            case 'lwpolyline':
+                return `${Array.isArray(action.vertices) ? action.vertices.length : 0} ${L('vertices')}`;
+            case 'fillet':
+                return `${L('Fillet')} · R ${round(action.radius)}`;
+            case 'chamfer':
+                return `${L('Chamfer')} · ${round(action.distance)}`;
+            case 'layer':
+                return action.name ?? '';
+            case 'fastener':
+                return [action.standard, action.size].filter(Boolean).join(' · ');
+            default:
+                return action.op;
         }
     }
-    function round(value) { return Number.isFinite(Number(value)) ? Number(Number(value).toFixed(3)).toLocaleString() : '—'; }
+    function round(value) {
+        return Number.isFinite(Number(value)) ? Number(Number(value).toFixed(3)).toLocaleString() : '—';
+    }
 
     /* --------------------------------------------------------------- scene */
     function sceneSummary(object) {
@@ -845,12 +981,16 @@
                 const index = state.objects.indexOf(object);
                 const definition = primitiveDef(select.value);
                 const next = { name: object.name, primitive: select.value };
-                for (const field of definition?.fields ?? []) if (field.default !== undefined) next[field.key] = clone(field.default);
-                commit(() => { state.objects[index] = next; }, index);
+                for (const field of definition?.fields ?? [])
+                    if (field.default !== undefined) next[field.key] = clone(field.default);
+                commit(() => {
+                    state.objects[index] = next;
+                }, index);
             });
             primitiveRow.row.append(primitiveRow.label, select);
             section.append(primitiveRow.row);
-            for (const field of primitive?.fields ?? []) section.append(renderField(field, object[field.key], (value) => setObjectField(field.key, value)));
+            for (const field of primitive?.fields ?? [])
+                section.append(renderField(field, object[field.key], (value) => setObjectField(field.key, value)));
         } else if (kind === 'source') {
             const row = fieldRow(L('STEP or STL source'), true);
             const input = document.createElement('input');
@@ -877,7 +1017,7 @@
                 for (const value of values) {
                     const option = document.createElement('option');
                     option.value = value;
-                    option.textContent = key === 'boolean' ? booleanLabels[value] ?? L(value, value) : value;
+                    option.textContent = key === 'boolean' ? (booleanLabels[value] ?? L(value, value)) : value;
                     select.append(option);
                 }
                 const currentValue = object[key] ?? '';
@@ -901,8 +1041,10 @@
             const transform = object.transform && typeof object.transform === 'object' ? object.transform : {};
             const setTransform = (key, value) => {
                 edit(() => {
-                    const next = object.transform && typeof object.transform === 'object' ? { ...object.transform } : {};
-                    if (value === undefined || value === '' || (Array.isArray(value) && !value.length)) delete next[key];
+                    const next =
+                        object.transform && typeof object.transform === 'object' ? { ...object.transform } : {};
+                    if (value === undefined || value === '' || (Array.isArray(value) && !value.length))
+                        delete next[key];
                     else next[key] = value;
                     if (Object.keys(next).length) object.transform = next;
                     else delete object.transform;
@@ -913,29 +1055,35 @@
             const transformHeading = document.createElement('h3');
             transformHeading.textContent = L('Transform');
             transformSection.append(transformHeading);
-            transformSection.append(renderField(
-                { key: 'translate', label: 'Translation (X, Y, Z)', kind: 'vector', count: 3 },
-                Array.isArray(transform.translate) ? transform.translate : [0, 0, 0],
-                (value) => setTransform('translate', value),
-            ));
-            transformSection.append(renderField(
-                { key: 'scale', label: 'Scale', kind: 'number', min: 1e-9, step: 0.01 },
-                transform.scale,
-                (value) => setTransform('scale', value),
-            ));
+            transformSection.append(
+                renderField(
+                    { key: 'translate', label: 'Translation (X, Y, Z)', kind: 'vector', count: 3 },
+                    Array.isArray(transform.translate) ? transform.translate : [0, 0, 0],
+                    (value) => setTransform('translate', value),
+                ),
+            );
+            transformSection.append(
+                renderField(
+                    { key: 'scale', label: 'Scale', kind: 'number', min: 1e-9, step: 0.01 },
+                    transform.scale,
+                    (value) => setTransform('scale', value),
+                ),
+            );
             let rotation = Array.isArray(transform.rotate) ? transform.rotate : [];
             for (const axisName of ['X', 'Y', 'Z']) {
                 const current = rotation.find((entry) => Array.isArray(entry) && entry[0] === axisName);
-                transformSection.append(renderField(
-                    { key: `rotate${axisName}`, label: `Rotate ${axisName} (degrees)`, kind: 'number', step: 0.01 },
-                    current?.[1] ?? 0,
-                    (value) => {
-                        const next = rotation.filter((entry) => !Array.isArray(entry) || entry[0] !== axisName);
-                        if (value) next.push([axisName, value]);
-                        rotation = next;
-                        setTransform('rotate', next.length ? next : undefined);
-                    },
-                ));
+                transformSection.append(
+                    renderField(
+                        { key: `rotate${axisName}`, label: `Rotate ${axisName} (degrees)`, kind: 'number', step: 0.01 },
+                        current?.[1] ?? 0,
+                        (value) => {
+                            const next = rotation.filter((entry) => !Array.isArray(entry) || entry[0] !== axisName);
+                            if (value) next.push([axisName, value]);
+                            rotation = next;
+                            setTransform('rotate', next.length ? next : undefined);
+                        },
+                    ),
+                );
             }
             const mirrorRow = fieldRow(L('Mirror axis'));
             const mirror = document.createElement('select');
@@ -957,7 +1105,13 @@
 
     /* ------------------------------------------------------------- profiles */
     function renderProfileForm(form) {
-        if (!state.profile) state.profile = { operation: state.mode === 'revolve' ? 'revolve' : 'extrude', source: state.source, handles: [], plane: 'XY' };
+        if (!state.profile)
+            state.profile = {
+                operation: state.mode === 'revolve' ? 'revolve' : 'extrude',
+                source: state.source,
+                handles: [],
+                plane: 'XY',
+            };
         const profile = state.profile;
         const section = document.createElement('div');
         section.className = 'form-section';
@@ -970,10 +1124,17 @@
         handles.placeholder = 'AB, AC';
         handles.id = nextId('handles');
         handlesRow.label.htmlFor = handles.id;
-        handles.value = Array.isArray(profile.handles) ? profile.handles.join(', ') : typeof profile.handles === 'string' ? profile.handles : '';
+        handles.value = Array.isArray(profile.handles)
+            ? profile.handles.join(', ')
+            : typeof profile.handles === 'string'
+              ? profile.handles
+              : '';
         handles.addEventListener('input', () =>
             edit(() => {
-                state.profile.handles = handles.value.split(/[\s,]+/).filter(Boolean).map((item) => item.toUpperCase());
+                state.profile.handles = handles.value
+                    .split(/[\s,]+/)
+                    .filter(Boolean)
+                    .map((item) => item.toUpperCase());
             }),
         );
         handlesRow.row.append(handlesRow.label, handles);
@@ -989,18 +1150,25 @@
         plane.id = nextId('plane');
         planeRow.label.htmlFor = plane.id;
         plane.value = profile.plane ?? 'XY';
-        plane.addEventListener('change', () => commit(() => { state.profile.plane = plane.value; }));
+        plane.addEventListener('change', () =>
+            commit(() => {
+                state.profile.plane = plane.value;
+            }),
+        );
         planeRow.row.append(planeRow.label, plane);
         section.append(planeRow.row);
         if (state.mode === 'extrude') {
-            section.append(renderField(
-                { key: 'thickness', label: 'Extrusion depth (mm)', kind: 'number', min: 1e-9, step: 0.01 },
-                profile.thickness,
-                (value) => edit(() => {
-                    if (value === undefined) delete state.profile.thickness;
-                    else state.profile.thickness = value;
-                }),
-            ));
+            section.append(
+                renderField(
+                    { key: 'thickness', label: 'Extrusion depth (mm)', kind: 'number', min: 1e-9, step: 0.01 },
+                    profile.thickness,
+                    (value) =>
+                        edit(() => {
+                            if (value === undefined) delete state.profile.thickness;
+                            else state.profile.thickness = value;
+                        }),
+                ),
+            );
         } else {
             const axisRow = fieldRow(L('Revolution axis'));
             const axis = document.createElement('select');
@@ -1013,17 +1181,31 @@
             axis.id = nextId('axis');
             axisRow.label.htmlFor = axis.id;
             axis.value = profile.axis ?? 'X';
-            axis.addEventListener('change', () => commit(() => { state.profile.axis = axis.value; }));
+            axis.addEventListener('change', () =>
+                commit(() => {
+                    state.profile.axis = axis.value;
+                }),
+            );
             axisRow.row.append(axisRow.label, axis);
             section.append(axisRow.row);
-            section.append(renderField(
-                { key: 'angle', label: 'Revolution angle (degrees)', kind: 'number', min: 1e-9, max: 360, step: 0.01 },
-                profile.angle,
-                (value) => edit(() => {
-                    if (value === undefined) delete state.profile.angle;
-                    else state.profile.angle = value;
-                }),
-            ));
+            section.append(
+                renderField(
+                    {
+                        key: 'angle',
+                        label: 'Revolution angle (degrees)',
+                        kind: 'number',
+                        min: 1e-9,
+                        max: 360,
+                        step: 0.01,
+                    },
+                    profile.angle,
+                    (value) =>
+                        edit(() => {
+                            if (value === undefined) delete state.profile.angle;
+                            else state.profile.angle = value;
+                        }),
+                ),
+            );
         }
         form.append(section);
     }
@@ -1040,18 +1222,23 @@
     function renderLayerNames() {
         const names = new Set(['0']);
         for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
-        for (const action of state.actions) if (action && action.op === 'layer' && action.name) names.add(String(action.name));
-        $('layer-names').replaceChildren(...[...names].sort().map((name) => {
-            const option = document.createElement('option');
-            option.value = name;
-            return option;
-        }));
+        for (const action of state.actions)
+            if (action && action.op === 'layer' && action.name) names.add(String(action.name));
+        $('layer-names').replaceChildren(
+            ...[...names].sort().map((name) => {
+                const option = document.createElement('option');
+                option.value = name;
+                return option;
+            }),
+        );
     }
     function layerNames() {
         const names = new Set(['0']);
         for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
-        for (const entity of state.base.entities ?? []) if (entity && typeof entity.layer === 'string') names.add(entity.layer);
-        for (const profile of state.base.profiles ?? []) if (profile && typeof profile.layer === 'string') names.add(profile.layer);
+        for (const entity of state.base.entities ?? [])
+            if (entity && typeof entity.layer === 'string') names.add(entity.layer);
+        for (const profile of state.base.profiles ?? [])
+            if (profile && typeof profile.layer === 'string') names.add(profile.layer);
         for (const action of state.actions) {
             if (!action || typeof action !== 'object') continue;
             if (typeof action.layer === 'string') names.add(action.layer);
@@ -1085,46 +1272,48 @@
         const current = state.currentLayer || '0';
         $('current-layer-name').textContent = current;
         $('layer-count').textContent = String(names.length);
-        list.replaceChildren(...visibleNames.map((name) => {
-            const item = document.createElement('li');
-            item.className = `layer-item${name === current ? ' current' : ''}`;
-            const toggle = document.createElement('input');
-            toggle.type = 'checkbox';
-            toggle.checked = !state.hiddenLayers.has(name);
-            toggle.setAttribute('aria-label', name);
-            toggle.addEventListener('change', () => {
-                if (toggle.checked) state.hiddenLayers.delete(name);
-                else state.hiddenLayers.add(name);
-                persistDraft();
-                renderLayerList();
-                draw();
-            });
-            const label = document.createElement('button');
-            label.type = 'button';
-            label.className = 'layer-name';
-            label.textContent = name;
-            label.title = name;
-            const choose = () => {
-                state.currentLayer = name;
-                state.hiddenLayers.delete(name);
-                persistDraft();
-                renderLayerList();
-                status(template('Current layer: {0}', name), 'ok');
-            };
-            label.addEventListener('click', (event) => {
-                event.stopPropagation();
-                choose();
-            });
-            const count = document.createElement('span');
-            count.className = 'layer-count';
-            count.textContent = String(counts.get(name) ?? 0);
-            item.append(toggle, label, count);
-            item.addEventListener('click', (event) => {
-                if (event.target === toggle) return;
-                choose();
-            });
-            return item;
-        }));
+        list.replaceChildren(
+            ...visibleNames.map((name) => {
+                const item = document.createElement('li');
+                item.className = `layer-item${name === current ? ' current' : ''}`;
+                const toggle = document.createElement('input');
+                toggle.type = 'checkbox';
+                toggle.checked = !state.hiddenLayers.has(name);
+                toggle.setAttribute('aria-label', name);
+                toggle.addEventListener('change', () => {
+                    if (toggle.checked) state.hiddenLayers.delete(name);
+                    else state.hiddenLayers.add(name);
+                    persistDraft();
+                    renderLayerList();
+                    draw();
+                });
+                const label = document.createElement('button');
+                label.type = 'button';
+                label.className = 'layer-name';
+                label.textContent = name;
+                label.title = name;
+                const choose = () => {
+                    state.currentLayer = name;
+                    state.hiddenLayers.delete(name);
+                    persistDraft();
+                    renderLayerList();
+                    status(template('Current layer: {0}', name), 'ok');
+                };
+                label.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    choose();
+                });
+                const count = document.createElement('span');
+                count.className = 'layer-count';
+                count.textContent = String(counts.get(name) ?? 0);
+                item.append(toggle, label, count);
+                item.addEventListener('click', (event) => {
+                    if (event.target === toggle) return;
+                    choose();
+                });
+                return item;
+            }),
+        );
     }
 
     /* ---------------------------------------------------------------- 3D */
@@ -1238,8 +1427,12 @@
         }
         if (!state.threeUri) {
             target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
-        } else if (state.objects.some((object) => object && (object.source !== undefined || object.boolean !== undefined))) {
-            target.textContent = L('Schematic preview: STEP/STL sources are not rendered and boolean results are approximate.');
+        } else if (
+            state.objects.some((object) => object && (object.source !== undefined || object.boolean !== undefined))
+        ) {
+            target.textContent = L(
+                'Schematic preview: STEP/STL sources are not rendered and boolean results are approximate.',
+            );
         } else {
             target.textContent = '';
         }
@@ -1252,7 +1445,13 @@
             const previous = item.material;
             if (Array.isArray(previous)) previous.forEach((material) => material.dispose?.());
             else previous?.dispose?.();
-            item.material = new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.55, depthWrite: false });
+            item.material = new THREE.MeshBasicMaterial({
+                color,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.55,
+                depthWrite: false,
+            });
         });
     }
 
@@ -1277,7 +1476,11 @@
         switch (object.primitive) {
             case 'box': {
                 const size = Array.isArray(object.size) ? object.size.map(Number) : [70, 50, 10];
-                geometry = new THREE.BoxGeometry(Math.abs(size[0]) || 1, Math.abs(size[1]) || 1, Math.abs(size[2]) || 1);
+                geometry = new THREE.BoxGeometry(
+                    Math.abs(size[0]) || 1,
+                    Math.abs(size[1]) || 1,
+                    Math.abs(size[2]) || 1,
+                );
                 z = (Number(size[2]) || 1) / 2;
                 break;
             }
@@ -1298,7 +1501,12 @@
                 const top = value('top_radius', 0);
                 const height = value('height', 40);
                 const sides = object.primitive === 'pyramid' ? Math.max(3, value('sides', 4)) : 32;
-                geometry = new THREE.CylinderGeometry(Math.max(0, top), Math.max(0, radius), Math.abs(height) || 1, sides);
+                geometry = new THREE.CylinderGeometry(
+                    Math.max(0, top),
+                    Math.max(0, radius),
+                    Math.abs(height) || 1,
+                    sides,
+                );
                 geometry.rotateX(Math.PI / 2);
                 z = height / 2;
                 break;
@@ -1346,9 +1554,15 @@
                 if (!Array.isArray(entry) || entry.length < 2) continue;
                 const axis = String(entry[0]).toUpperCase();
                 const radians = (Number(entry[1]) || 0) * RAD;
-                if (axis === 'X') target.rotateX(radians);
-                else if (axis === 'Y') target.rotateY(radians);
-                else if (axis === 'Z') target.rotateZ(radians);
+                const vector =
+                    axis === 'X'
+                        ? new THREE.Vector3(1, 0, 0)
+                        : axis === 'Y'
+                          ? new THREE.Vector3(0, 1, 0)
+                          : axis === 'Z'
+                            ? new THREE.Vector3(0, 0, 1)
+                            : undefined;
+                if (vector) target.rotateOnWorldAxis(vector, radians);
             }
         }
         if (transform.mirror && ['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase())) {
@@ -1457,7 +1671,10 @@
     }
     function toScreen(x, y) {
         const rect = rectOf();
-        return { x: (x - state.pan.x) * state.scale + rect.width / 2, y: -(y - state.pan.y) * state.scale + rect.height / 2 };
+        return {
+            x: (x - state.pan.x) * state.scale + rect.width / 2,
+            y: -(y - state.pan.y) * state.scale + rect.height / 2,
+        };
     }
     function gridStep() {
         if (state.gridSize > 0) return state.gridSize;
@@ -1497,23 +1714,41 @@
         ctx.clearRect(0, 0, width, height);
         drawGrid(width, height);
         const profileHandles = new Set(
-            (Array.isArray(state.profile?.handles) ? state.profile.handles : []).map((handle) => String(handle).toUpperCase()),
+            (Array.isArray(state.profile?.handles) ? state.profile.handles : []).map((handle) =>
+                String(handle).toUpperCase(),
+            ),
         );
-        const deleted = deletedBaseHandles();
-        for (const entity of state.base.entities ?? []) {
-            if (!isLayerVisible(entity.layer) || deleted.has(String(entity.handle).toUpperCase())) continue;
-            drawEntity(entity, state.picked.has(entity.handle) || profileHandles.has(entity.handle));
+        const result = displayedGeometry();
+        for (const entity of result.entities) {
+            if (!isLayerVisible(entity.layer)) continue;
+            drawEntity(
+                entity,
+                state.picked.has(String(entity.handle)) ||
+                    profileHandles.has(String(entity.handle).toUpperCase()) ||
+                    (entity.actionIndex !== undefined && entity.actionIndex === state.selected),
+                entity.actionIndex !== undefined,
+            );
         }
-        for (const action of state.actions) {
-            if (!action || typeof action !== 'object') continue;
+        const warning = $('geometry-warning');
+        warning.textContent = result.native
+            ? [L('MiniCAD result (read-only). Return to the recipe to edit.'),
+                ...(result.warnings.length ? [template('Unsupported entities: {0}', result.warnings.join(', '))] : [])].join(' ')
+            : result.incomplete === undefined
+              ? ''
+              : template('Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
+                  result.incomplete + 1, state.actions[result.incomplete].op);
+        warning.hidden = !warning.textContent;
+        for (let index = 0; !result.native && index < (result.incomplete ?? state.actions.length); index += 1) {
+            const action = state.actions[index];
+            if (!action || typeof action !== 'object' || result.baked.has(index)) continue;
             if (!isLayerVisible(action.layer)) continue;
-            drawAction(action, state.selected >= 0 && state.actions[state.selected] === action);
+            drawAction(action, state.selected === index);
         }
-        if (state.picked.size && state.pickedPoint) {
+        if (!result.native && (result.incomplete === undefined || canPickPrefix(result))) {
             ctx.fillStyle = theme().orange;
-            marker(state.pickedPoint, 4);
+            for (const pick of state.pickedPoints.values()) marker(pick.point, 4);
         }
-        if (state.hoverEdge) {
+        if (!result.native && state.hoverEdge) {
             if (state.hoverEdge.action !== undefined) drawActionEdgeHighlight(state.hoverEdge, theme().blue, 3);
             else drawEdgeHighlight(state.hoverEdge, theme().blue, 3);
         }
@@ -1527,7 +1762,7 @@
                 marker(pick.point, 4);
             }
         }
-        drawDraft();
+        if (!result.native && result.incomplete === undefined) drawDraft();
         drawPointer(width, height);
         paintRect = null;
     }
@@ -1542,19 +1777,23 @@
         ctx.beginPath();
         for (let x = Math.ceil(min.x / step) * step; x <= max.x; x += step) {
             const point = toScreen(x, 0);
-            ctx.moveTo(point.x, 0); ctx.lineTo(point.x, height);
+            ctx.moveTo(point.x, 0);
+            ctx.lineTo(point.x, height);
         }
         for (let y = Math.ceil(min.y / step) * step; y <= max.y; y += step) {
             const point = toScreen(0, y);
-            ctx.moveTo(0, point.y); ctx.lineTo(width, point.y);
+            ctx.moveTo(0, point.y);
+            ctx.lineTo(width, point.y);
         }
         ctx.stroke();
         ctx.globalAlpha = 1;
         const origin = toScreen(0, 0);
         ctx.strokeStyle = colors.focus;
         ctx.beginPath();
-        ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, height);
-        ctx.moveTo(0, origin.y); ctx.lineTo(width, origin.y);
+        ctx.moveTo(origin.x, 0);
+        ctx.lineTo(origin.x, height);
+        ctx.moveTo(0, origin.y);
+        ctx.lineTo(width, origin.y);
         ctx.stroke();
     }
     function drawEntity(entity, selected, preview = false) {
@@ -1568,7 +1807,7 @@
             for (const segment of entity.segments ?? []) drawSegment(segment);
             ctx.restore();
         }
-        ctx.strokeStyle = preview ? colors.ok : selected ? colors.orange : colors.fg;
+        ctx.strokeStyle = selected ? colors.orange : preview ? colors.ok : colors.fg;
         ctx.fillStyle = ctx.strokeStyle;
         ctx.lineWidth = selected ? 2.4 : preview ? 1.6 : 1.1;
         ctx.globalAlpha = selected || preview ? 1 : 0.72;
@@ -1584,15 +1823,7 @@
     function drawAction(action, selected) {
         if (!action || typeof action !== 'object') return;
         const colors = theme();
-        const corner = action.op === 'fillet' || action.op === 'chamfer' ? cornerGeometry(action) : undefined;
-        if (corner) {
-            ctx.save();
-            ctx.strokeStyle = colors.surface;
-            ctx.lineWidth = 3;
-            ctx.setLineDash([]);
-            for (const [start, end] of corner.trims) drawSegment({ kind: 'line', start, end });
-            ctx.restore();
-        }
+        const segments = actionSegments(action);
         ctx.strokeStyle = selected ? colors.orange : colors.blue;
         ctx.fillStyle = ctx.strokeStyle;
         ctx.lineWidth = selected ? 2.2 : 1.25;
@@ -1602,26 +1833,15 @@
             ctx.globalAlpha = 0.22;
             ctx.lineWidth = 8;
             ctx.setLineDash([]);
-            for (const segment of corner ? corner.segments : actionSegments(action)) drawSegment(segment);
+            for (const segment of segments) drawSegment(segment);
             ctx.restore();
         }
-        for (const segment of corner ? corner.segments : actionSegments(action)) drawSegment(segment);
+        for (const segment of segments) drawSegment(segment);
         if (action.op === 'fastener') marker([Number(action.x) || 0, Number(action.y) || 0], 4);
     }
-    function deletedBaseHandles() {
-        const handles = new Set();
-        for (const action of state.actions) {
-            if (!action || action.op !== 'delete' || !action.select || !Array.isArray(action.select.handles)) continue;
-            for (const handle of action.select.handles) handles.add(String(handle).toUpperCase());
-        }
-        return handles;
-    }
-    function entitiesByHandle(handle) {
+    function entitiesByHandle(handle, entities = resultGeometry().entities) {
         const target = String(handle).toUpperCase();
-        return (state.base.entities ?? []).filter((entity) => String(entity?.handle).toUpperCase() === target);
-    }
-    function entityByHandle(handle) {
-        return entitiesByHandle(handle)[0];
+        return entities.filter((entity) => String(entity?.handle).toUpperCase() === target);
     }
     function nearestSegment(entities, point) {
         let best;
@@ -1643,8 +1863,9 @@
         const entities = entitiesByHandle(target.handle).filter((entity) => isLayerVisible(entity.layer));
         if (!entities.length) return;
         let segment;
-        if (isPoint(target.point)) segment = nearestSegment(entities, target.point);
-        else if (Number.isInteger(target.segmentIndex)) segment = (entities[0].segments ?? [])[target.segmentIndex];
+        const index = target.segmentIndex ?? target.segment;
+        if (Number.isInteger(index) && entities.length === 1) segment = entities[0].segments[index];
+        else if (isPoint(target.point)) segment = nearestSegment(entities, target.point);
         if (!segment) return;
         ctx.save();
         ctx.strokeStyle = color;
@@ -1656,9 +1877,9 @@
     }
     function drawActionEdgeHighlight(target, color, width) {
         if (!target) return;
-        const action = state.actions[target.action];
-        if (!action || !isLayerVisible(action.layer)) return;
-        const segment = (actionSegments(action) ?? [])[target.segment];
+        const entity = resultGeometry().entities.find((item) => item.actionIndex === target.action && !item.modified);
+        if (!entity || !isLayerVisible(entity.layer)) return;
+        const segment = entity.segments[target.segment];
         if (!segment) return;
         ctx.save();
         ctx.strokeStyle = color;
@@ -1668,18 +1889,22 @@
         drawSegment(segment);
         ctx.restore();
     }
-    function pickSegment(pick) {
-        if (!pick || typeof pick !== 'object') return undefined;
-        const entities = entitiesByHandle(pick.handle).filter((entity) => isLayerVisible(entity.layer));
-        if (!entities.length) return undefined;
-        if (isPoint(pick.point)) return nearestSegment(entities, pick.point);
-        if (Number.isInteger(pick.segment)) {
-            for (const entity of entities) {
-                const segment = (entity.segments ?? [])[pick.segment];
-                if (segment) return segment;
+    function pickSegment(pick, entities) {
+        if (!pick || typeof pick !== 'object' || !isPoint(pick.point)) return undefined;
+        let best;
+        let distance = Infinity;
+        for (const entity of entitiesByHandle(pick.handle, entities)) {
+            for (let segmentIndex = 0; segmentIndex < entity.segments.length; segmentIndex += 1) {
+                if (Number.isInteger(pick.segment) && pick.segment !== segmentIndex) continue;
+                const segment = entity.segments[segmentIndex];
+                const current = segmentDistance({ x: pick.point[0], y: pick.point[1] }, segment);
+                if (current < distance) {
+                    distance = current;
+                    best = { entity, segmentIndex, segment };
+                }
             }
         }
-        return (entities[0].segments ?? [])[0];
+        return distance <= 1e-5 ? best : undefined;
     }
     function lineIntersection(a, b) {
         const x1 = a.start[0];
@@ -1700,30 +1925,35 @@
         return [x1 + dx1 * t, y1 + dy1 * t];
     }
     function cornerDirection(center, pick, segment) {
-        let dx = 0;
-        let dy = 0;
-        if (isPoint(pick.point)) {
-            dx = pick.point[0] - center[0];
-            dy = pick.point[1] - center[1];
-        }
-        if (Math.hypot(dx, dy) < 1e-6) {
-            const startDistance = Math.hypot(segment.start[0] - center[0], segment.start[1] - center[1]);
-            const endDistance = Math.hypot(segment.end[0] - center[0], segment.end[1] - center[1]);
-            const end = startDistance >= endDistance ? segment.start : segment.end;
-            dx = end[0] - center[0];
-            dy = end[1] - center[1];
-        }
+        const dx = segment.end[0] - segment.start[0];
+        const dy = segment.end[1] - segment.start[1];
         const length = Math.hypot(dx, dy);
         if (length < 1e-9) return undefined;
-        return [dx / length, dy / length];
+        const u = [dx / length, dy / length];
+        const projection = (point) => (point[0] - center[0]) * u[0] + (point[1] - center[1]) * u[1];
+        const near = nearestOnSegment({ x: pick.point[0], y: pick.point[1] }, segment);
+        let side = projection(near);
+        if (Math.abs(side) < 1e-9) {
+            const a = projection(segment.start);
+            const b = projection(segment.end);
+            // A pick at the intersection is ambiguous when the edge crosses it.
+            if (a * b < -1e-18) return undefined;
+            side = Math.abs(a) > Math.abs(b) ? a : b;
+        }
+        return Math.abs(side) < 1e-9 ? undefined : u.map((value) => value * Math.sign(side));
     }
-    function cornerGeometry(action) {
+    function cornerGeometry(action, entities) {
         if (!action || (action.op !== 'fillet' && action.op !== 'chamfer')) return undefined;
         const picks = Array.isArray(action.picks) ? action.picks : [];
         if (picks.length < 2) return undefined;
-        const first = pickSegment(picks[0]);
-        const second = pickSegment(picks[1]);
-        if (!first || !second || first.kind !== 'line' || second.kind !== 'line') return undefined;
+        const firstRef = pickSegment(picks[0], entities);
+        const secondRef = pickSegment(picks[1], entities);
+        if (!firstRef || !secondRef || firstRef.segment === secondRef.segment) return undefined;
+        if (firstRef.entity.exploded || secondRef.entity.exploded) return undefined;
+        const first = firstRef.segment;
+        const second = secondRef.segment;
+        if (first.kind !== 'line' || second.kind !== 'line') return undefined;
+        const refs = [firstRef, secondRef];
         const corner = lineIntersection(first, second);
         if (!corner) return undefined;
         const u1 = cornerDirection(corner, picks[0], first);
@@ -1733,26 +1963,50 @@
         const angle = Math.acos(dot);
         if (angle < 1e-3 || Math.PI - angle < 1e-3) return undefined;
         const cross = u1[0] * u2[1] - u1[1] * u2[0];
+        const available = (segment, direction) => {
+            let length = 0;
+            for (const point of [segment.start, segment.end]) {
+                const dx = point[0] - corner[0];
+                const dy = point[1] - corner[1];
+                if (dx * direction[0] + dy * direction[1] > 0) length = Math.max(length, Math.hypot(dx, dy));
+            }
+            return length;
+        };
+        const available1 = available(first, u1);
+        const available2 = available(second, u2);
         if (action.op === 'chamfer') {
             const distance = Number(action.distance);
-            if (!(distance > 0)) return undefined;
+            if (!(distance > 0) || distance > available1 || distance > available2) return undefined;
             const start = [corner[0] + u1[0] * distance, corner[1] + u1[1] * distance];
             const end = [corner[0] + u2[0] * distance, corner[1] + u2[1] * distance];
-            return { segments: [{ kind: 'line', start, end }], trims: [[corner, start], [corner, end]] };
+            return {
+                refs,
+                directions: [u1, u2],
+                segments: [{ kind: 'line', start, end }],
+                trims: [
+                    [corner, start],
+                    [corner, end],
+                ],
+            };
         }
         const radius = Number(action.radius);
         if (!(radius > 0)) return undefined;
         const tangent = radius / Math.tan(angle / 2);
-        if (!Number.isFinite(tangent) || tangent <= 0) return undefined;
+        if (!Number.isFinite(tangent) || tangent <= 0 || tangent > available1 || tangent > available2) return undefined;
         const start = [corner[0] + u1[0] * tangent, corner[1] + u1[1] * tangent];
         const end = [corner[0] + u2[0] * tangent, corner[1] + u2[1] * tangent];
         const bisector = [u1[0] + u2[0], u1[1] + u2[1]];
         const bisectorLength = Math.hypot(bisector[0], bisector[1]);
         if (bisectorLength < 1e-6) return undefined;
         const offset = radius / Math.sin(angle / 2);
-        const center = [corner[0] + (bisector[0] / bisectorLength) * offset, corner[1] + (bisector[1] / bisectorLength) * offset];
+        const center = [
+            corner[0] + (bisector[0] / bisectorLength) * offset,
+            corner[1] + (bisector[1] / bisectorLength) * offset,
+        ];
         const angleOf = (point) => (Math.atan2(point[1] - center[1], point[0] - center[0]) * 180) / Math.PI;
         return {
+            refs,
+            directions: [u1, u2],
             segments: [
                 {
                     kind: 'arc',
@@ -1765,16 +2019,259 @@
                     end,
                 },
             ],
-            trims: [[corner, start], [corner, end]],
+            trims: [
+                [corner, start],
+                [corner, end],
+            ],
         };
+    }
+    function matrixPoint(matrix, point) {
+        return [
+            matrix.a * point[0] + matrix.c * point[1] + matrix.e,
+            matrix.b * point[0] + matrix.d * point[1] + matrix.f,
+        ];
+    }
+    function transformSegment(segment, matrix) {
+        if (segment.kind === 'line') {
+            return { ...segment, start: matrixPoint(matrix, segment.start), end: matrixPoint(matrix, segment.end) };
+        }
+        const center = matrixPoint(matrix, segment.center);
+        const start = matrixPoint(matrix, segment.start);
+        const end = matrixPoint(matrix, segment.end);
+        const vector = (value) => [
+            matrix.a * value[0] + matrix.c * value[1],
+            matrix.b * value[0] + matrix.d * value[1],
+        ];
+        const u = vector(segment.kind === 'ellipse' ? segment.u : [segment.radius, 0]);
+        const v = vector(segment.kind === 'ellipse' ? segment.v : [0, segment.radius]);
+        const reversed = u[0] * v[1] - u[1] * v[0] < 0;
+        const full = Math.abs(segment.endAngle - segment.startAngle) >= 360 - 1e-9;
+        const uLength = Math.hypot(u[0], u[1]);
+        const vLength = Math.hypot(v[0], v[1]);
+        const dot = u[0] * v[0] + u[1] * v[1];
+        if (
+            uLength > 1e-12 &&
+            Math.abs(uLength - vLength) <= Math.max(uLength, vLength) * 1e-9 &&
+            Math.abs(dot) <= Math.max(1, uLength * vLength) * 1e-9
+        ) {
+            const startAngle = (Math.atan2(start[1] - center[1], start[0] - center[0]) * 180) / Math.PI;
+            return {
+                kind: 'arc',
+                center,
+                radius: (uLength + vLength) / 2,
+                startAngle,
+                endAngle: full
+                    ? startAngle + 360
+                    : (Math.atan2(end[1] - center[1], end[0] - center[0]) * 180) / Math.PI,
+                counterClockwise: reversed ? !segment.counterClockwise : segment.counterClockwise,
+                start,
+                end,
+            };
+        }
+        return {
+            kind: 'ellipse',
+            center,
+            u,
+            v,
+            startAngle: segment.startAngle,
+            endAngle: segment.endAngle,
+            counterClockwise: segment.counterClockwise,
+            start,
+            end,
+        };
+    }
+    function selectedBy(entity, select) {
+        if (!entity || !select || typeof select !== 'object') return false;
+        if (Array.isArray(select.handles) && select.handles.length) {
+            if (!isNativeHandle(entity.handle)) return false;
+            return select.handles.some(
+                (handle) => String(handle).toUpperCase() === String(entity.handle).toUpperCase(),
+            );
+        }
+        if (Array.isArray(select.layers) && !select.layers.includes(entity.layer)) return false;
+        if (Array.isArray(select.types) && !select.types.includes(String(entity.type).toUpperCase())) return false;
+        return Array.isArray(select.layers) || Array.isArray(select.types);
+    }
+    function transformMatrix(action) {
+        const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+        if (action.op === 'move') {
+            const delta = isPoint(action.delta) ? action.delta : [0, 0];
+            return { ...identity, e: Number(delta[0]) || 0, f: Number(delta[1]) || 0 };
+        }
+        if (action.op === 'rotate') {
+            const center = isPoint(action.center) ? action.center : [0, 0];
+            const angle = (Number(action.angle) || 0) * RAD;
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return {
+                a: cos,
+                b: sin,
+                c: -sin,
+                d: cos,
+                e: center[0] - cos * center[0] + sin * center[1],
+                f: center[1] - sin * center[0] - cos * center[1],
+            };
+        }
+        if (action.op === 'scale') {
+            const center = isPoint(action.center) ? action.center : [0, 0];
+            const factor = Number(action.factor) > 0 ? Number(action.factor) : 1;
+            return {
+                a: factor,
+                b: 0,
+                c: 0,
+                d: factor,
+                e: center[0] - factor * center[0],
+                f: center[1] - factor * center[1],
+            };
+        }
+        if (action.op === 'mirror' && Array.isArray(action.axis) && action.axis.length === 2) {
+            const [first, second] = action.axis;
+            if (!isPoint(first) || !isPoint(second)) return identity;
+            const dx = second[0] - first[0];
+            const dy = second[1] - first[1];
+            const length = Math.hypot(dx, dy);
+            if (length < 1e-12) return identity;
+            const ux = dx / length;
+            const uy = dy / length;
+            const xx = ux * ux - uy * uy;
+            const xy = 2 * ux * uy;
+            const yy = uy * uy - ux * ux;
+            return {
+                a: xx,
+                b: xy,
+                c: xy,
+                d: yy,
+                e: first[0] - xx * first[0] - xy * first[1],
+                f: first[1] - xy * first[0] - yy * first[1],
+            };
+        }
+        return identity;
+    }
+    function bakeCorner(action, entities, index) {
+        const geometry = cornerGeometry(action, entities);
+        if (!geometry) return false;
+        const changes = [];
+        for (let pickIndex = 0; pickIndex < geometry.refs.length; pickIndex += 1) {
+            const { entity, segmentIndex, segment } = geometry.refs[pickIndex];
+            const [corner, tangent] = geometry.trims[pickIndex];
+            const direction = geometry.directions[pickIndex];
+            const projection = (point) =>
+                (point[0] - corner[0]) * direction[0] + (point[1] - corner[1]) * direction[1];
+            const keepStart = projection(segment.start) > projection(segment.end);
+            const far = keepStart ? segment.start : segment.end;
+            // Do not guess the resulting topology if the whole edge disappears.
+            if (samePoint(far, tangent)) return false;
+            changes.push({
+                entity,
+                segmentIndex,
+                segment: { ...segment, start: keepStart ? far : tangent, end: keepStart ? tangent : far },
+            });
+        }
+        for (const change of changes) {
+            change.entity.segments[change.segmentIndex] = change.segment;
+            change.entity.modified = true;
+        }
+        entities.push({
+            handle: `@corner${index}`,
+            actionIndex: index,
+            modified: true,
+            type: action.op === 'fillet' ? 'ARC' : 'LINE',
+            layer: changes[0].entity.layer,
+            segments: geometry.segments,
+        });
+        return true;
+    }
+    function resultGeometry() {
+        let entities = (state.base.entities ?? []).map((entity) => ({
+            ...entity,
+            segments: [...(entity.segments ?? [])],
+        }));
+        const baked = new Set();
+        for (let index = 0; index < state.actions.length; index += 1) {
+            const action = state.actions[index];
+            if (!action || typeof action !== 'object') continue;
+            if (['line', 'circle', 'arc', 'rectangle', 'lwpolyline'].includes(action.op)) {
+                const segments = actionSegments(action);
+                if (segments.length) {
+                    entities.push({
+                        handle: `@action${index}`,
+                        actionIndex: index,
+                        type: action.op.toUpperCase(),
+                        layer: layerName(action.layer),
+                        segments,
+                        ...(action.closed ? { closed: true } : {}),
+                    });
+                    baked.add(index);
+                }
+                continue;
+            }
+            // The local evaluator is not MiniCAD. Stop at operations whose output
+            // cannot be derived faithfully, rather than drawing a false result.
+            if (['offset', 'trim', 'join', 'requirements_edit', 'table_edit'].includes(action.op))
+                return { entities, baked, incomplete: index };
+            if (action.select?.outer || action.select?.holes)
+                return { entities, baked, incomplete: index };
+            if (Array.isArray(action.select?.handles) && action.select.handles.some((handle) => !isNativeHandle(handle) ||
+                !entitiesByHandle(handle, entities).length))
+                return { entities, baked, incomplete: index };
+            if (Array.isArray(action.select?.types) && entities.some((entity) => entity.actionIndex !== undefined))
+                return { entities, baked, incomplete: index };
+            if (action.op === 'delete') {
+                if (!entities.some((entity) => selectedBy(entity, action.select)))
+                    return { entities, baked, incomplete: index };
+                entities = entities.filter((entity) => !selectedBy(entity, action.select));
+                baked.add(index);
+                continue;
+            }
+            if (['move', 'rotate', 'scale', 'mirror'].includes(action.op)) {
+                const matrix = transformMatrix(action);
+                const selected = entities.filter((entity) => selectedBy(entity, action.select));
+                if (!selected.length || selected.some((entity) => entity.text || entity.insert))
+                    return { entities, baked, incomplete: index };
+                if (action.copy) {
+                    for (const entity of selected) {
+                        entities.push({
+                            ...entity,
+                            handle: `@copy${index}_${entities.length}`,
+                            actionIndex: index,
+                            modified: true,
+                            layer: action.layer || entity.layer,
+                            segments: entity.segments.map((segment) => transformSegment(segment, matrix)),
+                        });
+                    }
+                } else {
+                    for (const entity of selected) {
+                        entity.segments = entity.segments.map((segment) => transformSegment(segment, matrix));
+                        entity.modified = true;
+                        if (action.layer) entity.layer = action.layer;
+                    }
+                }
+                baked.add(index);
+                continue;
+            }
+            if (action.op === 'fillet' || action.op === 'chamfer') {
+                if (!bakeCorner(action, entities, index)) return { entities, baked, incomplete: index };
+                baked.add(index);
+            }
+        }
+        return { entities, baked };
+    }
+
+    function displayedGeometry() {
+        return state.nativePreview
+            ? { ...state.nativePreview, native: true, baked: new Set() }
+            : resultGeometry();
     }
     function actionSegments(action) {
         if (!action || typeof action !== 'object') return [];
         switch (action.op) {
             case 'fillet':
             case 'chamfer':
-                return cornerGeometry(action)?.segments ?? [];
-            case 'line': return isPoint(action.start) && isPoint(action.end) ? [{ kind: 'line', start: action.start, end: action.end }] : [];
+                return [];
+            case 'line':
+                return isPoint(action.start) && isPoint(action.end)
+                    ? [{ kind: 'line', start: action.start, end: action.end }]
+                    : [];
             case 'rectangle': {
                 if (!isPoint(action.start) || !isPoint(action.end)) return [];
                 const [a, b] = [action.start, action.end];
@@ -1785,15 +2282,47 @@
                     { kind: 'line', start: [a[0], b[1]], end: [a[0], a[1]] },
                 ];
             }
-            case 'circle': return isPoint(action.center) && Number(action.radius) > 0
-                ? [{ kind: 'arc', center: action.center, radius: Number(action.radius), startAngle: 0, endAngle: 360, counterClockwise: true, start: [action.center[0] + Number(action.radius), action.center[1]], end: [action.center[0] + Number(action.radius), action.center[1]] }]
-                : [];
+            case 'circle':
+                return isPoint(action.center) && Number(action.radius) > 0
+                    ? [
+                          {
+                              kind: 'arc',
+                              center: action.center,
+                              radius: Number(action.radius),
+                              startAngle: 0,
+                              endAngle: 360,
+                              counterClockwise: true,
+                              start: [action.center[0] + Number(action.radius), action.center[1]],
+                              end: [action.center[0] + Number(action.radius), action.center[1]],
+                          },
+                      ]
+                    : [];
             case 'arc': {
-                if (!isPoint(action.center) || !(Number(action.radius) > 0) || !Number.isFinite(Number(action.start_angle)) || !Number.isFinite(Number(action.sweep))) return [];
+                if (
+                    !isPoint(action.center) ||
+                    !(Number(action.radius) > 0) ||
+                    !Number.isFinite(Number(action.start_angle)) ||
+                    !Number.isFinite(Number(action.sweep))
+                )
+                    return [];
                 const start = Number(action.start_angle);
                 const sweep = Number(action.sweep);
-                const at = (degrees) => [action.center[0] + Number(action.radius) * Math.cos(degrees * RAD), action.center[1] + Number(action.radius) * Math.sin(degrees * RAD)];
-                return [{ kind: 'arc', center: action.center, radius: Number(action.radius), startAngle: start, endAngle: start + sweep, counterClockwise: sweep > 0, start: at(start), end: at(start + sweep) }];
+                const at = (degrees) => [
+                    action.center[0] + Number(action.radius) * Math.cos(degrees * RAD),
+                    action.center[1] + Number(action.radius) * Math.sin(degrees * RAD),
+                ];
+                return [
+                    {
+                        kind: 'arc',
+                        center: action.center,
+                        radius: Number(action.radius),
+                        startAngle: start,
+                        endAngle: start + sweep,
+                        counterClockwise: sweep > 0,
+                        start: at(start),
+                        end: at(start + sweep),
+                    },
+                ];
             }
             case 'lwpolyline': {
                 const vertices = (Array.isArray(action.vertices) ? action.vertices : []).filter(
@@ -1805,11 +2334,18 @@
                 for (let index = 0; index < count - (action.closed ? 0 : 1); index += 1) {
                     const from = vertices[index];
                     const to = vertices[(index + 1) % count];
-                    segments.push(bulgeSegment([Number(from[0]), Number(from[1])], [Number(to[0]), Number(to[1])], Number(from[2]) || 0));
+                    segments.push(
+                        bulgeSegment(
+                            [Number(from[0]), Number(from[1])],
+                            [Number(to[0]), Number(to[1])],
+                            Number(from[2]) || 0,
+                        ),
+                    );
                 }
                 return segments;
             }
-            default: return [];
+            default:
+                return [];
         }
     }
     function bulgeSegment(start, end, bulge) {
@@ -1824,36 +2360,76 @@
         const offset = chord / (2 * Math.tan(theta / 2));
         const center = [mid[0] + left[0] * offset, mid[1] + left[1] * offset];
         return {
-            kind: 'arc', center,
+            kind: 'arc',
+            center,
             radius: Math.hypot(start[0] - center[0], start[1] - center[1]),
             startAngle: (Math.atan2(start[1] - center[1], start[0] - center[0]) * 180) / Math.PI,
             endAngle: (Math.atan2(end[1] - center[1], end[0] - center[0]) * 180) / Math.PI,
-            counterClockwise: theta > 0, start, end,
+            counterClockwise: theta > 0,
+            start,
+            end,
         };
+    }
+    function ellipseSweep(segment) {
+        const start = Number(segment.startAngle) || 0;
+        const end = Number(segment.endAngle) || 0;
+        if (Math.abs(end - start) >= 360 - 1e-9) return segment.counterClockwise ? 360 : -360;
+        return segment.counterClockwise ? (((end - start) % 360) + 360) % 360 : -((((start - end) % 360) + 360) % 360);
+    }
+    function ellipsePoint(segment, angle) {
+        const radians = (angle * Math.PI) / 180;
+        const cos = Math.cos(radians);
+        const sin = Math.sin(radians);
+        return [
+            segment.center[0] + segment.u[0] * cos + segment.v[0] * sin,
+            segment.center[1] + segment.u[1] * cos + segment.v[1] * sin,
+        ];
     }
     function drawSegment(segment) {
         if (segment.kind === 'line') {
             const a = toScreen(segment.start[0], segment.start[1]);
             const b = toScreen(segment.end[0], segment.end[1]);
-            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+            return;
+        }
+        if (segment.kind === 'ellipse') {
+            const sweep = ellipseSweep(segment);
+            const count = Math.max(12, Math.ceil(Math.abs(sweep) / 4));
+            ctx.beginPath();
+            for (let index = 0; index <= count; index += 1) {
+                const point = ellipsePoint(segment, segment.startAngle + (sweep * index) / count);
+                const screen = toScreen(point[0], point[1]);
+                if (index) ctx.lineTo(screen.x, screen.y);
+                else ctx.moveTo(screen.x, screen.y);
+            }
+            ctx.stroke();
             return;
         }
         const center = toScreen(segment.center[0], segment.center[1]);
         const radius = Math.max(0.5, segment.radius * state.scale);
-        const full = Math.abs(segment.endAngle - segment.startAngle) >= 359.999;
+        const full = Math.abs(segment.endAngle - segment.startAngle) >= 360 - 1e-9;
         if (full) {
-            ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+            ctx.stroke();
             return;
         }
         let start = -segment.startAngle * RAD;
         let end = -segment.endAngle * RAD;
         if (segment.counterClockwise) while (end >= start) end -= Math.PI * 2;
         else while (end <= start) end += Math.PI * 2;
-        ctx.beginPath(); ctx.arc(center.x, center.y, radius, start, end, segment.counterClockwise); ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radius, start, end, segment.counterClockwise);
+        ctx.stroke();
     }
     function marker(point, radius = 3) {
         const screen = toScreen(point[0], point[1]);
-        ctx.beginPath(); ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2);
+        ctx.fill();
     }
     function drawDraft() {
         const draft = state.draft;
@@ -1866,16 +2442,22 @@
         if (draft.tool === 'rectangle' && preview.length >= 2) {
             const a = preview[0];
             const b = preview[preview.length - 1];
-            for (const segment of actionSegments({ op: 'rectangle', start: [a.x, a.y], end: [b.x, b.y] })) drawSegment(segment);
+            for (const segment of actionSegments({ op: 'rectangle', start: [a.x, a.y], end: [b.x, b.y] }))
+                drawSegment(segment);
         } else if (draft.tool === 'circle' && preview.length >= 2) {
             const center = toScreen(preview[0].x, preview[0].y);
             const radius = Math.hypot(preview[1].x - preview[0].x, preview[1].y - preview[0].y);
-            ctx.beginPath(); ctx.arc(center.x, center.y, Math.max(0.5, radius * state.scale), 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(center.x, center.y, Math.max(0.5, radius * state.scale), 0, Math.PI * 2);
+            ctx.stroke();
         } else if (preview.length >= 2) {
             for (let index = 1; index < preview.length; index += 1) {
                 const a = toScreen(preview[index - 1].x, preview[index - 1].y);
                 const b = toScreen(preview[index].x, preview[index].y);
-                ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
             }
         }
         ctx.setLineDash([]);
@@ -1888,23 +2470,29 @@
         if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return;
         ctx.strokeStyle = theme().focus;
         ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(point.x - 7, point.y); ctx.lineTo(point.x + 7, point.y); ctx.moveTo(point.x, point.y - 7); ctx.lineTo(point.x, point.y + 7); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(point.x - 7, point.y);
+        ctx.lineTo(point.x + 7, point.y);
+        ctx.moveTo(point.x, point.y - 7);
+        ctx.lineTo(point.x, point.y + 7);
+        ctx.stroke();
     }
     function snap(point, event) {
-        if (!state.snap || event?.altKey) return point;
+        if (state.nativePreview || !state.snap || event?.altKey) return point;
         paintRect = canvas.getBoundingClientRect();
         try {
             let best = point;
             let bestDistance = 11;
             const screen = toScreen(point.x, point.y);
             const candidates = [];
-            for (const entity of state.base.entities ?? []) {
+            const result = resultGeometry();
+            if (result.incomplete !== undefined) return point;
+            for (const entity of result.entities) {
                 if (!isLayerVisible(entity?.layer)) continue;
-                for (const segment of entity?.segments ?? []) candidates.push(segment.start, segment.end);
-            }
-            for (const action of state.actions) {
-                if (!isLayerVisible(action?.layer)) continue;
-                for (const candidate of actionPoints(action)) candidates.push(candidate);
+                for (const segment of entity?.segments ?? []) {
+                    candidates.push(segment.start, segment.end);
+                    if (segment.center) candidates.push(segment.center);
+                }
             }
             for (const candidate of candidates) {
                 const projected = toScreen(candidate[0], candidate[1]);
@@ -1921,102 +2509,163 @@
             paintRect = null;
         }
     }
-    function actionPoints(action) {
-        const points = [];
-        if (!action || typeof action !== 'object') return points;
-        for (const key of ['start', 'end', 'center', 'point', 'delta']) if (isPoint(action[key])) points.push(action[key]);
-        if (Array.isArray(action.picks)) for (const pick of action.picks) if (pick && isPoint(pick.point)) points.push(pick.point);
-        if (Array.isArray(action.vertices)) for (const vertex of action.vertices) if (Array.isArray(vertex)) points.push([Number(vertex[0]), Number(vertex[1])]);
-        if (action.op === 'fastener') points.push([Number(action.x) || 0, Number(action.y) || 0]);
-        return points;
+    function normalizeAngle(value) {
+        return ((value % 360) + 360) % 360;
     }
-    function lineDistance(point, a, b) {
-        const dx = b[0] - a[0];
-        const dy = b[1] - a[1];
-        const length = dx * dx + dy * dy;
-        const t = length ? Math.max(0, Math.min(1, ((point.x - a[0]) * dx + (point.y - a[1]) * dy) / length)) : 0;
-        return Math.hypot(point.x - (a[0] + dx * t), point.y - (a[1] + dy * t));
+    function angleInArc(angle, segment) {
+        const start = normalizeAngle(Number(segment.startAngle) || 0);
+        const end = normalizeAngle(Number(segment.endAngle) || 0);
+        if (Math.abs((Number(segment.endAngle) || 0) - (Number(segment.startAngle) || 0)) >= 360 - 1e-9) return true;
+        const current = normalizeAngle(angle);
+        if (segment.counterClockwise) {
+            return normalizeAngle(current - start) <= normalizeAngle(end - start) + 1e-6;
+        }
+        return normalizeAngle(start - current) <= normalizeAngle(start - end) + 1e-6;
     }
     function nearestOnSegment(point, segment) {
         if (segment.kind === 'line') {
             const dx = segment.end[0] - segment.start[0];
             const dy = segment.end[1] - segment.start[1];
             const length = dx * dx + dy * dy;
-            const t = length ? Math.max(0, Math.min(1, ((point.x - segment.start[0]) * dx + (point.y - segment.start[1]) * dy) / length)) : 0;
+            const t = length
+                ? Math.max(
+                      0,
+                      Math.min(1, ((point.x - segment.start[0]) * dx + (point.y - segment.start[1]) * dy) / length),
+                  )
+                : 0;
             return [segment.start[0] + dx * t, segment.start[1] + dy * t];
+        }
+        if (segment.kind === 'ellipse') {
+            const sweep = ellipseSweep(segment);
+            const steps = 64;
+            let best = 0;
+            let bestDistance = Infinity;
+            for (let index = 0; index <= steps; index += 1) {
+                const ratio = index / steps;
+                const pointAt = ellipsePoint(segment, segment.startAngle + sweep * ratio);
+                const distance = (point.x - pointAt[0]) ** 2 + (point.y - pointAt[1]) ** 2;
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = ratio;
+                }
+            }
+            let low = Math.max(0, best - 1 / steps);
+            let high = Math.min(1, best + 1 / steps);
+            for (let iteration = 0; iteration < 24; iteration += 1) {
+                const first = low + (high - low) / 3;
+                const second = high - (high - low) / 3;
+                const a = ellipsePoint(segment, segment.startAngle + sweep * first);
+                const b = ellipsePoint(segment, segment.startAngle + sweep * second);
+                if ((point.x - a[0]) ** 2 + (point.y - a[1]) ** 2 < (point.x - b[0]) ** 2 + (point.y - b[1]) ** 2)
+                    high = second;
+                else low = first;
+            }
+            return ellipsePoint(segment, segment.startAngle + sweep * ((low + high) / 2));
         }
         const dx = point.x - segment.center[0];
         const dy = point.y - segment.center[1];
         const length = Math.hypot(dx, dy);
         if (length < 1e-9) return segment.start;
-        return [segment.center[0] + (dx / length) * segment.radius, segment.center[1] + (dy / length) * segment.radius];
+        const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+        if (angleInArc(angle, segment)) {
+            return [
+                segment.center[0] + (dx / length) * segment.radius,
+                segment.center[1] + (dy / length) * segment.radius,
+            ];
+        }
+        const startDistance = Math.hypot(point.x - segment.start[0], point.y - segment.start[1]);
+        const endDistance = Math.hypot(point.x - segment.end[0], point.y - segment.end[1]);
+        return startDistance <= endDistance ? segment.start : segment.end;
+    }
+    function segmentDistance(point, segment) {
+        const nearest = nearestOnSegment(point, segment);
+        return Math.hypot(point.x - nearest[0], point.y - nearest[1]);
+    }
+    function canPickPrefix(result) {
+        return !state.nativePreview && result.incomplete !== undefined &&
+            state.selected === result.incomplete && state.tool === 'select' && !state.pickMode;
     }
     function hitEntityEdge(point, forCorner = false) {
-        const tolerance = 9 / state.scale;
-        const deleted = deletedBaseHandles();
-        for (let index = (state.base.entities ?? []).length - 1; index >= 0; index -= 1) {
-            const entity = state.base.entities[index];
-            if (!isLayerVisible(entity?.layer)) continue;
-            if (deleted.has(String(entity.handle).toUpperCase())) continue;
-            const segments = entity.segments ?? [];
-            for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
-                const segment = segments[segmentIndex];
-                const distance = segment.kind === 'line'
-                    ? lineDistance(point, segment.start, segment.end)
-                    : Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius);
-                if (distance <= tolerance) {
-                    return { entity, segmentIndex, point: nearestOnSegment(point, segment) };
+        const result = resultGeometry();
+        const inputOnly = !forCorner && canPickPrefix(result);
+        if (state.nativePreview || (result.incomplete !== undefined && !inputOnly)) return undefined;
+        let best;
+        let distance = 9 / state.scale;
+        for (const entity of result.entities) {
+            if (!isLayerVisible(entity.layer)) continue;
+            if ((forCorner || inputOnly) && !isNativeHandle(entity.handle)) continue;
+            for (let segmentIndex = 0; segmentIndex < entity.segments.length; segmentIndex += 1) {
+                const segment = entity.segments[segmentIndex];
+                if (forCorner && segment.kind !== 'line') continue;
+                const nearest = nearestOnSegment(point, segment);
+                const current = Math.hypot(point.x - nearest[0], point.y - nearest[1]);
+                if (current <= distance) {
+                    distance = current;
+                    best = { entity, segmentIndex, point: nearest };
                 }
             }
         }
-        return undefined;
+        return best;
     }
     function hitEntity(point) {
         return hitEntityEdge(point)?.entity;
     }
     function hitActionEdge(point) {
-        const tolerance = 8 / state.scale;
-        for (let index = state.actions.length - 1; index >= 0; index -= 1) {
-            const action = state.actions[index];
-            if (!action || typeof action !== 'object') continue;
-            if (!isLayerVisible(action.layer)) continue;
-            if (['layer', 'fillet', 'chamfer'].includes(action.op)) continue;
-            const segments = actionSegments(action);
-            for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
-                const segment = segments[segmentIndex];
+        const result = resultGeometry();
+        if (state.nativePreview || result.incomplete !== undefined) return undefined;
+        let best;
+        let distance = 8 / state.scale;
+        for (const entity of result.entities) {
+            if (entity.actionIndex === undefined || entity.modified || !isLayerVisible(entity.layer)) continue;
+            const action = state.actions[entity.actionIndex];
+            if (!['rectangle', 'lwpolyline'].includes(action?.op)) continue;
+            for (let segmentIndex = 0; segmentIndex < entity.segments.length; segmentIndex += 1) {
+                const segment = entity.segments[segmentIndex];
+                if (segment.kind !== 'line') continue;
                 const nearest = nearestOnSegment(point, segment);
-                const distance =
-                    segment.kind === 'line'
-                        ? lineDistance(point, segment.start, segment.end)
-                        : Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius);
-                if (distance <= tolerance) return { action: index, segment: segmentIndex, point: nearest };
+                const current = Math.hypot(point.x - nearest[0], point.y - nearest[1]);
+                if (current <= distance) {
+                    distance = current;
+                    best = { action: entity.actionIndex, segment: segmentIndex, point: nearest };
+                }
             }
         }
-        return undefined;
+        return best;
     }
     function hitAction(point) {
+        const result = resultGeometry();
+        if (result.incomplete !== undefined) return -1;
+        const edge = hitEntityEdge(point);
+        if (edge) return edge.entity.actionIndex ?? -1;
         const tolerance = 8 / state.scale;
         for (let index = state.actions.length - 1; index >= 0; index -= 1) {
             const action = state.actions[index];
-            if (!action || typeof action !== 'object') continue;
-            if (!isLayerVisible(action.layer)) continue;
-            if (action.op === 'layer') continue;
-            if (action.op === 'fastener' && Math.hypot(point.x - (Number(action.x) || 0), point.y - (Number(action.y) || 0)) <= Math.max(tolerance, 4)) return index;
-            for (const segment of actionSegments(action)) {
-                if (segment.kind === 'line' && lineDistance(point, segment.start, segment.end) <= tolerance) return index;
-                if (segment.kind === 'arc' && Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius) <= tolerance) return index;
-            }
+            if (action?.op === 'fastener' && isLayerVisible(action.layer) &&
+                Math.hypot(point.x - (Number(action.x) || 0), point.y - (Number(action.y) || 0)) <= tolerance)
+                return index;
         }
         return -1;
     }
+    function isNativeHandle(handle) {
+        return typeof handle === 'string' && /^[0-9A-F]+$/i.test(handle);
+    }
     function click(event) {
         if (event.button !== 0) return;
-        const point = snap(toWorld(event.clientX, event.clientY), event);
+        const result = resultGeometry();
+        if (state.nativePreview || (result.incomplete !== undefined && !canPickPrefix(result))) {
+            status(L('Canvas picking is unavailable in this preview.'), 'error');
+            return;
+        }
+        const world = toWorld(event.clientX, event.clientY);
+        // Grid snapping must never move a selection click away from its edge.
+        const point = state.pickMode || state.tool === 'select' || isProfileMode() ? world : snap(world, event);
         if (isProfileMode()) {
             const entity = hitEntity(point);
             if (entity) {
                 const profile = state.base.profiles.find(
-                    (item) => Array.isArray(item.handles) && item.handles.some((handle) => String(handle).toUpperCase() === entity.handle),
+                    (item) =>
+                        Array.isArray(item.handles) &&
+                        item.handles.some((handle) => String(handle).toUpperCase() === entity.handle),
                 );
                 if (profile) toggleProfile(profile.handles);
             }
@@ -2025,6 +2674,16 @@
         if (state.pickMode) {
             if (state.pendingPicks.length >= 2) return;
             let pick;
+            if (!state.pendingPicks.length && state.pickKind === 'auto') {
+                const native = hitEntityEdge(point, true);
+                const generated = hitActionEdge(point);
+                const distance = (edge) => edge ? Math.hypot(point.x - edge.point[0], point.y - edge.point[1]) : Infinity;
+                if (!native && !generated) {
+                    status(L('Click an existing edge.'));
+                    return;
+                }
+                state.pickKind = distance(generated) < distance(native) ? 'actions' : 'drawing';
+            }
             if (state.pickKind === 'actions') {
                 const edge = hitActionEdge(point);
                 if (!edge) {
@@ -2041,13 +2700,16 @@
                     point: [Number(edge.point[0].toFixed(6)), Number(edge.point[1].toFixed(6))],
                 };
             } else {
-                const edge = hitEntityEdge(point);
+                const edge = hitEntityEdge(point, true);
                 if (!edge) {
                     status(L('Click an existing edge.'));
                     return;
                 }
-                pick = { handle: edge.entity.handle, point: [Number(edge.point[0].toFixed(6)), Number(edge.point[1].toFixed(6))] };
-                if (edge.entity.type === 'LWPOLYLINE') pick.segment = edge.segmentIndex;
+                pick = {
+                    handle: edge.entity.handle,
+                    point: [Number(edge.point[0].toFixed(6)), Number(edge.point[1].toFixed(6))],
+                };
+                if (['LWPOLYLINE', 'POLYLINE'].includes(edge.entity.type)) pick.segment = edge.segmentIndex;
             }
             state.pendingPicks.push(pick);
             updateCornerPanel();
@@ -2065,12 +2727,26 @@
         }
         if (state.tool === 'select') {
             const action = hitAction(point);
-            if (action >= 0) { state.selected = action; state.tab = 'params'; renderAll(); return; }
-            const entity = hitEntity(point);
-            if (entity) {
-                if (state.picked.has(entity.handle)) state.picked.delete(entity.handle);
-                else state.picked.add(entity.handle);
-                state.pickedPoint = [point.x, point.y];
+            if (action >= 0) {
+                state.selected = action;
+                state.tab = 'params';
+                renderAll();
+                return;
+            }
+            const edge = hitEntityEdge(point);
+            const entity = edge?.entity;
+            if (entity && isNativeHandle(entity.handle)) {
+                if (state.picked.has(entity.handle)) {
+                    state.picked.delete(entity.handle);
+                    state.pickedPoints.delete(entity.handle);
+                } else {
+                    state.picked.add(entity.handle);
+                    state.pickedPoints.set(entity.handle, {
+                        handle: entity.handle,
+                        point: edge.point,
+                        ...(['LWPOLYLINE', 'POLYLINE'].includes(entity.type) ? { segment: edge.segmentIndex } : {}),
+                    });
+                }
                 status(L('Handle: {0}').replace('{0}', entity.handle));
                 draw();
                 renderForm();
@@ -2081,10 +2757,12 @@
         state.draft.points.push(point);
         const points = state.draft.points;
         if (state.tool === 'line' && points.length === 2) {
-            if (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) > 1e-9) addAction({ op: 'line', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
+            if (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) > 1e-9)
+                addAction({ op: 'line', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
             else state.draft = null;
         } else if (state.tool === 'rectangle' && points.length === 2) {
-            if (Math.abs(points[1].x - points[0].x) > 1e-9 && Math.abs(points[1].y - points[0].y) > 1e-9) addAction({ op: 'rectangle', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
+            if (Math.abs(points[1].x - points[0].x) > 1e-9 && Math.abs(points[1].y - points[0].y) > 1e-9)
+                addAction({ op: 'rectangle', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
             else state.draft = null;
         } else if (state.tool === 'circle' && points.length === 2) {
             const radius = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
@@ -2097,7 +2775,8 @@
             let sweep = (Math.atan2(points[2].y - center.y, points[2].x - center.x) * 180) / Math.PI - start;
             while (sweep <= -180) sweep += 360;
             while (sweep > 180) sweep -= 360;
-            if (radius > 1e-9 && Math.abs(sweep) > 1e-9) addAction({ op: 'arc', center: [center.x, center.y], radius, start_angle: start, sweep });
+            if (radius > 1e-9 && Math.abs(sweep) > 1e-9)
+                addAction({ op: 'arc', center: [center.x, center.y], radius, start_angle: start, sweep });
             else state.draft = null;
         }
         draw();
@@ -2107,23 +2786,35 @@
         if (layer) state.hiddenLayers.delete(layer);
         const action = { op: fields.op, ...fields };
         if (layer && opDef(fields.op)?.fields.some((field) => field.key === 'layer')) action.layer = layer;
-        const at = state.selected >= 0 ? state.selected + 1 : state.actions.length;
+        const at = state.actions.length;
         state.draft = null;
         state.tab = 'params';
         commit(() => state.actions.splice(at, 0, action), at);
         status(L('Operation added.'));
     }
     function finishDraft() {
-        if (!state.draft) return;
+        if (state.nativePreview || resultGeometry().incomplete !== undefined || !state.draft) return;
         if (state.draft.tool === 'polyline') {
             if (state.draft.points.length >= 2) {
-                addAction({ op: 'lwpolyline', vertices: state.draft.points.map((point) => [point.x, point.y, 0]), closed: $('closed').getAttribute('aria-pressed') === 'true' });
-            } else { state.draft = null; draw(); }
+                addAction({
+                    op: 'lwpolyline',
+                    vertices: state.draft.points.map((point) => [point.x, point.y, 0]),
+                    closed: $('closed').getAttribute('aria-pressed') === 'true',
+                });
+            } else {
+                state.draft = null;
+                draw();
+            }
         }
     }
     function toggleProfile(handles) {
         if (!state.profile)
-            state.profile = { operation: state.mode === 'revolve' ? 'revolve' : 'extrude', source: state.source, handles: [], plane: 'XY' };
+            state.profile = {
+                operation: state.mode === 'revolve' ? 'revolve' : 'extrude',
+                source: state.source,
+                handles: [],
+                plane: 'XY',
+            };
         const current = new Set(Array.isArray(state.profile.handles) ? state.profile.handles : []);
         const present = handles.every((handle) => current.has(String(handle).toUpperCase()));
         for (const handle of handles) {
@@ -2148,8 +2839,38 @@
             if (point[1] < minY) minY = point[1];
             if (point[1] > maxY) maxY = point[1];
         };
-        for (const entity of state.base.entities ?? []) for (const segment of entity?.segments ?? []) { if (!isLayerVisible(entity?.layer)) continue; add(segment.start); add(segment.end); }
-        for (const action of state.actions) { if (!isLayerVisible(action?.layer)) continue; for (const point of actionPoints(action)) add(point); }
+        const result = displayedGeometry();
+        for (const entity of result.entities) {
+            if (!isLayerVisible(entity.layer)) continue;
+            if (entity.text) add(entity.text.insert);
+            if (entity.insert) add(entity.insert);
+            for (const segment of entity.segments) {
+                add(segment.start);
+                add(segment.end);
+                if (segment.kind === 'arc') {
+                    for (const angle of [0, 90, 180, 270]) {
+                        if (angleInArc(angle, segment)) add([
+                            segment.center[0] + segment.radius * Math.cos(angle * RAD),
+                            segment.center[1] + segment.radius * Math.sin(angle * RAD),
+                        ]);
+                    }
+                } else if (segment.kind === 'ellipse') {
+                    for (let axis = 0; axis < 2; axis += 1) {
+                        const angle = Math.atan2(segment.v[axis], segment.u[axis]) / RAD;
+                        for (const candidate of [angle, angle + 180]) {
+                            if (angleInArc(candidate, segment)) add(ellipsePoint(segment, candidate));
+                        }
+                    }
+                }
+            }
+        }
+        if (!result.native) {
+            for (let index = 0; index < (result.incomplete ?? state.actions.length); index += 1) {
+                const action = state.actions[index];
+                if (action?.op === 'fastener' && isLayerVisible(action.layer))
+                    add([Number(action.x) || 0, Number(action.y) || 0]);
+            }
+        }
         if (!Number.isFinite(minX)) {
             state.scale = 6;
             state.pan = { x: 0, y: 0 };
@@ -2208,7 +2929,10 @@
             const grid = document.createElement('div');
             grid.className = 'palette-grid';
             const items = [
-                ...state.primitives.map((primitive) => ({ id: `primitive:${primitive.id}`, label: L(primitive.label, primitive.label) })),
+                ...state.primitives.map((primitive) => ({
+                    id: `primitive:${primitive.id}`,
+                    label: L(primitive.label, primitive.label),
+                })),
                 { id: 'source', label: L('Imported STEP or STL') },
                 { id: 'boolean', label: L('Boolean result') },
             ];
@@ -2220,7 +2944,10 @@
                 const strong = document.createElement('strong');
                 strong.textContent = item.label;
                 button.append(strong);
-                button.addEventListener('click', () => { addSceneItem(item.id); closePalette(); });
+                button.addEventListener('click', () => {
+                    addSceneItem(item.id);
+                    closePalette();
+                });
                 grid.append(button);
             }
             section.append(grid);
@@ -2230,14 +2957,34 @@
         const groups = new Map();
         for (const operation of state.operations) {
             if (operation.mode !== state.mode && operation.mode !== 'both') continue;
-            const group = operation.op === 'layer' ? 'layer'
-                : ['requirements', 'table', 'requirements_edit', 'table_edit'].includes(operation.op) ? 'annotate'
-                    : ['move', 'rotate', 'scale', 'mirror', 'offset', 'trim', 'fillet', 'chamfer', 'join', 'delete'].includes(operation.op) ? 'modify'
+            const group =
+                operation.op === 'layer'
+                    ? 'layer'
+                    : ['requirements', 'table', 'requirements_edit', 'table_edit'].includes(operation.op)
+                      ? 'annotate'
+                      : [
+                              'move',
+                              'rotate',
+                              'scale',
+                              'mirror',
+                              'offset',
+                              'trim',
+                              'fillet',
+                              'chamfer',
+                              'join',
+                              'delete',
+                          ].includes(operation.op)
+                        ? 'modify'
                         : 'geometry';
             if (!groups.has(group)) groups.set(group, []);
             groups.get(group).push(operation);
         }
-        const names = { geometry: L('Create geometry'), modify: L('Modify geometry'), annotate: L('Annotations'), layer: L('Create layer') };
+        const names = {
+            geometry: L('Create geometry'),
+            modify: L('Modify geometry'),
+            annotate: L('Annotations'),
+            layer: L('Create layer'),
+        };
         let shown = 0;
         for (const [group, operations] of groups) {
             const section = groupHeading(container, names[group]);
@@ -2255,14 +3002,19 @@
                 const span = document.createElement('span');
                 span.textContent = description;
                 button.append(strong, span);
-                button.addEventListener('click', () => { addOperation(operation.op); closePalette(); });
+                button.addEventListener('click', () => {
+                    addOperation(operation.op);
+                    closePalette();
+                });
                 grid.append(button);
                 shown += 1;
             }
             if (grid.childElementCount) section.append(grid);
             else section.remove();
         }
-        hintElement.textContent = shown ? L('Insert after the selected operation.') : L('No operations match the search.');
+        hintElement.textContent = shown
+            ? L('Insert after the selected operation.')
+            : L('No operations match the search.');
     }
     function addOperation(op) {
         const definition = opDef(op);
@@ -2270,7 +3022,11 @@
         const action = { op };
         for (const field of definition.fields) {
             if (field.default !== undefined) action[field.key] = clone(field.default);
-            else if (field.kind === 'vertices') action[field.key] = [[0, 0, 0], [50, 0, 0]];
+            else if (field.kind === 'vertices')
+                action[field.key] = [
+                    [0, 0, 0],
+                    [50, 0, 0],
+                ];
         }
         const targetLayer = (state.currentLayer || '').trim();
         if (targetLayer && definition.fields.some((field) => field.key === 'layer')) action.layer = targetLayer;
@@ -2294,12 +3050,18 @@
                 status(L('Add at least two bodies before creating a boolean body.'), 'error');
                 return;
             }
-            object = { name: uniqueName(), boolean: 'union', base: state.objects[0]?.name ?? '', tool: state.objects[1]?.name ?? '' };
+            object = {
+                name: uniqueName(),
+                boolean: 'union',
+                base: state.objects[0]?.name ?? '',
+                tool: state.objects[1]?.name ?? '',
+            };
         } else {
             const primitive = primitiveDef(id.split(':')[1]);
             if (!primitive) return;
             object = { name: uniqueName(), primitive: primitive.id };
-            for (const field of primitive.fields) if (field.default !== undefined) object[field.key] = clone(field.default);
+            for (const field of primitive.fields)
+                if (field.default !== undefined) object[field.key] = clone(field.default);
         }
         state.tab = 'params';
         commit(() => state.objects.push(object), at);
@@ -2308,7 +3070,10 @@
         const list = currentList();
         const target = state.selected + delta;
         if (state.selected < 0 || target < 0 || target >= list.length) return;
-        commit(() => { const [item] = list.splice(state.selected, 1); list.splice(target, 0, item); }, target);
+        commit(() => {
+            const [item] = list.splice(state.selected, 1);
+            list.splice(target, 0, item);
+        }, target);
     }
     function duplicateItem() {
         if (isProfileMode() || isSceneMode()) {
@@ -2337,14 +3102,17 @@
     /* --------------------------------------------------------------- output */
     function fieldError(field, value) {
         const label = L(field.label, field.label);
-        if (value === undefined || value === null || value === '') return field.required ? `${label}: ${L('required')}` : undefined;
+        if (value === undefined || value === null || value === '')
+            return field.required ? `${label}: ${L('required')}` : undefined;
         switch (field.kind) {
             case 'number':
             case 'integer': {
                 if (!isNumber(value)) return `${label}: ${L('finite number required')}`;
                 if (field.kind === 'integer' && !Number.isInteger(value)) return `${label}: ${L('integer required')}`;
-                if (field.min !== undefined && value < field.min) return `${label}: ${template('below {0}', field.min)}`;
-                if (field.max !== undefined && value > field.max) return `${label}: ${template('above {0}', field.max)}`;
+                if (field.min !== undefined && value < field.min)
+                    return `${label}: ${template('below {0}', field.min)}`;
+                if (field.max !== undefined && value > field.max)
+                    return `${label}: ${template('above {0}', field.max)}`;
                 return undefined;
             }
             case 'text':
@@ -2352,7 +3120,9 @@
             case 'boolean':
                 return typeof value === 'boolean' ? undefined : `${label}: ${L('boolean required')}`;
             case 'choice':
-                return (field.choices ?? []).some((choice) => choice.value === value) ? undefined : `${label}: ${L('invalid choice')}`;
+                return (field.choices ?? []).some((choice) => choice.value === value)
+                    ? undefined
+                    : `${label}: ${L('invalid choice')}`;
             case 'point':
             case 'vector': {
                 const count = field.count ?? (field.kind === 'point' ? 2 : 3);
@@ -2361,7 +3131,9 @@
                     : `${label}: ${template('{0} finite values required', count)}`;
             }
             case 'axis':
-                return Array.isArray(value) && value.length === 2 && value.every(isPoint) ? undefined : `${label}: ${L('two points required')}`;
+                return Array.isArray(value) && value.length === 2 && value.every(isPoint)
+                    ? undefined
+                    : `${label}: ${L('two points required')}`;
             case 'vertices': {
                 if (!Array.isArray(value) || value.length < 2) return `${label}: ${L('at least two vertices')}`;
                 const valid = value.every(
@@ -2377,7 +3149,8 @@
             }
             case 'picks': {
                 const count = field.count ?? 2;
-                if (!Array.isArray(value) || value.length !== count) return `${label}: ${template('{0} picks required', count)}`;
+                if (!Array.isArray(value) || value.length !== count)
+                    return `${label}: ${template('{0} picks required', count)}`;
                 const valid = value.every(
                     (pick) =>
                         pick &&
@@ -2387,10 +3160,15 @@
                         isPoint(pick.point) &&
                         (pick.segment === undefined || (Number.isInteger(pick.segment) && pick.segment >= 0)),
                 );
-                return valid ? undefined : `${label}: ${L('each pick needs a handle, a point and an optional segment index')}`;
+                return valid
+                    ? undefined
+                    : `${label}: ${L('each pick needs a handle, a point and an optional segment index')}`;
             }
             case 'selection': {
                 const selection = value && typeof value === 'object' ? value : {};
+                if (selection.handles !== undefined &&
+                    (!Array.isArray(selection.handles) || !selection.handles.every(isNativeHandle)))
+                    return `${label}: ${L('Selection handles must be hexadecimal entity handles.')}`;
                 const has =
                     (Array.isArray(selection.handles) && selection.handles.length) ||
                     (Array.isArray(selection.layers) && selection.layers.length) ||
@@ -2401,11 +3179,17 @@
             }
             case 'items':
                 if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one text line required')}`;
-                return value.every((item) => typeof item === 'string' && item.trim()) ? undefined : `${label}: ${L('text lines must not be empty')}`;
+                return value.every((item) => typeof item === 'string' && item.trim())
+                    ? undefined
+                    : `${label}: ${L('text lines must not be empty')}`;
             case 'cells': {
                 if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one row required')}`;
                 const width = Array.isArray(value[0]) ? value[0].length : 0;
-                return width && value.every((row) => Array.isArray(row) && row.length === width && row.every((cell) => typeof cell === 'string'))
+                return width &&
+                    value.every(
+                        (row) =>
+                            Array.isArray(row) && row.length === width && row.every((cell) => typeof cell === 'string'),
+                    )
                     ? undefined
                     : `${label}: ${L('every row must have the same cells')}`;
             }
@@ -2417,20 +3201,33 @@
     }
     function transformErrorLocal(transform) {
         if (transform === undefined) return undefined;
-        if (!transform || typeof transform !== 'object' || Array.isArray(transform)) return L('Transform must be an object.');
-        if (transform.translate !== undefined && (!Array.isArray(transform.translate) || transform.translate.length !== 3 || !transform.translate.every(isNumber))) {
+        if (!transform || typeof transform !== 'object' || Array.isArray(transform))
+            return L('Transform must be an object.');
+        if (
+            transform.translate !== undefined &&
+            (!Array.isArray(transform.translate) ||
+                transform.translate.length !== 3 ||
+                !transform.translate.every(isNumber))
+        ) {
             return L('Translation requires three finite values.');
         }
         if (transform.rotate !== undefined) {
             if (!Array.isArray(transform.rotate)) return L('Rotation must be a list of axis and angle pairs.');
             for (const entry of transform.rotate) {
-                if (!Array.isArray(entry) || entry.length !== 2 || !['X', 'Y', 'Z'].includes(String(entry[0]).toUpperCase()) || !isNumber(entry[1])) {
+                if (
+                    !Array.isArray(entry) ||
+                    entry.length !== 2 ||
+                    !['X', 'Y', 'Z'].includes(String(entry[0]).toUpperCase()) ||
+                    !isNumber(entry[1])
+                ) {
                     return L('Rotation requires an axis and an angle.');
                 }
             }
         }
-        if (transform.scale !== undefined && (!isNumber(transform.scale) || transform.scale <= 0)) return L('Scale must be a positive number.');
-        if (transform.mirror !== undefined && !['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase())) return L('Mirror axis must be X, Y or Z.');
+        if (transform.scale !== undefined && (!isNumber(transform.scale) || transform.scale <= 0))
+            return L('Scale must be a positive number.');
+        if (transform.mirror !== undefined && !['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase()))
+            return L('Mirror axis must be X, Y or Z.');
         return undefined;
     }
     function validateActionsLocal() {
@@ -2451,7 +3248,7 @@
                 return;
             }
             for (const field of definition.fields) {
-                const error = fieldError(field, action[field.key]);
+                const error = fieldError(cadField(action, field), action[field.key]);
                 if (error) errors.push(template('Operation {0}: {1}', index + 1, error));
             }
         });
@@ -2484,10 +3281,16 @@
             } else if (object.primitive !== undefined) {
                 push(L('unknown primitive'));
             }
-            if (object.source !== undefined && (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source))) {
+            if (
+                object.source !== undefined &&
+                (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source))
+            ) {
                 push(L('STEP or STL source required'));
             }
-            if (object.boolean !== undefined && (typeof object.boolean !== 'string' || !['union', 'cut', 'intersection'].includes(object.boolean))) {
+            if (
+                object.boolean !== undefined &&
+                (typeof object.boolean !== 'string' || !['union', 'cut', 'intersection'].includes(object.boolean))
+            ) {
                 push(L('invalid boolean operation'));
             }
             if (typeof object.boolean === 'string' && ['union', 'cut', 'intersection'].includes(object.boolean)) {
@@ -2526,10 +3329,34 @@
         if (isSceneMode()) return validateSceneLocal();
         return validateActionsLocal();
     }
+    function previewInMiniCad() {
+        if (state.nativePreview) {
+            state.nativePreview = null;
+            updateButtons();
+            fit();
+            status('');
+            return;
+        }
+        if (state.nativePreviewRequest || isSceneMode() || isProfileMode()) return;
+        flushEdit();
+        const errors = validateDocument();
+        if (errors.length) {
+            status(errors.join('\n'), 'error');
+            return;
+        }
+        const id = ++state.nativePreviewId;
+        state.nativePreviewRequest = { id, snapshot: documentSnapshot() };
+        updateButtons();
+        status(L('Calculating preview in MiniCAD…'));
+        post({ type: 'native-preview', id, document: documentValue() });
+    }
     function apply() {
         flushEdit();
         const errors = validateDocument();
-        if (errors.length) { status(errors.join('\n'), 'error'); return; }
+        if (errors.length) {
+            status(errors.join('\n'), 'error');
+            return;
+        }
         status(L('Applying…'));
         post({ type: 'apply', document: documentValue() });
     }
@@ -2537,7 +3364,10 @@
         if (isProfileMode()) return;
         flushEdit();
         const errors = validateDocument();
-        if (errors.length) { status(errors.join('\n'), 'error'); return; }
+        if (errors.length) {
+            status(errors.join('\n'), 'error');
+            return;
+        }
         post({ type: 'save', document: documentValue() });
     }
     function openRecipe() {
@@ -2550,16 +3380,26 @@
     }
 
     /* --------------------------------------------------------------- events */
-    for (const button of document.querySelectorAll('[data-tool]')) button.addEventListener('click', () => setTool(button.dataset.tool));
-    for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => setTab(button.dataset.tab));
+    for (const button of document.querySelectorAll('[data-tool]'))
+        button.addEventListener('click', () => setTool(button.dataset.tool));
+    for (const button of document.querySelectorAll('[data-tab]'))
+        button.addEventListener('click', () => setTab(button.dataset.tab));
     $('undo').addEventListener('click', undo);
     $('redo').addEventListener('click', redo);
     $('delete').addEventListener('click', deleteItem);
     $('fillet-tool').addEventListener('click', () => startCornerTool('fillet'));
     $('chamfer-tool').addEventListener('click', () => startCornerTool('chamfer'));
     $('corner-add').addEventListener('click', addCornerOperation);
-    $('corner-close').addEventListener('click', () => { clearCornerTool(); status(''); draw(); });
-    $('corner-cancel').addEventListener('click', () => { clearCornerTool(); status(''); draw(); });
+    $('corner-close').addEventListener('click', () => {
+        clearCornerTool();
+        status('');
+        draw();
+    });
+    $('corner-cancel').addEventListener('click', () => {
+        clearCornerTool();
+        status('');
+        draw();
+    });
     $('corner-size').addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {
             event.preventDefault();
@@ -2572,7 +3412,9 @@
     $('add-item').addEventListener('click', openPalette);
     $('palette-close').addEventListener('click', closePalette);
     $('palette-cancel').addEventListener('click', closePalette);
-    $('palette').addEventListener('click', (event) => { if (event.target === $('palette')) closePalette(); });
+    $('palette').addEventListener('click', (event) => {
+        if (event.target === $('palette')) closePalette();
+    });
     $('palette-search').addEventListener('input', renderPalette);
     $('duplicate-item').addEventListener('click', duplicateItem);
     $('move-up').addEventListener('click', () => moveItem(-1));
@@ -2597,6 +3439,7 @@
     });
     $('open-recipe').addEventListener('click', openRecipe);
     $('apply').addEventListener('click', apply);
+    $('native-preview').addEventListener('click', previewInMiniCad);
     $('save').addEventListener('click', save);
     $('cancel').addEventListener('click', () => {
         flushEdit();
@@ -2605,7 +3448,9 @@
     });
     $('confirm-cancel').addEventListener('click', () => closeConfirm(false));
     $('confirm-ok').addEventListener('click', () => closeConfirm(true));
-    $('confirm').addEventListener('click', (event) => { if (event.target === $('confirm')) closeConfirm(false); });
+    $('confirm').addEventListener('click', (event) => {
+        if (event.target === $('confirm')) closeConfirm(false);
+    });
     $('snap').addEventListener('click', () => {
         state.snap = !state.snap;
         $('snap').setAttribute('aria-pressed', String(state.snap));
@@ -2648,16 +3493,24 @@
             draw();
             return;
         }
-        if (pointerDown.active && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 4) pointerDown.moved = true;
+        if (pointerDown.active && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 4)
+            pointerDown.moved = true;
         state.pointer = snap(toWorld(event.clientX, event.clientY), event);
         $('coords').textContent = `${state.pointer.x.toFixed(2)}, ${state.pointer.y.toFixed(2)}`;
         if (state.pickMode && state.pendingPicks.length < 2) {
             const world = toWorld(event.clientX, event.clientY);
-            if (state.pickKind === 'actions') {
+            if (state.pickKind === 'auto') {
+                const native = hitEntityEdge(world, true);
+                const generated = hitActionEdge(world);
+                const distance = (edge) => edge ? Math.hypot(world.x - edge.point[0], world.y - edge.point[1]) : Infinity;
+                state.hoverEdge = distance(generated) < distance(native)
+                    ? generated
+                    : native ? { handle: native.entity.handle, segmentIndex: native.segmentIndex, point: native.point } : null;
+            } else if (state.pickKind === 'actions') {
                 const edge = hitActionEdge(world);
                 state.hoverEdge = edge ? { action: edge.action, segment: edge.segment, point: edge.point } : null;
             } else {
-                const edge = hitEntityEdge(world);
+                const edge = hitEntityEdge(world, true);
                 state.hoverEdge = edge
                     ? { handle: edge.entity.handle, segmentIndex: edge.segmentIndex, point: edge.point }
                     : null;
@@ -2675,20 +3528,37 @@
         pointerDown.id = -1;
         if (active && button !== 1 && button !== 2 && !moved) click(event);
     });
-    canvas.addEventListener('pointercancel', () => { pointerDown.active = false; pointerDown.id = -1; });
-    canvas.addEventListener('lostpointercapture', () => { pointerDown.active = false; pointerDown.id = -1; });
-    canvas.addEventListener('pointerleave', () => { state.pointer = null; state.hoverEdge = null; draw(); });
-    canvas.addEventListener('dblclick', (event) => { event.preventDefault(); finishDraft(); });
-    canvas.addEventListener('wheel', (event) => {
-        event.preventDefault();
-        const before = toWorld(event.clientX, event.clientY);
-        state.scale = Math.max(1e-4, Math.min(200, state.scale * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
-        const after = toWorld(event.clientX, event.clientY);
-        state.pan.x += before.x - after.x;
-        state.pan.y += before.y - after.y;
-        state.pointer = toWorld(event.clientX, event.clientY);
+    canvas.addEventListener('pointercancel', () => {
+        pointerDown.active = false;
+        pointerDown.id = -1;
+    });
+    canvas.addEventListener('lostpointercapture', () => {
+        pointerDown.active = false;
+        pointerDown.id = -1;
+    });
+    canvas.addEventListener('pointerleave', () => {
+        state.pointer = null;
+        state.hoverEdge = null;
         draw();
-    }, { passive: false });
+    });
+    canvas.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        finishDraft();
+    });
+    canvas.addEventListener(
+        'wheel',
+        (event) => {
+            event.preventDefault();
+            const before = toWorld(event.clientX, event.clientY);
+            state.scale = Math.max(1e-4, Math.min(200, state.scale * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
+            const after = toWorld(event.clientX, event.clientY);
+            state.pan.x += before.x - after.x;
+            state.pan.y += before.y - after.y;
+            state.pointer = toWorld(event.clientX, event.clientY);
+            draw();
+        },
+        { passive: false },
+    );
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
     function updateCornerPanel() {
@@ -2733,7 +3603,7 @@
         if (angle < 1e-3 || Math.PI - angle < 1e-3) {
             return { error: L('Only corners between straight edges can be rounded locally.') };
         }
-        const tangent = mode === 'fillet' ? size / Math.tan(angle / 2) : size;
+        const tangent = mode === 'fillet' ? size * Math.tan(angle / 2) : size;
         if (!Number.isFinite(tangent) || tangent <= 0 || tangent > inLength || tangent > outLength) {
             return { error: L('Corner size is too large for this step.') };
         }
@@ -2877,6 +3747,8 @@
         return samePoint(chain[chain.length - 1].end, chain[0].start) ? chain : undefined;
     }
     function blockVertices(chain) {
+        if (chain.some((segment) => segment.kind === 'ellipse' ||
+            (segment.kind === 'arc' && Math.abs(ellipseSweep(segment)) >= 360 - 1e-6))) return undefined;
         return chain.map((segment) => [
             segment.start[0],
             segment.start[1],
@@ -2905,6 +3777,10 @@
             return false;
         }
         const vertices = blockVertices(chain);
+        if (!vertices) {
+            status(L('The block contains curves that cannot be represented by a bulge polyline.'), 'error');
+            return false;
+        }
         const count = vertices.length;
         const first = nearestChainSegment(chain, { x: picks[0].point[0], y: picks[0].point[1] });
         const second = nearestChainSegment(chain, { x: picks[1].point[0], y: picks[1].point[1] });
@@ -2949,6 +3825,7 @@
                     draw();
                 } else {
                     state.pendingPicks = [];
+                    state.pickKind = 'auto';
                     state.hoverEdge = null;
                     updateCornerPanel();
                     draw();
@@ -2959,9 +3836,10 @@
         if (state.pendingPicks.length !== 2) return;
         const mode = state.pickMode;
         const picks = state.pendingPicks.map((pick) => ({ ...pick, point: [...pick.point] }));
+        const result = resultGeometry();
+        if (result.incomplete !== undefined) return;
         const sameBlock =
-            picks[0].handle === picks[1].handle &&
-            entitiesByHandle(picks[0].handle).some((entity) => entity.exploded);
+            picks[0].handle === picks[1].handle && entitiesByHandle(picks[0].handle, result.entities).some((entity) => entity.exploded);
         if (sameBlock) {
             if (flattenBlockCorner(picks[0].handle, picks, mode, size)) {
                 clearCornerTool();
@@ -2969,8 +3847,13 @@
             }
             return;
         }
+        const action = mode === 'fillet' ? { op: 'fillet', radius: size, picks } : { op: 'chamfer', distance: size, picks };
+        if (!cornerGeometry(action, result.entities)) {
+            status(L('Corner size is too large for this step.'), 'error');
+            return;
+        }
         clearCornerTool();
-        addAction(mode === 'fillet' ? { op: 'fillet', radius: size, picks } : { op: 'chamfer', distance: size, picks });
+        addAction(action);
         status(L('Operation added.'));
         draw();
     }
@@ -2985,22 +3868,21 @@
         $('chamfer-tool').classList.remove('active');
     }
     function startCornerTool(mode) {
-        const visibleBase = (state.base.entities ?? []).some((entity) => isLayerVisible(entity?.layer));
-        const drawableActions = state.actions.some(
-            (action) =>
-                action &&
-                (action.op === 'rectangle' || action.op === 'lwpolyline') &&
-                isLayerVisible(action.layer),
-        );
+        const result = resultGeometry();
+        if (state.nativePreview || result.incomplete !== undefined) {
+            status(L('Canvas picking is unavailable in this preview.'), 'error');
+            return;
+        }
+        const visibleBase = result.entities.some((entity) => isNativeHandle(entity.handle) && isLayerVisible(entity.layer));
+        const drawableActions = result.entities.some((entity) =>
+            entity.actionIndex !== undefined && !entity.modified && isLayerVisible(entity.layer) &&
+            ['rectangle', 'lwpolyline'].includes(state.actions[entity.actionIndex]?.op));
         if (!visibleBase && !drawableActions) {
             status(L('Draw a rectangle or polyline, or open Edit Drawing Geometry.'));
             return;
         }
-        state.pickKind = visibleBase ? 'drawing' : 'actions';
-        state.pickMode = mode;
-        state.pendingPicks = [];
-        state.hoverEdge = null;
         setTool('select');
+        state.pickKind = visibleBase && drawableActions ? 'auto' : visibleBase ? 'drawing' : 'actions';
         state.pickMode = mode;
         $('fillet-tool').classList.toggle('active', mode === 'fillet');
         $('chamfer-tool').classList.toggle('active', mode === 'chamfer');
@@ -3013,7 +3895,8 @@
         state.tool = tool;
         state.draft = null;
         clearCornerTool();
-        for (const button of document.querySelectorAll('[data-tool]')) button.classList.toggle('active', button.dataset.tool === tool);
+        for (const button of document.querySelectorAll('[data-tool]'))
+            button.classList.toggle('active', button.dataset.tool === tool);
         const hints = {
             select:
                 state.mode === 'edit'
@@ -3059,7 +3942,8 @@
         const document = saved.document;
         if (!document || typeof document !== 'object') return false;
         if (isProfileMode()) {
-            if (typeof document.operation !== 'string' || !Array.isArray(document.handles) || !document.handles.length) return false;
+            if (typeof document.operation !== 'string' || !Array.isArray(document.handles) || !document.handles.length)
+                return false;
             state.profile = document;
         } else if (isSceneMode()) {
             if (!Array.isArray(document.objects) || !document.objects.length) return false;
@@ -3079,9 +3963,9 @@
     }
 
     function trapFocus(container, event) {
-        const focusable = [...container.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
-            (element) => !element.disabled && element.offsetParent !== null,
-        );
+        const focusable = [
+            ...container.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+        ].filter((element) => !element.disabled && element.offsetParent !== null);
         if (!focusable.length) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -3169,18 +4053,46 @@
             }
             return;
         }
+        if (data.type === 'native-preview') {
+            const request = state.nativePreviewRequest;
+            if (!request || request.id !== data.id) return;
+            state.nativePreviewRequest = null;
+            updateButtons();
+            if (request.snapshot !== documentSnapshot()) {
+                status(L('The recipe changed; the preview was discarded.'));
+                return;
+            }
+            if (data.error) {
+                status(String(data.error), 'error');
+                return;
+            }
+            clearCornerTool();
+            clearGeometrySelection();
+            state.draft = null;
+            state.nativePreview = {
+                entities: Array.isArray(data.drawing?.entities) ? data.drawing.entities : [],
+                warnings: Array.isArray(data.drawing?.warnings) ? data.drawing.warnings : [],
+            };
+            renderAll();
+            fit();
+            status(L('MiniCAD result (read-only). Return to the recipe to edit.'), 'ok');
+            return;
+        }
         if (data.type === 'loaded') {
             if (isProfileMode() || (data.kind !== 'cad' && data.kind !== 'scene')) {
                 status(L('This recipe does not match the editor mode.'), 'error');
                 return;
             }
-            const mismatch = (data.kind === 'cad' && !(state.mode === 'create' || state.mode === 'edit')) || (data.kind === 'scene' && !isSceneMode());
+            const mismatch =
+                (data.kind === 'cad' && !(state.mode === 'create' || state.mode === 'edit')) ||
+                (data.kind === 'scene' && !isSceneMode());
             if (mismatch) {
                 status(L('This recipe does not match the editor mode.'), 'error');
                 return;
             }
             const document = data.document ?? {};
-            const validEntries = (items) => Array.isArray(items) && items.every((item) => item && typeof item === 'object' && !Array.isArray(item));
+            const validEntries = (items) =>
+                Array.isArray(items) && items.every((item) => item && typeof item === 'object' && !Array.isArray(item));
             if (data.kind === 'cad' && validEntries(document.actions)) state.actions = document.actions;
             else if (data.kind === 'scene' && validEntries(document.objects)) state.objects = document.objects;
             else {
@@ -3188,6 +4100,7 @@
                 return;
             }
             state.selected = -1;
+            clearGeometrySelection();
             state.history.length = 0;
             state.future.length = 0;
             state.savedSnapshot = documentSnapshot();
@@ -3222,16 +4135,41 @@
             target instanceof HTMLSelectElement ||
             (target instanceof HTMLElement && target.isContentEditable);
         if (event.key === 'Escape') {
-            if (!$('confirm').hidden) { closeConfirm(false); return; }
-            if (!$('palette').hidden) { closePalette(); return; }
-            if (state.pickMode) { clearCornerTool(); status(''); draw(); return; }
-            if (state.draft) { state.draft = null; draw(); return; }
+            if (!$('confirm').hidden) {
+                closeConfirm(false);
+                return;
+            }
+            if (!$('palette').hidden) {
+                closePalette();
+                return;
+            }
+            if (state.pickMode) {
+                clearCornerTool();
+                status('');
+                draw();
+                return;
+            }
+            if (state.draft) {
+                state.draft = null;
+                draw();
+                return;
+            }
             if (state.tool !== 'select') setTool('select');
-            else { state.selected = -1; state.picked.clear(); renderAll(); }
+            else {
+                state.selected = -1;
+                clearGeometrySelection();
+                renderAll();
+            }
             return;
         }
-        if (!$('palette').hidden && event.key === 'Tab') { trapFocus($('palette').querySelector('.modal-card'), event); return; }
-        if (!$('confirm').hidden && event.key === 'Tab') { trapFocus($('confirm').querySelector('.modal-card'), event); return; }
+        if (!$('palette').hidden && event.key === 'Tab') {
+            trapFocus($('palette').querySelector('.modal-card'), event);
+            return;
+        }
+        if (!$('confirm').hidden && event.key === 'Tab') {
+            trapFocus($('confirm').querySelector('.modal-card'), event);
+            return;
+        }
         if (typing) return;
         const interactive = target instanceof Element && target.closest('button, a, [role="button"]');
         if (event.key === 'Enter') {
@@ -3241,7 +4179,10 @@
             return;
         }
         if (event.key === 'Delete' || event.key === 'Backspace') {
-            if (state.selected >= 0) { event.preventDefault(); deleteItem(); }
+            if (state.selected >= 0) {
+                event.preventDefault();
+                deleteItem();
+            }
         } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
             event.preventDefault();
             event.shiftKey ? redo() : undo();
@@ -3257,7 +4198,10 @@
         } else if (!event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'f') {
             event.preventDefault();
             isSceneMode() ? fit3d() : fit();
-        } else if (target === canvas && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', '='].includes(event.key)) {
+        } else if (
+            target === canvas &&
+            ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', '='].includes(event.key)
+        ) {
             event.preventDefault();
             const step = 40 / state.scale;
             if (event.key === 'ArrowLeft') state.pan.x -= step;

@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "icon": "resources/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -46,7 +46,7 @@
     "format:check": "prettier --check src test scripts/prepare-preview.cjs",
     "lint": "eslint src test scripts/prepare-preview.cjs --max-warnings 0",
     "lint:fix": "eslint src test scripts/prepare-preview.cjs --fix",
-    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs",
+    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "npm run compile"

@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { t } from './localization';
 import { record } from './model';
 import { DxfDrawing, parseDxf } from './minicad/dxf';
+import { nativeCadPreview } from './minicad/cadPreview';
 import { readZipEntry } from './minicad/zip';
 import { JsonRecord, normalizeCad, publicCatalog, validateCad, validateProfile, validateScene } from './opCatalog';
 
@@ -294,6 +295,15 @@ const labelKeys = [
     'Profile parameters required.',
     'The profile operation must be extrude or revolve.',
     'Profile handles must be hexadecimal entity handles.',
+    'Selection handles must be hexadecimal entity handles.',
+    'Preview in MiniCAD',
+    'Return to recipe preview',
+    'Calculating preview in MiniCAD…',
+    'The recipe changed; the preview was discarded.',
+    'MiniCAD result (read-only). Return to the recipe to edit.',
+    'Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
+    'Canvas picking is unavailable in this preview.',
+    'The block contains curves that cannot be represented by a bulge polyline.',
     'The construction plane must be XY, XZ or YZ.',
     'The revolution axis must be X or Y.',
 ] as const;
@@ -469,6 +479,7 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
     const html = await readFile(vscode.Uri.joinPath(root, 'index.html').fsPath, 'utf8');
     let settled = false;
     let sent = false;
+    let previewRunning = false;
     let resolve!: (value: EditorResult | null) => void;
 
     const finish = (value: EditorResult | null) => {
@@ -520,6 +531,26 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
             }
             if (payload.type === 'cancel') {
                 finish(null);
+                return;
+            }
+            if (payload.type === 'native-preview') {
+                if (previewRunning || (options.mode !== 'create' && options.mode !== 'edit')) return;
+                const id = payload.id;
+                if (typeof id !== 'number' || !Number.isSafeInteger(id)) return;
+                previewRunning = true;
+                try {
+                    const drawing = await nativeCadPreview(
+                        (args) => options.host.inspect(args),
+                        payload.document,
+                        options.mode,
+                        options.source,
+                    );
+                    post({ type: 'native-preview', id, drawing });
+                } catch (error) {
+                    post({ type: 'native-preview', id, error: error instanceof Error ? error.message : String(error) });
+                } finally {
+                    previewRunning = false;
+                }
                 return;
             }
             if (payload.type === 'apply') {
