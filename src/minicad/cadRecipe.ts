@@ -188,11 +188,7 @@ async function actionFields(
         case 'line':
         case 'rectangle': {
             const [start, end] = await points(ui, op === 'line' ? 'Line start and end' : 'Rectangle corners', 2);
-            if (
-                op === 'line'
-                    ? !different(start, end)
-                    : !end.every((value, index) => value !== start[index])
-            ) {
+            if (op === 'line' ? !different(start, end) : !end.every((value, index) => value !== start[index])) {
                 throw new Error(t('Enter two different points.'));
             }
             return { start, end };
@@ -343,10 +339,14 @@ export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promis
           : undefined;
     if (editorRecipe !== undefined) {
         if (!editorRecipe) throw new RecipeCancelled();
-        if (!record(editorRecipe) || editorRecipe.version !== 1 || !Array.isArray(editorRecipe.actions)) {
+        const value =
+            record(editorRecipe) && editorRecipe.kind === 'cad' && record(editorRecipe.recipe)
+                ? editorRecipe.recipe
+                : editorRecipe;
+        if (!record(value) || value.version !== 1 || !Array.isArray(value.actions)) {
             throw new Error(t('The drawing editor returned an invalid recipe.'));
         }
-        return editorRecipe as unknown as CadRecipe;
+        return value as unknown as CadRecipe;
     }
     ui = { ...ui, activeFile: source };
     const drawing = source ? (await inspectDrawing(ui, source)).drawing : undefined;

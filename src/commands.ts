@@ -519,11 +519,50 @@ export function createCommands(builtinPath: string, text: CommandText) {
         const key = id === 'runPreset' && builtInPresets.has(preset) ? preset.id : id;
         if (operation) preset = directModelPreset(preset, request);
         try {
-            const inspector = prompts?.miniCad;
+            const miniCad = prompts?.miniCad;
+            const inspect = miniCad?.inspect;
+            const scenePanel = miniCad?.scenePanel;
+            const inspectPanel = miniCad?.inspectPanel;
+            if (
+                id === 'inspect3DModel' &&
+                prompts &&
+                miniCad &&
+                inspect &&
+                scenePanel &&
+                !request.outputs &&
+                request.outputDirectory === undefined
+            ) {
+                let source = request.inputs?.source ?? request.inputs?.scene;
+                if (!source) {
+                    const kind = await miniCad.pick(t('3D model input'), [
+                        { value: 'model', label: t('STEP or STL model') },
+                        { value: 'scene', label: t('3D scene recipe') },
+                    ]);
+                    if (!kind) return cancelled();
+                    source = await prompts.input(
+                        kind === 'model'
+                            ? { label: t('STEP or STL model'), extensions: ['step', 'stp', 'stl'] }
+                            : { label: t('3D scene recipe'), extensions: ['json'] },
+                    );
+                }
+                if (!source) return cancelled();
+                const resolved = path.resolve(resolveWorkingDirectory(settings, request.cwd), source);
+                const object = typeof request.parameters?.object === 'string' ? request.parameters.object : '';
+                const report = await inspect([
+                    '3d',
+                    'stats',
+                    ...(/\.(step|stp|stl)$/i.test(resolved) ? ['--source', resolved] : [resolved]),
+                    ...(object ? ['--object', object] : []),
+                    '--json',
+                ]);
+                await scenePanel(resolved, report);
+                return { status: 'ok' as const, steps: [], files: [] };
+            }
             if (
                 id === 'inspectDrawing' &&
                 prompts &&
-                inspector?.inspectPanel &&
+                inspect &&
+                inspectPanel &&
                 !request.outputs &&
                 request.outputDirectory === undefined
             ) {
@@ -531,8 +570,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 const source = request.inputs?.source ?? (await prompts.input(field));
                 if (!source) return cancelled();
                 const resolved = path.resolve(resolveWorkingDirectory(settings, request.cwd), source);
-                const report = await inspector.inspect(['inspect', '--geometry', '--json', '--', resolved]);
-                await inspector.inspectPanel(resolved, report);
+                const report = await inspect(['inspect', '--geometry', '--json', '--', resolved]);
+                await inspectPanel(resolved, report);
                 return { status: 'ok' as const, steps: [], files: [] };
             }
             const prepared =
@@ -581,7 +620,18 @@ export function createCommands(builtinPath: string, text: CommandText) {
                         });
                     }
                 }
-                return run(selected.name, plan.jobs, plan.directory, resolved, true);
+                const result = await run(selected.name, plan.jobs, plan.directory, resolved, true);
+                const scenePanel = prompts?.miniCad?.scenePanel;
+                if (id === 'inspect3DModel' && result.status === 'ok' && scenePanel) {
+                    const report = result.steps[result.steps.length - 1]?.report;
+                    const source =
+                        file ??
+                        (typeof invocation.inputs?.source === 'string' ? invocation.inputs.source : undefined) ??
+                        (typeof invocation.inputs?.scene === 'string' ? invocation.inputs.scene : undefined) ??
+                        '3D scene';
+                    if (report !== undefined) await scenePanel(source, report);
+                }
+                return result;
             };
             return draft ? await withRecipeFile(submit) : await submit();
         } catch (error) {

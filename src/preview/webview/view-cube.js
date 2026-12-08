@@ -12,7 +12,7 @@ function createCube() {
     const cube = new ViewCube({
         container,
         coordinateSystem: 'Z-up',
-        size: 100,
+        size: 120,
         edgeSize: 2,
         colors: { main: 0xc3cbd3, outline: 0x67788b, hover: 0x70b6ea },
         font: { family: 'Arial Narrow, sans-serif', size: 54 },

@@ -34,8 +34,15 @@ export interface RecipePrompts {
     file(field: PathField): Promise<string | undefined>;
     inspect(args: string[]): Promise<unknown>;
     inspectPanel?(source: string, report: unknown): Promise<void>;
+    scenePanel?(source: string, report: unknown): Promise<void>;
     drawingEditor?(): Promise<unknown>;
     editEditor?(source: string): Promise<unknown>;
+    sceneEditor?(): Promise<unknown>;
+    profileEditor?(
+        operation: 'extrude' | 'revolve',
+        source: string,
+        parameters: Record<string, string>,
+    ): Promise<Record<string, string> | undefined>;
     /** Returns `null` when the user cancels, `undefined` when the preview cannot pick. */
     selectPoints?(title: string, count: number, file?: string): Promise<PointPick[] | null | undefined>;
     selectEdges?(title: string, count: number, file?: string): Promise<EntityPick[] | null | undefined>;

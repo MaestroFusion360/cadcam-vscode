@@ -8,7 +8,7 @@ import { resolveWorkingDirectory } from '../settings';
 import { Job, Prompts } from '../workflow';
 import { buildCadRecipe, CadRecipe } from './cadRecipe';
 import { buildCamRecipe, CamRecipe } from './camRecipe';
-import { RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
+import { RecipeCancelled, RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
 import {
     contourOptions,
     inspectDrawing,
@@ -78,6 +78,15 @@ async function prepareProfiles(preset: Preset, request: Invocation, cwd: string,
     inputs.source = path.resolve(cwd, inputs.source ?? required(await prompts.input(preset.inputs!.source)));
     ui = { ...ui, activeFile: inputs.source };
     const parameters = { ...request.parameters };
+    if (ui.profileEditor) {
+        const edited = await ui.profileEditor(
+            preset.id === 'extrudeProfiles' ? 'extrude' : 'revolve',
+            inputs.source,
+            parameters,
+        );
+        if (!edited) throw new RecipeCancelled();
+        return { ...request, inputs, parameters: { ...parameters, ...edited } };
+    }
     if (parameters.handles === undefined) {
         const { drawing } = await inspectDrawing(ui, inputs.source);
         const contours = contourOptions(drawing, true);
@@ -157,7 +166,11 @@ export async function prepareMiniCad(
         parameters.object ??= '';
         return { preset: withDirectModel(preset, inputs.source), request: { ...request, inputs, parameters } };
     }
-    if (!draft && inputs[field] === undefined) {
+    if (!draft && inputs[field] === undefined && key === 'createDrawing' && ui.drawingEditor) {
+        draft = { kind: 'cad', field: 'recipe', value: await buildCadRecipe(ui) };
+    } else if (!draft && inputs[field] === undefined && key === 'create3DModel' && ui.sceneEditor) {
+        draft = { kind: 'scene', field: 'scene', value: await buildSceneRecipe(ui, false, true) };
+    } else if (!draft && inputs[field] === undefined) {
         const mode = await pick(
             ui,
             field === 'scene' ? '3D model input' : 'Recipe input',
@@ -184,7 +197,11 @@ export async function prepareMiniCad(
             }
             draft = { kind: 'scene', field: 'scene', value: importedScene(source) };
         } else if (spec.kind === 'scene') {
-            draft = { kind: 'scene', field: 'scene', value: await buildSceneRecipe(ui, key === 'json-to-step') };
+            draft = {
+                kind: 'scene',
+                field: 'scene',
+                value: await buildSceneRecipe(ui, key === 'json-to-step', key === 'create3DModel'),
+            };
         } else {
             const sourceKey = spec.source;
             const source = sourceKey

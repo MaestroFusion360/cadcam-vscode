@@ -166,8 +166,8 @@ input[type='number'] {
 .view-cube {
     position: absolute;
     inset: 0 0 auto auto;
-    width: 120px;
-    height: 120px;
+    width: 140px;
+    height: 140px;
     pointer-events: none;
 }
 

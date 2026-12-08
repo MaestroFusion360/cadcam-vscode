@@ -1,7 +1,8 @@
-﻿import * as path from 'node:path';
+import * as path from 'node:path';
 import { t } from '../localization';
-import { PathField } from '../model';
+import { PathField, record } from '../model';
 import {
+    RecipeCancelled,
     RecipePrompts,
     choices,
     enter,
@@ -103,7 +104,16 @@ async function placement(ui: RecipePrompts) {
     return Object.keys(transform).length ? { transform } : {};
 }
 
-export async function buildSceneRecipe(ui: RecipePrompts, exactOnly = false): Promise<SceneRecipe> {
+export async function buildSceneRecipe(ui: RecipePrompts, exactOnly = false, useEditor = false): Promise<SceneRecipe> {
+    const edited = useEditor ? await ui.sceneEditor?.() : undefined;
+    if (edited !== undefined) {
+        if (!edited) throw new RecipeCancelled();
+        const value = record(edited) && edited.kind === 'scene' && record(edited.recipe) ? edited.recipe : edited;
+        if (!record(value) || value.version !== 1 || !Array.isArray(value.objects)) {
+            throw new Error(t('The 3D editor returned an invalid scene recipe.'));
+        }
+        return value as unknown as SceneRecipe;
+    }
     const objects: SceneObject[] = [];
     const field = exactOnly ? { label: 'STEP model', extensions: ['step', 'stp'] } : modelFile;
     const supported = (file: string) => field.extensions!.includes(path.extname(file).slice(1).toLowerCase());

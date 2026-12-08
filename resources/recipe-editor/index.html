@@ -3,51 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CAD recipe editor</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; style-src {{cspSource}} 'unsafe-inline'; script-src {{cspSource}}; img-src {{cspSource}} data:;">
+<title>Recipe editor</title>
 <link rel="stylesheet" href="{{style}}">
 </head>
 <body>
-<header id="toolbar">
-    <div class="tools" role="toolbar" aria-label="Drawing tools">
-        <button type="button" data-tool="select" title="Select (Esc)">Select</button>
-        <button type="button" data-tool="line" class="active" title="Line">Line</button>
-        <button type="button" data-tool="polyline" title="Polyline (Enter to finish)">Polyline</button>
-        <button type="button" data-tool="rectangle" title="Rectangle">Rectangle</button>
-        <button type="button" data-tool="circle" title="Circle">Circle</button>
-        <button type="button" data-tool="arc" title="Arc">Arc</button>
-        <button type="button" data-tool="text" title="Text">Text</button>
-        <button type="button" data-tool="hatch" title="Hatch a closed profile">Hatch</button>
-        <button type="button" data-tool="fillet" title="Fillet two edges">Fillet</button>
-        <button type="button" data-tool="chamfer" title="Chamfer two edges">Chamfer</button>
+<header class="app-header">
+    <div class="title">
+        <span class="mark" aria-hidden="true">◈</span>
+        <span id="mode-title">Recipe editor</span>
+        <span id="mode-kind" class="subtitle"></span>
+        <span id="dirty" class="dirty" hidden data-i18n="modified">modified</span>
     </div>
-    <div class="tools">
-        <button type="button" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <button type="button" id="redo" title="Redo (Ctrl+Y)">Redo</button>
-        <button type="button" id="delete" title="Delete selected (Del)">Delete</button>
-        <button type="button" id="fit" title="Fit (F)">Fit</button>
-        <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
-        <label class="check"><input type="checkbox" id="closed"> Closed polyline</label>
+    <div class="tool-group" id="geometry-tools" role="group" aria-label="Geometry" data-i18n-aria="Geometry">
+        <button type="button" class="tool" data-tool="select" data-i18n-title="Select (Esc)" data-i18n-aria="Select" title="Select (Esc)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.4L10 19z"/></svg></button>
+        <button type="button" class="tool active" data-tool="line" data-i18n-title="Line" data-i18n-aria="Line" title="Line" aria-label="Line"><svg viewBox="0 0 24 24"><path d="M4 20L20 4"/><circle cx="4" cy="20" r="1.5"/><circle cx="20" cy="4" r="1.5"/></svg></button>
+        <button type="button" class="tool" data-tool="polyline" data-i18n-title="Polyline (Enter to finish)" data-i18n-aria="Polyline" title="Polyline (Enter to finish)" aria-label="Polyline"><svg viewBox="0 0 24 24"><path d="M3 18l5-9 5 4 8-9"/><circle cx="3" cy="18" r="1.4"/><circle cx="8" cy="9" r="1.4"/><circle cx="13" cy="13" r="1.4"/><circle cx="21" cy="4" r="1.4"/></svg></button>
+        <button type="button" class="tool" data-tool="rectangle" data-i18n-title="Rectangle" data-i18n-aria="Rectangle" title="Rectangle" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14"/></svg></button>
+        <button type="button" class="tool" data-tool="circle" data-i18n-title="Circle" data-i18n-aria="Circle" title="Circle" aria-label="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.2"/></svg></button>
+        <button type="button" class="tool" data-tool="arc" data-i18n-title="Arc" data-i18n-aria="Arc" title="Arc" aria-label="Arc"><svg viewBox="0 0 24 24"><path d="M4 18A10 10 0 0 1 20 8"/><circle cx="4" cy="18" r="1.4"/><circle cx="20" cy="8" r="1.4"/></svg></button>
+        <button type="button" class="tool" id="fillet-tool" data-i18n-title="Fillet two edges" data-i18n-aria="Fillet" title="Fillet two edges" aria-label="Fillet"><svg viewBox="0 0 24 24"><path d="M4 20V9a5 5 0 0 1 5-5h11"/><path d="M4 20h4M15 4v4"/></svg></button>
+        <button type="button" class="tool" id="chamfer-tool" data-i18n-title="Chamfer two edges" data-i18n-aria="Chamfer" title="Chamfer two edges" aria-label="Chamfer"><svg viewBox="0 0 24 24"><path d="M4 20V10l6-6h10"/><path d="M4 20h4M16 4v4"/></svg></button>
+        <button type="button" class="tool toggle" id="closed" data-i18n-title="Closed polyline" data-i18n-aria="Closed polyline" title="Closed polyline" aria-label="Closed polyline" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 5h10l4 7-4 7H7l-4-7z"/></svg></button>
     </div>
-    <div class="tools">
-        <label class="field">Layer <input id="layer" value="0" size="8"></label>
-        <span id="coords" aria-live="polite">0, 0</span>
+    <div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History">
+        <button type="button" class="tool" id="undo" data-i18n-title="Undo (Ctrl+Z)" data-i18n-aria="Undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H5v4"/><path d="M5 11a8 8 0 1 1 2.3 5.7"/></svg></button>
+        <button type="button" class="tool" id="redo" data-i18n-title="Redo (Ctrl+Y)" data-i18n-aria="Redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 7h4v4"/><path d="M19 11a8 8 0 1 0-2.3 5.7"/></svg></button>
+        <button type="button" class="tool" id="delete" data-i18n-title="Delete selected (Del)" data-i18n-aria="Delete" title="Delete selected (Del)" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg></button>
     </div>
+    <div class="tool-group" id="view-tools" role="group" aria-label="View" data-i18n-aria="View">
+        <button type="button" class="tool toggle active" id="snap" data-i18n-title="Snap" data-i18n-aria="Snap" title="Snap" aria-label="Snap" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/></svg></button>
+        <select id="grid-size" data-i18n-title="Grid size" data-i18n-aria="Grid size" title="Grid size" aria-label="Grid size"><option value="0" data-i18n="Auto">Auto</option><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
+    </div>
+    <span id="coords">0, 0</span>
 </header>
-<main>
-    <div id="stage"><canvas id="canvas" tabindex="0"></canvas><div id="cursor" hidden></div></div>
-    <aside id="sidebar">
-        <h2>Recipe</h2>
-        <p id="hint">Click points. Enter finishes a polyline; Esc cancels the current command.</p>
-        <textarea id="json" readonly spellcheck="false" aria-label="Recipe JSON"></textarea>
-        <div class="actions">
-            <button type="button" id="apply" class="primary">Apply recipe</button>
-            <button type="button" id="save">Save JSON</button>
-            <button type="button" id="copy">Copy JSON</button>
-            <button type="button" id="cancel">Cancel</button>
+
+<main class="workspace">
+    <section class="stage" id="stage" aria-label="Canvas" data-i18n-aria="Canvas">
+        <canvas id="canvas" tabindex="0" aria-label="Canvas" data-i18n-aria="Canvas"></canvas>
+        <div id="viewport3d" class="viewport3d" hidden>
+            <canvas id="three-canvas"></canvas>
+            <div class="viewport3d-hint" data-i18n="3D scene · drag to orbit · wheel to zoom">3D scene · drag to orbit · wheel to zoom</div>
+            <p id="three-status" class="three-status"></p>
         </div>
-        <p id="message" role="status"></p>
+        <div id="stage-hint" class="stage-hint"></div>
+        <div id="corner" class="corner-panel" role="group" aria-labelledby="corner-title" hidden>
+            <div class="corner-head">
+                <strong id="corner-title"></strong>
+                <button type="button" id="corner-close" aria-label="Close" data-i18n-aria="Close">×</button>
+            </div>
+            <p id="corner-state" class="corner-state"></p>
+            <label class="corner-field"><span id="corner-size-label"></span><input id="corner-size" type="number" min="0.001" step="0.01" value="1" aria-labelledby="corner-size-label"></label>
+            <div class="corner-actions">
+                <button type="button" id="corner-add" class="primary" disabled data-i18n="Add">Add</button>
+                <button type="button" id="corner-cancel" data-i18n="Cancel">Cancel</button>
+            </div>
+        </div>
+        <div class="zoom-controls">
+            <button type="button" id="zoom-in" data-i18n-title="Zoom in" data-i18n-aria="Zoom in" aria-label="Zoom in">+</button>
+            <button type="button" id="zoom-out" data-i18n-title="Zoom out" data-i18n-aria="Zoom out" aria-label="Zoom out">−</button>
+            <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+        <div id="loading" class="loading">
+            <span class="spinner" aria-hidden="true"></span>
+            <span data-i18n="Loading drawing…">Loading drawing…</span>
+        </div>
+    </section>
+
+    <aside class="sidebar">
+        <nav class="tabs" role="tablist">
+            <button type="button" class="active" id="tab-button-list" data-tab="list" role="tab" aria-selected="true" aria-controls="tab-list" data-i18n="List">List</button>
+            <button type="button" id="tab-button-params" data-tab="params" role="tab" aria-selected="false" aria-controls="tab-params" data-i18n="Parameters">Parameters</button>
+            <button type="button" id="tab-button-json" data-tab="json" role="tab" aria-selected="false" aria-controls="tab-json" data-i18n="JSON">JSON</button>
+            <button type="button" id="tab-button-layers" data-tab="layers" role="tab" aria-selected="false" aria-controls="tab-layers" data-i18n="Layers">Layers</button>
+        </nav>
+        <section id="tab-list" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-list">
+            <div class="panel-head"><span id="list-title">Steps</span><span id="item-count" class="count">0</span></div>
+            <ol id="item-list" class="item-list"></ol>
+            <p id="list-empty" class="empty" data-i18n="No operations yet.">No operations yet.</p>
+            <button type="button" id="add-item" class="wide primary" data-i18n="Add operation">+ Add operation</button>
+        </section>
+        <section id="tab-params" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-params" hidden>
+            <div class="panel-head"><span id="editor-title">Parameters</span><span id="editor-badge" class="count"></span></div>
+            <div id="form" class="form"></div>
+            <p id="form-empty" class="empty" data-i18n="Select an item.">Select an item.</p>
+            <div class="inline-actions">
+                <button type="button" id="duplicate-item" data-i18n="Duplicate">Duplicate</button>
+                <button type="button" id="move-up" data-i18n="Up">Up</button>
+                <button type="button" id="move-down" data-i18n="Down">Down</button>
+                <button type="button" id="delete-item" class="danger" data-i18n="Delete">Delete</button>
+            </div>
+        </section>
+        <section id="tab-json" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-json" hidden>
+            <div class="panel-head"><span data-i18n="JSON">JSON</span><span class="json-actions"><button type="button" id="open-recipe" data-i18n="Open recipe…">Open recipe…</button><button type="button" id="copy-json" data-i18n="Copy">Copy</button></span></div>
+            <textarea id="json" readonly spellcheck="false" aria-label="JSON" data-i18n-aria="JSON"></textarea>
+            <p class="hint" data-i18n="Read-only view of the JSON that Apply sends. Save writes it to a file.">Read-only view of the JSON that Apply sends. Save writes it to a file.</p>
+        </section>
+        <section id="tab-layers" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-layers" hidden>
+            <div class="panel-head"><span data-i18n="Layers">Layers</span><span id="layer-count" class="count">0</span></div>
+            <p class="current-layer"><span data-i18n="Current layer">Current layer</span>: <strong id="current-layer-name">0</strong></p>
+            <input id="layer-search" type="search" class="layer-search" placeholder="Search" autocomplete="off" aria-label="Search" data-i18n-aria="Search">
+            <ul id="layer-list" class="layer-list"></ul>
+            <p class="hint" data-i18n="Hide layers to exclude them from the canvas and from edge picks. Click a layer to make it current.">Hide layers to exclude them from the canvas and from edge picks. Click a layer to make it current.</p>
+        </section>
+        <footer class="footer-actions"><button type="button" id="apply" class="primary">Apply</button><button type="button" id="save" data-i18n="Save JSON">Save JSON</button><button type="button" id="cancel" data-i18n="Cancel">Cancel</button></footer>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
     </aside>
 </main>
+
+<div id="palette" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="palette-title">
+        <header><h2 id="palette-title">Add</h2><input id="palette-search" type="search" placeholder="Search" autocomplete="off" aria-label="Search" data-i18n-aria="Search"><button type="button" id="palette-close" aria-label="Close" data-i18n-aria="Close">×</button></header>
+        <div id="palette-groups" class="palette-groups"></div>
+        <footer><span id="palette-hint"></span><button type="button" id="palette-cancel" data-i18n="Cancel">Cancel</button></footer>
+    </div>
+</div>
+<div id="confirm" class="modal" hidden>
+    <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <p id="confirm-title" class="confirm-text"></p>
+        <footer>
+            <button type="button" id="confirm-cancel" data-i18n="Cancel">Cancel</button>
+            <button type="button" id="confirm-ok" class="danger" data-i18n="Discard">Discard</button>
+        </footer>
+    </div>
+</div>
+<datalist id="layer-names"></datalist>
 <script src="{{script}}"></script>
 </body>
 </html>

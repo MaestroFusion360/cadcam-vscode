@@ -37,6 +37,43 @@ function requireTrust() {
     }
 }
 
+async function miniCadInspect(args: string[], settings: Settings, cwd?: string) {
+    return vscode.window.withProgress(
+        {
+            title: t('Reading MiniCAD input'),
+            location: vscode.ProgressLocation.Notification,
+            cancellable: true,
+        },
+        async (_progress, token) => {
+            const controller = new AbortController();
+            const subscription = token.onCancellationRequested(() => controller.abort());
+            if (token.isCancellationRequested) controller.abort();
+            try {
+                const job = rawJob('minicad', args, settings, cwd);
+                const result = await execute([job], settings, {
+                    signal: controller.signal,
+                    log: (value) => output.append(value),
+                });
+                if (result.status === 'cancelled') throw new RecipeCancelled();
+                if (result.status !== 'ok') throw new Error(result.error);
+                return result.steps[0]?.report;
+            } finally {
+                subscription.dispose();
+            }
+        },
+    );
+}
+
+function editorHost(settings: Settings, cwd?: string) {
+    return {
+        inspect: (args: string[]) => miniCadInspect(args, settings, cwd),
+        openPreview: async (file: string) => {
+            await engineeringPreview.open(vscode.Uri.file(file), settings);
+        },
+        workspaceFolder: settings.workspaceFolder,
+    };
+}
+
 async function openResult(file: string, settings: Settings) {
     const uri = vscode.Uri.file(file);
     const kind = await vscode.workspace.fs.stat(uri);
@@ -217,6 +254,75 @@ async function showDrawingInspector(source: string, report: unknown) {
     panel.onDidDispose(() => subscription.dispose());
 }
 
+async function showSceneInspector(source: string, report: unknown) {
+    const panel = vscode.window.createWebviewPanel(
+        'cadcam.sceneInspector',
+        t('3D model properties'),
+        vscode.ViewColumn.Beside,
+        { enableScripts: true },
+    );
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    const data = record(report) ? report : {};
+    const objects = (Array.isArray(data.objects) ? data.objects : Array.isArray(data.bodies) ? data.bodies : []).filter(
+        record,
+    );
+    const rows = objects
+        .map((object) => {
+            const stats = record(object.stats) ? object.stats : object;
+            const bounds = Array.isArray(stats.bounds)
+                ? stats.bounds.map((value) => Number(value).toFixed(3)).join(' / ')
+                : Array.isArray(stats.bbox)
+                  ? stats.bbox.map((value) => Number(value).toFixed(3)).join(' / ')
+                  : '';
+            const type =
+                typeof object.primitive === 'string'
+                    ? object.primitive
+                    : typeof object.boolean === 'string'
+                      ? `${object.boolean} (${object.base ?? ''} + ${object.tool ?? ''})`
+                      : typeof object.source === 'string'
+                        ? 'source'
+                        : '';
+            return `<tr><td>${escapeHtml(object.name)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(
+                Number.isFinite(Number(stats.triangles)) ? Number(stats.triangles).toLocaleString() : '',
+            )}</td><td>${escapeHtml(
+                Number.isFinite(Number(stats.surface_area)) ? Number(stats.surface_area).toFixed(3) : '',
+            )}</td><td>${escapeHtml(
+                Number.isFinite(Number(stats.volume)) ? Number(stats.volume).toFixed(3) : '',
+            )}</td><td>${escapeHtml(bounds)}</td></tr>`;
+        })
+        .join('');
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>body{font-family:var(--vscode-font-family);padding:16px;color:var(--vscode-foreground)}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid var(--vscode-panel-border);padding:4px 6px;text-align:left;vertical-align:top}th{font-weight:600}button{margin-right:8px}</style>
+</head><body><h1>${t('3D model properties')}</h1><p>${escapeHtml(source)}</p>
+<p><button id="save">${t('Save JSON…')}</button></p>
+<p>${t('Bodies')}: ${objects.length}</p>
+<h2>${t('Bodies')}</h2><table><thead><tr><th>${t('Body')}</th><th>${t('Type')}</th><th>${t(
+        'Triangles',
+    )}</th><th>${t('Surface area')}</th><th>${t('Volume')}</th><th>${t('Bounds')}</th></tr></thead><tbody>${
+        rows || `<tr><td colspan="6">${t('No 3D bodies reported.')}</td></tr>`
+    }</tbody></table>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi();document.getElementById('save').addEventListener('click',()=>vscode.postMessage({type:'save'}));</script>
+</body></html>`;
+    const subscription = panel.webview.onDidReceiveMessage(async (request: unknown) => {
+        if (!record(request) || request.type !== 'save') return;
+        const target = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(path.join(path.dirname(source), 'scene-report.json')),
+            filters: { JSON: ['json'] },
+        });
+        if (!target) return;
+        try {
+            await vscode.workspace.fs.writeFile(
+                target,
+                new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`),
+            );
+        } catch (error) {
+            showError(error, true);
+        }
+    });
+    panel.onDidDispose(() => subscription.dispose());
+}
+
 function promptsFor(
     settings: Settings,
     candidate?: vscode.Uri,
@@ -285,31 +391,7 @@ function promptsFor(
             text: async (title, validateInput, prompt) =>
                 vscode.window.showInputBox({ title, validateInput, prompt, ignoreFocusOut: true }),
             file: (field) => inputFile({ ...field, label: t(field.label) }),
-            inspect: async (args) =>
-                vscode.window.withProgress(
-                    {
-                        title: t('Reading MiniCAD input'),
-                        location: vscode.ProgressLocation.Notification,
-                        cancellable: true,
-                    },
-                    async (_progress, token) => {
-                        const controller = new AbortController();
-                        const subscription = token.onCancellationRequested(() => controller.abort());
-                        if (token.isCancellationRequested) controller.abort();
-                        try {
-                            const job = rawJob('minicad', args, settings, cwd);
-                            const result = await execute([job], settings, {
-                                signal: controller.signal,
-                                log: (value) => output.append(value),
-                            });
-                            if (result.status === 'cancelled') throw new RecipeCancelled();
-                            if (result.status !== 'ok') throw new Error(result.error);
-                            return result.steps[0]?.report;
-                        } finally {
-                            subscription.dispose();
-                        }
-                    },
-                ),
+            inspect: (args) => miniCadInspect(args, settings, cwd),
             async selectPoints(title, count, file) {
                 const target = file;
                 if (!target || previewFormat(target) !== 'drawing') {
@@ -331,11 +413,43 @@ function promptsFor(
             },
             selectEntities,
             inspectPanel: (source, report) => showDrawingInspector(source, report),
+            scenePanel: (source, report) => showSceneInspector(source, report),
             drawingEditor:
-                extensionUri && !process.env.CADCAM_TEST_NODE ? () => openRecipeEditor(extensionUri) : undefined,
+                extensionUri && !process.env.CADCAM_TEST_NODE
+                    ? () => openRecipeEditor(extensionUri, { mode: 'create', host: editorHost(settings, cwd) })
+                    : undefined,
             editEditor:
                 extensionUri && !process.env.CADCAM_TEST_NODE
-                    ? (source) => openRecipeEditor(extensionUri, { source })
+                    ? (source: string) =>
+                          openRecipeEditor(extensionUri, {
+                              mode: 'edit',
+                              source,
+                              host: editorHost(settings, cwd),
+                          })
+                    : undefined,
+            sceneEditor:
+                extensionUri && !process.env.CADCAM_TEST_NODE
+                    ? () => openRecipeEditor(extensionUri, { mode: 'scene', host: editorHost(settings, cwd) })
+                    : undefined,
+            profileEditor:
+                extensionUri && !process.env.CADCAM_TEST_NODE
+                    ? async (operation: 'extrude' | 'revolve', source: string, parameters: Record<string, string>) => {
+                          const result = await openRecipeEditor(extensionUri, {
+                              mode: operation,
+                              source,
+                              profile: { operation, source, parameters },
+                              host: editorHost(settings, cwd),
+                          });
+                          if (result?.kind !== 'profiles') return undefined;
+                          const profile = result.profile;
+                          return {
+                              handles: profile.handles.join(' '),
+                              plane: profile.plane,
+                              ...(operation === 'extrude'
+                                  ? { thickness: String(profile.thickness ?? 10) }
+                                  : { axis: profile.axis ?? 'X', angle: String(profile.angle ?? 360) }),
+                          };
+                      }
                     : undefined,
         },
         async input(field) {
@@ -672,7 +786,9 @@ export function activate(context: vscode.ExtensionContext) {
                     started = true;
                     return run(name, settings, jobs, interactive, directory, token);
                 },
-                interactive ? promptsFor(settings, candidate, request.cwd, releaseSelections, context.extensionUri) : undefined,
+                interactive
+                    ? promptsFor(settings, candidate, request.cwd, releaseSelections, context.extensionUri)
+                    : undefined,
                 Boolean(repeating),
             );
             if (started || result.status === 'error') {

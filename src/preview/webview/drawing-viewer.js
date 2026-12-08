@@ -196,7 +196,7 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
                 return layerStore.getLayers().some((layer) => layer.name === name && layer.isOn && !layer.isFrozen);
             },
             pick(screen, options) {
-                const { x, y, z } = view.screenToWorld(screen);
+                const { x, y } = view.screenToWorld(screen);
                 const point = { x: x * unit, y: y * unit };
                 if (!options) return point;
                 const hits = view.pickFromScreen(screen, 8, false);

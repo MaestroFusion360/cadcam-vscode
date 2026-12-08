@@ -92,9 +92,21 @@ export class ViewCube {
 
         // Create scene and camera
         this._scene = new THREE.Scene();
-        this._camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
+        // An orientation cube is a diagram, not a perspective view. An
+        // orthographic frustum keeps opposite edges parallel and makes the
+        // face outlines readable at every orientation.
+        const halfExtent = 27;
+        this._camera = new THREE.OrthographicCamera(
+            -halfExtent,
+            halfExtent,
+            halfExtent,
+            -halfExtent,
+            0.1,
+            1000,
+        );
         this._camera.position.set(0, 0, 70);
         this._camera.lookAt(0, 0, 0);
+        this._camera.updateProjectionMatrix();
 
         // Create cube mesh
         this._cube = new ViewCubeMesh({

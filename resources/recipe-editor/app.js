@@ -1,906 +1,3284 @@
-const vscode = acquireVsCodeApi();
-const canvas = document.getElementById('canvas');
-const ctx = canvas.getContext('2d');
-const cursor = document.getElementById('cursor');
-const coords = document.getElementById('coords');
-const json = document.getElementById('json');
-const message = document.getElementById('message');
-const snapInput = document.getElementById('snap');
-const closedInput = document.getElementById('closed');
-const layerInput = document.getElementById('layer');
+/* global acquireVsCodeApi */
+(() => {
+    'use strict';
 
-const state = {
-    tool: 'line',
-    actions: [],
-    base: [],
-    source: '',
-    mode: 'create',
-    draft: null,
-    selected: -1,
-    selectedBase: -1,
-    history: [],
-    future: [],
-    scale: 6,
-    pan: { x: 0, y: 0 },
-    pointer: null,
-};
-let pointerDown;
-
-function snapshot() {
-    state.history.push(JSON.stringify(state.actions));
-    if (state.history.length > 100) state.history.shift();
-    state.future.length = 0;
-}
-
-function pairValue(pairs, code) {
-    return pairs.find(([key]) => key === code)?.[1];
-}
-
-function pairValues(pairs, code) {
-    return pairs.filter(([key]) => key === code).map(([, value]) => value);
-}
-
-function parseDxf(text) {
-    const lines = text.split(/\r?\n/);
-    const pairs = [];
-    for (let index = 0; index + 1 < lines.length; index += 2) {
-        const code = Number(lines[index].trim());
-        if (Number.isInteger(code)) pairs.push([code, lines[index + 1].trim()]);
-    }
-    const entities = [];
-    let section = '';
-    let current = null;
-    const flush = () => {
-        if (!current) return;
-        const pairs = current.pairs;
-        const type = current.type;
-        const handle = pairValue(pairs, 5)?.toUpperCase();
-        const layer = pairValue(pairs, 8) || '0';
-        const number = (code) => Number(pairValue(pairs, code));
-        const point = (xCode, yCode) => {
-            const x = number(xCode);
-            const y = number(yCode);
-            return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined;
-        };
-        if (!handle) return;
-        if (type === 'LINE') {
-            const start = point(10, 20);
-            const end = point(11, 21);
-            if (start && end) entities.push({ handle, type, layer, start, end });
-        } else if (type === 'CIRCLE') {
-            const center = point(10, 20);
-            const radius = number(40);
-            if (center && Number.isFinite(radius)) entities.push({ handle, type, layer, center, radius });
-        } else if (type === 'ARC') {
-            const center = point(10, 20);
-            const radius = number(40);
-            const start = number(50);
-            const end = number(51);
-            if (center && Number.isFinite(radius)) {
-                entities.push({ handle, type, layer, center, radius, start_angle: start, end_angle: end });
-            }
-        } else if (type === 'LWPOLYLINE') {
-            const xs = pairValues(pairs, 10).map(Number);
-            const ys = pairValues(pairs, 20).map(Number);
-            const vertices = xs.map((x, index) => [x, ys[index]]).filter(([, y]) => Number.isFinite(y));
-            if (vertices.length >= 2) {
-                entities.push({ handle, type, layer, vertices, closed: (Number(pairValue(pairs, 70)) & 1) === 1 });
-            }
-        } else if (type === 'TEXT' || type === 'MTEXT') {
-            const insert = point(10, 20);
-            const content = pairValue(pairs, 1) ?? pairValues(pairs, 3).join('');
-            if (insert) {
-                entities.push({
-                    handle,
-                    type,
-                    layer,
-                    insert,
-                    text: content,
-                    height: number(40) || 2.5,
-                    rotation: number(50) || 0,
-                });
-            }
-        } else if (type === 'INSERT') {
-            const insert = point(10, 20);
-            if (insert) entities.push({ handle, type, layer, insert, name: pairValue(pairs, 2) || '' });
-        }
-        current = null;
+    const vscode = acquireVsCodeApi();
+    const $ = (id) => document.getElementById(id);
+    const RAD = Math.PI / 180;
+    const state = {
+        mode: 'create',
+        labels: {},
+        locale: 'en',
+        operations: [],
+        primitives: [],
+        actions: [],
+        objects: [],
+        profile: null,
+        source: '',
+        base: { entities: [], bounds: undefined, profiles: [], warnings: [] },
+        selected: -1,
+        tab: 'list',
+        tool: 'line',
+        draft: null,
+        scale: 6,
+        pan: { x: 0, y: 0 },
+        pointer: null,
+        snap: true,
+        gridSize: 10,
+        history: [],
+        future: [],
+        dirty: false,
+        savedSnapshot: null,
+        picked: new Set(),
+        pickedPoint: null,
+        hiddenLayers: new Set(),
+        currentLayer: '0',
+        pickMode: null,
+        pickKind: null,
+        pendingPicks: [],
+        hoverEdge: null,
+        threeUri: '',
+        cubeUri: '',
+        view3d: null,
+        threeLoading: false,
+        editSnapshot: null,
+        editTimer: 0,
+        theme: null,
+        drawQueued: false,
+        loading: true,
+        paletteFocus: null,
     };
-    for (const [code, value] of pairs) {
-        if (code === 0 && value === 'SECTION') {
-            section = '';
-            continue;
-        }
-        if (code === 2 && !current && section === '') {
-            section = value;
-            continue;
-        }
-        if (code === 0 && value === 'ENDSEC') {
-            flush();
-            section = '';
-            continue;
-        }
-        if (code === 0 && section === 'ENTITIES') {
-            flush();
-            current = { type: value, pairs: [] };
-            continue;
-        }
-        if (code === 2 && section === '' && !current) {
-            section = value;
-            continue;
-        }
-        if (current) current.pairs.push([code, value]);
+    const canvas = $('canvas');
+    const ctx = canvas.getContext('2d');
+    const pointerDown = { active: false, x: 0, y: 0, button: 0, moved: false, id: -1 };
+    let paintRect = null;
+    const rectOf = () => paintRect ?? canvas.getBoundingClientRect();
+    let uid = 0;
+    const nextId = (prefix) => `f-${prefix}-${(uid += 1)}`;
+    let pendingConfirm = null;
+
+    function confirmDialog(message, action) {
+        pendingConfirm = action;
+        $('confirm-title').textContent = message;
+        $('confirm').hidden = false;
+        $('confirm-cancel').focus();
     }
-    flush();
-    return entities;
-}
-
-function requestBase() {
-    vscode.postMessage({ type: 'ready' });
-}
-
-function recipe() {
-    return { version: 1, actions: state.actions };
-}
-
-function basePoints(entity) {
-    switch (entity.type) {
-        case 'LINE':
-            return [entity.start, entity.end];
-        case 'CIRCLE':
-        case 'ARC':
-            return [entity.center];
-        case 'LWPOLYLINE':
-            return entity.vertices;
-        case 'TEXT':
-        case 'MTEXT':
-        case 'INSERT':
-            return [entity.insert];
-        default:
-            return [];
+    function closeConfirm(run) {
+        const action = pendingConfirm;
+        pendingConfirm = null;
+        $('confirm').hidden = true;
+        if (run && action) action();
     }
-}
 
-function baseAt(point) {
-    for (let index = state.base.length - 1; index >= 0; index--) {
-        const entity = state.base[index];
-        if (entity.type === 'LINE' && lineDistance(point, entity.start, entity.end) <= 8 / state.scale) return index;
-        if (entity.type === 'CIRCLE' && Math.abs(Math.hypot(point.x - entity.center[0], point.y - entity.center[1]) - entity.radius) <= 8 / state.scale) return index;
-        if (entity.type === 'ARC' && Math.abs(Math.hypot(point.x - entity.center[0], point.y - entity.center[1]) - entity.radius) <= 8 / state.scale) return index;
-        if (entity.type === 'LWPOLYLINE' && entity.vertices.some((vertex, i) => {
-            if (!i && !entity.closed) return false;
-            return lineDistance(point, entity.vertices[(i - 1 + entity.vertices.length) % entity.vertices.length], vertex) <= 8 / state.scale;
-        })) return index;
+    const L = (key, fallback) => state.labels[key] || fallback || key;
+    const template = (key, ...args) => L(key).replace(/\{(\d+)\}/g, (match, index) => String(args[Number(index)] ?? match));
+    const post = (value) => vscode.postMessage(value);
+    const clone = (value) => JSON.parse(JSON.stringify(value));
+    const isPoint = (value) => Array.isArray(value) && value.length === 2 && value.every((item) => typeof item === 'number' && Number.isFinite(item));
+    const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+    const num = (value) => (value === '' || value === null || value === undefined ? undefined : Number.isFinite(Number(value)) ? Number(value) : undefined);
+    const opDef = (op) => state.operations.find((item) => item.op === op);
+    const primitiveDef = (id) => state.primitives.find((item) => item.id === id);
+    const isProfileMode = () => state.mode === 'extrude' || state.mode === 'revolve';
+    const isSceneMode = () => state.mode === 'scene';
+    const layerName = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '0');
+    const isLayerVisible = (value) => !state.hiddenLayers.has(layerName(value));
+    const currentList = () => (isSceneMode() ? state.objects : isProfileMode() ? state.base.profiles : state.actions);
+
+    function status(text, kind = '') {
+        $('status').textContent = text || '';
+        $('status').className = kind;
     }
-    return -1;
-}
 
-function baseSegment(entity, point) {
-    if (entity.type !== 'LWPOLYLINE') return undefined;
-    let best = Infinity;
-    let index;
-    const count = entity.vertices.length;
-    for (let next = 1; next < count + (entity.closed ? 1 : 0); next++) {
-        const a = entity.vertices[next - 1];
-        const b = entity.vertices[next % count];
-        const distance = lineDistance(point, a, b);
-        if (distance < best) {
-            best = distance;
-            index = next - 1;
-        }
+    /* ------------------------------------------------------------- history */
+    const serialize = () => JSON.stringify({ actions: state.actions, objects: state.objects, profile: state.profile });
+    const documentSnapshot = () => JSON.stringify(documentValue());
+    function refreshDirty() {
+        state.dirty = state.savedSnapshot !== null && documentSnapshot() !== state.savedSnapshot;
+        $('dirty').hidden = !state.dirty;
     }
-    return index;
-}
-
-function drawBase(entity, selected) {
-    ctx.strokeStyle = selected
-        ? getComputedStyle(document.body).getPropertyValue('--vscode-charts-orange') || '#f90'
-        : getComputedStyle(document.body).getPropertyValue('--vscode-editor-foreground') || '#ddd';
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = selected ? 2.5 : 1.1;
-    if (entity.type === 'LINE') {
-        strokePoints([entity.start, entity.end]);
-    } else if (entity.type === 'LWPOLYLINE') {
-        strokePoints(entity.vertices, entity.closed);
-    } else if (entity.type === 'CIRCLE') {
-        const center = toScreen(entity.center[0], entity.center[1]);
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, entity.radius * state.scale, 0, Math.PI * 2);
-        ctx.stroke();
-    } else if (entity.type === 'ARC') {
-        const center = toScreen(entity.center[0], entity.center[1]);
-        const start = (-entity.start_angle * Math.PI) / 180;
-        const end = (-entity.end_angle * Math.PI) / 180;
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, entity.radius * state.scale, start, end);
-        ctx.stroke();
-    } else if (entity.type === 'TEXT' || entity.type === 'MTEXT') {
-        const point = toScreen(entity.insert[0], entity.insert[1]);
-        const family = getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family') || 'monospace';
-        ctx.font = `${Math.max(9, entity.height * state.scale)}px ${family}`;
-        ctx.fillText(entity.text, point.x, point.y);
-    } else if (entity.type === 'INSERT') {
-        const point = toScreen(entity.insert[0], entity.insert[1]);
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
-        ctx.stroke();
-    }
-}
-
-function publish() {
-    json.value = JSON.stringify(recipe(), null, 2);
-    document.getElementById('undo').disabled = !state.history.length;
-    document.getElementById('redo').disabled = !state.future.length;
-    document.getElementById('delete').disabled = state.selected < 0;
-}
-
-function setMessage(text) {
-    message.textContent = text || '';
-}
-
-function size() {
-    const rect = canvas.getBoundingClientRect();
-    const ratio = devicePixelRatio || 1;
-    if (canvas.width !== Math.round(rect.width * ratio) || canvas.height !== Math.round(rect.height * ratio)) {
-        canvas.width = Math.max(1, Math.round(rect.width * ratio));
-        canvas.height = Math.max(1, Math.round(rect.height * ratio));
-    }
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    return { width: rect.width, height: rect.height };
-}
-
-function toWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-        x: (clientX - rect.left - rect.width / 2) / state.scale + state.pan.x,
-        y: -(clientY - rect.top - rect.height / 2) / state.scale + state.pan.y,
-    };
-}
-
-function toScreen(x, y) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-        x: (x - state.pan.x) * state.scale + rect.width / 2,
-        y: -(y - state.pan.y) * state.scale + rect.height / 2,
-    };
-}
-
-function pointsOf(action) {
-    switch (action.op) {
-        case 'line':
-            return [action.start, action.end];
-        case 'rectangle':
-            return [
-                action.start,
-                [action.end[0], action.start[1]],
-                action.end,
-                [action.start[0], action.end[1]],
-            ];
-        case 'circle':
-        case 'arc':
-            return [action.center];
-        case 'lwpolyline':
-            return action.vertices.map(([x, y]) => [x, y]);
-        case 'text':
-            return [action.insert];
-        case 'hatch':
-            return [action.point];
-        default:
-            return [];
-    }
-}
-
-function contains(action, point) {
-    if (action.op === 'rectangle') {
-        const xs = [action.start[0], action.end[0]].sort((a, b) => a - b);
-        const ys = [action.start[1], action.end[1]].sort((a, b) => a - b);
-        return point.x >= xs[0] && point.x <= xs[1] && point.y >= ys[0] && point.y <= ys[1];
-    }
-    if (action.op === 'circle') {
-        return Math.hypot(point.x - action.center[0], point.y - action.center[1]) <= action.radius;
-    }
-    if (action.op === 'lwpolyline' && action.closed) {
-        let inside = false;
-        const vertices = action.vertices;
-        for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
-            const [xi, yi] = vertices[i];
-            const [xj, yj] = vertices[j];
-            if (yi > point.y !== yj > point.y && point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi) {
-                inside = !inside;
-            }
-        }
-        return inside;
-    }
-    return false;
-}
-
-function snap(point, event) {
-    if (!snapInput.checked || event.altKey) return point;
-    let best = point;
-    let bestDistance = 10;
-    for (const action of state.actions) {
-        for (const candidate of pointsOf(action)) {
-            const screen = toScreen(candidate[0], candidate[1]);
-            const p = toScreen(point.x, point.y);
-            const distance = Math.hypot(screen.x - p.x, screen.y - p.y);
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = { x: candidate[0], y: candidate[1] };
-            }
-        }
-    }
-    if (bestDistance < 10) return best;
-    const step = 10;
-    return { x: Math.round(point.x / step) * step, y: Math.round(point.y / step) * step };
-}
-
-function lineDistance(p, a, b) {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const length = dx * dx + dy * dy;
-    const t = length ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / length)) : 0;
-    return Math.hypot(p.x - (a[0] + dx * t), p.y - (a[1] + dy * t));
-}
-
-function hit(point, action) {
-    const tolerance = 8 / state.scale;
-    switch (action.op) {
-        case 'line':
-            return lineDistance(point, action.start, action.end) <= tolerance;
-        case 'rectangle': {
-            const [a, b] = [action.start, action.end];
-            const corners = [
-                [a[0], a[1]],
-                [b[0], a[1]],
-                [b[0], b[1]],
-                [a[0], b[1]],
-            ];
-            return corners.some((corner, index) => lineDistance(point, corner, corners[(index + 1) % 4]) <= tolerance);
-        }
-        case 'circle':
-            return Math.abs(Math.hypot(point.x - action.center[0], point.y - action.center[1]) - action.radius) <= tolerance;
-        case 'arc': {
-            const radius = Math.hypot(point.x - action.center[0], point.y - action.center[1]);
-            return Math.abs(radius - action.radius) <= tolerance;
-        }
-        case 'lwpolyline':
-            return action.vertices.some((vertex, index) => {
-                if (!index && !action.closed) return false;
-                const previous = action.vertices[(index - 1 + action.vertices.length) % action.vertices.length];
-                return lineDistance(point, previous, vertex) <= tolerance;
+    function persistDraft() {
+        if (state.loading) return;
+        try {
+            vscode.setState({
+                version: 1,
+                mode: state.mode,
+                source: state.source,
+                document: documentValue(),
+                savedSnapshot: state.savedSnapshot,
+                snap: state.snap,
+                gridSize: state.gridSize,
+                hiddenLayers: [...state.hiddenLayers],
+                currentLayer: state.currentLayer,
             });
-        case 'text':
-            return Math.hypot(point.x - action.insert[0], point.y - action.insert[1]) <= Math.max(tolerance, 2);
-        default:
-            return false;
+        } catch {
+            // Draft persistence is best effort; never break editing for it.
+        }
     }
-}
-
-function entityAt(point) {
-    for (let index = state.actions.length - 1; index >= 0; index--) {
-        if (hit(point, state.actions[index])) return index;
+    function updateHistory() {
+        $('undo').disabled = !state.history.length;
+        $('redo').disabled = !state.future.length;
     }
-    return -1;
-}
-
-function addAction(action) {
-    snapshot();
-    const layer = layerInput.value.trim();
-    state.actions.push({ ...action, ...(layer ? { layer } : {}) });
-    state.selected = state.actions.length - 1;
-    state.draft = null;
-    publish();
-    draw();
-}
-
-function angle(center, point) {
-    return (Math.atan2(point.y - center[1], point.x - center[0]) * 180) / Math.PI;
-}
-
-function finishDraft() {
-    const draft = state.draft;
-    if (!draft) return;
-    if (draft.tool === 'polyline') {
-        if (draft.points.length < 2) return cancelDraft();
-        addAction({
-            op: 'lwpolyline',
-            vertices: draft.points.map(({ x, y }) => [x, y, 0]),
-            closed: closedInput.checked,
-        });
-        return;
+    function pushHistory(previous) {
+        if (!previous || previous === serialize()) return;
+        state.history.push(previous);
+        if (state.history.length > 100) state.history.shift();
+        state.future.length = 0;
+        updateHistory();
     }
-}
-
-function cancelDraft() {
-    state.draft = null;
-    setMessage('');
-    draw();
-}
-
-function click(event) {
-    if (event.button !== 0) return;
-    const point = snap(toWorld(event.clientX, event.clientY), event);
-    if (state.tool === 'select') {
-        state.selected = entityAt(point);
-        state.selectedBase = state.selected < 0 ? baseAt(point) : -1;
-        publish();
+    function flushEdit() {
+        if (state.editTimer) { clearTimeout(state.editTimer); state.editTimer = 0; }
+        if (state.editSnapshot) { pushHistory(state.editSnapshot); state.editSnapshot = null; }
+    }
+    function commit(mutate, select) {
+        flushEdit();
+        const previous = serialize();
+        mutate();
+        pushHistory(previous);
+        if (select !== undefined) state.selected = select;
+        refreshDirty();
+        persistDraft();
+        renderAll();
+    }
+    function edit(mutate) {
+        if (!state.editSnapshot) state.editSnapshot = serialize();
+        mutate();
+        refreshDirty();
+        renderList();
+        renderJson();
+        renderLayerList();
+        updateButtons();
         draw();
-        return;
+        sync3d();
+        if (state.editTimer) clearTimeout(state.editTimer);
+        state.editTimer = setTimeout(() => {
+            state.editTimer = 0;
+            if (state.editSnapshot) { pushHistory(state.editSnapshot); state.editSnapshot = null; }
+            persistDraft();
+        }, 600);
     }
-    if (state.tool === 'fillet' || state.tool === 'chamfer') {
-        if (!state.draft || state.draft.tool !== state.tool) state.draft = { tool: state.tool, picks: [] };
-        const entityIndex = baseAt(point);
-        if (entityIndex < 0) {
-            setMessage('Click an edge of the drawing.');
+    function undo() {
+        flushEdit();
+        const previous = state.history.pop();
+        if (!previous) return;
+        state.future.push(serialize());
+        Object.assign(state, JSON.parse(previous));
+        state.selected = Math.min(state.selected, currentList().length - 1);
+        refreshDirty();
+        persistDraft();
+        renderAll();
+    }
+    function redo() {
+        flushEdit();
+        const next = state.future.pop();
+        if (!next) return;
+        state.history.push(serialize());
+        Object.assign(state, JSON.parse(next));
+        state.selected = Math.min(state.selected, currentList().length - 1);
+        refreshDirty();
+        persistDraft();
+        renderAll();
+    }
+
+    /* --------------------------------------------------------------- layout */
+    function renderAll() {
+        updateModeUi();
+        renderList();
+        renderForm();
+        renderJson();
+        renderLayerNames();
+        renderLayerList();
+        updateButtons();
+        draw();
+        sync3d();
+    }
+    function updateModeUi() {
+        const titles = {
+            create: L('Create Drawing'),
+            edit: L('Edit Drawing Geometry'),
+            scene: L('Build 3D Model'),
+            extrude: L('Extrude Closed Profiles'),
+            revolve: L('Revolve Closed Profiles'),
+        };
+        $('mode-title').textContent = titles[state.mode] ?? state.mode;
+        const kind = isSceneMode() ? L('scene recipe v1') : isProfileMode() ? L('native 3d command') : L('CAD recipe v1');
+        $('mode-kind').textContent = state.source ? `${kind} · ${state.source.split(/[\\/]/).pop()}` : kind;
+        $('list-title').textContent = isSceneMode() ? L('Bodies') : isProfileMode() ? L('Profiles') : L('Steps');
+        $('add-item').hidden = isProfileMode();
+        $('add-item').textContent = `+ ${isSceneMode() ? L('Add body') : L('Add operation')}`;
+        $('apply').textContent = isProfileMode() ? L('Apply parameters') : L('Apply');
+        $('save').hidden = isProfileMode();
+        $('open-recipe').hidden = isProfileMode();
+        $('tab-button-layers').hidden = isSceneMode();
+        $('geometry-tools').hidden = isSceneMode() || isProfileMode();
+        $('fillet-tool').hidden = isSceneMode() || isProfileMode();
+        $('chamfer-tool').hidden = isSceneMode() || isProfileMode();
+        $('stage').hidden = false;
+        $('canvas').hidden = isSceneMode();
+        $('viewport3d').hidden = !isSceneMode();
+        $('grid-size').disabled = isSceneMode();
+        $('snap').disabled = isSceneMode();
+        $('delete').disabled = isProfileMode();
+        $('coords').hidden = isSceneMode();
+        $('list-empty').textContent = isSceneMode() ? L('No bodies yet.') : isProfileMode() ? L('No profiles yet.') : L('No operations yet.');
+        document.body.classList.toggle('scene-mode', isSceneMode());
+        update3dNotice();
+    }
+    function renderList() {
+        const list = $('item-list');
+        list.replaceChildren();
+        if (isProfileMode()) {
+            $('item-count').textContent = String(state.base.profiles.length);
+            $('list-empty').hidden = state.base.profiles.length > 0;
+            const selected = new Set(Array.isArray(state.profile?.handles) ? state.profile.handles : []);
+            state.base.profiles.forEach((profile, index) => {
+                const active = profile.handles.some((handle) => selected.has(String(handle).toUpperCase()));
+                const item = document.createElement('li');
+                item.className = `item${active ? ' selected' : ''}`;
+                item.tabIndex = 0;
+                const number = document.createElement('span');
+                number.className = 'item-number';
+                number.textContent = String(index + 1);
+                const main = document.createElement('div');
+                main.className = 'item-main';
+                const title = document.createElement('div');
+                title.className = 'item-title';
+                title.textContent = `${L('Profile')} ${index + 1} · ${profile.layer ?? '0'}`;
+                const summary = document.createElement('div');
+                summary.className = 'item-summary';
+                const area = Number(profile.area);
+                summary.textContent = `${profile.closed ? L('Closed') : L('Open')} · ${profile.handles.length} ${L('entities')}${
+                    Number.isFinite(area) ? ` · ${area.toFixed(1)} mm²` : ''
+                }`;
+                main.append(title, summary);
+                item.append(number, main);
+                item.addEventListener('click', () => toggleProfile(profile.handles));
+                item.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProfile(profile.handles); }
+                });
+                list.append(item);
+            });
             return;
         }
-        const entity = state.base[entityIndex];
-        const segment = baseSegment(entity, point);
-        if (state.draft.picks.some((pick) => pick.handle === entity.handle && pick.segment === segment)) return;
-        state.draft.picks.push({ handle: entity.handle, point: [point.x, point.y], ...(segment === undefined ? {} : { segment }) });
-        state.selectedBase = entityIndex;
-        draw();
-        if (state.draft.picks.length === 2) {
-            const value = Number(window.prompt(state.tool === 'fillet' ? 'Fillet radius (mm)' : 'Chamfer distance (mm)', '1'));
-            if (!Number.isFinite(value) || value <= 0) {
-                state.draft = null;
+        const items = currentList();
+        $('item-count').textContent = String(items.length);
+        $('list-empty').hidden = items.length > 0;
+        items.forEach((raw, index) => {
+            const item = raw && typeof raw === 'object' ? raw : {};
+            const li = document.createElement('li');
+            li.className = `item${state.selected === index ? ' selected' : ''}`;
+            li.tabIndex = 0;
+            const number = document.createElement('span');
+            number.className = 'item-number';
+            number.textContent = String(index + 1);
+            const main = document.createElement('div');
+            main.className = 'item-main';
+            const title = document.createElement('div');
+            title.className = 'item-title';
+            const summary = document.createElement('div');
+            summary.className = 'item-summary';
+            if (isSceneMode()) {
+                title.textContent = item.name || L('Body');
+                summary.textContent = sceneSummary(item);
+            } else {
+                const definition = opDef(item.op);
+                title.textContent = definition ? L(definition.label, definition.label) : item.op ? String(item.op) : L('invalid object');
+                summary.textContent = actionSummary(item);
+            }
+            main.append(title, summary);
+            li.append(number, main);
+            li.addEventListener('click', () => select(index));
+            li.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(index); }
+            });
+            list.append(li);
+        });
+    }
+    function updateButtons() {
+        const selected = isProfileMode() ? null : currentList()[state.selected];
+        $('dirty').hidden = !state.dirty;
+        $('duplicate-item').disabled = !selected || isProfileMode();
+        $('move-up').disabled = !selected || state.selected <= 0;
+        $('move-down').disabled = !selected || state.selected >= currentList().length - 1;
+        $('delete-item').disabled = !selected || isProfileMode();
+        let editorTitle = isProfileMode() ? L('Profiles') : L('Parameters');
+        if (selected) {
+            const label = isSceneMode() ? selected.name || L('Body') : opDef(selected.op)?.label ?? selected.op ?? L('invalid object');
+            editorTitle = `${state.selected + 1}. ${L(label, label)}`;
+        }
+        $('editor-title').textContent = editorTitle;
+        $('editor-badge').textContent = selected && !isSceneMode() ? L(opDef(selected.op)?.mode ?? '', opDef(selected.op)?.mode ?? '') : '';
+        updateHistory();
+    }
+    function select(index) {
+        if (state.pickKind) clearCornerTool();
+        flushEdit();
+        state.selected = index;
+        state.tab = 'params';
+        renderAll();
+    }
+    function setTab(tab) {
+        state.tab = tab;
+        for (const button of document.querySelectorAll('[data-tab]')) {
+            const active = button.dataset.tab === tab;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-selected', String(active));
+        }
+        for (const name of ['list', 'params', 'json', 'layers']) $(`tab-${name}`).hidden = state.tab !== name;
+    }
+
+    /* ---------------------------------------------------------------- forms */
+    function renderForm() {
+        setTab(state.tab);
+        const form = $('form');
+        form.replaceChildren();
+        $('form-empty').hidden = false;
+        if (isProfileMode()) {
+            $('form-empty').hidden = true;
+            renderProfileForm(form);
+            return;
+        }
+        const item = currentList()[state.selected];
+        if (!item) return;
+        $('form-empty').hidden = true;
+        if (isSceneMode()) renderSceneForm(form, item);
+        else renderActionForm(form, item);
+    }
+    function fieldRow(labelText, required) {
+        const row = document.createElement('div');
+        row.className = 'field-row';
+        const label = document.createElement('label');
+        label.textContent = labelText + (required ? ' *' : '');
+        return { row, label };
+    }
+    function hint(text) {
+        if (!text) return undefined;
+        const element = document.createElement('p');
+        element.className = 'hint';
+        element.textContent = text;
+        return element;
+    }
+    function renderField(field, value, change) {
+        const { row, label } = fieldRow(L(field.label, field.label), field.required);
+        switch (field.kind) {
+            case 'boolean': {
+                row.classList.add('inline');
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.checked = value === true;
+                input.addEventListener('change', () => change(input.checked));
+                label.prepend(input);
+                row.append(label);
+                break;
+            }
+            case 'number':
+            case 'integer': {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.inputMode = 'decimal';
+                input.step = field.kind === 'integer' ? '1' : String(field.step ?? 'any');
+                if (field.min !== undefined) input.min = String(field.min);
+                if (field.max !== undefined) input.max = String(field.max);
+                input.value = value === undefined || value === null || value === '' ? '' : String(value);
+                input.addEventListener('input', () => change(num(input.value)));
+                row.append(label, input);
+                break;
+            }
+            case 'text': {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.value = value === undefined || value === null ? '' : String(value);
+                input.addEventListener('input', () => change(input.value));
+                row.append(label, input);
+                break;
+            }
+            case 'choice': {
+                const select = document.createElement('select');
+                for (const choice of field.choices ?? []) {
+                    const option = document.createElement('option');
+                    option.value = choice.value;
+                    option.textContent = L(choice.label, choice.label);
+                    select.append(option);
+                }
+                const initial = value === undefined ? String(field.default ?? field.choices?.[0]?.value ?? '') : String(value);
+                select.value = initial;
+                if (initial && select.value !== initial) {
+                    const option = document.createElement('option');
+                    option.value = initial;
+                    option.textContent = initial;
+                    select.append(option);
+                    select.value = initial;
+                }
+                select.addEventListener('change', () => change(select.value));
+                row.append(label, select);
+                break;
+            }
+            case 'point':
+            case 'vector': {
+                let current = Array.isArray(value) ? [...value] : [...(field.default ?? [0, 0])];
+                const count = field.count ?? 2;
+                const axes = ['X', 'Y', 'Z'].slice(0, count);
+                const grid = document.createElement('div');
+                grid.className = 'number-grid';
+                grid.style.gridTemplateColumns = `repeat(${count}, minmax(0,1fr))`;
+                for (let index = 0; index < count; index += 1) {
+                    const cell = document.createElement('label');
+                    cell.textContent = axes[index];
+                    const input = document.createElement('input');
+                    input.type = 'number';
+                    input.step = 'any';
+                    input.value = isNumber(Number(current[index])) ? String(Number(current[index])) : '0';
+                    input.addEventListener('input', () => {
+                        const next = current.map(Number);
+                        next[index] = num(input.value);
+                        current = next;
+                        change(next);
+                    });
+                    cell.append(input);
+                    grid.append(cell);
+                }
+                row.append(label, grid);
+                break;
+            }
+            case 'axis': {
+                const validAxis = Array.isArray(value) && value.length === 2 && value.every((item) => Array.isArray(item));
+                let current = validAxis ? value.map((item) => [...item]) : [[0, 0], [100, 0]];
+                const grid = document.createElement('div');
+                grid.className = 'number-grid';
+                grid.style.gridTemplateColumns = '1fr 1fr';
+                current.forEach((point, pointIndex) => {
+                    const cell = document.createElement('label');
+                    cell.textContent = `${L('Point')} ${pointIndex + 1}`;
+                    const inputs = document.createElement('div');
+                    inputs.className = 'number-grid';
+                    inputs.style.gridTemplateColumns = '1fr 1fr';
+                    for (const axis of [0, 1]) {
+                        const input = document.createElement('input');
+                        input.type = 'number';
+                        input.step = 'any';
+                        input.value = isNumber(Number(point[axis])) ? String(Number(point[axis])) : '0';
+                        input.addEventListener('input', () => {
+                            const next = current.map((item) => [...item]);
+                            next[pointIndex][axis] = num(input.value);
+                            current = next;
+                            change(next);
+                        });
+                        inputs.append(input);
+                    }
+                    cell.append(inputs);
+                    grid.append(cell);
+                });
+                row.append(label, grid);
+                break;
+            }
+            case 'vertices': {
+                let current = Array.isArray(value)
+                    ? value.map((vertex) => (Array.isArray(vertex) ? [...vertex] : [0, 0, 0]))
+                    : [[0, 0, 0], [50, 0, 0]];
+                const table = document.createElement('table');
+                table.className = 'vertex-table';
+                const head = document.createElement('thead');
+                const headRow = document.createElement('tr');
+                for (const text of ['#', 'X', 'Y', L('Bulge'), '']) {
+                    const th = document.createElement('th');
+                    th.textContent = text;
+                    headRow.append(th);
+                }
+                head.append(headRow);
+                table.append(head);
+                const body = document.createElement('tbody');
+                current.forEach((vertex, index) => {
+                    const tr = document.createElement('tr');
+                    const number = document.createElement('td');
+                    number.textContent = String(index + 1);
+                    tr.append(number);
+                    for (const axis of [0, 1, 2]) {
+                        const cell = document.createElement('td');
+                        const input = document.createElement('input');
+                        input.type = 'number';
+                        input.step = 'any';
+                        input.value = isNumber(Number(vertex[axis])) ? String(Number(vertex[axis])) : axis === 2 ? '0' : '';
+                        input.addEventListener('input', () => {
+                            const next = current.map((item) => [...item]);
+                            next[index][axis] = num(input.value);
+                            if (axis === 2 && next[index][axis] === undefined) next[index][2] = 0;
+                            current = next;
+                            change(next);
+                        });
+                        cell.append(input);
+                        tr.append(cell);
+                    }
+                    const removeCell = document.createElement('td');
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.textContent = '×';
+                    remove.addEventListener('click', () => {
+                        if (current.length <= 2) return;
+                        change(current.filter((_, itemIndex) => itemIndex !== index));
+                        renderForm();
+                    });
+                    removeCell.append(remove);
+                    tr.append(removeCell);
+                    body.append(tr);
+                });
+                table.append(body);
+                row.append(label, table);
+                const add = document.createElement('button');
+                add.type = 'button';
+                add.textContent = `+ ${L('Add vertex')}`;
+                add.addEventListener('click', () => {
+                    change([...current, [0, 0, 0]]);
+                    renderForm();
+                });
+                row.append(add);
+                break;
+            }
+            case 'selection': {
+                row.append(label);
+                row.append(renderSelection(value, change));
+                break;
+            }
+            case 'picks': {
+                row.append(label);
+                row.append(renderPicks(value, field.count ?? 2, change));
+                break;
+            }
+            case 'items': {
+                const textarea = document.createElement('textarea');
+                textarea.value = Array.isArray(value) ? value.join('\n') : '';
+                textarea.addEventListener('input', () => change(textarea.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)));
+                row.append(label, textarea);
+                break;
+            }
+            case 'cells': {
+                const textarea = document.createElement('textarea');
+                textarea.value = Array.isArray(value)
+                    ? value.map((cells) => (Array.isArray(cells) ? cells.join(' | ') : String(cells))).join('\n')
+                    : '';
+                textarea.addEventListener('input', () => change(
+                    textarea.value
+                        .split(/\r?\n/)
+                        .filter((line) => line.length)
+                        .map((line) => line.split('|').map((cell) => cell.trim())),
+                ));
+                row.append(label, textarea);
+                break;
+            }
+            case 'layer': {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.value = value === undefined || value === null ? '' : String(value);
+                input.setAttribute('list', 'layer-names');
+                input.addEventListener('input', () => change(input.value));
+                row.append(label, input);
+                break;
+            }
+            default: {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.value = value === undefined || value === null ? '' : String(value);
+                input.addEventListener('input', () => change(input.value));
+                row.append(label, input);
+            }
+        }
+        const help = hint(field.help ? L(field.help, field.help) : '');
+        const control = row.querySelector('input, select, textarea');
+        if (control) {
+            if (!control.id) control.id = nextId(field.key);
+            label.htmlFor = control.id;
+        }
+        if (help) row.append(help);
+        return row;
+    }
+    function renderSelection(value, change) {
+        let selection = value && typeof value === 'object' ? { ...value } : {};
+        const box = document.createElement('div');
+        box.className = 'selection-box';
+        const manual = document.createElement('div');
+        manual.className = 'field-row';
+        const manualLabel = document.createElement('label');
+        manualLabel.textContent = L('Handles');
+        const handles = document.createElement('input');
+        handles.type = 'text';
+        handles.placeholder = 'AB, AC';
+        handles.value = Array.isArray(selection.handles) ? selection.handles.join(', ') : '';
+        handles.addEventListener('input', () => {
+            const next = { ...selection, handles: handles.value.split(/[\s,]+/).filter(Boolean).map((item) => item.toUpperCase()) };
+            if (!next.handles.length) delete next.handles;
+            selection = next;
+            change(next);
+        });
+        manual.append(manualLabel, handles);
+        const usePicked = document.createElement('button');
+        usePicked.type = 'button';
+        usePicked.textContent = `${L('Use picked')} (${state.picked.size})`;
+        usePicked.disabled = !state.picked.size;
+        usePicked.addEventListener('click', () => {
+            const next = { ...selection, handles: [...state.picked] };
+            selection = next;
+            change(next);
+            renderForm();
+        });
+        const layers = document.createElement('div');
+        layers.className = 'field-row';
+        const layersLabel = document.createElement('label');
+        layersLabel.textContent = L('Layers');
+        const layersInput = document.createElement('input');
+        layersInput.type = 'text';
+        layersInput.placeholder = 'OUTLINE, HOLES';
+        layersInput.value = Array.isArray(selection.layers) ? selection.layers.join(', ') : '';
+        layersInput.addEventListener('input', () => {
+            const next = { ...selection, layers: layersInput.value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean) };
+            if (!next.layers.length) delete next.layers;
+            selection = next;
+            change(next);
+        });
+        layers.append(layersLabel, layersInput);
+        const types = document.createElement('div');
+        types.className = 'field-row';
+        const typesLabel = document.createElement('label');
+        typesLabel.textContent = L('Entity types');
+        const typesInput = document.createElement('input');
+        typesInput.type = 'text';
+        typesInput.placeholder = 'CIRCLE, LWPOLYLINE';
+        typesInput.value = Array.isArray(selection.types) ? selection.types.join(', ') : '';
+        typesInput.addEventListener('input', () => {
+            const next = { ...selection, types: typesInput.value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean) };
+            if (!next.types.length) delete next.types;
+            selection = next;
+            change(next);
+        });
+        types.append(typesLabel, typesInput);
+        const flags = document.createElement('div');
+        flags.className = 'field-row inline';
+        for (const [key, labelText] of [
+            ['outer', 'Outer profiles'],
+            ['holes', 'Nested holes'],
+        ]) {
+            const label = document.createElement('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = selection[key] === true;
+            checkbox.addEventListener('change', () => {
+                const next = { ...selection };
+                if (checkbox.checked) next[key] = true;
+                else delete next[key];
+                selection = next;
+                change(next);
+            });
+            label.append(checkbox, document.createTextNode(L(labelText, labelText)));
+            flags.append(label);
+        }
+        box.append(manual, usePicked, layers, types, flags);
+        return box;
+    }
+    function renderPicks(value, count, change) {
+        let picks = Array.isArray(value) ? value.map((pick) => ({ ...pick })) : [];
+        const box = document.createElement('div');
+        box.className = 'selection-box pick-list';
+        if (state.picked.size && state.pickedPoint && picks.length < count) {
+            const usePicked = document.createElement('button');
+            usePicked.type = 'button';
+            usePicked.textContent = `${L('Use picked')} (${state.picked.size})`;
+            usePicked.addEventListener('click', () => {
+                const next = [...picks];
+                for (const handle of state.picked) {
+                    if (next.length >= count) break;
+                    next.push({ handle, point: [...state.pickedPoint] });
+                }
+                change(next);
+                renderForm();
+            });
+            box.append(usePicked);
+        }
+        picks.forEach((pick, index) => {
+            const row = document.createElement('div');
+            row.className = 'field-row';
+            const label = document.createElement('label');
+            label.textContent = `${L('Pick')} ${index + 1}`;
+            const handle = document.createElement('input');
+            handle.type = 'text';
+            handle.placeholder = 'AB';
+            handle.value = pick.handle ?? '';
+            handle.addEventListener('input', () => { picks[index].handle = handle.value.trim().toUpperCase(); change(picks); });
+            const x = document.createElement('input');
+            x.type = 'number';
+            x.placeholder = 'X';
+            x.value = pick.point?.[0] ?? '';
+            x.addEventListener('input', () => { picks[index].point = [num(x.value), num(picks[index].point?.[1])]; change(picks); });
+            const y = document.createElement('input');
+            y.type = 'number';
+            y.placeholder = 'Y';
+            y.value = pick.point?.[1] ?? '';
+            y.addEventListener('input', () => { picks[index].point = [num(picks[index].point?.[0]), num(y.value)]; change(picks); });
+            const segment = document.createElement('input');
+            segment.type = 'number';
+            segment.step = '1';
+            segment.placeholder = L('Segment');
+            segment.value = pick.segment ?? '';
+            segment.addEventListener('input', () => {
+                const value = num(segment.value);
+                if (value === undefined) delete picks[index].segment;
+                else picks[index].segment = value;
+                change(picks);
+            });
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.addEventListener('click', () => {
+                change(picks.filter((_, itemIndex) => itemIndex !== index));
+                renderForm();
+            });
+            row.append(label, handle, x, y, segment, remove);
+            box.append(row);
+        });
+        if (picks.length < count) {
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.textContent = `+ ${L('Add pick')}`;
+            add.addEventListener('click', () => {
+                change([...picks, { handle: '', point: [0, 0] }]);
+                renderForm();
+            });
+            box.append(add);
+        }
+        return box;
+    }
+    function renderActionForm(form, action) {
+        const definition = opDef(action.op);
+        if (!definition) return;
+        const section = document.createElement('div');
+        section.className = 'form-section';
+        const heading = document.createElement('h3');
+        heading.textContent = L(definition.label, definition.label);
+        section.append(heading);
+        for (const field of definition.fields) {
+            section.append(renderField(field, action[field.key], (value) => setActionField(field.key, value)));
+        }
+        form.append(section);
+        const help = hint(L(definition.description, definition.description));
+        if (help) form.append(help);
+    }
+    function setActionField(key, value) {
+        const action = state.actions[state.selected];
+        if (!action) return;
+        edit(() => {
+            if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete action[key];
+            else action[key] = value;
+        });
+    }
+    function setObjectField(key, value) {
+        const object = state.objects[state.selected];
+        if (!object) return;
+        edit(() => {
+            if (value === undefined || value === null || value === '') delete object[key];
+            else object[key] = value;
+        });
+    }
+    function actionSummary(action) {
+        if (!action || typeof action !== 'object') return L('invalid object');
+        const point = (value) => (isPoint(value) ? `${round(value[0])} / ${round(value[1])}` : '');
+        switch (action.op) {
+            case 'line':
+            case 'rectangle': return `${point(action.start)} → ${point(action.end)}`;
+            case 'circle':
+            case 'arc': return `${point(action.center)} · R ${round(action.radius)}`;
+            case 'lwpolyline': return `${Array.isArray(action.vertices) ? action.vertices.length : 0} ${L('vertices')}`;
+            case 'fillet': return `${L('Fillet')} · R ${round(action.radius)}`;
+            case 'chamfer': return `${L('Chamfer')} · ${round(action.distance)}`;
+            case 'layer': return action.name ?? '';
+            case 'fastener': return [action.standard, action.size].filter(Boolean).join(' · ');
+            default: return action.op;
+        }
+    }
+    function round(value) { return Number.isFinite(Number(value)) ? Number(Number(value).toFixed(3)).toLocaleString() : '—'; }
+
+    /* --------------------------------------------------------------- scene */
+    function sceneSummary(object) {
+        if (object.primitive !== undefined) {
+            const primitive = primitiveDef(object.primitive);
+            return primitive ? L(primitive.label, primitive.label) : String(object.primitive);
+        }
+        if (object.source !== undefined) return object.source || L('STEP or STL source');
+        const booleanLabels = { union: L('Union'), cut: L('Cut'), intersection: L('Intersection') };
+        const operation = booleanLabels[object.boolean] ?? object.boolean ?? '';
+        return `${L(operation, operation)} · ${object.base ?? ''} + ${object.tool ?? ''}`;
+    }
+    function renderSceneForm(form, object) {
+        const kind = object.primitive !== undefined ? 'primitive' : object.source !== undefined ? 'source' : 'boolean';
+        const section = document.createElement('div');
+        section.className = 'form-section';
+        const heading = document.createElement('h3');
+        heading.textContent = L('Body');
+        section.append(heading);
+        const nameRow = fieldRow(`${L('Name')}`, true);
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.id = nextId('body-name');
+        nameRow.label.htmlFor = nameInput.id;
+        nameInput.value = object.name ?? '';
+        nameInput.addEventListener('input', () => setObjectField('name', nameInput.value));
+        nameRow.row.append(nameRow.label, nameInput);
+        section.append(nameRow.row);
+        section.append(
+            renderField({ key: 'visible', label: 'Visible', kind: 'boolean' }, object.visible !== false, (value) =>
+                edit(() => {
+                    if (value) delete object.visible;
+                    else object.visible = false;
+                }),
+            ),
+        );
+        if (kind === 'primitive') {
+            const primitive = primitiveDef(object.primitive);
+            const select = document.createElement('select');
+            for (const item of state.primitives) {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = L(item.label, item.label);
+                select.append(option);
+            }
+            select.value = object.primitive;
+            const primitiveRow = fieldRow(L('Primitive'));
+            select.id = nextId('primitive');
+            primitiveRow.label.htmlFor = select.id;
+            select.addEventListener('change', () => {
+                const index = state.objects.indexOf(object);
+                const definition = primitiveDef(select.value);
+                const next = { name: object.name, primitive: select.value };
+                for (const field of definition?.fields ?? []) if (field.default !== undefined) next[field.key] = clone(field.default);
+                commit(() => { state.objects[index] = next; }, index);
+            });
+            primitiveRow.row.append(primitiveRow.label, select);
+            section.append(primitiveRow.row);
+            for (const field of primitive?.fields ?? []) section.append(renderField(field, object[field.key], (value) => setObjectField(field.key, value)));
+        } else if (kind === 'source') {
+            const row = fieldRow(L('STEP or STL source'), true);
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = nextId('body-source');
+            row.label.htmlFor = input.id;
+            input.value = object.source ?? '';
+            input.addEventListener('input', () => setObjectField('source', input.value));
+            row.row.append(row.label, input);
+            section.append(row.row);
+        } else {
+            const index = state.objects.indexOf(object);
+            const earlier = (index < 0 ? state.objects : state.objects.slice(0, index))
+                .map((item) => item.name)
+                .filter((name) => typeof name === 'string' && name.trim());
+            const booleanLabels = { union: L('Union'), cut: L('Cut'), intersection: L('Intersection') };
+            for (const [key, labelKey, values] of [
+                ['boolean', 'Boolean operation', ['union', 'cut', 'intersection']],
+                ['base', 'Base body', earlier],
+                ['tool', 'Tool body', earlier],
+            ]) {
+                const row = fieldRow(L(labelKey));
+                const select = document.createElement('select');
+                for (const value of values) {
+                    const option = document.createElement('option');
+                    option.value = value;
+                    option.textContent = key === 'boolean' ? booleanLabels[value] ?? L(value, value) : value;
+                    select.append(option);
+                }
+                const currentValue = object[key] ?? '';
+                select.value = currentValue;
+                if (currentValue && select.value !== currentValue) {
+                    const option = document.createElement('option');
+                    option.value = currentValue;
+                    option.textContent = currentValue;
+                    select.append(option);
+                    select.value = currentValue;
+                }
+                select.addEventListener('change', () => setObjectField(key, select.value));
+                select.id = nextId(key);
+                row.label.htmlFor = select.id;
+                row.row.append(row.label, select);
+                section.append(row.row);
+            }
+        }
+        form.append(section);
+        if (kind !== 'boolean') {
+            const transform = object.transform && typeof object.transform === 'object' ? object.transform : {};
+            const setTransform = (key, value) => {
+                edit(() => {
+                    const next = object.transform && typeof object.transform === 'object' ? { ...object.transform } : {};
+                    if (value === undefined || value === '' || (Array.isArray(value) && !value.length)) delete next[key];
+                    else next[key] = value;
+                    if (Object.keys(next).length) object.transform = next;
+                    else delete object.transform;
+                });
+            };
+            const transformSection = document.createElement('div');
+            transformSection.className = 'form-section';
+            const transformHeading = document.createElement('h3');
+            transformHeading.textContent = L('Transform');
+            transformSection.append(transformHeading);
+            transformSection.append(renderField(
+                { key: 'translate', label: 'Translation (X, Y, Z)', kind: 'vector', count: 3 },
+                Array.isArray(transform.translate) ? transform.translate : [0, 0, 0],
+                (value) => setTransform('translate', value),
+            ));
+            transformSection.append(renderField(
+                { key: 'scale', label: 'Scale', kind: 'number', min: 1e-9, step: 0.01 },
+                transform.scale,
+                (value) => setTransform('scale', value),
+            ));
+            let rotation = Array.isArray(transform.rotate) ? transform.rotate : [];
+            for (const axisName of ['X', 'Y', 'Z']) {
+                const current = rotation.find((entry) => Array.isArray(entry) && entry[0] === axisName);
+                transformSection.append(renderField(
+                    { key: `rotate${axisName}`, label: `Rotate ${axisName} (degrees)`, kind: 'number', step: 0.01 },
+                    current?.[1] ?? 0,
+                    (value) => {
+                        const next = rotation.filter((entry) => !Array.isArray(entry) || entry[0] !== axisName);
+                        if (value) next.push([axisName, value]);
+                        rotation = next;
+                        setTransform('rotate', next.length ? next : undefined);
+                    },
+                ));
+            }
+            const mirrorRow = fieldRow(L('Mirror axis'));
+            const mirror = document.createElement('select');
+            for (const value of ['', 'X', 'Y', 'Z']) {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = value || L('None');
+                mirror.append(option);
+            }
+            mirror.value = transform.mirror ?? '';
+            mirror.id = nextId('mirror');
+            mirrorRow.label.htmlFor = mirror.id;
+            mirror.addEventListener('change', () => setTransform('mirror', mirror.value || undefined));
+            mirrorRow.row.append(mirrorRow.label, mirror);
+            transformSection.append(mirrorRow.row);
+            form.append(transformSection);
+        }
+    }
+
+    /* ------------------------------------------------------------- profiles */
+    function renderProfileForm(form) {
+        if (!state.profile) state.profile = { operation: state.mode === 'revolve' ? 'revolve' : 'extrude', source: state.source, handles: [], plane: 'XY' };
+        const profile = state.profile;
+        const section = document.createElement('div');
+        section.className = 'form-section';
+        const heading = document.createElement('h3');
+        heading.textContent = L('Profiles');
+        section.append(heading);
+        const handlesRow = fieldRow(L('Handles'), true);
+        const handles = document.createElement('input');
+        handles.type = 'text';
+        handles.placeholder = 'AB, AC';
+        handles.id = nextId('handles');
+        handlesRow.label.htmlFor = handles.id;
+        handles.value = Array.isArray(profile.handles) ? profile.handles.join(', ') : typeof profile.handles === 'string' ? profile.handles : '';
+        handles.addEventListener('input', () =>
+            edit(() => {
+                state.profile.handles = handles.value.split(/[\s,]+/).filter(Boolean).map((item) => item.toUpperCase());
+            }),
+        );
+        handlesRow.row.append(handlesRow.label, handles);
+        section.append(handlesRow.row);
+        const planeRow = fieldRow(L('Construction plane'));
+        const plane = document.createElement('select');
+        for (const value of ['XY', 'XZ', 'YZ']) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = value;
+            plane.append(option);
+        }
+        plane.id = nextId('plane');
+        planeRow.label.htmlFor = plane.id;
+        plane.value = profile.plane ?? 'XY';
+        plane.addEventListener('change', () => commit(() => { state.profile.plane = plane.value; }));
+        planeRow.row.append(planeRow.label, plane);
+        section.append(planeRow.row);
+        if (state.mode === 'extrude') {
+            section.append(renderField(
+                { key: 'thickness', label: 'Extrusion depth (mm)', kind: 'number', min: 1e-9, step: 0.01 },
+                profile.thickness,
+                (value) => edit(() => {
+                    if (value === undefined) delete state.profile.thickness;
+                    else state.profile.thickness = value;
+                }),
+            ));
+        } else {
+            const axisRow = fieldRow(L('Revolution axis'));
+            const axis = document.createElement('select');
+            for (const value of ['X', 'Y']) {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = value;
+                axis.append(option);
+            }
+            axis.id = nextId('axis');
+            axisRow.label.htmlFor = axis.id;
+            axis.value = profile.axis ?? 'X';
+            axis.addEventListener('change', () => commit(() => { state.profile.axis = axis.value; }));
+            axisRow.row.append(axisRow.label, axis);
+            section.append(axisRow.row);
+            section.append(renderField(
+                { key: 'angle', label: 'Revolution angle (degrees)', kind: 'number', min: 1e-9, max: 360, step: 0.01 },
+                profile.angle,
+                (value) => edit(() => {
+                    if (value === undefined) delete state.profile.angle;
+                    else state.profile.angle = value;
+                }),
+            ));
+        }
+        form.append(section);
+    }
+
+    /* ---------------------------------------------------------------- JSON */
+    function documentValue() {
+        if (isSceneMode()) return { version: 1, objects: state.objects };
+        if (isProfileMode()) return state.profile;
+        return { version: 1, actions: state.actions };
+    }
+    function renderJson() {
+        $('json').value = JSON.stringify(documentValue(), null, 2);
+    }
+    function renderLayerNames() {
+        const names = new Set(['0']);
+        for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
+        for (const action of state.actions) if (action && action.op === 'layer' && action.name) names.add(String(action.name));
+        $('layer-names').replaceChildren(...[...names].sort().map((name) => {
+            const option = document.createElement('option');
+            option.value = name;
+            return option;
+        }));
+    }
+    function layerNames() {
+        const names = new Set(['0']);
+        for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
+        for (const entity of state.base.entities ?? []) if (entity && typeof entity.layer === 'string') names.add(entity.layer);
+        for (const profile of state.base.profiles ?? []) if (profile && typeof profile.layer === 'string') names.add(profile.layer);
+        for (const action of state.actions) {
+            if (!action || typeof action !== 'object') continue;
+            if (typeof action.layer === 'string') names.add(action.layer);
+            if (action.op === 'layer' && typeof action.name === 'string') names.add(action.name);
+        }
+        for (const name of state.hiddenLayers) names.add(name);
+        const current = state.currentLayer.trim();
+        if (current) names.add(current);
+        return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    }
+    function renderLayerList() {
+        const list = $('layer-list');
+        if (!list) return;
+        const counts = new Map();
+        for (const entity of state.base.entities ?? []) {
+            const name = layerName(entity?.layer);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+        for (const action of state.actions) {
+            if (!action || typeof action !== 'object') continue;
+            const name = layerName(action.layer);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+        for (const profile of state.base.profiles ?? []) {
+            const name = layerName(profile?.layer);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+        const names = layerNames();
+        const query = ($('layer-search').value || '').trim().toLowerCase();
+        const visibleNames = query ? names.filter((name) => name.toLowerCase().includes(query)) : names;
+        const current = state.currentLayer || '0';
+        $('current-layer-name').textContent = current;
+        $('layer-count').textContent = String(names.length);
+        list.replaceChildren(...visibleNames.map((name) => {
+            const item = document.createElement('li');
+            item.className = `layer-item${name === current ? ' current' : ''}`;
+            const toggle = document.createElement('input');
+            toggle.type = 'checkbox';
+            toggle.checked = !state.hiddenLayers.has(name);
+            toggle.setAttribute('aria-label', name);
+            toggle.addEventListener('change', () => {
+                if (toggle.checked) state.hiddenLayers.delete(name);
+                else state.hiddenLayers.add(name);
+                persistDraft();
+                renderLayerList();
+                draw();
+            });
+            const label = document.createElement('button');
+            label.type = 'button';
+            label.className = 'layer-name';
+            label.textContent = name;
+            label.title = name;
+            const choose = () => {
+                state.currentLayer = name;
+                state.hiddenLayers.delete(name);
+                persistDraft();
+                renderLayerList();
+                status(template('Current layer: {0}', name), 'ok');
+            };
+            label.addEventListener('click', (event) => {
+                event.stopPropagation();
+                choose();
+            });
+            const count = document.createElement('span');
+            count.className = 'layer-count';
+            count.textContent = String(counts.get(name) ?? 0);
+            item.append(toggle, label, count);
+            item.addEventListener('click', (event) => {
+                if (event.target === toggle) return;
+                choose();
+            });
+            return item;
+        }));
+    }
+
+    /* ---------------------------------------------------------------- 3D */
+    async function setup3d() {
+        if (!isSceneMode() || state.view3d || state.threeLoading) return;
+        if (!state.threeUri) {
+            update3dNotice();
+            return;
+        }
+        state.threeLoading = true;
+        try {
+            const THREE = await import(state.threeUri);
+            const canvas = $('three-canvas');
+            const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setClearColor(0x000000, 0);
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000);
+            camera.up.set(0, 0, 1);
+            const controls = new THREE.OrbitControls(camera, canvas);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.08;
+            camera.position.set(220, -260, 180);
+            controls.target.set(0, 0, 0);
+            controls.update();
+            scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+            const key = new THREE.DirectionalLight(0xffffff, 2.2);
+            key.position.set(80, -120, 180);
+            scene.add(key);
+            const fill = new THREE.DirectionalLight(0xaac4e0, 0.8);
+            fill.position.set(-120, 80, 60);
+            scene.add(fill);
+            const grid = new THREE.GridHelper(600, 30, 0x4b5563, 0x343a40);
+            grid.rotation.x = Math.PI / 2;
+            scene.add(grid);
+            const group = new THREE.Group();
+            scene.add(group);
+            state.view3d = { THREE, renderer, scene, camera, controls, group, lastCount: -1, cube: null };
+            let cube = null;
+            if (state.cubeUri) {
+                try {
+                    const module = await import(state.cubeUri);
+                    cube = module.viewCube(
+                        $('viewport3d'),
+                        (position) => {
+                            const distance = camera.position.distanceTo(controls.target) || 1;
+                            const direction = new THREE.Vector3(
+                                Number(position?.x) || 0,
+                                Number(position?.y) || 0,
+                                Number(position?.z) || 0,
+                            );
+                            if (!direction.lengthSq()) return;
+                            // Keep a stable screen-up direction at the top/bottom poles.
+                            if (Math.abs(direction.x) < 1e-9 && Math.abs(direction.y) < 1e-9) direction.y = -1e-6;
+                            camera.position.copy(controls.target).add(direction.normalize().multiplyScalar(distance));
+                            camera.up.set(0, 0, 1);
+                            camera.lookAt(controls.target);
+                            controls.update();
+                            cube?.draw(camera);
+                        },
+                        (x, y) => {
+                            controls.rotateLeft(x * 0.012);
+                            controls.rotateUp(y * 0.012);
+                            controls.update();
+                            cube?.draw(camera);
+                        },
+                    );
+                    state.view3d.cube = cube;
+                } catch {
+                    cube = null;
+                    state.view3d.cube = null;
+                }
+            }
+            const resize = () => {
+                const width = canvas.clientWidth || 1;
+                const height = canvas.clientHeight || 1;
+                renderer.setSize(width, height, false);
+                camera.aspect = width / height;
+                camera.updateProjectionMatrix();
+            };
+            new ResizeObserver(resize).observe(canvas);
+            resize();
+            const animate = () => {
+                if (!state.view3d) return;
+                if (!document.hidden) {
+                    state.view3d.controls.update();
+                    state.view3d.renderer.render(state.view3d.scene, state.view3d.camera);
+                    state.view3d.cube?.draw(state.view3d.camera);
+                }
+                requestAnimationFrame(animate);
+            };
+            animate();
+            sync3d(true);
+        } catch (error) {
+            state.view3d?.cube?.dispose?.();
+            state.view3d = null;
+            status(`3D: ${error instanceof Error ? error.message : String(error)}`, 'error');
+            update3dNotice();
+        } finally {
+            state.threeLoading = false;
+        }
+    }
+
+    function update3dNotice() {
+        const target = $('three-status');
+        if (!target) return;
+        if (!isSceneMode()) {
+            target.textContent = '';
+            target.hidden = true;
+            return;
+        }
+        if (!state.threeUri) {
+            target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
+        } else if (state.objects.some((object) => object && (object.source !== undefined || object.boolean !== undefined))) {
+            target.textContent = L('Schematic preview: STEP/STL sources are not rendered and boolean results are approximate.');
+        } else {
+            target.textContent = '';
+        }
+        target.hidden = !target.textContent;
+    }
+
+    function setWireframe(THREE, target, color) {
+        target.traverse((item) => {
+            if (!item.isMesh) return;
+            const previous = item.material;
+            if (Array.isArray(previous)) previous.forEach((material) => material.dispose?.());
+            else previous?.dispose?.();
+            item.material = new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.55, depthWrite: false });
+        });
+    }
+
+    function disposeGroup(group) {
+        for (const child of [...group.children]) {
+            group.remove(child);
+            child.traverse?.((item) => {
+                item.geometry?.dispose?.();
+                if (Array.isArray(item.material)) item.material.forEach((material) => material.dispose?.());
+                else item.material?.dispose?.();
+            });
+        }
+    }
+
+    function primitiveMesh(THREE, object) {
+        let geometry;
+        let z = 0;
+        const value = (key, fallback = 0) => {
+            const number = Number(object[key]);
+            return Number.isFinite(number) ? number : fallback;
+        };
+        switch (object.primitive) {
+            case 'box': {
+                const size = Array.isArray(object.size) ? object.size.map(Number) : [70, 50, 10];
+                geometry = new THREE.BoxGeometry(Math.abs(size[0]) || 1, Math.abs(size[1]) || 1, Math.abs(size[2]) || 1);
+                z = (Number(size[2]) || 1) / 2;
+                break;
+            }
+            case 'cylinder': {
+                const radius = value('radius', 20);
+                const height = value('height', 40);
+                geometry = new THREE.CylinderGeometry(radius, radius, Math.abs(height) || 1, 32);
+                geometry.rotateX(Math.PI / 2);
+                z = height / 2;
+                break;
+            }
+            case 'sphere':
+                geometry = new THREE.SphereGeometry(value('radius', 20), 32, 16);
+                break;
+            case 'cone':
+            case 'pyramid': {
+                const radius = value('radius', 20);
+                const top = value('top_radius', 0);
+                const height = value('height', 40);
+                const sides = object.primitive === 'pyramid' ? Math.max(3, value('sides', 4)) : 32;
+                geometry = new THREE.CylinderGeometry(Math.max(0, top), Math.max(0, radius), Math.abs(height) || 1, sides);
+                geometry.rotateX(Math.PI / 2);
+                z = height / 2;
+                break;
+            }
+            case 'torus':
+                geometry = new THREE.TorusGeometry(value('major_radius', 25), value('minor_radius', 5), 16, 48);
+                geometry.rotateX(Math.PI / 2);
+                break;
+            case 'prism': {
+                const height = value('height', 40);
+                geometry = new THREE.CylinderGeometry(
+                    value('radius', 20),
+                    value('radius', 20),
+                    Math.abs(height) || 1,
+                    Math.max(3, value('sides', 6)),
+                );
+                geometry.rotateX(Math.PI / 2);
+                z = height / 2;
+                break;
+            }
+            default:
+                return undefined;
+        }
+        const material = new THREE.MeshStandardMaterial({
+            color: state.selected >= 0 && state.objects[state.selected] === object ? 0xe8a33d : 0xaebfd1,
+            metalness: 0.15,
+            roughness: 0.62,
+            transparent: object.visible === false,
+            opacity: object.visible === false ? 0.25 : 1,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.z = z;
+        return mesh;
+    }
+
+    function applyTransform3d(THREE, target, transform) {
+        if (!transform || typeof transform !== 'object') return;
+        if (Array.isArray(transform.translate) && transform.translate.length === 3) {
+            target.position.x += Number(transform.translate[0]) || 0;
+            target.position.y += Number(transform.translate[1]) || 0;
+            target.position.z += Number(transform.translate[2]) || 0;
+        }
+        if (Array.isArray(transform.rotate)) {
+            for (const entry of transform.rotate) {
+                if (!Array.isArray(entry) || entry.length < 2) continue;
+                const axis = String(entry[0]).toUpperCase();
+                const radians = (Number(entry[1]) || 0) * RAD;
+                if (axis === 'X') target.rotateX(radians);
+                else if (axis === 'Y') target.rotateY(radians);
+                else if (axis === 'Z') target.rotateZ(radians);
+            }
+        }
+        if (transform.mirror && ['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase())) {
+            const axis = String(transform.mirror).toLowerCase();
+            target.scale[axis] *= -1;
+        }
+        const scale = Number(transform.scale);
+        if (Number.isFinite(scale) && scale > 0) target.scale.multiplyScalar(scale);
+    }
+
+    function sync3d(forceFit = false) {
+        const view = state.view3d;
+        if (!view || !isSceneMode()) return;
+        const { THREE, group } = view;
+        disposeGroup(group);
+        const byName = new Map(state.objects.map((object) => [object.name, object]));
+        const build = (object, depth = 0) => {
+            if (!object || depth > 12) return undefined;
+            if (object.primitive) {
+                const mesh = primitiveMesh(THREE, object);
+                if (mesh) applyTransform3d(THREE, mesh, object.transform);
+                return mesh;
+            }
+            if (object.boolean) {
+                const mode = String(object.boolean);
+                const base = byName.get(String(object.base ?? ''));
+                if (!base) return undefined;
+                const baseMesh = build(base, depth + 1);
+                if (!baseMesh) return undefined;
+                const tool = byName.get(String(object.tool ?? ''));
+                const toolMesh = tool ? build(tool, depth + 1) : undefined;
+                const holder = new THREE.Group();
+                if (mode === 'intersection') {
+                    setWireframe(THREE, baseMesh, 0x9fb4c9);
+                    holder.add(baseMesh);
+                    if (toolMesh) {
+                        setWireframe(THREE, toolMesh, 0xe8a33d);
+                        holder.add(toolMesh);
+                    }
+                } else if (mode === 'cut') {
+                    holder.add(baseMesh);
+                    if (toolMesh) {
+                        setWireframe(THREE, toolMesh, 0xe8a33d);
+                        holder.add(toolMesh);
+                    }
+                } else {
+                    holder.add(baseMesh);
+                    if (toolMesh) holder.add(toolMesh);
+                }
+                applyTransform3d(THREE, holder, object.transform);
+                return holder;
+            }
+            return undefined;
+        };
+        for (const object of state.objects) {
+            if (!object || object.source) continue;
+            const mesh = build(object);
+            if (mesh) group.add(mesh);
+        }
+        if (group.children.length && (forceFit || view.lastCount !== state.objects.length)) {
+            fit3d();
+        }
+        view.lastCount = state.objects.length;
+        update3dNotice();
+    }
+
+    function fit3d() {
+        const view = state.view3d;
+        if (!view) return;
+        const { THREE, camera, controls, group } = view;
+        const box = new THREE.Box3().setFromObject(group);
+        if (box.isEmpty()) {
+            camera.position.set(220, -260, 180);
+            controls.target.set(0, 0, 0);
+            controls.update();
+            return;
+        }
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const extent = Math.max(size.x, size.y, size.z, 1);
+        camera.position.set(center.x + extent * 1.3, center.y - extent * 1.5, center.z + extent * 1.1);
+        camera.near = Math.max(0.01, extent / 1000);
+        camera.far = Math.max(1000, extent * 100);
+        camera.updateProjectionMatrix();
+        controls.target.copy(center);
+        controls.update();
+    }
+
+    /* -------------------------------------------------------------- canvas */
+    function size() {
+        const rect = rectOf();
+        const ratio = window.devicePixelRatio || 1;
+        if (canvas.width !== Math.round(rect.width * ratio) || canvas.height !== Math.round(rect.height * ratio)) {
+            canvas.width = Math.max(1, Math.round(rect.width * ratio));
+            canvas.height = Math.max(1, Math.round(rect.height * ratio));
+        }
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        return { width: rect.width, height: rect.height };
+    }
+    function toWorld(clientX, clientY) {
+        const rect = rectOf();
+        return {
+            x: (clientX - rect.left - rect.width / 2) / state.scale + state.pan.x,
+            y: -(clientY - rect.top - rect.height / 2) / state.scale + state.pan.y,
+        };
+    }
+    function toScreen(x, y) {
+        const rect = rectOf();
+        return { x: (x - state.pan.x) * state.scale + rect.width / 2, y: -(y - state.pan.y) * state.scale + rect.height / 2 };
+    }
+    function gridStep() {
+        if (state.gridSize > 0) return state.gridSize;
+        const target = 70 / state.scale;
+        const power = 10 ** Math.floor(Math.log10(target));
+        for (const factor of [1, 2, 5]) if (power * factor >= target) return power * factor;
+        return power * 10;
+    }
+    function theme() {
+        if (state.theme) return state.theme;
+        const style = getComputedStyle(document.body);
+        const read = (name, fallback) => style.getPropertyValue(name) || fallback;
+        state.theme = {
+            border: read('--vscode-panel-border', '#333'),
+            focus: read('--vscode-focusBorder', '#007fd4'),
+            fg: read('--vscode-editor-foreground', '#ccc'),
+            surface: read('--vscode-editor-background', '#1e1e1e'),
+            orange: read('--vscode-charts-orange', '#f90'),
+            blue: read('--vscode-charts-blue', '#3794ff'),
+            ok: read('--vscode-testing-iconPassed', '#73c991'),
+            font: read('--vscode-editor-font-family', 'monospace'),
+        };
+        return state.theme;
+    }
+    function draw() {
+        if (state.drawQueued) return;
+        state.drawQueued = true;
+        requestAnimationFrame(() => {
+            state.drawQueued = false;
+            paint();
+        });
+    }
+    function paint() {
+        if (isSceneMode()) return;
+        paintRect = canvas.getBoundingClientRect();
+        const { width, height } = size();
+        ctx.clearRect(0, 0, width, height);
+        drawGrid(width, height);
+        const profileHandles = new Set(
+            (Array.isArray(state.profile?.handles) ? state.profile.handles : []).map((handle) => String(handle).toUpperCase()),
+        );
+        const deleted = deletedBaseHandles();
+        for (const entity of state.base.entities ?? []) {
+            if (!isLayerVisible(entity.layer) || deleted.has(String(entity.handle).toUpperCase())) continue;
+            drawEntity(entity, state.picked.has(entity.handle) || profileHandles.has(entity.handle));
+        }
+        for (const action of state.actions) {
+            if (!action || typeof action !== 'object') continue;
+            if (!isLayerVisible(action.layer)) continue;
+            drawAction(action, state.selected >= 0 && state.actions[state.selected] === action);
+        }
+        if (state.picked.size && state.pickedPoint) {
+            ctx.fillStyle = theme().orange;
+            marker(state.pickedPoint, 4);
+        }
+        if (state.hoverEdge) {
+            if (state.hoverEdge.action !== undefined) drawActionEdgeHighlight(state.hoverEdge, theme().blue, 3);
+            else drawEdgeHighlight(state.hoverEdge, theme().blue, 3);
+        }
+        for (const pick of state.pendingPicks) {
+            if (pick.action !== undefined) drawActionEdgeHighlight(pick, theme().orange, 3);
+            else drawEdgeHighlight(pick, theme().orange, 3);
+        }
+        for (const pick of state.pendingPicks) {
+            if (pick && isPoint(pick.point)) {
+                ctx.fillStyle = theme().orange;
+                marker(pick.point, 4);
+            }
+        }
+        drawDraft();
+        drawPointer(width, height);
+        paintRect = null;
+    }
+    function drawGrid(width, height) {
+        const colors = theme();
+        const min = toWorld(0, height);
+        const max = toWorld(width, 0);
+        const step = gridStep();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = colors.border;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        for (let x = Math.ceil(min.x / step) * step; x <= max.x; x += step) {
+            const point = toScreen(x, 0);
+            ctx.moveTo(point.x, 0); ctx.lineTo(point.x, height);
+        }
+        for (let y = Math.ceil(min.y / step) * step; y <= max.y; y += step) {
+            const point = toScreen(0, y);
+            ctx.moveTo(0, point.y); ctx.lineTo(width, point.y);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        const origin = toScreen(0, 0);
+        ctx.strokeStyle = colors.focus;
+        ctx.beginPath();
+        ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, height);
+        ctx.moveTo(0, origin.y); ctx.lineTo(width, origin.y);
+        ctx.stroke();
+    }
+    function drawEntity(entity, selected, preview = false) {
+        const colors = theme();
+        if (selected) {
+            ctx.save();
+            ctx.strokeStyle = colors.orange;
+            ctx.globalAlpha = 0.22;
+            ctx.lineWidth = 8;
+            ctx.setLineDash([]);
+            for (const segment of entity.segments ?? []) drawSegment(segment);
+            ctx.restore();
+        }
+        ctx.strokeStyle = preview ? colors.ok : selected ? colors.orange : colors.fg;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = selected ? 2.4 : preview ? 1.6 : 1.1;
+        ctx.globalAlpha = selected || preview ? 1 : 0.72;
+        for (const segment of entity.segments ?? []) drawSegment(segment);
+        if (entity.text) {
+            const point = toScreen(entity.text.insert[0], entity.text.insert[1]);
+            ctx.font = `${Math.max(8, entity.text.height * state.scale)}px ${colors.font}`;
+            ctx.fillText(entity.text.value, point.x, point.y);
+        }
+        if (entity.insert) marker(entity.insert, 3);
+        ctx.globalAlpha = 1;
+    }
+    function drawAction(action, selected) {
+        if (!action || typeof action !== 'object') return;
+        const colors = theme();
+        const corner = action.op === 'fillet' || action.op === 'chamfer' ? cornerGeometry(action) : undefined;
+        if (corner) {
+            ctx.save();
+            ctx.strokeStyle = colors.surface;
+            ctx.lineWidth = 3;
+            ctx.setLineDash([]);
+            for (const [start, end] of corner.trims) drawSegment({ kind: 'line', start, end });
+            ctx.restore();
+        }
+        ctx.strokeStyle = selected ? colors.orange : colors.blue;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = selected ? 2.2 : 1.25;
+        if (selected) {
+            ctx.save();
+            ctx.strokeStyle = colors.orange;
+            ctx.globalAlpha = 0.22;
+            ctx.lineWidth = 8;
+            ctx.setLineDash([]);
+            for (const segment of corner ? corner.segments : actionSegments(action)) drawSegment(segment);
+            ctx.restore();
+        }
+        for (const segment of corner ? corner.segments : actionSegments(action)) drawSegment(segment);
+        if (action.op === 'fastener') marker([Number(action.x) || 0, Number(action.y) || 0], 4);
+    }
+    function deletedBaseHandles() {
+        const handles = new Set();
+        for (const action of state.actions) {
+            if (!action || action.op !== 'delete' || !action.select || !Array.isArray(action.select.handles)) continue;
+            for (const handle of action.select.handles) handles.add(String(handle).toUpperCase());
+        }
+        return handles;
+    }
+    function entitiesByHandle(handle) {
+        const target = String(handle).toUpperCase();
+        return (state.base.entities ?? []).filter((entity) => String(entity?.handle).toUpperCase() === target);
+    }
+    function entityByHandle(handle) {
+        return entitiesByHandle(handle)[0];
+    }
+    function nearestSegment(entities, point) {
+        let best;
+        let bestDistance = Infinity;
+        for (const entity of entities) {
+            for (const segment of entity.segments ?? []) {
+                const near = nearestOnSegment({ x: point[0], y: point[1] }, segment);
+                const distance = Math.hypot(near[0] - point[0], near[1] - point[1]);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = segment;
+                }
+            }
+        }
+        return best;
+    }
+    function drawEdgeHighlight(target, color, width) {
+        if (!target) return;
+        const entities = entitiesByHandle(target.handle).filter((entity) => isLayerVisible(entity.layer));
+        if (!entities.length) return;
+        let segment;
+        if (isPoint(target.point)) segment = nearestSegment(entities, target.point);
+        else if (Number.isInteger(target.segmentIndex)) segment = (entities[0].segments ?? [])[target.segmentIndex];
+        if (!segment) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([]);
+        drawSegment(segment);
+        ctx.restore();
+    }
+    function drawActionEdgeHighlight(target, color, width) {
+        if (!target) return;
+        const action = state.actions[target.action];
+        if (!action || !isLayerVisible(action.layer)) return;
+        const segment = (actionSegments(action) ?? [])[target.segment];
+        if (!segment) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([]);
+        drawSegment(segment);
+        ctx.restore();
+    }
+    function pickSegment(pick) {
+        if (!pick || typeof pick !== 'object') return undefined;
+        const entities = entitiesByHandle(pick.handle).filter((entity) => isLayerVisible(entity.layer));
+        if (!entities.length) return undefined;
+        if (isPoint(pick.point)) return nearestSegment(entities, pick.point);
+        if (Number.isInteger(pick.segment)) {
+            for (const entity of entities) {
+                const segment = (entity.segments ?? [])[pick.segment];
+                if (segment) return segment;
+            }
+        }
+        return (entities[0].segments ?? [])[0];
+    }
+    function lineIntersection(a, b) {
+        const x1 = a.start[0];
+        const y1 = a.start[1];
+        const x2 = a.end[0];
+        const y2 = a.end[1];
+        const x3 = b.start[0];
+        const y3 = b.start[1];
+        const x4 = b.end[0];
+        const y4 = b.end[1];
+        const dx1 = x2 - x1;
+        const dy1 = y2 - y1;
+        const dx2 = x4 - x3;
+        const dy2 = y4 - y3;
+        const denominator = dx1 * dy2 - dy1 * dx2;
+        if (Math.abs(denominator) < 1e-9) return undefined;
+        const t = ((x3 - x1) * dy2 - (y3 - y1) * dx2) / denominator;
+        return [x1 + dx1 * t, y1 + dy1 * t];
+    }
+    function cornerDirection(center, pick, segment) {
+        let dx = 0;
+        let dy = 0;
+        if (isPoint(pick.point)) {
+            dx = pick.point[0] - center[0];
+            dy = pick.point[1] - center[1];
+        }
+        if (Math.hypot(dx, dy) < 1e-6) {
+            const startDistance = Math.hypot(segment.start[0] - center[0], segment.start[1] - center[1]);
+            const endDistance = Math.hypot(segment.end[0] - center[0], segment.end[1] - center[1]);
+            const end = startDistance >= endDistance ? segment.start : segment.end;
+            dx = end[0] - center[0];
+            dy = end[1] - center[1];
+        }
+        const length = Math.hypot(dx, dy);
+        if (length < 1e-9) return undefined;
+        return [dx / length, dy / length];
+    }
+    function cornerGeometry(action) {
+        if (!action || (action.op !== 'fillet' && action.op !== 'chamfer')) return undefined;
+        const picks = Array.isArray(action.picks) ? action.picks : [];
+        if (picks.length < 2) return undefined;
+        const first = pickSegment(picks[0]);
+        const second = pickSegment(picks[1]);
+        if (!first || !second || first.kind !== 'line' || second.kind !== 'line') return undefined;
+        const corner = lineIntersection(first, second);
+        if (!corner) return undefined;
+        const u1 = cornerDirection(corner, picks[0], first);
+        const u2 = cornerDirection(corner, picks[1], second);
+        if (!u1 || !u2) return undefined;
+        const dot = Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]));
+        const angle = Math.acos(dot);
+        if (angle < 1e-3 || Math.PI - angle < 1e-3) return undefined;
+        const cross = u1[0] * u2[1] - u1[1] * u2[0];
+        if (action.op === 'chamfer') {
+            const distance = Number(action.distance);
+            if (!(distance > 0)) return undefined;
+            const start = [corner[0] + u1[0] * distance, corner[1] + u1[1] * distance];
+            const end = [corner[0] + u2[0] * distance, corner[1] + u2[1] * distance];
+            return { segments: [{ kind: 'line', start, end }], trims: [[corner, start], [corner, end]] };
+        }
+        const radius = Number(action.radius);
+        if (!(radius > 0)) return undefined;
+        const tangent = radius / Math.tan(angle / 2);
+        if (!Number.isFinite(tangent) || tangent <= 0) return undefined;
+        const start = [corner[0] + u1[0] * tangent, corner[1] + u1[1] * tangent];
+        const end = [corner[0] + u2[0] * tangent, corner[1] + u2[1] * tangent];
+        const bisector = [u1[0] + u2[0], u1[1] + u2[1]];
+        const bisectorLength = Math.hypot(bisector[0], bisector[1]);
+        if (bisectorLength < 1e-6) return undefined;
+        const offset = radius / Math.sin(angle / 2);
+        const center = [corner[0] + (bisector[0] / bisectorLength) * offset, corner[1] + (bisector[1] / bisectorLength) * offset];
+        const angleOf = (point) => (Math.atan2(point[1] - center[1], point[0] - center[0]) * 180) / Math.PI;
+        return {
+            segments: [
+                {
+                    kind: 'arc',
+                    center,
+                    radius,
+                    startAngle: angleOf(start),
+                    endAngle: angleOf(end),
+                    counterClockwise: cross < 0,
+                    start,
+                    end,
+                },
+            ],
+            trims: [[corner, start], [corner, end]],
+        };
+    }
+    function actionSegments(action) {
+        if (!action || typeof action !== 'object') return [];
+        switch (action.op) {
+            case 'fillet':
+            case 'chamfer':
+                return cornerGeometry(action)?.segments ?? [];
+            case 'line': return isPoint(action.start) && isPoint(action.end) ? [{ kind: 'line', start: action.start, end: action.end }] : [];
+            case 'rectangle': {
+                if (!isPoint(action.start) || !isPoint(action.end)) return [];
+                const [a, b] = [action.start, action.end];
+                return [
+                    { kind: 'line', start: [a[0], a[1]], end: [b[0], a[1]] },
+                    { kind: 'line', start: [b[0], a[1]], end: [b[0], b[1]] },
+                    { kind: 'line', start: [b[0], b[1]], end: [a[0], b[1]] },
+                    { kind: 'line', start: [a[0], b[1]], end: [a[0], a[1]] },
+                ];
+            }
+            case 'circle': return isPoint(action.center) && Number(action.radius) > 0
+                ? [{ kind: 'arc', center: action.center, radius: Number(action.radius), startAngle: 0, endAngle: 360, counterClockwise: true, start: [action.center[0] + Number(action.radius), action.center[1]], end: [action.center[0] + Number(action.radius), action.center[1]] }]
+                : [];
+            case 'arc': {
+                if (!isPoint(action.center) || !(Number(action.radius) > 0) || !Number.isFinite(Number(action.start_angle)) || !Number.isFinite(Number(action.sweep))) return [];
+                const start = Number(action.start_angle);
+                const sweep = Number(action.sweep);
+                const at = (degrees) => [action.center[0] + Number(action.radius) * Math.cos(degrees * RAD), action.center[1] + Number(action.radius) * Math.sin(degrees * RAD)];
+                return [{ kind: 'arc', center: action.center, radius: Number(action.radius), startAngle: start, endAngle: start + sweep, counterClockwise: sweep > 0, start: at(start), end: at(start + sweep) }];
+            }
+            case 'lwpolyline': {
+                const vertices = (Array.isArray(action.vertices) ? action.vertices : []).filter(
+                    (vertex) => Array.isArray(vertex) && vertex.length >= 2,
+                );
+                if (vertices.length < 2) return [];
+                const segments = [];
+                const count = vertices.length;
+                for (let index = 0; index < count - (action.closed ? 0 : 1); index += 1) {
+                    const from = vertices[index];
+                    const to = vertices[(index + 1) % count];
+                    segments.push(bulgeSegment([Number(from[0]), Number(from[1])], [Number(to[0]), Number(to[1])], Number(from[2]) || 0));
+                }
+                return segments;
+            }
+            default: return [];
+        }
+    }
+    function bulgeSegment(start, end, bulge) {
+        if (!Number.isFinite(bulge) || Math.abs(bulge) < 1e-12) return { kind: 'line', start, end };
+        const theta = 4 * Math.atan(bulge);
+        const dx = end[0] - start[0];
+        const dy = end[1] - start[1];
+        const chord = Math.hypot(dx, dy);
+        if (chord < 1e-12) return { kind: 'line', start, end };
+        const mid = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+        const left = [-dy / chord, dx / chord];
+        const offset = chord / (2 * Math.tan(theta / 2));
+        const center = [mid[0] + left[0] * offset, mid[1] + left[1] * offset];
+        return {
+            kind: 'arc', center,
+            radius: Math.hypot(start[0] - center[0], start[1] - center[1]),
+            startAngle: (Math.atan2(start[1] - center[1], start[0] - center[0]) * 180) / Math.PI,
+            endAngle: (Math.atan2(end[1] - center[1], end[0] - center[0]) * 180) / Math.PI,
+            counterClockwise: theta > 0, start, end,
+        };
+    }
+    function drawSegment(segment) {
+        if (segment.kind === 'line') {
+            const a = toScreen(segment.start[0], segment.start[1]);
+            const b = toScreen(segment.end[0], segment.end[1]);
+            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+            return;
+        }
+        const center = toScreen(segment.center[0], segment.center[1]);
+        const radius = Math.max(0.5, segment.radius * state.scale);
+        const full = Math.abs(segment.endAngle - segment.startAngle) >= 359.999;
+        if (full) {
+            ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, Math.PI * 2); ctx.stroke();
+            return;
+        }
+        let start = -segment.startAngle * RAD;
+        let end = -segment.endAngle * RAD;
+        if (segment.counterClockwise) while (end >= start) end -= Math.PI * 2;
+        else while (end <= start) end += Math.PI * 2;
+        ctx.beginPath(); ctx.arc(center.x, center.y, radius, start, end, segment.counterClockwise); ctx.stroke();
+    }
+    function marker(point, radius = 3) {
+        const screen = toScreen(point[0], point[1]);
+        ctx.beginPath(); ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2); ctx.fill();
+    }
+    function drawDraft() {
+        const draft = state.draft;
+        if (!draft) return;
+        const points = draft.points ?? [];
+        const preview = state.pointer ? [...points, state.pointer] : points;
+        ctx.strokeStyle = theme().blue;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        if (draft.tool === 'rectangle' && preview.length >= 2) {
+            const a = preview[0];
+            const b = preview[preview.length - 1];
+            for (const segment of actionSegments({ op: 'rectangle', start: [a.x, a.y], end: [b.x, b.y] })) drawSegment(segment);
+        } else if (draft.tool === 'circle' && preview.length >= 2) {
+            const center = toScreen(preview[0].x, preview[0].y);
+            const radius = Math.hypot(preview[1].x - preview[0].x, preview[1].y - preview[0].y);
+            ctx.beginPath(); ctx.arc(center.x, center.y, Math.max(0.5, radius * state.scale), 0, Math.PI * 2); ctx.stroke();
+        } else if (preview.length >= 2) {
+            for (let index = 1; index < preview.length; index += 1) {
+                const a = toScreen(preview[index - 1].x, preview[index - 1].y);
+                const b = toScreen(preview[index].x, preview[index].y);
+                ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+            }
+        }
+        ctx.setLineDash([]);
+        ctx.fillStyle = theme().orange;
+        for (const point of points) marker([point.x, point.y], 3);
+    }
+    function drawPointer(width, height) {
+        if (!state.pointer) return;
+        const point = toScreen(state.pointer.x, state.pointer.y);
+        if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return;
+        ctx.strokeStyle = theme().focus;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(point.x - 7, point.y); ctx.lineTo(point.x + 7, point.y); ctx.moveTo(point.x, point.y - 7); ctx.lineTo(point.x, point.y + 7); ctx.stroke();
+    }
+    function snap(point, event) {
+        if (!state.snap || event?.altKey) return point;
+        paintRect = canvas.getBoundingClientRect();
+        try {
+            let best = point;
+            let bestDistance = 11;
+            const screen = toScreen(point.x, point.y);
+            const candidates = [];
+            for (const entity of state.base.entities ?? []) {
+                if (!isLayerVisible(entity?.layer)) continue;
+                for (const segment of entity?.segments ?? []) candidates.push(segment.start, segment.end);
+            }
+            for (const action of state.actions) {
+                if (!isLayerVisible(action?.layer)) continue;
+                for (const candidate of actionPoints(action)) candidates.push(candidate);
+            }
+            for (const candidate of candidates) {
+                const projected = toScreen(candidate[0], candidate[1]);
+                const distance = Math.hypot(projected.x - screen.x, projected.y - screen.y);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = { x: candidate[0], y: candidate[1] };
+                }
+            }
+            if (bestDistance < 11) return best;
+            const step = gridStep();
+            return { x: Math.round(point.x / step) * step, y: Math.round(point.y / step) * step };
+        } finally {
+            paintRect = null;
+        }
+    }
+    function actionPoints(action) {
+        const points = [];
+        if (!action || typeof action !== 'object') return points;
+        for (const key of ['start', 'end', 'center', 'point', 'delta']) if (isPoint(action[key])) points.push(action[key]);
+        if (Array.isArray(action.picks)) for (const pick of action.picks) if (pick && isPoint(pick.point)) points.push(pick.point);
+        if (Array.isArray(action.vertices)) for (const vertex of action.vertices) if (Array.isArray(vertex)) points.push([Number(vertex[0]), Number(vertex[1])]);
+        if (action.op === 'fastener') points.push([Number(action.x) || 0, Number(action.y) || 0]);
+        return points;
+    }
+    function lineDistance(point, a, b) {
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const length = dx * dx + dy * dy;
+        const t = length ? Math.max(0, Math.min(1, ((point.x - a[0]) * dx + (point.y - a[1]) * dy) / length)) : 0;
+        return Math.hypot(point.x - (a[0] + dx * t), point.y - (a[1] + dy * t));
+    }
+    function nearestOnSegment(point, segment) {
+        if (segment.kind === 'line') {
+            const dx = segment.end[0] - segment.start[0];
+            const dy = segment.end[1] - segment.start[1];
+            const length = dx * dx + dy * dy;
+            const t = length ? Math.max(0, Math.min(1, ((point.x - segment.start[0]) * dx + (point.y - segment.start[1]) * dy) / length)) : 0;
+            return [segment.start[0] + dx * t, segment.start[1] + dy * t];
+        }
+        const dx = point.x - segment.center[0];
+        const dy = point.y - segment.center[1];
+        const length = Math.hypot(dx, dy);
+        if (length < 1e-9) return segment.start;
+        return [segment.center[0] + (dx / length) * segment.radius, segment.center[1] + (dy / length) * segment.radius];
+    }
+    function hitEntityEdge(point, forCorner = false) {
+        const tolerance = 9 / state.scale;
+        const deleted = deletedBaseHandles();
+        for (let index = (state.base.entities ?? []).length - 1; index >= 0; index -= 1) {
+            const entity = state.base.entities[index];
+            if (!isLayerVisible(entity?.layer)) continue;
+            if (deleted.has(String(entity.handle).toUpperCase())) continue;
+            const segments = entity.segments ?? [];
+            for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
+                const segment = segments[segmentIndex];
+                const distance = segment.kind === 'line'
+                    ? lineDistance(point, segment.start, segment.end)
+                    : Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius);
+                if (distance <= tolerance) {
+                    return { entity, segmentIndex, point: nearestOnSegment(point, segment) };
+                }
+            }
+        }
+        return undefined;
+    }
+    function hitEntity(point) {
+        return hitEntityEdge(point)?.entity;
+    }
+    function hitActionEdge(point) {
+        const tolerance = 8 / state.scale;
+        for (let index = state.actions.length - 1; index >= 0; index -= 1) {
+            const action = state.actions[index];
+            if (!action || typeof action !== 'object') continue;
+            if (!isLayerVisible(action.layer)) continue;
+            if (['layer', 'fillet', 'chamfer'].includes(action.op)) continue;
+            const segments = actionSegments(action);
+            for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
+                const segment = segments[segmentIndex];
+                const nearest = nearestOnSegment(point, segment);
+                const distance =
+                    segment.kind === 'line'
+                        ? lineDistance(point, segment.start, segment.end)
+                        : Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius);
+                if (distance <= tolerance) return { action: index, segment: segmentIndex, point: nearest };
+            }
+        }
+        return undefined;
+    }
+    function hitAction(point) {
+        const tolerance = 8 / state.scale;
+        for (let index = state.actions.length - 1; index >= 0; index -= 1) {
+            const action = state.actions[index];
+            if (!action || typeof action !== 'object') continue;
+            if (!isLayerVisible(action.layer)) continue;
+            if (action.op === 'layer') continue;
+            if (action.op === 'fastener' && Math.hypot(point.x - (Number(action.x) || 0), point.y - (Number(action.y) || 0)) <= Math.max(tolerance, 4)) return index;
+            for (const segment of actionSegments(action)) {
+                if (segment.kind === 'line' && lineDistance(point, segment.start, segment.end) <= tolerance) return index;
+                if (segment.kind === 'arc' && Math.abs(Math.hypot(point.x - segment.center[0], point.y - segment.center[1]) - segment.radius) <= tolerance) return index;
+            }
+        }
+        return -1;
+    }
+    function click(event) {
+        if (event.button !== 0) return;
+        const point = snap(toWorld(event.clientX, event.clientY), event);
+        if (isProfileMode()) {
+            const entity = hitEntity(point);
+            if (entity) {
+                const profile = state.base.profiles.find(
+                    (item) => Array.isArray(item.handles) && item.handles.some((handle) => String(handle).toUpperCase() === entity.handle),
+                );
+                if (profile) toggleProfile(profile.handles);
+            }
+            return;
+        }
+        if (state.pickMode) {
+            if (state.pendingPicks.length >= 2) return;
+            let pick;
+            if (state.pickKind === 'actions') {
+                const edge = hitActionEdge(point);
+                if (!edge) {
+                    status(L('Click an existing edge.'));
+                    return;
+                }
+                if (state.pendingPicks.some((item) => item.action === edge.action && item.segment === edge.segment)) {
+                    status(L('Pick a different edge.'), 'error');
+                    return;
+                }
+                pick = {
+                    action: edge.action,
+                    segment: edge.segment,
+                    point: [Number(edge.point[0].toFixed(6)), Number(edge.point[1].toFixed(6))],
+                };
+            } else {
+                const edge = hitEntityEdge(point);
+                if (!edge) {
+                    status(L('Click an existing edge.'));
+                    return;
+                }
+                pick = { handle: edge.entity.handle, point: [Number(edge.point[0].toFixed(6)), Number(edge.point[1].toFixed(6))] };
+                if (edge.entity.type === 'LWPOLYLINE') pick.segment = edge.segmentIndex;
+            }
+            state.pendingPicks.push(pick);
+            updateCornerPanel();
+            if (state.pendingPicks.length < 2) {
+                status(L('Pick 2/2: click the second edge'));
                 draw();
                 return;
             }
-            addAction({
-                op: state.tool,
-                picks: state.draft.picks,
-                [state.tool === 'fillet' ? 'radius' : 'distance']: value,
-            });
-            state.selectedBase = -1;
-        }
-        return;
-    }
-    if (state.tool === 'text') {
-        const text = window.prompt('Text');
-        if (!text) return;
-        const input = window.prompt('Text height (mm)', '2.5');
-        const height = Number(input);
-        addAction({
-            op: 'text',
-            text,
-            insert: [point.x, point.y],
-            height: Number.isFinite(height) && height > 0 ? height : 2.5,
-            rotation: 0,
-        });
-        return;
-    }
-    if (state.tool === 'hatch') {
-        const profile = state.actions.find((action) => contains(action, point));
-        if (!profile) {
-            setMessage('Hatch: click inside a closed rectangle, circle, or polyline.');
+            status(L('Ready. Set the size and add the operation.'));
+            const size = $('corner-size');
+            size.focus();
+            size.select?.();
+            draw();
             return;
         }
-        const pattern = window.prompt('Hatch pattern', 'ANSI31');
-        if (pattern === null) return;
-        const scale = Number(window.prompt('Hatch scale', '1'));
-        const angle = Number(window.prompt('Hatch angle (degrees)', '0'));
-        addAction({
-            op: 'hatch',
-            select: { outer: true },
-            point: [point.x, point.y],
-            pattern: pattern || 'ANSI31',
-            scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
-            angle: Number.isFinite(angle) ? angle : 0,
-        });
-        return;
-    }
-    if (!state.draft) state.draft = { tool: state.tool, points: [] };
-    state.draft.points.push(point);
-    const points = state.draft.points;
-    switch (state.tool) {
-        case 'line':
-            if (points.length === 2) {
-                if (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) > 1e-9) {
-                    addAction({ op: 'line', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
-                } else {
-                    cancelDraft();
-                }
+        if (state.tool === 'select') {
+            const action = hitAction(point);
+            if (action >= 0) { state.selected = action; state.tab = 'params'; renderAll(); return; }
+            const entity = hitEntity(point);
+            if (entity) {
+                if (state.picked.has(entity.handle)) state.picked.delete(entity.handle);
+                else state.picked.add(entity.handle);
+                state.pickedPoint = [point.x, point.y];
+                status(L('Handle: {0}').replace('{0}', entity.handle));
+                draw();
+                renderForm();
             }
-            break;
-        case 'rectangle':
-            if (points.length === 2) {
-                if (Math.abs(points[1].x - points[0].x) > 1e-9 && Math.abs(points[1].y - points[0].y) > 1e-9) {
-                    addAction({
-                        op: 'rectangle',
-                        start: [points[0].x, points[0].y],
-                        end: [points[1].x, points[1].y],
-                    });
-                } else {
-                    cancelDraft();
-                }
-            }
-            break;
-        case 'circle':
-            if (points.length === 2) {
-                const radius = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
-                if (radius > 1e-9) addAction({ op: 'circle', center: [points[0].x, points[0].y], radius });
-                else cancelDraft();
-            }
-            break;
-        case 'arc':
-            if (points.length === 3) {
-                const center = points[0];
-                const radius = Math.hypot(points[1].x - center.x, points[1].y - center.y);
-                const start = angle([center.x, center.y], points[1]);
-                let sweep = angle([center.x, center.y], points[2]) - start;
-                while (sweep <= -180) sweep += 360;
-                while (sweep > 180) sweep -= 360;
-                if (radius > 1e-9 && Math.abs(sweep) > 1e-9) {
-                    addAction({
-                        op: 'arc',
-                        center: [center.x, center.y],
-                        radius,
-                        start_angle: start,
-                        sweep,
-                    });
-                } else {
-                    cancelDraft();
-                }
-            }
-            break;
-        default:
-            break;
-    }
-    draw();
-}
-
-function drawGrid(width, height) {
-    const step = state.scale < 2 ? 50 : 10;
-    const min = toWorld(0, height);
-    const max = toWorld(width, 0);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--vscode-panel-border') || '#333';
-    ctx.beginPath();
-    for (let x = Math.ceil(min.x / step) * step; x <= max.x; x += step) {
-        const p = toScreen(x, 0);
-        ctx.moveTo(p.x, 0);
-        ctx.lineTo(p.x, height);
-    }
-    for (let y = Math.ceil(min.y / step) * step; y <= max.y; y += step) {
-        const p = toScreen(0, y);
-        ctx.moveTo(0, p.y);
-        ctx.lineTo(width, p.y);
-    }
-    ctx.stroke();
-    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--vscode-focusBorder') || '#007fd4';
-    ctx.beginPath();
-    const origin = toScreen(0, 0);
-    ctx.moveTo(origin.x, 0);
-    ctx.lineTo(origin.x, height);
-    ctx.moveTo(0, origin.y);
-    ctx.lineTo(width, origin.y);
-    ctx.stroke();
-}
-
-function strokePoints(points, closed = false) {
-    if (!points.length) return;
-    ctx.beginPath();
-    points.forEach((point, index) => {
-        const screen = toScreen(point[0], point[1]);
-        if (index) ctx.lineTo(screen.x, screen.y);
-        else ctx.moveTo(screen.x, screen.y);
-    });
-    if (closed) ctx.closePath();
-    ctx.stroke();
-}
-
-function drawAction(action, selected) {
-    ctx.strokeStyle = selected
-        ? getComputedStyle(document.body).getPropertyValue('--vscode-charts-orange') || '#f90'
-        : getComputedStyle(document.body).getPropertyValue('--vscode-editor-foreground') || '#ddd';
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = selected ? 2.5 : 1.25;
-    switch (action.op) {
-        case 'line':
-            strokePoints([action.start, action.end]);
-            break;
-        case 'rectangle': {
-            const [a, b] = [action.start, action.end];
-            strokePoints(
-                [
-                    [a[0], a[1]],
-                    [b[0], a[1]],
-                    [b[0], b[1]],
-                    [a[0], b[1]],
-                ],
-                true,
-            );
-            break;
+            return;
         }
-        case 'circle': {
-            const center = toScreen(action.center[0], action.center[1]);
-            ctx.beginPath();
-            ctx.arc(center.x, center.y, action.radius * state.scale, 0, Math.PI * 2);
-            ctx.stroke();
-            break;
+        if (!state.draft) state.draft = { tool: state.tool, points: [] };
+        state.draft.points.push(point);
+        const points = state.draft.points;
+        if (state.tool === 'line' && points.length === 2) {
+            if (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) > 1e-9) addAction({ op: 'line', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
+            else state.draft = null;
+        } else if (state.tool === 'rectangle' && points.length === 2) {
+            if (Math.abs(points[1].x - points[0].x) > 1e-9 && Math.abs(points[1].y - points[0].y) > 1e-9) addAction({ op: 'rectangle', start: [points[0].x, points[0].y], end: [points[1].x, points[1].y] });
+            else state.draft = null;
+        } else if (state.tool === 'circle' && points.length === 2) {
+            const radius = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+            if (radius > 1e-9) addAction({ op: 'circle', center: [points[0].x, points[0].y], radius });
+            else state.draft = null;
+        } else if (state.tool === 'arc' && points.length === 3) {
+            const center = points[0];
+            const radius = Math.hypot(points[1].x - center.x, points[1].y - center.y);
+            const start = (Math.atan2(points[1].y - center.y, points[1].x - center.x) * 180) / Math.PI;
+            let sweep = (Math.atan2(points[2].y - center.y, points[2].x - center.x) * 180) / Math.PI - start;
+            while (sweep <= -180) sweep += 360;
+            while (sweep > 180) sweep -= 360;
+            if (radius > 1e-9 && Math.abs(sweep) > 1e-9) addAction({ op: 'arc', center: [center.x, center.y], radius, start_angle: start, sweep });
+            else state.draft = null;
         }
-        case 'arc': {
-            const center = toScreen(action.center[0], action.center[1]);
-            const start = (-action.start_angle * Math.PI) / 180;
-            const end = (-(action.start_angle + action.sweep) * Math.PI) / 180;
-            ctx.beginPath();
-            ctx.arc(center.x, center.y, action.radius * state.scale, start, end, action.sweep < 0);
-            ctx.stroke();
-            break;
-        }
-        case 'lwpolyline':
-            strokePoints(
-                action.vertices.map(([x, y]) => [x, y]),
-                action.closed,
-            );
-            break;
-        case 'text': {
-            const point = toScreen(action.insert[0], action.insert[1]);
-            const family =
-                getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family') || 'monospace';
-            ctx.font = `${Math.max(9, action.height * state.scale)}px ${family}`;
-            ctx.fillText(action.text, point.x, point.y);
-            break;
-        }
-        default:
-            break;
-    }
-}
-
-function drawDraft() {
-    const draft = state.draft;
-    if (!draft || !draft.points.length) return;
-    const points = draft.points;
-    const preview = [...points];
-    if (state.pointer) preview.push(state.pointer);
-    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--vscode-charts-blue') || '#3794ff';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([5, 4]);
-    if (draft.tool === 'rectangle' && preview.length >= 2) {
-        const [a] = preview;
-        const b = preview[preview.length - 1];
-        strokePoints(
-            [
-                [a.x, a.y],
-                [b.x, a.y],
-                [b.x, b.y],
-                [a.x, b.y],
-            ],
-            true,
-        );
-    } else if (draft.tool === 'circle' && preview.length >= 2) {
-        const center = toScreen(preview[0].x, preview[0].y);
-        const radius = Math.hypot(preview[1].x - preview[0].x, preview[1].y - preview[0].y);
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius * state.scale, 0, Math.PI * 2);
-        ctx.stroke();
-    } else {
-        strokePoints(preview.map(({ x, y }) => [x, y]));
-    }
-    ctx.setLineDash([]);
-    for (const point of points) {
-        const screen = toScreen(point.x, point.y);
-        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--vscode-charts-orange') || '#f90';
-        ctx.beginPath();
-        ctx.arc(screen.x, screen.y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-    }
-}
-
-function draw() {
-    const { width, height } = size();
-    ctx.clearRect(0, 0, width, height);
-    drawGrid(width, height);
-    state.base.forEach((entity, index) => {
-        const picked = state.draft?.picks?.some((pick) => pick.handle === entity.handle);
-        drawBase(entity, index === state.selectedBase || picked);
-    });
-    state.actions.forEach((action, index) => {
-        if (action.op !== 'fillet' && action.op !== 'chamfer') drawAction(action, index === state.selected);
-    });
-    drawDraft();
-    if (state.pointer) {
-        const screen = toScreen(state.pointer.x, state.pointer.y);
-        ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--vscode-focusBorder') || '#007fd4';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(screen.x - 8, screen.y);
-        ctx.lineTo(screen.x + 8, screen.y);
-        ctx.moveTo(screen.x, screen.y - 8);
-        ctx.lineTo(screen.x, screen.y + 8);
-        ctx.stroke();
-        cursor.hidden = false;
-        cursor.style.left = `${screen.x}px`;
-        cursor.style.top = `${screen.y}px`;
-    }
-}
-
-function setPointer(event) {
-    const point = snap(toWorld(event.clientX, event.clientY), event);
-    state.pointer = point;
-    coords.textContent = `${point.x.toFixed(2)}, ${point.y.toFixed(2)}`;
-    draw();
-}
-
-canvas.addEventListener('pointerdown', (event) => {
-    pointerDown = { x: event.clientX, y: event.clientY, button: event.button };
-    if (event.button === 1 || event.button === 2) {
-        event.preventDefault();
-        canvas.setPointerCapture(event.pointerId);
-    }
-});
-canvas.addEventListener('pointermove', (event) => {
-    if (pointerDown && (pointerDown.button === 1 || pointerDown.button === 2)) {
-        state.pan.x -= (event.clientX - pointerDown.x) / state.scale;
-        state.pan.y += (event.clientY - pointerDown.y) / state.scale;
-        pointerDown = { ...pointerDown, x: event.clientX, y: event.clientY };
         draw();
-        return;
     }
-    setPointer(event);
-});
-canvas.addEventListener('pointerup', (event) => {
-    if (pointerDown && (pointerDown.button === 1 || pointerDown.button === 2)) {
-        pointerDown = undefined;
-        return;
+    function addAction(fields) {
+        const layer = (state.currentLayer || '').trim();
+        if (layer) state.hiddenLayers.delete(layer);
+        const action = { op: fields.op, ...fields };
+        if (layer && opDef(fields.op)?.fields.some((field) => field.key === 'layer')) action.layer = layer;
+        const at = state.selected >= 0 ? state.selected + 1 : state.actions.length;
+        state.draft = null;
+        state.tab = 'params';
+        commit(() => state.actions.splice(at, 0, action), at);
+        status(L('Operation added.'));
     }
-    pointerDown = undefined;
-});
-canvas.addEventListener('click', click);
-canvas.addEventListener('dblclick', (event) => {
-    event.preventDefault();
-    finishDraft();
-});
-canvas.addEventListener('wheel', (event) => {
-    event.preventDefault();
-    const before = toWorld(event.clientX, event.clientY);
-    const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-    state.scale = Math.max(0.2, Math.min(100, state.scale * factor));
-    const after = toWorld(event.clientX, event.clientY);
-    state.pan.x += before.x - after.x;
-    state.pan.y += before.y - after.y;
-    setPointer(event);
-});
-canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    function finishDraft() {
+        if (!state.draft) return;
+        if (state.draft.tool === 'polyline') {
+            if (state.draft.points.length >= 2) {
+                addAction({ op: 'lwpolyline', vertices: state.draft.points.map((point) => [point.x, point.y, 0]), closed: $('closed').getAttribute('aria-pressed') === 'true' });
+            } else { state.draft = null; draw(); }
+        }
+    }
+    function toggleProfile(handles) {
+        if (!state.profile)
+            state.profile = { operation: state.mode === 'revolve' ? 'revolve' : 'extrude', source: state.source, handles: [], plane: 'XY' };
+        const current = new Set(Array.isArray(state.profile.handles) ? state.profile.handles : []);
+        const present = handles.every((handle) => current.has(String(handle).toUpperCase()));
+        for (const handle of handles) {
+            if (present) current.delete(String(handle).toUpperCase());
+            else current.add(String(handle).toUpperCase());
+        }
+        commit(() => {
+            state.profile.handles = [...current];
+        });
+    }
 
-function fit() {
-    const points = [...state.actions.flatMap((action) => pointsOf(action)), ...state.base.flatMap((entity) => basePoints(entity))];
-    if (!points.length) {
-        state.scale = 6;
-        state.pan = { x: 0, y: 0 };
-    } else {
-        const xs = points.map(([x]) => x);
-        const ys = points.map(([, y]) => y);
-        const width = Math.max(100, Math.max(...xs) - Math.min(...xs));
-        const height = Math.max(100, Math.max(...ys) - Math.min(...ys));
-        state.scale = Math.max(0.2, Math.min(30, Math.min(canvas.clientWidth / (width * 1.4), canvas.clientHeight / (height * 1.4))));
-        state.pan = { x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 };
+    /* -------------------------------------------------------------- fit/zoom */
+    function fit() {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        const add = (point) => {
+            if (!isPoint(point)) return;
+            if (point[0] < minX) minX = point[0];
+            if (point[0] > maxX) maxX = point[0];
+            if (point[1] < minY) minY = point[1];
+            if (point[1] > maxY) maxY = point[1];
+        };
+        for (const entity of state.base.entities ?? []) for (const segment of entity?.segments ?? []) { if (!isLayerVisible(entity?.layer)) continue; add(segment.start); add(segment.end); }
+        for (const action of state.actions) { if (!isLayerVisible(action?.layer)) continue; for (const point of actionPoints(action)) add(point); }
+        if (!Number.isFinite(minX)) {
+            state.scale = 6;
+            state.pan = { x: 0, y: 0 };
+            draw();
+            return;
+        }
+        const width = Math.max(20, maxX - minX);
+        const height = Math.max(20, maxY - minY);
+        const rect = canvas.getBoundingClientRect();
+        state.scale = Math.max(1e-4, Math.min(80, Math.min(rect.width / (width * 1.3), rect.height / (height * 1.3))));
+        state.pan = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+        draw();
     }
-    draw();
-}
+    function zoom(factor) {
+        const rect = canvas.getBoundingClientRect();
+        const before = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        state.scale = Math.max(1e-4, Math.min(200, state.scale * factor));
+        const after = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        state.pan.x += before.x - after.x;
+        state.pan.y += before.y - after.y;
+        draw();
+    }
 
-function setTool(tool) {
-    state.tool = tool;
-    state.draft = null;
-    state.selected = -1;
-    document.querySelectorAll('[data-tool]').forEach((button) => {
-        button.classList.toggle('active', button.dataset.tool === tool);
+    /* -------------------------------------------------------------- palette */
+    function openPalette() {
+        state.paletteFocus = document.activeElement;
+        $('palette-title').textContent = isSceneMode() ? L('Add body') : L('Add operation');
+        $('palette').hidden = false;
+        $('palette-search').value = '';
+        renderPalette();
+        setTimeout(() => $('palette-search').focus(), 0);
+    }
+    function closePalette() {
+        $('palette').hidden = true;
+        $('palette-search').value = '';
+        const previous = state.paletteFocus;
+        state.paletteFocus = null;
+        if (previous && typeof previous.focus === 'function') previous.focus();
+    }
+    function groupHeading(container, text) {
+        const heading = document.createElement('h3');
+        heading.textContent = text;
+        const section = document.createElement('div');
+        section.className = 'palette-group';
+        section.append(heading);
+        container.append(section);
+        return section;
+    }
+    function renderPalette() {
+        const container = $('palette-groups');
+        container.replaceChildren();
+        const query = $('palette-search').value.trim().toLowerCase();
+        const hintElement = $('palette-hint');
+        if (isSceneMode()) {
+            const section = groupHeading(container, L('Bodies'));
+            const grid = document.createElement('div');
+            grid.className = 'palette-grid';
+            const items = [
+                ...state.primitives.map((primitive) => ({ id: `primitive:${primitive.id}`, label: L(primitive.label, primitive.label) })),
+                { id: 'source', label: L('Imported STEP or STL') },
+                { id: 'boolean', label: L('Boolean result') },
+            ];
+            for (const item of items) {
+                if (query && !`${item.label} ${item.id}`.toLowerCase().includes(query)) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'palette-item';
+                const strong = document.createElement('strong');
+                strong.textContent = item.label;
+                button.append(strong);
+                button.addEventListener('click', () => { addSceneItem(item.id); closePalette(); });
+                grid.append(button);
+            }
+            section.append(grid);
+            hintElement.textContent = grid.childElementCount ? L('Add a body to the scene.') : L('No matching bodies.');
+            return;
+        }
+        const groups = new Map();
+        for (const operation of state.operations) {
+            if (operation.mode !== state.mode && operation.mode !== 'both') continue;
+            const group = operation.op === 'layer' ? 'layer'
+                : ['requirements', 'table', 'requirements_edit', 'table_edit'].includes(operation.op) ? 'annotate'
+                    : ['move', 'rotate', 'scale', 'mirror', 'offset', 'trim', 'fillet', 'chamfer', 'join', 'delete'].includes(operation.op) ? 'modify'
+                        : 'geometry';
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(operation);
+        }
+        const names = { geometry: L('Create geometry'), modify: L('Modify geometry'), annotate: L('Annotations'), layer: L('Create layer') };
+        let shown = 0;
+        for (const [group, operations] of groups) {
+            const section = groupHeading(container, names[group]);
+            const grid = document.createElement('div');
+            grid.className = 'palette-grid';
+            for (const operation of operations) {
+                const label = L(operation.label, operation.label);
+                const description = L(operation.description, operation.description);
+                if (query && !`${label} ${description} ${operation.op}`.toLowerCase().includes(query)) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'palette-item';
+                const strong = document.createElement('strong');
+                strong.textContent = label;
+                const span = document.createElement('span');
+                span.textContent = description;
+                button.append(strong, span);
+                button.addEventListener('click', () => { addOperation(operation.op); closePalette(); });
+                grid.append(button);
+                shown += 1;
+            }
+            if (grid.childElementCount) section.append(grid);
+            else section.remove();
+        }
+        hintElement.textContent = shown ? L('Insert after the selected operation.') : L('No operations match the search.');
+    }
+    function addOperation(op) {
+        const definition = opDef(op);
+        if (!definition) return;
+        const action = { op };
+        for (const field of definition.fields) {
+            if (field.default !== undefined) action[field.key] = clone(field.default);
+            else if (field.kind === 'vertices') action[field.key] = [[0, 0, 0], [50, 0, 0]];
+        }
+        const targetLayer = (state.currentLayer || '').trim();
+        if (targetLayer && definition.fields.some((field) => field.key === 'layer')) action.layer = targetLayer;
+        const at = state.selected >= 0 ? state.selected + 1 : state.actions.length;
+        state.tab = 'params';
+        commit(() => state.actions.splice(at, 0, action), at);
+        status(L('Operation added.'));
+    }
+    function uniqueName() {
+        const names = new Set(state.objects.map((item) => item.name));
+        let index = 1;
+        while (names.has(`Body ${index}`)) index += 1;
+        return `Body ${index}`;
+    }
+    function addSceneItem(id) {
+        const at = state.objects.length;
+        let object;
+        if (id === 'source') object = { name: uniqueName(), source: '' };
+        else if (id === 'boolean') {
+            if (state.objects.length < 2) {
+                status(L('Add at least two bodies before creating a boolean body.'), 'error');
+                return;
+            }
+            object = { name: uniqueName(), boolean: 'union', base: state.objects[0]?.name ?? '', tool: state.objects[1]?.name ?? '' };
+        } else {
+            const primitive = primitiveDef(id.split(':')[1]);
+            if (!primitive) return;
+            object = { name: uniqueName(), primitive: primitive.id };
+            for (const field of primitive.fields) if (field.default !== undefined) object[field.key] = clone(field.default);
+        }
+        state.tab = 'params';
+        commit(() => state.objects.push(object), at);
+    }
+    function moveItem(delta) {
+        const list = currentList();
+        const target = state.selected + delta;
+        if (state.selected < 0 || target < 0 || target >= list.length) return;
+        commit(() => { const [item] = list.splice(state.selected, 1); list.splice(target, 0, item); }, target);
+    }
+    function duplicateItem() {
+        if (isProfileMode() || isSceneMode()) {
+            const item = state.objects[state.selected];
+            if (!item) return;
+            const copy = clone(item);
+            copy.name = uniqueName();
+            commit(() => state.objects.splice(state.selected + 1, 0, copy), state.selected + 1);
+            return;
+        }
+        const item = state.actions[state.selected];
+        if (!item) return;
+        commit(() => state.actions.splice(state.selected + 1, 0, clone(item)), state.selected + 1);
+    }
+    function deleteItem() {
+        if (isProfileMode()) return;
+        if (isSceneMode()) {
+            if (state.selected < 0) return;
+            commit(() => state.objects.splice(state.selected, 1), Math.min(state.selected, state.objects.length - 2));
+            return;
+        }
+        if (state.selected < 0) return;
+        commit(() => state.actions.splice(state.selected, 1), Math.min(state.selected, state.actions.length - 2));
+    }
+
+    /* --------------------------------------------------------------- output */
+    function fieldError(field, value) {
+        const label = L(field.label, field.label);
+        if (value === undefined || value === null || value === '') return field.required ? `${label}: ${L('required')}` : undefined;
+        switch (field.kind) {
+            case 'number':
+            case 'integer': {
+                if (!isNumber(value)) return `${label}: ${L('finite number required')}`;
+                if (field.kind === 'integer' && !Number.isInteger(value)) return `${label}: ${L('integer required')}`;
+                if (field.min !== undefined && value < field.min) return `${label}: ${template('below {0}', field.min)}`;
+                if (field.max !== undefined && value > field.max) return `${label}: ${template('above {0}', field.max)}`;
+                return undefined;
+            }
+            case 'text':
+                return typeof value === 'string' && value.trim() ? undefined : `${label}: ${L('text required')}`;
+            case 'boolean':
+                return typeof value === 'boolean' ? undefined : `${label}: ${L('boolean required')}`;
+            case 'choice':
+                return (field.choices ?? []).some((choice) => choice.value === value) ? undefined : `${label}: ${L('invalid choice')}`;
+            case 'point':
+            case 'vector': {
+                const count = field.count ?? (field.kind === 'point' ? 2 : 3);
+                return Array.isArray(value) && value.length === count && value.every(isNumber)
+                    ? undefined
+                    : `${label}: ${template('{0} finite values required', count)}`;
+            }
+            case 'axis':
+                return Array.isArray(value) && value.length === 2 && value.every(isPoint) ? undefined : `${label}: ${L('two points required')}`;
+            case 'vertices': {
+                if (!Array.isArray(value) || value.length < 2) return `${label}: ${L('at least two vertices')}`;
+                const valid = value.every(
+                    (vertex) =>
+                        Array.isArray(vertex) &&
+                        vertex.length >= 2 &&
+                        vertex.length <= 3 &&
+                        isNumber(vertex[0]) &&
+                        isNumber(vertex[1]) &&
+                        (vertex.length < 3 || isNumber(vertex[2])),
+                );
+                return valid ? undefined : `${label}: ${L('each vertex needs X, Y and an optional bulge')}`;
+            }
+            case 'picks': {
+                const count = field.count ?? 2;
+                if (!Array.isArray(value) || value.length !== count) return `${label}: ${template('{0} picks required', count)}`;
+                const valid = value.every(
+                    (pick) =>
+                        pick &&
+                        typeof pick === 'object' &&
+                        typeof pick.handle === 'string' &&
+                        /^[0-9A-F]+$/i.test(pick.handle) &&
+                        isPoint(pick.point) &&
+                        (pick.segment === undefined || (Number.isInteger(pick.segment) && pick.segment >= 0)),
+                );
+                return valid ? undefined : `${label}: ${L('each pick needs a handle, a point and an optional segment index')}`;
+            }
+            case 'selection': {
+                const selection = value && typeof value === 'object' ? value : {};
+                const has =
+                    (Array.isArray(selection.handles) && selection.handles.length) ||
+                    (Array.isArray(selection.layers) && selection.layers.length) ||
+                    (Array.isArray(selection.types) && selection.types.length) ||
+                    selection.outer === true ||
+                    selection.holes === true;
+                return has ? undefined : `${label}: ${L('choose handles, layers or types')}`;
+            }
+            case 'items':
+                if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one text line required')}`;
+                return value.every((item) => typeof item === 'string' && item.trim()) ? undefined : `${label}: ${L('text lines must not be empty')}`;
+            case 'cells': {
+                if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one row required')}`;
+                const width = Array.isArray(value[0]) ? value[0].length : 0;
+                return width && value.every((row) => Array.isArray(row) && row.length === width && row.every((cell) => typeof cell === 'string'))
+                    ? undefined
+                    : `${label}: ${L('every row must have the same cells')}`;
+            }
+            case 'layer':
+                return typeof value === 'string' && value.trim() ? undefined : `${label}: ${L('layer name required')}`;
+            default:
+                return undefined;
+        }
+    }
+    function transformErrorLocal(transform) {
+        if (transform === undefined) return undefined;
+        if (!transform || typeof transform !== 'object' || Array.isArray(transform)) return L('Transform must be an object.');
+        if (transform.translate !== undefined && (!Array.isArray(transform.translate) || transform.translate.length !== 3 || !transform.translate.every(isNumber))) {
+            return L('Translation requires three finite values.');
+        }
+        if (transform.rotate !== undefined) {
+            if (!Array.isArray(transform.rotate)) return L('Rotation must be a list of axis and angle pairs.');
+            for (const entry of transform.rotate) {
+                if (!Array.isArray(entry) || entry.length !== 2 || !['X', 'Y', 'Z'].includes(String(entry[0]).toUpperCase()) || !isNumber(entry[1])) {
+                    return L('Rotation requires an axis and an angle.');
+                }
+            }
+        }
+        if (transform.scale !== undefined && (!isNumber(transform.scale) || transform.scale <= 0)) return L('Scale must be a positive number.');
+        if (transform.mirror !== undefined && !['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase())) return L('Mirror axis must be X, Y or Z.');
+        return undefined;
+    }
+    function validateActionsLocal() {
+        if (!state.actions.length) return [L('Add at least one operation.')];
+        const errors = [];
+        state.actions.forEach((action, index) => {
+            if (!action || typeof action !== 'object' || Array.isArray(action)) {
+                errors.push(template('Operation {0}: {1}', index + 1, L('invalid object')));
+                return;
+            }
+            const definition = opDef(action.op);
+            if (!definition) {
+                errors.push(template('Operation {0}: {1}', index + 1, L('missing op')));
+                return;
+            }
+            if (definition.mode !== state.mode && definition.mode !== 'both') {
+                errors.push(template('Operation {0}: {1}', index + 1, L('not available in this mode')));
+                return;
+            }
+            for (const field of definition.fields) {
+                const error = fieldError(field, action[field.key]);
+                if (error) errors.push(template('Operation {0}: {1}', index + 1, error));
+            }
+        });
+        return errors;
+    }
+    function validateSceneLocal() {
+        if (!state.objects.length) return [L('Add at least one body.')];
+        const errors = [];
+        const names = new Set();
+        state.objects.forEach((object, index) => {
+            if (!object || typeof object !== 'object' || Array.isArray(object)) {
+                errors.push(template('Body {0}: {1}', index + 1, L('invalid object')));
+                return;
+            }
+            const push = (message) => errors.push(template('Body {0}: {1}', index + 1, message));
+            const name = typeof object.name === 'string' ? object.name.trim() : '';
+            if (!name) push(L('name required'));
+            else if (names.has(name)) push(L('duplicate name'));
+            else names.add(name);
+            const kinds = ['primitive', 'source', 'boolean'].filter((key) => object[key] !== undefined);
+            if (kinds.length !== 1) push(L('exactly one of primitive, source or boolean is required'));
+            if (typeof object.primitive === 'string') {
+                const definition = primitiveDef(object.primitive);
+                if (!definition) push(L('unknown primitive'));
+                else
+                    for (const field of definition.fields) {
+                        const error = fieldError(field, object[field.key]);
+                        if (error) push(error);
+                    }
+            } else if (object.primitive !== undefined) {
+                push(L('unknown primitive'));
+            }
+            if (object.source !== undefined && (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source))) {
+                push(L('STEP or STL source required'));
+            }
+            if (object.boolean !== undefined && (typeof object.boolean !== 'string' || !['union', 'cut', 'intersection'].includes(object.boolean))) {
+                push(L('invalid boolean operation'));
+            }
+            if (typeof object.boolean === 'string' && ['union', 'cut', 'intersection'].includes(object.boolean)) {
+                for (const key of ['base', 'tool']) {
+                    const reference = object[key];
+                    if (typeof reference !== 'string' || !names.has(reference) || reference === name) {
+                        push(template('{0} must reference an earlier body', key));
+                    }
+                }
+            }
+            const transformError = transformErrorLocal(object.transform);
+            if (transformError) push(transformError);
+        });
+        return errors;
+    }
+    function validateProfileLocal() {
+        const profile = state.profile ?? {};
+        const errors = [];
+        const handles = Array.isArray(profile.handles) ? profile.handles : [];
+        if (!handles.length) errors.push(L('Select at least one profile.'));
+        else if (!handles.every((handle) => typeof handle === 'string' && /^[0-9A-F]+$/i.test(handle))) {
+            errors.push(L('Profile handles must be hexadecimal entity handles.'));
+        }
+        if (state.mode === 'extrude') {
+            if (!(Number(profile.thickness) > 0)) errors.push(L('Enter a positive extrusion depth.'));
+        } else {
+            if (profile.axis !== 'X' && profile.axis !== 'Y') errors.push(L('The revolution axis must be X or Y.'));
+            if (!(Number(profile.angle) > 0 && Number(profile.angle) <= 360)) {
+                errors.push(L('Enter a revolution angle greater than 0 and at most 360 degrees.'));
+            }
+        }
+        return errors;
+    }
+    function validateDocument() {
+        if (isProfileMode()) return validateProfileLocal();
+        if (isSceneMode()) return validateSceneLocal();
+        return validateActionsLocal();
+    }
+    function apply() {
+        flushEdit();
+        const errors = validateDocument();
+        if (errors.length) { status(errors.join('\n'), 'error'); return; }
+        status(L('Applying…'));
+        post({ type: 'apply', document: documentValue() });
+    }
+    function save() {
+        if (isProfileMode()) return;
+        flushEdit();
+        const errors = validateDocument();
+        if (errors.length) { status(errors.join('\n'), 'error'); return; }
+        post({ type: 'save', document: documentValue() });
+    }
+    function openRecipe() {
+        if (isProfileMode()) return;
+        if (state.dirty) {
+            confirmDialog(L('Discard unsaved changes?'), () => post({ type: 'open' }));
+            return;
+        }
+        post({ type: 'open' });
+    }
+
+    /* --------------------------------------------------------------- events */
+    for (const button of document.querySelectorAll('[data-tool]')) button.addEventListener('click', () => setTool(button.dataset.tool));
+    for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => setTab(button.dataset.tab));
+    $('undo').addEventListener('click', undo);
+    $('redo').addEventListener('click', redo);
+    $('delete').addEventListener('click', deleteItem);
+    $('fillet-tool').addEventListener('click', () => startCornerTool('fillet'));
+    $('chamfer-tool').addEventListener('click', () => startCornerTool('chamfer'));
+    $('corner-add').addEventListener('click', addCornerOperation);
+    $('corner-close').addEventListener('click', () => { clearCornerTool(); status(''); draw(); });
+    $('corner-cancel').addEventListener('click', () => { clearCornerTool(); status(''); draw(); });
+    $('corner-size').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            addCornerOperation();
+        }
     });
-    setMessage(
-        tool === 'polyline'
-            ? 'Polyline: click points, Enter or double-click to finish.'
-            : tool === 'text'
-              ? 'Text: click the insertion point.'
-              : tool === 'fillet' || tool === 'chamfer'
-                ? `${tool === 'fillet' ? 'Fillet' : 'Chamfer'}: click two edges in order.`
-                : tool === 'hatch'
-                  ? 'Hatch: click inside a closed profile.'
-                  : tool === 'select'
-                    ? 'Select: click an entity; Delete removes a new action.'
-                    : `${tool[0].toUpperCase() + tool.slice(1)}: click the required points.`,
-    );
-    publish();
-    draw();
-}
+    $('zoom-in').addEventListener('click', () => zoom(1.2));
+    $('zoom-out').addEventListener('click', () => zoom(1 / 1.2));
+    $('zoom-fit').addEventListener('click', () => (isSceneMode() ? fit3d() : fit()));
+    $('add-item').addEventListener('click', openPalette);
+    $('palette-close').addEventListener('click', closePalette);
+    $('palette-cancel').addEventListener('click', closePalette);
+    $('palette').addEventListener('click', (event) => { if (event.target === $('palette')) closePalette(); });
+    $('palette-search').addEventListener('input', renderPalette);
+    $('duplicate-item').addEventListener('click', duplicateItem);
+    $('move-up').addEventListener('click', () => moveItem(-1));
+    $('move-down').addEventListener('click', () => moveItem(1));
+    $('delete-item').addEventListener('click', deleteItem);
+    $('copy-json').addEventListener('click', async () => {
+        const text = $('json').value;
+        try {
+            if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+            await navigator.clipboard.writeText(text);
+            status(L('Recipe JSON copied.'), 'ok');
+        } catch {
+            try {
+                $('json').focus();
+                $('json').select();
+                document.execCommand('copy');
+                status(L('Recipe JSON copied.'), 'ok');
+            } catch {
+                status(L('Copy failed.'), 'error');
+            }
+        }
+    });
+    $('open-recipe').addEventListener('click', openRecipe);
+    $('apply').addEventListener('click', apply);
+    $('save').addEventListener('click', save);
+    $('cancel').addEventListener('click', () => {
+        flushEdit();
+        if (state.dirty) confirmDialog(L('Discard unsaved changes?'), () => post({ type: 'cancel' }));
+        else post({ type: 'cancel' });
+    });
+    $('confirm-cancel').addEventListener('click', () => closeConfirm(false));
+    $('confirm-ok').addEventListener('click', () => closeConfirm(true));
+    $('confirm').addEventListener('click', (event) => { if (event.target === $('confirm')) closeConfirm(false); });
+    $('snap').addEventListener('click', () => {
+        state.snap = !state.snap;
+        $('snap').setAttribute('aria-pressed', String(state.snap));
+        $('snap').classList.toggle('active', state.snap);
+        persistDraft();
+        draw();
+    });
+    $('closed').addEventListener('click', () => {
+        const next = $('closed').getAttribute('aria-pressed') !== 'true';
+        $('closed').setAttribute('aria-pressed', String(next));
+        $('closed').classList.toggle('active', next);
+    });
+    $('grid-size').addEventListener('change', () => {
+        state.gridSize = Number($('grid-size').value) || 0;
+        persistDraft();
+        draw();
+    });
+    $('layer-search').addEventListener('input', renderLayerList);
+    canvas.addEventListener('pointerdown', (event) => {
+        pointerDown.active = true;
+        pointerDown.x = event.clientX;
+        pointerDown.y = event.clientY;
+        pointerDown.button = event.button;
+        pointerDown.moved = false;
+        pointerDown.id = event.pointerId;
+        if (event.button === 1 || event.button === 2) event.preventDefault();
+        try {
+            canvas.setPointerCapture(event.pointerId);
+        } catch {
+            // Pointer capture is best effort.
+        }
+    });
+    canvas.addEventListener('pointermove', (event) => {
+        if (pointerDown.active && (pointerDown.button === 1 || pointerDown.button === 2)) {
+            state.pan.x -= (event.clientX - pointerDown.x) / state.scale;
+            state.pan.y -= (event.clientY - pointerDown.y) / state.scale;
+            pointerDown.x = event.clientX;
+            pointerDown.y = event.clientY;
+            pointerDown.moved = true;
+            draw();
+            return;
+        }
+        if (pointerDown.active && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 4) pointerDown.moved = true;
+        state.pointer = snap(toWorld(event.clientX, event.clientY), event);
+        $('coords').textContent = `${state.pointer.x.toFixed(2)}, ${state.pointer.y.toFixed(2)}`;
+        if (state.pickMode && state.pendingPicks.length < 2) {
+            const world = toWorld(event.clientX, event.clientY);
+            if (state.pickKind === 'actions') {
+                const edge = hitActionEdge(world);
+                state.hoverEdge = edge ? { action: edge.action, segment: edge.segment, point: edge.point } : null;
+            } else {
+                const edge = hitEntityEdge(world);
+                state.hoverEdge = edge
+                    ? { handle: edge.entity.handle, segmentIndex: edge.segmentIndex, point: edge.point }
+                    : null;
+            }
+        } else if (state.hoverEdge) {
+            state.hoverEdge = null;
+        }
+        draw();
+    });
+    canvas.addEventListener('pointerup', (event) => {
+        const active = pointerDown.active;
+        const moved = pointerDown.moved;
+        const button = pointerDown.button;
+        pointerDown.active = false;
+        pointerDown.id = -1;
+        if (active && button !== 1 && button !== 2 && !moved) click(event);
+    });
+    canvas.addEventListener('pointercancel', () => { pointerDown.active = false; pointerDown.id = -1; });
+    canvas.addEventListener('lostpointercapture', () => { pointerDown.active = false; pointerDown.id = -1; });
+    canvas.addEventListener('pointerleave', () => { state.pointer = null; state.hoverEdge = null; draw(); });
+    canvas.addEventListener('dblclick', (event) => { event.preventDefault(); finishDraft(); });
+    canvas.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        const before = toWorld(event.clientX, event.clientY);
+        state.scale = Math.max(1e-4, Math.min(200, state.scale * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
+        const after = toWorld(event.clientX, event.clientY);
+        state.pan.x += before.x - after.x;
+        state.pan.y += before.y - after.y;
+        state.pointer = toWorld(event.clientX, event.clientY);
+        draw();
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-function undo() {
-    if (!state.history.length) return;
-    state.future.push(JSON.stringify(state.actions));
-    state.actions = JSON.parse(state.history.pop());
-    state.selected = -1;
-    publish();
-    draw();
-}
-
-function redo() {
-    if (!state.future.length) return;
-    state.history.push(JSON.stringify(state.actions));
-    state.actions = JSON.parse(state.future.pop());
-    state.selected = -1;
-    publish();
-    draw();
-}
-
-function removeSelected() {
-    if (state.selected < 0) return;
-    snapshot();
-    state.actions.splice(state.selected, 1);
-    state.selected = -1;
-    publish();
-    draw();
-}
-
-document.querySelectorAll('[data-tool]').forEach((button) => {
-    button.addEventListener('click', () => setTool(button.dataset.tool));
-});
-document.getElementById('undo').addEventListener('click', undo);
-document.getElementById('redo').addEventListener('click', redo);
-document.getElementById('delete').addEventListener('click', removeSelected);
-document.getElementById('fit').addEventListener('click', fit);
-document.getElementById('apply').addEventListener('click', () => {
-    if (!state.actions.length) {
-        setMessage('Draw at least one action before applying.');
-        return;
+    function updateCornerPanel() {
+        const panel = $('corner');
+        if (!state.pickMode) {
+            panel.hidden = true;
+            return;
+        }
+        panel.hidden = false;
+        const count = state.pendingPicks.length;
+        if (count >= 2) state.hoverEdge = null;
+        $('corner-title').textContent = state.pickMode === 'fillet' ? L('Fillet') : L('Chamfer');
+        $('corner-size-label').textContent = state.pickMode === 'fillet' ? L('Fillet radius') : L('Chamfer distance');
+        $('corner-state').textContent =
+            count === 0
+                ? L('Pick 1/2: click the first edge')
+                : count === 1
+                  ? L('Pick 2/2: click the second edge')
+                  : L('Ready. Set the size and add the operation.');
+        $('corner-add').disabled = count !== 2;
     }
-    vscode.postMessage({ type: 'apply', recipe: recipe() });
-});
-document.getElementById('save').addEventListener('click', () => {
-    if (!state.actions.length) {
-        setMessage('Draw at least one action before saving.');
-        return;
+    function roundOneCorner(vertices, closed, index, mode, size) {
+        const count = vertices.length;
+        if (!closed && (index <= 0 || index >= count - 1)) {
+            return { error: L('Only interior corners of an open polyline can be rounded.') };
+        }
+        const previous = vertices[(index - 1 + count) % count];
+        const vertex = vertices[index];
+        const next = vertices[(index + 1) % count];
+        if ((Number(previous[2]) || 0) !== 0 || (Number(vertex[2]) || 0) !== 0) {
+            return { error: L('Only corners between straight edges can be rounded locally.') };
+        }
+        const inLength = Math.hypot(vertex[0] - previous[0], vertex[1] - previous[1]);
+        const outLength = Math.hypot(next[0] - vertex[0], next[1] - vertex[1]);
+        if (inLength < 1e-9 || outLength < 1e-9) {
+            return { error: L('Only corners between straight edges can be rounded locally.') };
+        }
+        const inDirection = [(vertex[0] - previous[0]) / inLength, (vertex[1] - previous[1]) / inLength];
+        const outDirection = [(next[0] - vertex[0]) / outLength, (next[1] - vertex[1]) / outLength];
+        const dot = Math.max(-1, Math.min(1, inDirection[0] * outDirection[0] + inDirection[1] * outDirection[1]));
+        const angle = Math.acos(dot);
+        if (angle < 1e-3 || Math.PI - angle < 1e-3) {
+            return { error: L('Only corners between straight edges can be rounded locally.') };
+        }
+        const tangent = mode === 'fillet' ? size / Math.tan(angle / 2) : size;
+        if (!Number.isFinite(tangent) || tangent <= 0 || tangent > inLength || tangent > outLength) {
+            return { error: L('Corner size is too large for this step.') };
+        }
+        const cross = inDirection[0] * outDirection[1] - inDirection[1] * outDirection[0];
+        const start = [vertex[0] - inDirection[0] * tangent, vertex[1] - inDirection[1] * tangent];
+        const end = [vertex[0] + outDirection[0] * tangent, vertex[1] + outDirection[1] * tangent];
+        const bulge = mode === 'fillet' ? Math.sign(cross) * Math.tan(angle / 4) : 0;
+        const result = [];
+        for (let position = 0; position < count; position += 1) {
+            if (position !== index) {
+                result.push(vertices[position]);
+                continue;
+            }
+            result.push([start[0], start[1], bulge]);
+            result.push([end[0], end[1], Number(vertex[2]) || 0]);
+        }
+        return { vertices: result };
     }
-    vscode.postMessage({ type: 'save', recipe: recipe() });
-});
-document.getElementById('copy').addEventListener('click', async () => {
-    try {
-        await navigator.clipboard.writeText(json.value);
-        setMessage('Recipe JSON copied.');
-    } catch (error) {
-        setMessage(String(error));
+    function roundActionCorner(mode, size) {
+        const picks = state.pendingPicks;
+        if (picks.length !== 2) return false;
+        if (picks[0].action !== picks[1].action) {
+            status(L('Pick two adjacent edges of the same step.'), 'error');
+            return false;
+        }
+        const index = picks[0].action;
+        const action = state.actions[index];
+        if (!action || typeof action !== 'object') {
+            status(L('The selected step is no longer available.'), 'error');
+            return false;
+        }
+        let vertices;
+        let closed;
+        if (action.op === 'rectangle') {
+            if (!isPoint(action.start) || !isPoint(action.end)) {
+                status(L('The selected step has no editable corners.'), 'error');
+                return false;
+            }
+            const [a, b] = [action.start, action.end];
+            vertices = [
+                [a[0], a[1], 0],
+                [b[0], a[1], 0],
+                [b[0], b[1], 0],
+                [a[0], b[1], 0],
+            ];
+            closed = true;
+        } else if (action.op === 'lwpolyline') {
+            vertices = (Array.isArray(action.vertices) ? action.vertices : [])
+                .filter((vertex) => Array.isArray(vertex) && vertex.length >= 2)
+                .map((vertex) => [Number(vertex[0]), Number(vertex[1]), Number(vertex[2]) || 0]);
+            closed = action.closed === true;
+        } else {
+            status(L('The selected step has no editable corners.'), 'error');
+            return false;
+        }
+        const count = vertices.length;
+        const first = picks[0].segment;
+        const second = picks[1].segment;
+        if (!Number.isInteger(first) || !Number.isInteger(second)) {
+            status(L('Pick two adjacent edges of the same step.'), 'error');
+            return false;
+        }
+        const segmentCount = closed ? count : count - 1;
+        if (first < 0 || second < 0 || first >= segmentCount || second >= segmentCount) {
+            status(L('Pick two adjacent edges of the same step.'), 'error');
+            return false;
+        }
+        let corner;
+        if (closed) {
+            if ((first + 1) % count === second) corner = (first + 1) % count;
+            else if ((second + 1) % count === first) corner = (second + 1) % count;
+        } else if (second === first + 1) corner = second;
+        else if (first === second + 1) corner = first;
+        if (corner === undefined) {
+            status(L('Pick two adjacent edges of the same step.'), 'error');
+            return false;
+        }
+        const result = roundOneCorner(vertices, closed, corner, mode, size);
+        if (result.error) {
+            status(result.error, 'error');
+            return false;
+        }
+        const next = {
+            op: 'lwpolyline',
+            vertices: result.vertices,
+            closed,
+            ...(typeof action.layer === 'string' ? { layer: action.layer } : {}),
+        };
+        commit(() => {
+            state.actions[index] = next;
+        }, index);
+        status(L('Corner operation applied.'));
+        return true;
     }
-});
-document.getElementById('cancel').addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
-
-window.addEventListener('message', ({ data }) => {
-    if (data?.type === 'saved' && typeof data.path === 'string') setMessage(`Saved ${data.path}`);
-    if (data?.type === 'base' && typeof data.text === 'string') {
-        state.mode = 'edit';
-        state.source = typeof data.source === 'string' ? data.source : '';
-        state.base = parseDxf(data.text);
+    function reverseSegment(segment) {
+        if (segment.kind === 'line') return { ...segment, start: segment.end, end: segment.start };
+        return {
+            ...segment,
+            start: segment.end,
+            end: segment.start,
+            startAngle: segment.endAngle,
+            endAngle: segment.startAngle,
+            counterClockwise: !segment.counterClockwise,
+        };
+    }
+    function arcBulge(segment) {
+        const sweep = segment.counterClockwise
+            ? (((segment.endAngle - segment.startAngle) % 360) + 360) % 360
+            : -((((segment.startAngle - segment.endAngle) % 360) + 360) % 360);
+        return Math.abs(sweep) < 1e-9 ? 0 : Math.tan((sweep * Math.PI) / 720);
+    }
+    function samePoint(a, b) {
+        return Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+    }
+    function blockChain(entities) {
+        const items = [];
+        for (const entity of entities) for (const segment of entity.segments ?? []) items.push(segment);
+        if (!items.length) return undefined;
+        const chain = [items[0]];
+        const used = new Set([0]);
+        while (used.size < items.length) {
+            const end = chain[chain.length - 1].end;
+            let found = -1;
+            let reverse = false;
+            for (let index = 0; index < items.length; index += 1) {
+                if (used.has(index)) continue;
+                if (samePoint(items[index].start, end)) {
+                    found = index;
+                    break;
+                }
+                if (samePoint(items[index].end, end)) {
+                    found = index;
+                    reverse = true;
+                    break;
+                }
+            }
+            if (found < 0) return undefined;
+            used.add(found);
+            chain.push(reverse ? reverseSegment(items[found]) : items[found]);
+        }
+        return samePoint(chain[chain.length - 1].end, chain[0].start) ? chain : undefined;
+    }
+    function blockVertices(chain) {
+        return chain.map((segment) => [
+            segment.start[0],
+            segment.start[1],
+            segment.kind === 'arc' ? arcBulge(segment) : 0,
+        ]);
+    }
+    function nearestChainSegment(chain, point) {
+        let best = 0;
+        let distance = Infinity;
+        chain.forEach((segment, index) => {
+            const near = nearestOnSegment(point, segment);
+            const current = Math.hypot(near[0] - point.x, near[1] - point.y);
+            if (current < distance) {
+                distance = current;
+                best = index;
+            }
+        });
+        return best;
+    }
+    function flattenBlockCorner(handle, picks, mode, size) {
+        const entities = entitiesByHandle(handle).filter((entity) => entity.exploded);
+        if (!entities.length) return false;
+        const chain = blockChain(entities);
+        if (!chain) {
+            status(L('The block does not contain a single closed contour.'), 'error');
+            return false;
+        }
+        const vertices = blockVertices(chain);
+        const count = vertices.length;
+        const first = nearestChainSegment(chain, { x: picks[0].point[0], y: picks[0].point[1] });
+        const second = nearestChainSegment(chain, { x: picks[1].point[0], y: picks[1].point[1] });
+        let corner;
+        if ((first + 1) % count === second) corner = (first + 1) % count;
+        else if ((second + 1) % count === first) corner = (second + 1) % count;
+        if (corner === undefined) {
+            status(L('Pick two adjacent edges of the same step.'), 'error');
+            return false;
+        }
+        const result = roundOneCorner(vertices, true, corner, mode, size);
+        if (result.error) {
+            status(result.error, 'error');
+            return false;
+        }
+        const deleteAction = { op: 'delete', select: { handles: [handle] } };
+        const polylineAction = {
+            op: 'lwpolyline',
+            vertices: result.vertices,
+            closed: true,
+            ...(typeof entities[0].layer === 'string' ? { layer: entities[0].layer } : {}),
+        };
+        const selectIndex = state.actions.length + 1;
+        commit(() => {
+            state.actions.push(deleteAction, polylineAction);
+        }, selectIndex);
+        status(L('Corner operation applied.'));
+        return true;
+    }
+    function addCornerOperation() {
+        if (!state.pickMode) return;
+        const size = Number($('corner-size').value);
+        if (!Number.isFinite(size) || size <= 0) {
+            status(L('Enter a positive size.'), 'error');
+            $('corner-size').focus();
+            return;
+        }
+        if (state.pickKind === 'actions') {
+            if (state.pendingPicks.length === 2) {
+                if (roundActionCorner(state.pickMode, size)) {
+                    clearCornerTool();
+                    draw();
+                } else {
+                    state.pendingPicks = [];
+                    state.hoverEdge = null;
+                    updateCornerPanel();
+                    draw();
+                }
+            }
+            return;
+        }
+        if (state.pendingPicks.length !== 2) return;
+        const mode = state.pickMode;
+        const picks = state.pendingPicks.map((pick) => ({ ...pick, point: [...pick.point] }));
+        const sameBlock =
+            picks[0].handle === picks[1].handle &&
+            entitiesByHandle(picks[0].handle).some((entity) => entity.exploded);
+        if (sameBlock) {
+            if (flattenBlockCorner(picks[0].handle, picks, mode, size)) {
+                clearCornerTool();
+                draw();
+            }
+            return;
+        }
+        clearCornerTool();
+        addAction(mode === 'fillet' ? { op: 'fillet', radius: size, picks } : { op: 'chamfer', distance: size, picks });
+        status(L('Operation added.'));
+        draw();
+    }
+    function clearCornerTool() {
+        state.pickMode = null;
+        state.pickKind = null;
+        state.pendingPicks = [];
+        state.hoverEdge = null;
+        const panel = $('corner');
+        if (panel) panel.hidden = true;
+        $('fillet-tool').classList.remove('active');
+        $('chamfer-tool').classList.remove('active');
+    }
+    function startCornerTool(mode) {
+        const visibleBase = (state.base.entities ?? []).some((entity) => isLayerVisible(entity?.layer));
+        const drawableActions = state.actions.some(
+            (action) =>
+                action &&
+                (action.op === 'rectangle' || action.op === 'lwpolyline') &&
+                isLayerVisible(action.layer),
+        );
+        if (!visibleBase && !drawableActions) {
+            status(L('Draw a rectangle or polyline, or open Edit Drawing Geometry.'));
+            return;
+        }
+        state.pickKind = visibleBase ? 'drawing' : 'actions';
+        state.pickMode = mode;
+        state.pendingPicks = [];
+        state.hoverEdge = null;
         setTool('select');
-        fit();
-        setMessage(`Editing ${state.source}: select an entity, or use Fillet/Chamfer.`);
+        state.pickMode = mode;
+        $('fillet-tool').classList.toggle('active', mode === 'fillet');
+        $('chamfer-tool').classList.toggle('active', mode === 'chamfer');
+        $('corner-size').value = '1';
+        updateCornerPanel();
+        status(L('Pick 1/2: click the first edge'));
+        draw();
     }
-});
-window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-        if (state.draft) cancelDraft();
-        else if (state.tool !== 'select') setTool('select');
-        else {
+    function setTool(tool) {
+        state.tool = tool;
+        state.draft = null;
+        clearCornerTool();
+        for (const button of document.querySelectorAll('[data-tool]')) button.classList.toggle('active', button.dataset.tool === tool);
+        const hints = {
+            select:
+                state.mode === 'edit'
+                    ? L('Select an edge, or use Fillet/Chamfer and pick two edges.')
+                    : L('Select: click an entity; picked handles can be used by selection fields.'),
+            line: L('Line: click start and end.'),
+            polyline: L('Polyline: click vertices, Enter or double-click to finish.'),
+            rectangle: L('Rectangle: click two opposite corners.'),
+            circle: L('Circle: click the centre, then a point on the radius.'),
+            arc: L('Arc: click the centre, start and end.'),
+        };
+        $('stage-hint').textContent = hints[tool] ?? '';
+        draw();
+    }
+
+    function applyLabels() {
+        for (const element of document.querySelectorAll('[data-i18n]')) {
+            const key = element.dataset.i18n;
+            if (key) element.textContent = L(key);
+        }
+        for (const element of document.querySelectorAll('[data-i18n-title]')) {
+            const key = element.dataset.i18nTitle;
+            if (key) element.title = L(key);
+        }
+        for (const element of document.querySelectorAll('[data-i18n-aria]')) {
+            const key = element.dataset.i18nAria;
+            if (key) element.setAttribute('aria-label', L(key));
+        }
+        const search = $('palette-search');
+        if (search) search.placeholder = L('Search');
+        const layerSearch = $('layer-search');
+        if (layerSearch) layerSearch.placeholder = L('Search');
+    }
+
+    function restoreDraft() {
+        let saved;
+        try {
+            saved = vscode.getState();
+        } catch {
+            saved = undefined;
+        }
+        if (!saved || saved.version !== 1 || saved.mode !== state.mode || saved.source !== state.source) return false;
+        const document = saved.document;
+        if (!document || typeof document !== 'object') return false;
+        if (isProfileMode()) {
+            if (typeof document.operation !== 'string' || !Array.isArray(document.handles) || !document.handles.length) return false;
+            state.profile = document;
+        } else if (isSceneMode()) {
+            if (!Array.isArray(document.objects) || !document.objects.length) return false;
+            state.objects = document.objects;
+        } else {
+            if (!Array.isArray(document.actions) || !document.actions.length) return false;
+            state.actions = document.actions;
+        }
+        if (typeof saved.snap === 'boolean') state.snap = saved.snap;
+        if (Number.isFinite(saved.gridSize)) state.gridSize = saved.gridSize;
+        if (Array.isArray(saved.hiddenLayers)) {
+            state.hiddenLayers = new Set(saved.hiddenLayers.filter((name) => typeof name === 'string'));
+        }
+        if (typeof saved.currentLayer === 'string') state.currentLayer = saved.currentLayer;
+        state.savedSnapshot = typeof saved.savedSnapshot === 'string' ? saved.savedSnapshot : null;
+        return true;
+    }
+
+    function trapFocus(container, event) {
+        const focusable = [...container.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+            (element) => !element.disabled && element.offsetParent !== null,
+        );
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (!container.contains(document.activeElement)) {
+            event.preventDefault();
+            first.focus();
+            return;
+        }
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+
+    const loadingTimer = setTimeout(() => {
+        if (!state.loading) return;
+        $('loading').hidden = true;
+        status(L('The editor did not receive the drawing in time.'), 'error');
+    }, 15000);
+
+    window.addEventListener('message', ({ data }) => {
+        if (!data || typeof data.type !== 'string') return;
+        if (data.type === 'init') {
+            clearTimeout(loadingTimer);
+            state.loading = false;
+            $('loading').hidden = true;
+            state.mode = data.mode;
+            state.locale = data.locale || 'en';
+            document.documentElement.lang = state.locale;
+            state.labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
+            state.operations = Array.isArray(data.catalog?.operations) ? data.catalog.operations : [];
+            state.primitives = Array.isArray(data.catalog?.primitives) ? data.catalog.primitives : [];
+            document.title = data.title || L('Recipe editor');
+            state.profile = data.profile && typeof data.profile === 'object' ? data.profile : null;
+            state.source = typeof data.source === 'string' ? data.source : '';
+            const base = data.base && typeof data.base === 'object' ? data.base : {};
+            state.base = {
+                entities: Array.isArray(base.entities) ? base.entities : [],
+                bounds: base.bounds,
+                layers: Array.isArray(base.layers) ? base.layers : [],
+                profiles: Array.isArray(base.profiles) ? base.profiles : [],
+                warnings: Array.isArray(base.warnings) ? base.warnings : [],
+            };
+            state.threeUri = typeof data.three === 'string' ? data.three : '';
+            state.cubeUri = typeof data.cube === 'string' ? data.cube : '';
+            applyLabels();
+            document.body.dataset.viewCube = L('View cube');
+            state.savedSnapshot = documentSnapshot();
+            const restored = restoreDraft();
+            $('grid-size').value = String(state.gridSize);
+            $('snap').setAttribute('aria-pressed', String(state.snap));
+            $('snap').classList.toggle('active', state.snap);
             state.selected = -1;
+            state.tab = 'list';
+            state.history.length = 0;
+            state.future.length = 0;
+            if (isSceneMode()) {
+                state.tool = 'select';
+                $('stage-hint').textContent = '';
+            } else {
+                setTool('select');
+            }
+            renderAll();
+            refreshDirty();
+            if (isSceneMode()) void setup3d();
+            else fit();
+            const warnings = [...new Set(state.base.warnings ?? [])];
+            if (restored) {
+                status(
+                    [L('Restored unsaved changes.'), ...(warnings.length ? [warnings.join('; ')] : [])].join(' '),
+                    warnings.length ? 'error' : 'ok',
+                );
+            } else if (warnings.length) status(warnings.join('; '), 'error');
+            else if (state.source) {
+                const count = state.base.entities?.length ?? 0;
+                status(
+                    count
+                        ? `${L('Source')}: ${count} ${L('entities')} · ${state.actions.length} ${L('actions')}`
+                        : L('The source drawing has no drawable entities for the canvas.'),
+                    count ? 'ok' : 'error',
+                );
+            }
+            return;
+        }
+        if (data.type === 'loaded') {
+            if (isProfileMode() || (data.kind !== 'cad' && data.kind !== 'scene')) {
+                status(L('This recipe does not match the editor mode.'), 'error');
+                return;
+            }
+            const mismatch = (data.kind === 'cad' && !(state.mode === 'create' || state.mode === 'edit')) || (data.kind === 'scene' && !isSceneMode());
+            if (mismatch) {
+                status(L('This recipe does not match the editor mode.'), 'error');
+                return;
+            }
+            const document = data.document ?? {};
+            const validEntries = (items) => Array.isArray(items) && items.every((item) => item && typeof item === 'object' && !Array.isArray(item));
+            if (data.kind === 'cad' && validEntries(document.actions)) state.actions = document.actions;
+            else if (data.kind === 'scene' && validEntries(document.objects)) state.objects = document.objects;
+            else {
+                status(L('The recipe must be CAD recipe v1 or scene recipe v1.'), 'error');
+                return;
+            }
+            state.selected = -1;
+            state.history.length = 0;
+            state.future.length = 0;
+            state.savedSnapshot = documentSnapshot();
+            state.tab = 'list';
+            renderAll();
+            refreshDirty();
+            if (isSceneMode()) sync3d(true);
+            else fit();
+            persistDraft();
+            const errors = Array.isArray(data.errors) ? data.errors : [];
+            status(errors.length ? errors.join('\n') : L('Recipe loaded.'), errors.length ? 'error' : 'ok');
+            return;
+        }
+        if (data.type === 'invalid' || data.type === 'error') {
+            status(String(data.message ?? ''), 'error');
+            return;
+        }
+        if (data.type === 'saved') {
+            state.savedSnapshot = documentSnapshot();
+            refreshDirty();
+            updateButtons();
+            persistDraft();
+            status(template('Saved JSON to {0}', data.path), 'ok');
+        }
+    });
+
+    window.addEventListener('keydown', (event) => {
+        const target = event.target;
+        const typing =
+            target instanceof HTMLInputElement ||
+            target instanceof HTMLTextAreaElement ||
+            target instanceof HTMLSelectElement ||
+            (target instanceof HTMLElement && target.isContentEditable);
+        if (event.key === 'Escape') {
+            if (!$('confirm').hidden) { closeConfirm(false); return; }
+            if (!$('palette').hidden) { closePalette(); return; }
+            if (state.pickMode) { clearCornerTool(); status(''); draw(); return; }
+            if (state.draft) { state.draft = null; draw(); return; }
+            if (state.tool !== 'select') setTool('select');
+            else { state.selected = -1; state.picked.clear(); renderAll(); }
+            return;
+        }
+        if (!$('palette').hidden && event.key === 'Tab') { trapFocus($('palette').querySelector('.modal-card'), event); return; }
+        if (!$('confirm').hidden && event.key === 'Tab') { trapFocus($('confirm').querySelector('.modal-card'), event); return; }
+        if (typing) return;
+        const interactive = target instanceof Element && target.closest('button, a, [role="button"]');
+        if (event.key === 'Enter') {
+            if (interactive) return;
+            event.preventDefault();
+            finishDraft();
+            return;
+        }
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+            if (state.selected >= 0) { event.preventDefault(); deleteItem(); }
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+            event.preventDefault();
+            event.shiftKey ? redo() : undo();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+            event.preventDefault();
+            redo();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+            event.preventDefault();
+            save();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
+            event.preventDefault();
+            openRecipe();
+        } else if (!event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'f') {
+            event.preventDefault();
+            isSceneMode() ? fit3d() : fit();
+        } else if (target === canvas && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', '='].includes(event.key)) {
+            event.preventDefault();
+            const step = 40 / state.scale;
+            if (event.key === 'ArrowLeft') state.pan.x -= step;
+            else if (event.key === 'ArrowRight') state.pan.x += step;
+            else if (event.key === 'ArrowUp') state.pan.y += step;
+            else if (event.key === 'ArrowDown') state.pan.y -= step;
+            else if (event.key === '+' || event.key === '=') state.scale = Math.min(200, state.scale * 1.15);
+            else state.scale = Math.max(1e-4, state.scale / 1.15);
             draw();
         }
-    } else if (event.key === 'Enter') {
-        event.preventDefault();
-        finishDraft();
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (state.selected >= 0) {
-            event.preventDefault();
-            removeSelected();
-        }
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-        event.preventDefault();
-        event.shiftKey ? redo() : undo();
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
-        event.preventDefault();
-        redo();
-    } else if (event.key.toLowerCase() === 'f') {
-        fit();
-    }
-});
-window.addEventListener('resize', draw);
-setTool('line');
-publish();
-fit();
-requestBase();
+    });
+
+    new MutationObserver(() => {
+        state.theme = null;
+        draw();
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+    window.addEventListener('resize', () => {
+        state.theme = null;
+        draw();
+    });
+    window.addEventListener('beforeunload', persistDraft);
+    post({ type: 'ready' });
+})();
