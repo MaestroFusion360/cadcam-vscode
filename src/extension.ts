@@ -12,13 +12,13 @@ import {
     Invocation,
     parseInvocation,
 } from './commands';
-import { configureApplications, settingsFor } from './configuration';
+import { configureApplications, settingsFor, settingsForCommand } from './configuration';
 import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
 import { previewFormat } from './preview/previewFormats';
 import { setTranslator, t } from './localization';
 import { EntitySelectionOptions, RecipeCancelled } from './minicad/recipePrompts';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
-import { launchProgram } from './processRunner';
+import { launchProgram, stopRunningProcesses } from './processRunner';
 import { Job, execute, planJob, rawJob } from './workflow';
 import { assertWithinRoots } from './destinations';
 import { registerSidebar } from './sidebar';
@@ -136,7 +136,9 @@ async function showPointPicker(title: string, count: number): Promise<{ x: numbe
     const panel = vscode.window.createWebviewPanel('cadcam.pointPicker', title, vscode.ViewColumn.Active, {
         enableScripts: true,
     });
-    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('');
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>html,body{height:100%;margin:0}body{overflow:hidden;background:var(--vscode-editor-background);color:var(--vscode-foreground);font-family:var(--vscode-font-family)}#sheet{display:block;width:100%;height:100%;cursor:crosshair}header{position:absolute;left:12px;right:12px;top:10px;display:flex;gap:8px;align-items:center;padding:8px;background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:6px}input{width:9ch}button.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}</style>
@@ -192,7 +194,9 @@ async function showDrawingInspector(source: string, report: unknown) {
         vscode.ViewColumn.Beside,
         { enableScripts: true },
     );
-    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('');
     const data = record(report) ? report : {};
     const layers = Array.isArray(data.layers) ? data.layers.filter(record) : [];
     const contours = Array.isArray(data.contour_details) ? data.contour_details.filter(record) : [];
@@ -261,7 +265,9 @@ async function showSceneInspector(source: string, report: unknown) {
         vscode.ViewColumn.Beside,
         { enableScripts: true },
     );
-    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16)).join('');
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('');
     const data = record(report) ? report : {};
     const objects = (Array.isArray(data.objects) ? data.objects : Array.isArray(data.bodies) ? data.bodies : []).filter(
         record,
@@ -653,11 +659,11 @@ async function invocationSettings(request: Invocation, uri?: vscode.Uri, interac
             throw new Error(t('Workspace path is not a directory: {0}', folder.fsPath));
         }
     }
-    const settings = folder ? settingsFor(folder, true) : settingsFor(uri);
+    const settings = await settingsForCommand(folder || uri, Boolean(folder));
     if (!interactive) {
         // The extra root comes from VS Code configuration, never from the request.
         const configuredFolder = vscode.workspace.getWorkspaceFolder(folder || uri || folders[0].uri);
-        const configuredOutput = settingsFor(configuredFolder?.uri ?? folders[0].uri, true).outputDirectory;
+        const configuredOutput = settingsFor(configuredFolder?.uri ?? folders[0].uri, true, {}).outputDirectory;
         settings.allowedRoots = [...roots, ...(configuredOutput ? [configuredOutput] : [])];
     }
     return settings;
@@ -671,6 +677,18 @@ async function confirmRun(command: string, jobs: Job[], settings: Settings, toke
     }
     const id = command.replace(/^cadcam\./, '');
     const detail = [
+        ...jobs.map((job) =>
+            JSON.stringify(
+                {
+                    executable: job.launcher.path,
+                    args: [...(job.launcher.args ?? []), ...job.args],
+                    cwd: job.launcher.cwd ?? job.cwd,
+                    inputs: job.inputs ?? [],
+                },
+                null,
+                2,
+            ),
+        ),
         t('Output paths: {0}', files.length ? files.join('\n') : t('No explicit output paths')),
         ...(jobs.some((job) => job.overwrite) ? [t('Existing outputs may be overwritten.')] : []),
         ...(['runMiniCadCommand', 'runEgpCommand'].includes(id) ? [t('This request uses raw CLI arguments.')] : []),
@@ -684,6 +702,10 @@ async function confirmRun(command: string, jobs: Job[], settings: Settings, toke
     return choice === run && !token?.isCancellationRequested;
 }
 
+export function deactivate() {
+    stopRunningProcesses();
+}
+
 export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     output = vscode.window.createOutputChannel('CAD/CAM');
@@ -692,7 +714,8 @@ export function activate(context: vscode.ExtensionContext) {
     const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
     const recordRun = registerSidebar(context, {
         requireTrust,
-        openResult: (file, workspaceFolder) => openResult(file, settingsFor(vscode.Uri.file(workspaceFolder), true)),
+        openResult: async (file, workspaceFolder) =>
+            openResult(file, await settingsForCommand(vscode.Uri.file(workspaceFolder), true)),
         showError,
         repeat: (entry) => {
             const replay = repeatInvocation(entry);
@@ -717,6 +740,9 @@ export function activate(context: vscode.ExtensionContext) {
         let replay: RunReplay | undefined;
         let started = false;
         const releaseSelections: (() => void)[] = [];
+        const controller = new AbortController();
+        const cancellation = token?.onCancellationRequested(() => controller.abort());
+        if (token?.isCancellationRequested) controller.abort();
         const saveHistory = async (result: RunResult) => {
             await recordRun(title, workspaceFolder, result, replay).catch((error) => {
                 output.appendLine(t('Could not save CAD/CAM history: {0}', message(error)));
@@ -790,6 +816,7 @@ export function activate(context: vscode.ExtensionContext) {
                     ? promptsFor(settings, candidate, request.cwd, releaseSelections, context.extensionUri)
                     : undefined,
                 Boolean(repeating),
+                controller.signal,
             );
             if (started || result.status === 'error') {
                 await saveHistory(result);
@@ -800,6 +827,7 @@ export function activate(context: vscode.ExtensionContext) {
             await saveHistory(result);
             return result;
         } finally {
+            cancellation?.dispose();
             for (const release of releaseSelections) release();
         }
     }

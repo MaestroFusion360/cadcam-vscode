@@ -4,9 +4,8 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { t } from './localization';
 import { record } from './model';
-import { DxfDrawing, parseDxf } from './minicad/dxf';
 import { nativeCadPreview } from './minicad/cadPreview';
-import { readZipEntry } from './minicad/zip';
+import { readCncDrawing } from './minicad/zip';
 import { JsonRecord, normalizeCad, publicCatalog, validateCad, validateProfile, validateScene } from './opCatalog';
 
 export type EditorMode = 'create' | 'edit' | 'scene' | 'extrude' | 'revolve';
@@ -198,8 +197,6 @@ const labelKeys = [
     'Current layer',
     'Hide layers to exclude them from the canvas and from edge picks. Click a layer to make it current.',
     'View cube',
-    'The drawing file is empty.',
-    'Binary DXF is not supported by the canvas.',
     'Recipe loaded.',
     'This recipe does not match the editor mode.',
     'The recipe file is not valid JSON.',
@@ -364,51 +361,19 @@ function contours(report: unknown): ProfileSummary[] {
     });
 }
 
-async function readBase(
-    host: EditorHost,
-    source?: string,
-): Promise<{ drawing?: DxfDrawing; profiles: ProfileSummary[]; warning?: string }> {
-    if (!source) return { profiles: [] };
-    let drawing: DxfDrawing | undefined;
-    let warning: string | undefined;
-    const extension = path.extname(source).toLowerCase();
-    if (extension === '.dxf') {
-        try {
-            drawing = parseDxf(await readFile(source, 'utf8'));
-        } catch (error) {
-            warning = error instanceof Error ? error.message : String(error);
-        }
-    } else if (extension === '.cnc') {
-        try {
-            const archive = await readFile(source);
-            const member = readZipEntry(archive, 'drawing.dxf');
-            if (!member) throw new Error(t('The CNC project does not contain drawing.dxf.'));
-            drawing = parseDxf(member.toString('utf8'));
-        } catch (error) {
-            warning = `${t('Could not read drawing.dxf from the CNC project.')} ${
-                error instanceof Error ? error.message : String(error)
-            }`;
-        }
-    } else {
-        warning = t('The source drawing could not be read for the canvas.');
-    }
-    let profiles: ProfileSummary[] = [];
+async function readBase(source?: string): Promise<{ bytes?: string; warning?: string }> {
+    if (!source) return {};
     try {
-        profiles = contours(await host.inspect(['inspect', '--geometry', '--json', '--', source]));
-    } catch {
-        profiles = [];
+        const extension = path.extname(source).toLowerCase();
+        if (extension !== '.dxf' && extension !== '.cnc') {
+            throw new Error(t('The source drawing could not be read for the canvas.'));
+        }
+        const input = await readFile(source);
+        const drawing = extension === '.cnc' ? readCncDrawing(input) : input;
+        return { bytes: drawing.toString('base64') };
+    } catch (error) {
+        return { warning: error instanceof Error ? error.message : String(error) };
     }
-    if (!profiles.length && drawing) {
-        profiles = drawing.entities
-            .filter((entity) => entity.closed || entity.type === 'CIRCLE')
-            .map((entity) => ({
-                handles: [entity.handle],
-                layer: entity.layer,
-                closed: true,
-                bbox: entity.bounds,
-            }));
-    }
-    return { drawing, profiles, warning };
 }
 
 function initialProfile(options: EditorOptions): ProfileParameters {
@@ -430,7 +395,9 @@ function initialProfile(options: EditorOptions): ProfileParameters {
     };
 }
 
-async function readThree(extension: vscode.Uri): Promise<{ root?: vscode.Uri; script?: string; cube?: string }> {
+async function readThree(
+    extension: vscode.Uri,
+): Promise<{ root?: vscode.Uri; script?: string; cube?: string; cad?: string }> {
     try {
         const previewRoot = vscode.Uri.joinPath(extension, 'out', 'preview');
         const revision = (await readFile(vscode.Uri.joinPath(previewRoot, 'webview-revision').fsPath, 'utf8')).trim();
@@ -445,6 +412,7 @@ async function readThree(extension: vscode.Uri): Promise<{ root?: vscode.Uri; sc
         return {
             root,
             script: vscode.Uri.joinPath(root, 'three-view.js').toString(),
+            cad: vscode.Uri.joinPath(root, 'cad', 'cad.js').toString(),
             ...(cubeExists ? { cube: cube.toString() } : {}),
         };
     } catch {
@@ -454,7 +422,7 @@ async function readThree(extension: vscode.Uri): Promise<{ root?: vscode.Uri; sc
 
 export async function openRecipeEditor(extension: vscode.Uri, options: EditorOptions): Promise<EditorResult | null> {
     const root = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor');
-    const { root: threeRoot, script: threeScript, cube: cubeScript } = await readThree(extension);
+    const { root: threeRoot, script: threeScript, cube: cubeScript, cad: cadScript } = await readThree(extension);
     const titles: Record<EditorMode, string> = {
         create: t('Create Drawing'),
         edit: t('Edit Drawing Geometry'),
@@ -501,8 +469,7 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
             if (payload.type === 'ready') {
                 if (sent) return;
                 sent = true;
-                const base = await readBase(options.host, options.source);
-                const entityWarnings = base.drawing?.warnings ?? [];
+                const base = await readBase(options.mode === 'scene' ? undefined : options.source);
                 post({
                     type: 'init',
                     mode: options.mode,
@@ -514,19 +481,24 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                     profile: initialProfile(options),
                     three: threeScript ? webview.asWebviewUri(vscode.Uri.parse(threeScript)).toString() : '',
                     cube: cubeScript ? webview.asWebviewUri(vscode.Uri.parse(cubeScript)).toString() : '',
-                    base: {
-                        entities: base.drawing?.entities ?? [],
-                        bounds: base.drawing?.bounds,
-                        layers: base.drawing?.layers ?? [],
-                        profiles: base.profiles,
-                        warnings: [
-                            ...(entityWarnings.length
-                                ? [t('Unsupported entities: {0}', entityWarnings.join(', '))]
-                                : []),
-                            ...(base.warning ? [base.warning] : []),
-                        ],
-                    },
+                    cad: cadScript ? webview.asWebviewUri(vscode.Uri.parse(cadScript)).toString() : '',
+                    drawingAdapter: webview.asWebviewUri(vscode.Uri.joinPath(root, 'recipe-drawing.mjs')).toString(),
+                    base: { bytes: base.bytes, warnings: base.warning ? [base.warning] : [] },
                 });
+                // The drawing must not wait for CAM/contour inspection. Only the profile
+                // workflow needs its authoritative MiniCAD contour list.
+                if (options.source && (options.mode === 'extrude' || options.mode === 'revolve')) {
+                    try {
+                        post({
+                            type: 'profiles',
+                            profiles: contours(
+                                await options.host.inspect(['inspect', '--geometry', '--json', '--', options.source]),
+                            ),
+                        });
+                    } catch {
+                        post({ type: 'profiles', profiles: [] });
+                    }
+                }
                 return;
             }
             if (payload.type === 'cancel') {
@@ -545,7 +517,7 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                         options.mode,
                         options.source,
                     );
-                    post({ type: 'native-preview', id, drawing });
+                    post({ type: 'native-preview', id, bytes: drawing.toString('base64') });
                 } catch (error) {
                     post({ type: 'native-preview', id, error: error instanceof Error ? error.message : String(error) });
                 } finally {

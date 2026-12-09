@@ -720,6 +720,30 @@ test('EGP Auto uses the NC milling header or simulation manifest and respects an
     assert.deepEqual(invalid.steps, []);
 });
 
+test('EGP Auto does not infer milling from a program name or tool change', async (t) => {
+    const { root } = await workspace(t);
+    const { resolveEgpLanguage } = require('../out/egp');
+    const source = path.join(root, 'program.nc');
+    const args = ['analyze', source];
+    for (const program of ['PROGRAM 6\nG1 X20 Z-10\n', 'T0101 M06\nG1 X20 Z-10\n', 'G17 G18\n']) {
+        await writeFile(source, program);
+        assert.deepEqual(await resolveEgpLanguage(args, root), args);
+    }
+    await writeFile(source, 'N10G21G017G90\nG1 X20 Y10\n');
+    assert.deepEqual(await resolveEgpLanguage(args, root), [...args, '--lang', 'fanuc_mill']);
+});
+
+test('agent output bounds the number of files without changing the internal result', () => {
+    const { forAgent } = require('../out/agentResult');
+    const files = Array.from({ length: 125 }, (_, i) => `part-${i}.nc`);
+    const result = { status: 'ok', files, steps: [] };
+    const compact = forAgent(result);
+    assert.deepEqual(compact.files, files.slice(0, 100));
+    assert.equal(compact.fileCount, 125);
+    assert.equal(compact.filesTruncated, true);
+    assert.equal(result.files.length, 125);
+});
+
 test('batch NC export passes the milling profile and DXF uses its ordinary options', async (t) => {
     const { root, settings } = await workspace(t);
     const commands = createCommands(builtinPath, commandText);

@@ -2,6 +2,13 @@ import { ChildProcess, spawn } from 'node:child_process';
 import { t } from './localization';
 import { Launcher, ProcessResult, reportFromStdout } from './model';
 
+// Track computational CLI runs, not independently launched desktop applications.
+const running = new Set<() => void>();
+
+export function stopRunningProcesses() {
+    for (const cancel of running) cancel();
+}
+
 export interface RunContext {
     signal: AbortSignal;
     log: (text: string) => void;
@@ -104,13 +111,18 @@ export async function runProcess(
             context.log(`[stderr] ${data}`);
             stderr += data.slice(0, Math.max(0, maxCapture + 1 - stderr.length));
         });
+        let stopping = false;
         const cancel = () => {
+            if (stopping) return;
+            stopping = true;
             killTimer = stopProcess(child);
         };
+        running.add(cancel);
         const cleanup = () => {
+            running.delete(cancel);
             // A cancelled launcher may close its pipes before a descendant exits.
             // Keep the process-group escalation alive after cancellation.
-            if (!context.signal.aborted) clearTimeout(killTimer);
+            if (!stopping) clearTimeout(killTimer);
             context.signal.removeEventListener('abort', cancel);
         };
         child.once('error', (error) => {

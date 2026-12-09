@@ -37,6 +37,16 @@
         pickKind: null,
         pendingPicks: [],
         hoverEdge: null,
+        baseBytes: '',
+        cadUri: '',
+        drawingAdapter: '',
+        cadScene: null,
+        cadKey: '',
+        cadLoading: false,
+        cadError: '',
+        baseLoaded: false,
+        restoredLayers: false,
+        profileReport: null,
         threeUri: '',
         cubeUri: '',
         view3d: null,
@@ -357,7 +367,8 @@
         $('dirty').hidden = !state.dirty;
         const native = $('native-preview');
         native.hidden = isSceneMode() || isProfileMode();
-        native.disabled = state.loading || Boolean(state.nativePreviewRequest) || !state.actions.length;
+        native.disabled = state.loading || state.cadLoading || Boolean(state.nativePreviewRequest) || !state.actions.length;
+        $('apply').disabled = state.loading || state.cadLoading || Boolean(state.cadError && state.mode === 'edit' && !state.nativePreview);
         native.textContent = L(state.nativePreview ? 'Return to recipe preview' : 'Preview in MiniCAD');
         $('duplicate-item').disabled = !selected || isProfileMode();
         $('move-up').disabled = !selected || state.selected <= 0;
@@ -1298,6 +1309,7 @@
                     persistDraft();
                     renderLayerList();
                     status(template('Current layer: {0}', name), 'ok');
+                    draw();
                 };
                 label.addEventListener('click', (event) => {
                     event.stopPropagation();
@@ -1699,6 +1711,75 @@
         };
         return state.theme;
     }
+    function drawingKey() {
+        return state.nativePreview?.bytes ?? state.baseBytes;
+    }
+    function applyProfileReport() {
+        if (!isProfileMode()) return;
+        state.base.profiles = state.profileReport?.length ? state.profileReport : state.base.entities
+            .filter((entity) => entity.localEditable && entity.closed && isNativeHandle(entity.handle))
+            .map((entity) => ({ handles: [entity.handle], layer: entity.layer, closed: true, bbox: entity.bounds }));
+    }
+    function ensureDrawing() {
+        const key = drawingKey();
+        if (state.cadLoading) return false;
+        if (key === state.cadKey) return true;
+        state.cadLoading = true;
+        state.cadError = '';
+        $('loading').hidden = false;
+        updateButtons();
+        void (async () => {
+            const host = $('recipe-drawing');
+            try {
+                if (!key) {
+                    host.hidden = true;
+                    if (state.cadScene) await state.cadScene.dispose();
+                    state.cadScene = null;
+                } else {
+                    host.hidden = false;
+                    if (!state.cadUri || !state.drawingAdapter) throw new Error(L('The MLightCAD drawing engine is unavailable.'));
+                    if (!state.cadScene) {
+                        const adapter = await import(state.drawingAdapter);
+                        state.cadScene = await adapter.createRecipeDrawing(host, state.cadUri);
+                    }
+                    const drawing = await state.cadScene.open(key);
+                    if (key === state.baseBytes) {
+                        state.base.entities = drawing.entities;
+                        state.base.layers = drawing.layers;
+                        if (!state.baseLoaded && !state.restoredLayers) {
+                            state.hiddenLayers = new Set(drawing.layers.filter((layer) => !layer.visible).map((layer) => layer.name));
+                        }
+                        state.baseLoaded = true;
+                        applyProfileReport();
+                    }
+                    if (state.nativePreview?.bytes === key) {
+                        state.nativePreview.entities = drawing.entities;
+                        state.nativePreview.warnings = [];
+                    }
+                }
+            } catch (error) {
+                state.cadError = error instanceof Error ? error.message : String(error);
+                host.hidden = true;
+                if (state.cadScene) await state.cadScene.dispose().catch(() => undefined);
+                state.cadScene = null;
+                host.replaceChildren();
+            } finally {
+                state.cadKey = key;
+                state.cadLoading = false;
+                $('loading').hidden = true;
+                if (key === drawingKey()) {
+                    renderAll();
+                    if (state.cadError) status(state.cadError, 'error');
+                    else {
+                        fit();
+                        status(state.nativePreview ? L('MiniCAD result (read-only). Return to the recipe to edit.')
+                            : `${L('Source')}: ${state.base.entities.length} ${L('entities')}`, 'ok');
+                    }
+                } else draw();
+            }
+        })();
+        return false;
+    }
     function draw() {
         if (state.drawQueued) return;
         state.drawQueued = true;
@@ -1709,6 +1790,7 @@
     }
     function paint() {
         if (isSceneMode()) return;
+        if (!ensureDrawing()) return;
         paintRect = canvas.getBoundingClientRect();
         const { width, height } = size();
         ctx.clearRect(0, 0, width, height);
@@ -1719,8 +1801,13 @@
             ),
         );
         const result = displayedGeometry();
+        if (state.cadScene && drawingKey()) {
+            state.cadScene.sync(result, state.hiddenLayers, new Set([...state.picked, ...profileHandles]), state.pan, state.scale, width, height);
+        }
         for (const entity of result.entities) {
             if (!isLayerVisible(entity.layer)) continue;
+            // Native entities, including annotations, are drawn once by MLightCAD.
+            if (entity.native && !entity.modified && entity.actionIndex === undefined) continue;
             drawEntity(
                 entity,
                 state.picked.has(String(entity.handle)) ||
@@ -1730,13 +1817,13 @@
             );
         }
         const warning = $('geometry-warning');
-        warning.textContent = result.native
+        warning.textContent = state.cadError || (result.native
             ? [L('MiniCAD result (read-only). Return to the recipe to edit.'),
                 ...(result.warnings.length ? [template('Unsupported entities: {0}', result.warnings.join(', '))] : [])].join(' ')
             : result.incomplete === undefined
               ? ''
               : template('Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
-                  result.incomplete + 1, state.actions[result.incomplete].op);
+                  result.incomplete + 1, state.actions[result.incomplete].op));
         warning.hidden = !warning.textContent;
         for (let index = 0; !result.native && index < (result.incomplete ?? state.actions.length); index += 1) {
             const action = state.actions[index];
@@ -1770,7 +1857,8 @@
         const colors = theme();
         const min = toWorld(0, height);
         const max = toWorld(width, 0);
-        const step = gridStep();
+        const grid = gridStep();
+        const step = grid * Math.max(1, Math.ceil(8 / (grid * state.scale)));
         ctx.lineWidth = 1;
         ctx.strokeStyle = colors.border;
         ctx.globalAlpha = 0.55;
@@ -2149,7 +2237,7 @@
     }
     function bakeCorner(action, entities, index) {
         const geometry = cornerGeometry(action, entities);
-        if (!geometry) return false;
+        if (!geometry || geometry.refs.some(({ entity }) => entity.locked || entity.localEditable === false)) return false;
         const changes = [];
         for (let pickIndex = 0; pickIndex < geometry.refs.length; pickIndex += 1) {
             const { entity, segmentIndex, segment } = geometry.refs[pickIndex];
@@ -2217,7 +2305,7 @@
             if (Array.isArray(action.select?.types) && entities.some((entity) => entity.actionIndex !== undefined))
                 return { entities, baked, incomplete: index };
             if (action.op === 'delete') {
-                if (!entities.some((entity) => selectedBy(entity, action.select)))
+                if (!entities.some((entity) => selectedBy(entity, action.select)) || entities.some((entity) => entity.locked && selectedBy(entity, action.select)))
                     return { entities, baked, incomplete: index };
                 entities = entities.filter((entity) => !selectedBy(entity, action.select));
                 baked.add(index);
@@ -2226,7 +2314,7 @@
             if (['move', 'rotate', 'scale', 'mirror'].includes(action.op)) {
                 const matrix = transformMatrix(action);
                 const selected = entities.filter((entity) => selectedBy(entity, action.select));
-                if (!selected.length || selected.some((entity) => entity.text || entity.insert))
+                if (!selected.length || selected.some((entity) => entity.text || entity.insert || entity.localEditable === false || entity.locked))
                     return { entities, baked, incomplete: index };
                 if (action.copy) {
                     for (const entity of selected) {
@@ -2478,7 +2566,7 @@
         ctx.stroke();
     }
     function snap(point, event) {
-        if (state.nativePreview || !state.snap || event?.altKey) return point;
+        if (state.cadLoading || state.cadError || state.nativePreview || !state.snap || event?.altKey) return point;
         paintRect = canvas.getBoundingClientRect();
         try {
             let best = point;
@@ -2588,11 +2676,12 @@
     function hitEntityEdge(point, forCorner = false) {
         const result = resultGeometry();
         const inputOnly = !forCorner && canPickPrefix(result);
-        if (state.nativePreview || (result.incomplete !== undefined && !inputOnly)) return undefined;
+        if (state.cadLoading || state.cadError || state.nativePreview || (result.incomplete !== undefined && !inputOnly)) return undefined;
         let best;
         let distance = 9 / state.scale;
         for (const entity of result.entities) {
-            if (!isLayerVisible(entity.layer)) continue;
+            if (!isLayerVisible(entity.layer) || entity.locked) continue;
+            if (forCorner && entity.localEditable === false) continue;
             if ((forCorner || inputOnly) && !isNativeHandle(entity.handle)) continue;
             for (let segmentIndex = 0; segmentIndex < entity.segments.length; segmentIndex += 1) {
                 const segment = entity.segments[segmentIndex];
@@ -2603,6 +2692,14 @@
                     distance = current;
                     best = { entity, segmentIndex, point: nearest };
                 }
+            }
+        }
+        if (!best && !forCorner && state.cadScene) {
+            for (const handle of state.cadScene.pick(point)) {
+                const entity = result.entities.find((item) => item.handle === handle && item.native && !item.modified &&
+                    item.localEditable === false && !item.locked && isLayerVisible(item.layer));
+                // No fabricated segment index: composite objects are selected by handle only.
+                if (entity && isNativeHandle(handle)) return { entity, point: [point.x, point.y] };
             }
         }
         return best;
@@ -2652,7 +2749,7 @@
     function click(event) {
         if (event.button !== 0) return;
         const result = resultGeometry();
-        if (state.nativePreview || (result.incomplete !== undefined && !canPickPrefix(result))) {
+        if (state.cadLoading || state.cadError || state.nativePreview || (result.incomplete !== undefined && !canPickPrefix(result))) {
             status(L('Canvas picking is unavailable in this preview.'), 'error');
             return;
         }
@@ -2842,6 +2939,10 @@
         const result = displayedGeometry();
         for (const entity of result.entities) {
             if (!isLayerVisible(entity.layer)) continue;
+            if (entity.native && !entity.modified && Array.isArray(entity.bounds)) {
+                add(entity.bounds.slice(0, 2));
+                add(entity.bounds.slice(2, 4));
+            }
             if (entity.text) add(entity.text.insert);
             if (entity.insert) add(entity.insert);
             for (const segment of entity.segments) {
@@ -3337,7 +3438,7 @@
             status('');
             return;
         }
-        if (state.nativePreviewRequest || isSceneMode() || isProfileMode()) return;
+        if (state.cadLoading || state.nativePreviewRequest || isSceneMode() || isProfileMode()) return;
         flushEdit();
         const errors = validateDocument();
         if (errors.length) {
@@ -3351,6 +3452,7 @@
         post({ type: 'native-preview', id, document: documentValue() });
     }
     function apply() {
+        if (state.loading || state.cadLoading || (state.cadError && state.mode === 'edit' && !state.nativePreview)) return;
         flushEdit();
         const errors = validateDocument();
         if (errors.length) {
@@ -3869,11 +3971,11 @@
     }
     function startCornerTool(mode) {
         const result = resultGeometry();
-        if (state.nativePreview || result.incomplete !== undefined) {
+        if (state.cadLoading || state.cadError || state.nativePreview || result.incomplete !== undefined) {
             status(L('Canvas picking is unavailable in this preview.'), 'error');
             return;
         }
-        const visibleBase = result.entities.some((entity) => isNativeHandle(entity.handle) && isLayerVisible(entity.layer));
+        const visibleBase = result.entities.some((entity) => isNativeHandle(entity.handle) && !entity.locked && entity.localEditable !== false && entity.segments.some((segment) => segment.kind === 'line') && isLayerVisible(entity.layer));
         const drawableActions = result.entities.some((entity) =>
             entity.actionIndex !== undefined && !entity.modified && isLayerVisible(entity.layer) &&
             ['rectangle', 'lwpolyline'].includes(state.actions[entity.actionIndex]?.op));
@@ -4012,12 +4114,17 @@
                 profiles: Array.isArray(base.profiles) ? base.profiles : [],
                 warnings: Array.isArray(base.warnings) ? base.warnings : [],
             };
+            state.baseBytes = typeof base.bytes === 'string' ? base.bytes : '';
+            state.cadUri = typeof data.cad === 'string' ? data.cad : '';
+            state.drawingAdapter = typeof data.drawingAdapter === 'string' ? data.drawingAdapter : '';
+            if (state.source && !isSceneMode() && !state.baseBytes) state.cadError = state.base.warnings.join('; ') || L('The source drawing could not be read for the canvas.');
             state.threeUri = typeof data.three === 'string' ? data.three : '';
             state.cubeUri = typeof data.cube === 'string' ? data.cube : '';
             applyLabels();
             document.body.dataset.viewCube = L('View cube');
             state.savedSnapshot = documentSnapshot();
             const restored = restoreDraft();
+            state.restoredLayers = restored;
             $('grid-size').value = String(state.gridSize);
             $('snap').setAttribute('aria-pressed', String(state.snap));
             $('snap').classList.toggle('active', state.snap);
@@ -4034,7 +4141,7 @@
             renderAll();
             refreshDirty();
             if (isSceneMode()) void setup3d();
-            else fit();
+            else if (!state.baseBytes) fit();
             const warnings = [...new Set(state.base.warnings ?? [])];
             if (restored) {
                 status(
@@ -4042,7 +4149,7 @@
                     warnings.length ? 'error' : 'ok',
                 );
             } else if (warnings.length) status(warnings.join('; '), 'error');
-            else if (state.source) {
+            else if (state.source && !state.baseBytes) {
                 const count = state.base.entities?.length ?? 0;
                 status(
                     count
@@ -4051,6 +4158,12 @@
                     count ? 'ok' : 'error',
                 );
             }
+            return;
+        }
+        if (data.type === 'profiles') {
+            state.profileReport = Array.isArray(data.profiles) ? data.profiles : [];
+            applyProfileReport();
+            renderAll();
             return;
         }
         if (data.type === 'native-preview') {
@@ -4069,13 +4182,13 @@
             clearCornerTool();
             clearGeometrySelection();
             state.draft = null;
-            state.nativePreview = {
-                entities: Array.isArray(data.drawing?.entities) ? data.drawing.entities : [],
-                warnings: Array.isArray(data.drawing?.warnings) ? data.drawing.warnings : [],
-            };
+            if (typeof data.bytes !== 'string' || !data.bytes) {
+                status(L('The source drawing could not be read for the canvas.'), 'error');
+                return;
+            }
+            state.nativePreview = { bytes: data.bytes, entities: [], warnings: [] };
             renderAll();
-            fit();
-            status(L('MiniCAD result (read-only). Return to the recipe to edit.'), 'ok');
+            draw();
             return;
         }
         if (data.type === 'loaded') {

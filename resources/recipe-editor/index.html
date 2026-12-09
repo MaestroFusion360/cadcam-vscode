@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; style-src {{cspSource}} 'unsafe-inline'; script-src {{cspSource}}; img-src {{cspSource}} data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; style-src {{cspSource}} 'unsafe-inline'; script-src {{cspSource}}; connect-src {{cspSource}} blob:; img-src {{cspSource}} blob: data:; font-src {{cspSource}} blob: data:; worker-src {{cspSource}} blob:;">
 <title>Recipe editor</title>
 <link rel="stylesheet" href="{{style}}">
 </head>
@@ -41,6 +41,7 @@
 
 <main class="workspace">
     <section class="stage" id="stage" aria-label="Canvas" data-i18n-aria="Canvas">
+        <div id="recipe-drawing" aria-hidden="true" hidden></div>
         <canvas id="canvas" tabindex="0" aria-label="Canvas" data-i18n-aria="Canvas"></canvas>
         <div id="viewport3d" class="viewport3d" hidden>
             <canvas id="three-canvas"></canvas>

@@ -785,8 +785,6 @@
   "actions": "операций",
   "The source drawing has no drawable entities for the canvas.": "В исходном чертеже нет объектов для отображения.",
   "The source drawing could not be read for the canvas.": "Не удалось прочитать исходный чертёж для холста.",
-  "The drawing file is empty.": "Файл чертежа пуст.",
-  "Binary DXF is not supported by the canvas.": "Бинарный DXF не поддерживается холстом.",
   "Recipe loaded.": "Рецепт загружен.",
   "This recipe does not match the editor mode.": "Рецепт не соответствует режиму редактора.",
   "The recipe file is not valid JSON.": "Файл рецепта не является корректным JSON.",
@@ -991,5 +989,7 @@
   "Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.": "Предпросмотр остановлен перед шагом {0} ({1}). Для просмотра результата используйте MiniCAD.",
   "Canvas picking is unavailable in this preview.": "Выбор объектов в этом режиме предпросмотра недоступен.",
   "The block contains curves that cannot be represented by a bulge polyline.": "Блок содержит кривые, которые нельзя представить полилинией с круговыми дугами.",
-  "A source drawing is required.": "Требуется исходный чертёж."
+  "A source drawing is required.": "Требуется исходный чертёж.",
+  "The 3D editor returned an invalid scene recipe.": "3D-редактор вернул некорректный рецепт сцены.",
+  "The drawing editor returned an invalid recipe.": "Редактор чертежей вернул некорректный рецепт."
 }

@@ -25,10 +25,12 @@ function truncate(text: string) {
 }
 
 // Only the external representation is compacted. Output logging and internal
-// reports are unchanged; files retains the full paths of any saved reports.
+// reports are unchanged; paths are preserved verbatim in a bounded list.
 export function forAgent(result: RunResult) {
     return {
         ...result,
+        files: result.files.slice(0, 100),
+        ...(result.files.length > 100 ? { fileCount: result.files.length, filesTruncated: true } : {}),
         steps: result.steps.map(({ stdout, stderr, report, [reportFromStdout]: parsedStdout, ...step }) => {
             const serialized = report === undefined ? undefined : JSON.stringify(report);
             const compact = serialized === undefined ? undefined : truncate(serialized);

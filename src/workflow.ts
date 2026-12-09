@@ -305,7 +305,9 @@ function postprocessOptions(args: string[]) {
     const options = args.slice(2, end);
     const values = (name: string) =>
         options.flatMap((arg, index) => {
-            const [flag, inline] = arg.split('=', 2);
+            const equal = arg.indexOf('=');
+            const flag = equal < 0 ? arg : arg.slice(0, equal);
+            const inline = equal < 0 ? undefined : arg.slice(equal + 1);
             return flag.startsWith('--') && name.startsWith(flag) ? [inline ?? options[index + 1]] : [];
         });
     const postprocessors = values('--postprocessor');

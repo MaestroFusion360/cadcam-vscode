@@ -6,6 +6,7 @@ import type { Invocation } from './commands';
 const historyKey = 'cadcam.runHistory.v1';
 const maxRuns = 30;
 const maxFiles = 30;
+const maxReplayBytes = 512 * 1024;
 
 export interface RunReplay {
     command: string;
@@ -70,7 +71,10 @@ export class RunHistory {
             fileCount: result.files.length,
             directory: result.runDirectory,
             error: result.error?.slice(0, 500),
-            replay: replay && structuredClone(replay),
+            replay:
+                replay && Buffer.byteLength(JSON.stringify(replay)) <= maxReplayBytes
+                    ? structuredClone(replay)
+                    : undefined,
         };
         return this.save([entry, ...this.runs].slice(0, maxRuns));
     }

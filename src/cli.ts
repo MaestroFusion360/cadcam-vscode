@@ -7,6 +7,7 @@ import { forAgent } from './agentResult';
 import { assertWithinRoots } from './destinations';
 import { message, RunResult } from './model';
 import { resolveSettings } from './settings';
+import { findMiniCadInstallationAsync } from './minicadInstallation';
 import { execute } from './workflow';
 
 const launcherVariables: Record<string, string> = {
@@ -48,14 +49,19 @@ async function main() {
     if (!(await stat(workspace)).isDirectory()) {
         throw new Error(`Workspace path is not a directory: ${workspace}`);
     }
-    const settings = resolveSettings(workspace, (key) => {
-        if (key === 'presetsPath') {
-            return process.env.CADCAM_PRESETS_PATH;
-        }
-        const variable = launcherVariables[key];
-        const value = variable && process.env[variable];
-        return value ? JSON.parse(value) : undefined;
-    });
+    const settings = resolveSettings(
+        workspace,
+        (key) => {
+            if (key === 'presetsPath') {
+                return process.env.CADCAM_PRESETS_PATH;
+            }
+            const variable = launcherVariables[key];
+            const value = variable && process.env[variable];
+            if (!value) return undefined;
+            return /^[{"]/.test(value.trim()) ? JSON.parse(value) : value;
+        },
+        await findMiniCadInstallationAsync(),
+    );
     if (restricted) {
         settings.allowedRoots = [process.cwd()];
     }
@@ -68,14 +74,21 @@ async function main() {
     const cancel = () => controller.abort();
     process.on('SIGINT', cancel).on('SIGTERM', cancel);
     try {
-        const result = await commands.invoke(args[0], request, settings, (_name, jobs, directory) =>
-            execute(
-                jobs,
-                settings,
-                { signal: controller.signal, log: (text) => process.stderr.write(text) },
-                undefined,
-                directory,
-            ),
+        const result = await commands.invoke(
+            args[0],
+            request,
+            settings,
+            (_name, jobs, directory) =>
+                execute(
+                    jobs,
+                    settings,
+                    { signal: controller.signal, log: (text) => process.stderr.write(text) },
+                    undefined,
+                    directory,
+                ),
+            undefined,
+            false,
+            controller.signal,
         );
         printResult(result);
     } finally {

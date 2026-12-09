@@ -50,7 +50,8 @@ button.wide { width: 100%; }
 
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); min-height: 0; }
 .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+#recipe-drawing { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#canvas { position: relative; display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
 .viewport3d { position: absolute; inset: 0; }
 .viewport3d canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .viewport3d-hint { position: absolute; left: 12px; bottom: 12px; color: var(--muted); font-size: 11px; pointer-events: none; }

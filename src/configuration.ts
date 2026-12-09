@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { t } from './localization';
 import { RunResult, record } from './model';
 import { resolveSettings } from './settings';
+import { findMiniCadInstallationAsync } from './minicadInstallation';
 
 export function settingsFor(uri?: vscode.Uri, directory = false, installed?: { cli?: string; gui?: string }) {
     const folders = vscode.workspace.workspaceFolders;
@@ -12,6 +13,19 @@ export function settingsFor(uri?: vscode.Uri, directory = false, installed?: { c
         directory && uri ? uri.fsPath : (folder?.uri.fsPath ?? (uri ? path.dirname(uri.fsPath) : process.cwd()));
     const config = vscode.workspace.getConfiguration('cadcam', uri ?? folder?.uri);
     return resolveSettings(workspace, (key) => config.get(key), installed);
+}
+
+// Resolve launchers off the extension host's synchronous command path.
+export async function settingsForCommand(uri?: vscode.Uri, directory = false) {
+    const folders = vscode.workspace.workspaceFolders;
+    const folder =
+        (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? (!uri || folders?.length === 1 ? folders?.[0] : undefined);
+    const config = vscode.workspace.getConfiguration('cadcam', uri ?? folder?.uri);
+    const detect = ['minicad.cliPath', 'minicad.guiPath'].some((key) => {
+        const value = config.get(key);
+        return value === undefined || value === '';
+    });
+    return settingsFor(uri, directory, detect ? await findMiniCadInstallationAsync() : {});
 }
 
 export async function configureApplications(uri: vscode.Uri | undefined, value: unknown): Promise<RunResult> {

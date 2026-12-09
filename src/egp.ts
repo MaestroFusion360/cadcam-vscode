@@ -34,11 +34,11 @@ async function hasMillingHeader(filename: string) {
         }
         const code = source.replace(/\([^\r\n)]*\)?|;[^\r\n]*|#<[^>\r\n]*>/g, '');
         const words = new Set(
-            [...code.matchAll(/([GM])[ \t]*0*(\d+)(?:\.(\d+))?/gi)]
+            [...code.matchAll(/([A-Z]+)[ \t]*0*(\d+)(?:\.(\d+))?/gi)]
                 .filter((match) => !match[3] || Number(match[3]) === 0)
                 .map((match) => match[1].toUpperCase() + match[2]),
         );
-        return !words.has('G96') && (words.has('G17') || words.has('G19') || (words.has('M6') && !words.has('G18')));
+        return !words.has('G96') && !words.has('G18') && (words.has('G17') || words.has('G19'));
     } finally {
         await file.close();
     }

@@ -75,6 +75,8 @@ async function postprocessFilename(
     settings: Settings,
     request: Invocation,
     variables: Readonly<Record<string, string>>,
+    inspect?: (args: string[]) => Promise<unknown>,
+    signal?: AbortSignal,
 ) {
     if (variables.programName) {
         return variables.programName;
@@ -87,11 +89,22 @@ async function postprocessFilename(
             settings,
             request.cwd,
         );
-        const result = await execute([job], settings, { signal: new AbortController().signal, log: () => undefined });
-        if (result.status !== 'ok') {
-            throw new Error(result.error);
+        let report: unknown;
+        if (inspect) {
+            report = await inspect(job.args);
+        } else {
+            const timeout = AbortSignal.timeout(60000);
+            const result = await execute([job], settings, {
+                signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+                log: () => undefined,
+            });
+            if (result.status === 'cancelled') {
+                if (signal?.aborted) throw new RecipeCancelled();
+                throw new Error(result.error ?? t('Operation cancelled.'));
+            }
+            if (result.status !== 'ok') throw new Error(result.error);
+            report = result.steps[0]?.report;
         }
-        const report = result.steps[0]?.report;
         if (!record(report) || (report.setup !== null && !record(report.setup))) {
             throw new Error(t('MiniCAD did not report the saved postprocessor.'));
         }
@@ -400,6 +413,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
         run: Run,
         prompts?: CommandPrompts,
         repeating = false,
+        signal?: AbortSignal,
     ) {
         if (settings.allowedRoots) {
             const cwd = resolveWorkingDirectory(settings, request.cwd);
@@ -597,7 +611,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
                         : invocation,
                     prompts,
                     id === 'postprocess'
-                        ? (variables) => postprocessFilename(settings, invocation, variables)
+                        ? (variables) =>
+                              postprocessFilename(settings, invocation, variables, prompts?.miniCad?.inspect, signal)
                         : undefined,
                 );
                 if (!plan) return cancelled();

@@ -32,7 +32,12 @@ async function openDatabase(source: RecipeSource, create: boolean) {
             CREATE TABLE IF NOT EXISTS imported_files (path TEXT PRIMARY KEY);
         `);
         if (source.presetsPath && existsSync(source.presetsPath)) {
-            await importPresets(database, source.presetsPath);
+            try {
+                await importPresets(database, source.presetsPath);
+            } catch (error) {
+                if (create) throw error;
+                console.warn(`CAD/CAM: scenario migration failed for ${source.presetsPath}`, error);
+            }
         }
         return database;
     } catch (error) {
@@ -69,11 +74,21 @@ export async function loadUserPresets(source: RecipeSource): Promise<Preset[]> {
         return source.presetsPath ? loadPresets(source.presetsPath, true) : [];
     }
     try {
-        const rows = database.prepare('SELECT definition FROM scenarios ORDER BY rowid').all();
-        return parsePresets(
-            { version: 1, presets: rows.map((row) => JSON.parse(String(row.definition).replace(/^\uFEFF/, ''))) },
-            true,
-        );
+        const rows = database.prepare('SELECT id, definition FROM scenarios ORDER BY rowid').all();
+        const presets: Preset[] = [];
+        for (const row of rows) {
+            try {
+                const [preset] = parsePresets(
+                    { version: 1, presets: [JSON.parse(String(row.definition).replace(/^\uFEFF/, ''))] },
+                    true,
+                );
+                if (preset.id !== row.id) throw new Error('Scenario ID mismatch');
+                presets.push(preset);
+            } catch (error) {
+                console.warn(`CAD/CAM: invalid stored scenario ${row.id}`, error);
+            }
+        }
+        return presets;
     } finally {
         database.close();
     }
@@ -118,7 +133,9 @@ export async function saveUserPreset(source: RecipeSource, preset: Preset, repla
 }
 
 export async function removeUserPresets(source: RecipeSource, id?: string) {
-    const database = (await openDatabase(source, true))!;
+    const create = Boolean(source.presetsPath && existsSync(source.presetsPath));
+    const database = await openDatabase(source, create);
+    if (!database) return false;
     try {
         return Boolean(
             id === undefined

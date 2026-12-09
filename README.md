@@ -68,7 +68,7 @@ The command palette, settings, dialogs, and built-in presets are available in En
 
 Select the cube in the Activity Bar to open CAD/CAM. Use the filter above the commands to find an operation. Selecting a command opens the same prompts as the Command Palette. The gear opens the extension settings.
 
-**Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained and new output paths are requested. Native arguments are retained verbatim; existing-output protection still applies. Confirm the planned run before execution.
+**Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained and new output paths are requested. Native arguments are retained verbatim; existing-output protection still applies. Repeat Run is unavailable when the serialized replay data, including any generated recipe, exceeds 512 KiB. The run record and its results remain available. Confirm the planned run before execution.
 
 In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the JSON in the normal VS Code editor. Each editor contains one preset object (not the enclosing `version`/`presets` object). Keep the generated `id` unchanged. The new scenario is stored in the workspace's `.cadcam/scenarios.sqlite3` database and appears in the list immediately, even with an empty `steps` array. Use **Save** (Ctrl+S) to validate and store edits. Add at least one step before running the scenario. Use the view title actions to add, refresh or clear scenarios, and the inline actions to edit or delete individual scenarios. Empty scenarios are marked as drafts and open in the editor when clicked. Clicking a ready scenario saves any unsaved edits before running it; a failed save prevents execution. In a multi-root workspace, each folder has its own database. Existing presets from the configured `cadcam.presetsPath` are imported by the existing SQLite migration; editing scenarios does not write to that file.
 
@@ -80,7 +80,7 @@ Commands use a compatible file from the active editor or preview as the default 
 
 ### MiniCAD without a recipe file
 
-1. Use **Create Drawing** to add geometry and layers, or open a drawing and use **Edit Drawing Geometry** to select profiles, layers or entity types and apply edits. Add actions in the order MiniCAD should execute them.
+1. Use **Create Drawing** to add geometry and layers, or open a DXF drawing or MiniCAD `.cnc` project and use **Edit Drawing Geometry** to select profiles, layers or entity types and apply edits. Add actions in the order MiniCAD should execute them. The recipe editor uses MLightCAD to load and display the DXF drawing, including the embedded `drawing.dxf` in a CNC project. Supported planar geometry is available for interactive editing and snapping; other entities, such as text, hatches, tables and drafting annotations, are displayed where supported by MLightCAD and are not necessarily editable. MiniCAD CLI applies the recipe and calculates the resulting geometry.
 2. Use **Build 3D Model** to specify primitives, import STEP/STL files, position bodies or combine exact bodies. Use **Extrude Closed Profiles** or **Revolve Closed Profiles** for drawing profiles. Select the outer profile and its inner boundaries to preserve holes.
 3. Use **Generate CAM Toolpaths** from a drawing or CNC project. Reuse its saved Setup and tools when available, or enter stock, tooling and machining parameters. Choose the geometry for each operation. MiniCAD validates the selection and calculates the toolpath.
 4. Choose a new output path. **Repeat Run** retains the entered recipe and lets you choose a new destination. **Use an existing recipe file** is available for CAD, CAM and 3D scenes. Custom scenarios and agent calls can continue supplying their existing `inputs.recipe` and `inputs.scene` paths.
@@ -91,7 +91,7 @@ Commands use a compatible file from the active editor or preview as the default 
 | --- | --- |
 | Inspect Drawing | Inspect drawing geometry and properties. |
 | Create Drawing | Enter geometry and dimensions for a new drawing. |
-| Edit Drawing Geometry | Select geometry and apply ordered edits to a drawing or project. |
+| Edit Drawing Geometry | Open a DXF drawing or MiniCAD CNC project in the MLightCAD-based recipe editor, select supported geometry and apply ordered edits using MiniCAD CLI. |
 | Dimension Plate Drawing | Recognize a plate and add coordinate dimensions or a dimension table. |
 | Render Drawing | Export a drawing or selected sheet as SVG. |
 | Build 3D Model | Assemble primitives and imported bodies into a 3D model. |
@@ -179,6 +179,8 @@ Search for `cadcam` in VS Code Settings.
 
 Executable settings accept either a path string or a launcher object with `path` (required), `args` (optional array of strings) and `cwd` (optional working directory). For example, `{"path": "python", "args": ["-m", "app"], "cwd": "${workspaceFolder}/tools"}`. Paths in settings are relative to the workspace folder. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
 
+For the standalone `cadcam` CLI, set `CADCAM_MINICAD_LAUNCHER` or `CADCAM_EGP_LAUNCHER` to an executable path or a JSON launcher object. A JSON-encoded path string is also accepted.
+
 Catalog operations and presets always require new output paths, even if a custom preset includes `--overwrite` in a step. To replace an existing output, use a native command with `--overwrite` where the native CLI supports it.
 
 ## Chat
@@ -187,11 +189,11 @@ The same commands are available in VS Code Chat in **Agent** mode and require th
 
 Chat support requires a chat that can use VS Code language model tools, for example GitHub Copilot Chat in Agent mode.
 
-Noninteractive VS Code requests are restricted to open workspace folders and the configured output directory; `workspaceFolder` must be within an open workspace. The LM run tool shows a VS Code confirmation dialog with the planned output paths before running. Scoped raw commands require known catalog arguments so that file paths can be checked. For standalone CLI calls, use `--restrict-workspace` before `list` or `run` to restrict paths to the current directory. These checks are not an OS sandbox: native applications retain their usual filesystem permissions, including paths referenced inside recipes and their own settings.
+Noninteractive VS Code requests are restricted to open workspace folders and the configured output directory; `workspaceFolder` must be within an open workspace. The LM run tool shows a VS Code confirmation dialog with the executable, command-line arguments, working directory, declared input files and planned output paths before running. Scoped raw commands require known catalog arguments so that file paths can be checked. For standalone CLI calls, use `--restrict-workspace` before `list` or `run` to restrict paths to the current directory. These checks are not an OS sandbox: native applications retain their usual filesystem permissions, including paths referenced inside recipes and their own settings.
 
 ## Requirements and limitations
 
-- VS Code 1.100 or later on Windows or Linux. macOS is not tested or officially supported.
+- VS Code 1.101 or later on Windows or Linux. macOS is not tested or officially supported.
 - No MiniCAD or EGP installation is required for the built-in DXF, DWG, STEP/STP, STL, PDF and MiniCAD `.cnc` project viewers.
 - Local MiniCAD and/or EGP executables are required only for the corresponding engineering operations, NC toolpath previews and external application launches.
 - A trusted VS Code workspace for previews and engineering commands.

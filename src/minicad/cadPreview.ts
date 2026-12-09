@@ -3,7 +3,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { normalizeCad, validateCad } from '../opCatalog';
 import { t } from '../localization';
-import { parseDxf } from './dxf';
 
 /** Evaluate a recipe in MiniCAD, using a fresh temporary output only. */
 export async function nativeCadPreview(
@@ -31,7 +30,7 @@ export async function nativeCadPreview(
             '--json',
             ...(mode === 'edit' && source ? ['--', source] : []),
         ]);
-        return parseDxf(await readFile(output, 'utf8'));
+        return await readFile(output);
     } finally {
         await rm(directory, { recursive: true, force: true, maxRetries: 3 });
     }

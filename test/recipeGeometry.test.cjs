@@ -6,7 +6,6 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
-const { parseDxf } = require('../out/minicad/dxf');
 const { nativeCadPreview } = require('../out/minicad/cadPreview');
 const { validateCad } = require('../out/opCatalog');
 const { runProcess } = require('../out/processRunner');
@@ -78,70 +77,25 @@ const simpleDrawing = dxf(
     0,
     'EOF',
 );
-const reflectedDrawing = dxf(
-    0,
-    'SECTION',
-    2,
-    'BLOCKS',
-    0,
-    'BLOCK',
-    2,
-    'TEST',
-    10,
-    0,
-    20,
-    0,
-    0,
-    'ARC',
-    5,
-    'AA',
-    10,
-    0,
-    20,
-    0,
-    40,
-    10,
-    50,
-    0,
-    51,
-    90,
-    0,
-    'ENDBLK',
-    0,
-    'ENDSEC',
-    0,
-    'SECTION',
-    2,
-    'ENTITIES',
-    0,
-    'INSERT',
-    5,
-    'BB',
-    2,
-    'TEST',
-    10,
-    0,
-    20,
-    0,
-    41,
-    -2,
-    42,
-    1,
-    0,
-    'ENDSEC',
-    0,
-    'EOF',
-);
-
-test('reflected nonuniform DXF arc retains its parameter sweep and bounds', () => {
-    const drawing = parseDxf(reflectedDrawing);
-    assert.equal(drawing.entities.length, 1);
-    const segment = drawing.entities[0].segments[0];
-    assert.equal(segment.kind, 'ellipse');
-    assert.equal(segment.counterClockwise, true);
-    near(segment.start, [-20, 0]);
-    near(segment.end, [0, 10]);
-    near(drawing.bounds, [-20, 0, 0, 10]);
+test('MLightCAD block references and annotations stay native without invented editable edges', async () => {
+    const { adaptEntity } = await import('../resources/recipe-editor/recipe-drawing.mjs');
+    for (const type of ['INSERT', 'TEXT', 'MTEXT', 'DIMENSION', 'HATCH']) {
+        const entity = adaptEntity({
+            dxfTypeName: type,
+            objectId: 'bb',
+            layer: 'NOTES',
+            geometricExtents: {
+                isEmpty: () => false,
+                min: { x: -20, y: 0 },
+                max: { x: 0, y: 10 },
+            },
+        });
+        assert.equal(entity.handle, 'BB');
+        assert.equal(entity.native, true);
+        assert.equal(entity.localEditable, false);
+        assert.deepEqual(entity.segments, []);
+        near(entity.bounds, [-20, 0, 0, 10]);
+    }
 });
 
 test('affine ellipse reflection and subsequent circular conversion retain the arc', () => {
@@ -168,43 +122,29 @@ test('affine ellipse reflection and subsequent circular conversion retain the ar
     assert.equal(g.blockVertices([ellipse]), undefined);
 });
 
-test('native planar DXF ellipse has the correct parameter basis and extrema', () => {
-    const drawing = parseDxf(
-        dxf(
-            0,
-            'SECTION',
-            2,
-            'ENTITIES',
-            0,
-            'ELLIPSE',
-            5,
-            'A',
-            10,
-            0,
-            20,
-            0,
-            11,
-            10,
-            21,
-            0,
-            40,
-            0.5,
-            41,
-            0,
-            42,
-            Math.PI / 2,
-            230,
-            -1,
-            0,
-            'ENDSEC',
-            0,
-            'EOF',
-        ),
-    );
-    const segment = drawing.entities[0].segments[0];
+test('MLightCAD planar ellipse adapter preserves the negative-normal parameter basis', async () => {
+    const { adaptEntity } = await import('../resources/recipe-editor/recipe-drawing.mjs');
+    const entity = adaptEntity({
+        dxfTypeName: 'ELLIPSE',
+        objectId: 'A',
+        layer: '0',
+        center: { x: 0, y: 0 },
+        majorAxis: { x: 10, y: 0 },
+        majorAxisRadius: 10,
+        minorAxisRadius: 5,
+        startAngle: 0,
+        endAngle: Math.PI / 2,
+        normal: { x: 0, y: 0, z: -1 },
+    });
+    assert.equal(entity.localEditable, true);
+    const segment = entity.segments[0];
     assert.equal(segment.kind, 'ellipse');
+    near(segment.start, [10, 0]);
     near(segment.end, [0, -5]);
-    near(drawing.bounds, [0, -5, 10, 0]);
+    near(segment.u, [10, 0]);
+    near(segment.v, [0, -5]);
+    assert.equal(segment.counterClockwise, true);
+    assert.equal(segment.endAngle - segment.startAngle, 90);
 });
 
 test('chamfer after move trims the correct ends of the transformed segments', () => {
@@ -331,7 +271,7 @@ test('native preview passes a temporary recipe and output to MiniCAD and cleans 
             'edit',
             input,
         );
-        assert.equal(drawing.entities[0].handle, 'AA');
+        assert.equal(drawing.toString('utf8'), simpleDrawing);
         assert.equal(await readFile(input, 'utf8'), simpleDrawing);
         await assert.rejects(stat(path.dirname(output)), { code: 'ENOENT' });
         await assert.rejects(
