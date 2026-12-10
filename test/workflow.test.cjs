@@ -683,7 +683,7 @@ test('CAM postprocess suggests controller extensions for explicit and saved post
     assert.deepEqual(named.files, [path.join(settings.outputDirectory, 'named.h')]);
 });
 
-test('EGP Auto uses the NC milling header or simulation manifest and respects an explicit language', async (t) => {
+test('EGP Auto delegates to EGP unless a simulation manifest or explicit language is provided', async (t) => {
     const { root, settings } = await workspace(t);
     const commands = createCommands(builtinPath, commandText);
     const source = path.join(root, 'program.nc');
@@ -692,7 +692,7 @@ test('EGP Auto uses the NC milling header or simulation manifest and respects an
     await writeFile(source, 'N10G21G017G90\nG1 X20 Y10\nM30\n');
     const analyze = await commands.invoke('analyzeGCode', { inputs: { source } }, settings, run);
     assert.equal(analyze.status, 'ok', analyze.error);
-    assert.deepEqual(analyze.steps[0].args.slice(-2), ['--lang', 'fanuc_mill']);
+    assert.ok(!analyze.steps[0].args.includes('--lang'));
     await writeFile(source, '(G17 MILLING)\nG18 G96\nG1 X20 Z-10\nM30\n');
     const turn = await commands.invoke('simulateNc', { inputs: { source } }, settings, run);
     assert.deepEqual(turn.steps[0].args, ['simulate', source]);
@@ -730,7 +730,11 @@ test('EGP Auto does not infer milling from a program name or tool change', async
         assert.deepEqual(await resolveEgpLanguage(args, root), args);
     }
     await writeFile(source, 'N10G21G017G90\nG1 X20 Y10\n');
-    assert.deepEqual(await resolveEgpLanguage(args, root), [...args, '--lang', 'fanuc_mill']);
+    assert.deepEqual(await resolveEgpLanguage(args, root), args);
+    for (const program of ['G17 G112', 'G17 G12.1']) {
+        await writeFile(source, program);
+        assert.deepEqual(await resolveEgpLanguage(args, root), args);
+    }
 });
 
 test('agent output bounds the number of files without changing the internal result', () => {
@@ -1159,4 +1163,94 @@ test('all example files match their commands and preset inputs', async (t) => {
         }
     }
     assert.deepEqual([...examplePrograms], [], 'NC examples without a scenario');
+});
+
+test('EGP turning trace retains a nonzero physical arc center and requires unanimous mode metadata', () => {
+    const { traceLanguage } = require('../out/preview/previewTrace');
+    const motion = {
+        move: 3,
+        start_x: 30,
+        start_y: 0,
+        start_z: 0,
+        end_x: 20,
+        end_y: 0,
+        end_z: -5,
+        x_scale: 0.5,
+        arc: { center: [10, 0, 0], plane: 18, sweep: Math.PI / 2, clockwise: true },
+    };
+    assert.equal(traceLanguage({ motions: [motion] }), 'fanuc_turn');
+    assert.equal(traceLanguage({ motions: [motion, { ...motion, x_scale: 1 }] }), undefined);
+    assert.equal(traceLanguage({ motions: [] }), undefined);
+    const cut = new Float64Array(previewTrace({ motions: [motion] }).cutting);
+    const expected = Math.sqrt(12.5);
+    assert.ok(
+        Array.from({ length: cut.length / 3 }, (_, i) => cut.slice(i * 3, i * 3 + 3)).some(
+            ([x, y, z]) => Math.abs(x - 10 - expected) < 1e-8 && y === 0 && Math.abs(z + expected) < 1e-8,
+        ),
+    );
+    assert.deepEqual([...cut.slice(-3)], [10, 0, -5]);
+    assert.throws(() => previewTrace({ motions: [{ ...motion, move: 4 }] }), /invalid trajectory/);
+});
+
+test('empty native option arrays do not emit empty or bare flags', () => {
+    const { nativeCommand, nativeArgv } = require('../out/nativeCommands');
+    const command = nativeCommand('egp.trace');
+    assert.deepEqual(
+        nativeArgv(command, { output: [], unknown: [] }, ['file.nc']),
+        nativeArgv(command, {}, ['file.nc']),
+    );
+});
+
+test('CNC ZIP reader validates BOM manifest, every member CRC and member uniqueness', () => {
+    const { crc32 } = require('node:zlib');
+    const { readCncProject, readCncDrawing } = require('../out/minicad/zip');
+    const entries = [
+        ['manifest.json', '\uFEFF{"schema":"minicad.cnc","version":1,"units":"mm"}'],
+        ['drawing.dxf', 'drawing'],
+        ['cam.json', '{}'],
+    ];
+    function archive(members, badCrc = false) {
+        const local = [],
+            central = [];
+        let offset = 0;
+        for (const [name, content] of members) {
+            const n = Buffer.from(name),
+                data = Buffer.from(content);
+            const crc = (crc32(data) ^ (badCrc && name === 'cam.json' ? 1 : 0)) >>> 0;
+            const l = Buffer.alloc(30),
+                c = Buffer.alloc(46);
+            l.writeUInt32LE(0x04034b50);
+            l.writeUInt16LE(20, 4);
+            l.writeUInt32LE(crc, 14);
+            l.writeUInt32LE(data.length, 18);
+            l.writeUInt32LE(data.length, 22);
+            l.writeUInt16LE(n.length, 26);
+            c.writeUInt32LE(0x02014b50);
+            c.writeUInt16LE(20, 4);
+            c.writeUInt16LE(20, 6);
+            c.writeUInt32LE(crc, 16);
+            c.writeUInt32LE(data.length, 20);
+            c.writeUInt32LE(data.length, 24);
+            c.writeUInt16LE(n.length, 28);
+            c.writeUInt32LE(offset, 42);
+            local.push(l, n, data);
+            central.push(c, n);
+            offset += l.length + n.length + data.length;
+        }
+        const directory = Buffer.concat(central),
+            end = Buffer.alloc(22);
+        end.writeUInt32LE(0x06054b50);
+        end.writeUInt16LE(members.length, 8);
+        end.writeUInt16LE(members.length, 10);
+        end.writeUInt32LE(directory.length, 12);
+        end.writeUInt32LE(offset, 16);
+        return Buffer.concat([...local, directory, end]);
+    }
+    const valid = archive(entries);
+    assert.equal(readCncProject(valid).cam.toString(), '{}');
+    assert.equal(readCncDrawing(valid).toString(), 'drawing');
+    assert.throws(() => readCncDrawing(archive(entries, true)), /CRC mismatch: cam.json/);
+    assert.throws(() => readCncProject(archive([...entries, entries[1]])), /Duplicate ZIP entry/);
+    assert.throws(() => readCncProject(archive(entries.slice(0, 2))), /Invalid CNC project members/);
+    assert.throws(() => readCncProject(valid.subarray(0, -1)), /end of central directory/);
 });

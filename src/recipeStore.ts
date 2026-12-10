@@ -19,7 +19,7 @@ async function openDatabase(source: RecipeSource, create: boolean) {
     }
     const sqlite = process.getBuiltinModule?.('node:sqlite') as typeof import('node:sqlite') | undefined;
     if (!sqlite) {
-        throw new Error(t('SQLite is unavailable in this VS Code extension host.'));
+        throw new Error(t('SQLite is unavailable in this Node.js runtime.'));
     }
     if (create) {
         await mkdir(path.dirname(filename), { recursive: true });

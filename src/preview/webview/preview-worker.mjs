@@ -1,21 +1,44 @@
 import { Box3, BufferAttribute, BufferGeometry, EdgesGeometry } from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import occtImport from '../../../resources/preview/vendor/occt/occt-import-js.js';
-import { unzipSync } from '../../../resources/preview/vendor/dxf/unzip.min.js';
 import { cncToolpath } from './cnc-toolpath.js';
 
+function hasControlCharacters(text) {
+    for (const character of text) {
+        const code = character.charCodeAt(0);
+        if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return true;
+    }
+    return false;
+}
+
 function stl(data) {
-    // Validate the allocation size before STLLoader reads the binary facet count.
-    const prefix = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(9, data.byteLength)));
+    // A valid binary STL has an exact facet-record length regardless of its header.
+    // For non-binary data require a text envelope, not the word "solid" in a header.
     const count = data.byteLength >= 84 ? new DataView(data).getUint32(80, true) : 0;
-    const length = 84 + 50 * count;
-    const ascii = prefix.includes('solid');
-    if (length > data.byteLength && !ascii) throw new Error('Truncated STL');
-    if (data.byteLength < 84) {
-        // STLLoader's format check reads the binary header even for ASCII input.
-        const padded = new Uint8Array(84).fill(32);
-        padded.set(new Uint8Array(data));
-        data = padded.buffer;
+    const binary = data.byteLength >= 84 && data.byteLength === 84 + 50 * count;
+    if (!binary) {
+        let text;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(data).trimStart();
+        } catch {
+            throw new Error('Invalid or truncated binary STL');
+        }
+        if (
+            !/^solid(?:[ \t]|\r?\n)/.test(text) ||
+            !/\bendsolid(?:[ \t][^\r\n]*)?\s*$/.test(text) ||
+            hasControlCharacters(text)
+        ) {
+            throw new Error('Invalid STL format or truncated binary STL');
+        }
+        // STLLoader checks a binary header before detecting ASCII; normalize only
+        // leading whitespace and pad short text so its header read is safe.
+        const encoded = new TextEncoder().encode(text.padEnd(84, ' '));
+        data = encoded.buffer;
+        if (data.byteLength === 84 + 50 * new DataView(data).getUint32(80, true)) {
+            const padded = new Uint8Array(data.byteLength + 1).fill(32);
+            padded.set(encoded);
+            data = padded.buffer;
+        }
     }
     const geometry = new STLLoader().parse(data);
     const position = geometry.getAttribute('position');
@@ -76,23 +99,17 @@ function model(meshes, transfer) {
 }
 
 function cnc(data, transfer) {
-    const entries = unzipSync(new Uint8Array(data), {
-        filter: ({ name, originalSize }) => {
-            if (name !== 'cam.json' && name !== 'drawing.dxf') return false;
-            if (originalSize > 512 * 1024 * 1024) throw new Error(`CNC member exceeds size limit: ${name}`);
-            return true;
-        },
-    });
-    const drawing = entries['drawing.dxf'];
-    if (!drawing?.length) throw new Error('Missing drawing.dxf');
+    const drawing = new Uint8Array(data.drawing);
+    if (!drawing.length) throw new Error('Missing drawing.dxf');
     let traceError;
-    if (entries['cam.json']) {
+    if (data.cam.byteLength) {
         try {
-            const trace = cncToolpath(JSON.parse(new TextDecoder().decode(entries['cam.json'])));
+            const trace = cncToolpath(JSON.parse(new TextDecoder().decode(data.cam)));
             if (trace.rapid.byteLength || trace.cutting.byteLength) {
                 transfer.push(trace.rapid, trace.cutting, trace.progress);
                 return { trace };
             }
+            if (trace.diagnostics?.length) traceError = trace.diagnostics.join('\n');
         } catch (error) {
             traceError = error.message;
         }

@@ -162,10 +162,10 @@ export function readZipEntry(data: Buffer, name: string, cnc = false): Buffer | 
 
 // Native CNC projects require exactly these three root members. Validate the
 // manifest and drawing independently of the optional-to-display CAM cache.
-export function readCncDrawing(data: Buffer): Buffer {
+export function readCncProject(data: Buffer): { drawing: Buffer; cam: Buffer } {
     const manifest = readZipEntry(data, 'manifest.json', true);
     if (!manifest || manifest.length > 4096) throw new Error('Invalid CNC manifest');
-    const parsed: unknown = JSON.parse(manifest.toString('utf8'));
+    const parsed: unknown = JSON.parse(manifest.toString('utf8').replace(/^\uFEFF/, ''));
     if (
         !parsed ||
         typeof parsed !== 'object' ||
@@ -180,5 +180,11 @@ export function readCncDrawing(data: Buffer): Buffer {
     }
     const drawing = readZipEntry(data, 'drawing.dxf');
     if (!drawing?.length) throw new Error('Missing drawing.dxf');
-    return drawing;
+    const cam = readZipEntry(data, 'cam.json', true);
+    if (!cam) throw new Error('Missing cam.json');
+    return { drawing, cam };
+}
+
+export function readCncDrawing(data: Buffer): Buffer {
+    return readCncProject(data).drawing;
 }

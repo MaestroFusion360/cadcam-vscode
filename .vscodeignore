@@ -19,3 +19,7 @@ eslint.config.mjs
 
 .gitattributes
 .playwright-mcp/**
+*.log
+*.patch
+STABILIZATION-*.md
+tmp/**

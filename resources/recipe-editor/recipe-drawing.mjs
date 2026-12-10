@@ -7,6 +7,7 @@ const units = [1, 25.4, 304.8, 1609344, 1, 10, 1000, 1e6, 25.4e-6, 0.0254, 914.4
     1200000 / 3937, 100000 / 3937, 3600000 / 3937, 6336000000 / 3937];
 const xy = (p, unit) => p && Number.isFinite(p.x) && Number.isFinite(p.y)
     ? [p.x * unit, p.y * unit] : undefined;
+const inXY = (p) => p && (p.z === undefined || p.z === 0);
 const angle = (p, center) => Math.atan2(p[1] - center[1], p[0] - center[0]) * DEG;
 const line = (start, end) => ({ kind: 'line', start, end });
 const planar = (normal) => !normal || (Math.abs(normal.x) < 1e-9 && Math.abs(normal.y) < 1e-9 && Math.abs(normal.z) > 0.999999);
@@ -41,9 +42,11 @@ export function adaptEntity(entity, unit = 1, locked = false) {
         if (!planar(normal)) return result;
         const sign = normal?.z < 0 ? -1 : 1;
         if (type === 'LINE') {
+            if (!inXY(entity.startPoint) || !inXY(entity.endPoint)) return result;
             const start = xy(entity.startPoint, unit), end = xy(entity.endPoint, unit);
             if (start && end) result.segments = [line(start, end)];
         } else if (type === 'CIRCLE' || type === 'ARC') {
+            if (!inXY(entity.center) || (type === 'ARC' && (!inXY(entity.startPoint) || !inXY(entity.endPoint)))) return result;
             const center = xy(entity.center, unit), radius = entity.radius * unit;
             if (!center || !Number.isFinite(radius) || radius <= 0) return result;
             const full = type === 'CIRCLE';
@@ -59,7 +62,9 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             // Never use raw OCS vertices or invent a segment index for unsupported polylines.
             const count = entity.numberOfVertices;
             if (!Number.isSafeInteger(count) || count < 2 || typeof entity.getPoint3dAt !== 'function') return result;
-            const points = Array.from({ length: count }, (_, i) => xy(entity.getPoint3dAt(i), unit));
+            const world = Array.from({ length: count }, (_, i) => entity.getPoint3dAt(i));
+            if (!world.every(inXY)) return result;
+            const points = world.map((point) => xy(point, unit));
             if (points.some((p) => !p)) return result;
             const segments = [];
             for (let i = 0; i < count - (entity.closed ? 0 : 1); i++) {
@@ -68,6 +73,7 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             result.segments = segments;
             result.closed = !!entity.closed;
         } else if (type === 'ELLIPSE') {
+            if (!inXY(entity.center) || !inXY(entity.majorAxis)) return result;
             const center = xy(entity.center, unit), axis = xy(entity.majorAxis, 1);
             const major = entity.majorAxisRadius * unit, minor = entity.minorAxisRadius * unit;
             if (!center || !axis || !Number.isFinite(major) || !Number.isFinite(minor) || major <= 0 || minor <= 0) return result;

@@ -33,9 +33,12 @@ exports.run = async function () {
         'cadcam.minicad.cliPath',
         'cadcam.minicad.guiPath',
     ]);
-    // Plain string schema keeps the path fields editable in the Settings UI.
-    for (const [, schema] of applicationSettings) {
-        assert.equal(schema.type, 'string');
+    // Launcher fields accept either a path string or a launcher object, as documented in README.
+    for (const [key, schema] of applicationSettings) {
+        assert.ok(
+            Array.isArray(schema.type) ? schema.type.includes('string') : schema.type === 'string',
+            `${key} must accept a path string`,
+        );
     }
     const config = vscode.workspace.getConfiguration('cadcam', folder);
     const target = vscode.ConfigurationTarget.Workspace;
@@ -68,7 +71,7 @@ if (output >= 0) {
             fs.writeFileSync(destination, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" /></svg>');
         } else if (args[0] === 'trace') {
             fs.writeFileSync(destination, JSON.stringify({ ok: true, complete: true, diagnostics: [],
-                motions: [{ move: 1, start_x: 0, start_y: 0, start_z: 0, end_x: 10, end_y: 3, end_z: 0 }] }));
+                motions: [{ move: 1, start_x: 0, start_y: 0, start_z: 0, end_x: 10, end_y: 3, end_z: 0, x_scale: 1 }] }));
         } else {
             fs.writeFileSync(destination, JSON.stringify(report));
         }

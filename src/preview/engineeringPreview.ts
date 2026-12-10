@@ -12,7 +12,8 @@ import { isOptionalPreview, isPreviewExtension, previewFormat, PreviewFormat } f
 import { previewIcons } from './previewIcons';
 import { launchPreview, resolvePreviewLaunch } from './previewLaunch';
 import { checkCancelled, runProcess, RunContext } from '../processRunner';
-import { previewTrace } from './previewTrace';
+import { previewTrace, traceLanguage } from './previewTrace';
+import { readCncProject } from '../minicad/zip';
 
 const viewType = 'cadcam.engineeringPreview';
 const ncViewType = 'cadcam.engineeringNcPreview';
@@ -75,13 +76,12 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
             throw new Error(t('EGP did not return a valid JSON trace. See the CAD/CAM output.'));
         }
         const explicit = args.indexOf('--lang');
-        const turning =
-            explicit >= 0
-                ? args[explicit + 1] === 'fanuc_turn'
-                : record(report) &&
-                  Array.isArray(report.motions) &&
-                  report.motions.some((motion) => record(motion) && motion.x_scale === 0.5);
-        const { cutting, rapid, progress, diagnostics, complete } = previewTrace(report, turning);
+        const resolved = explicit >= 0 ? args[explicit + 1] : traceLanguage(report);
+        if (!resolved && record(report) && Array.isArray(report.motions) && report.motions.length) {
+            throw new Error(t('Choose Milling or Turning to display the machining plane.'));
+        }
+        const turning = resolved === 'fanuc_turn';
+        const { cutting, rapid, progress, diagnostics, diagnosticEntries, complete } = previewTrace(report, turning);
         if (step.exitCode !== 0 && !cutting.byteLength && !rapid.byteLength) {
             throw new Error(t('EGP could not calculate the trajectory. See the CAD/CAM output.'));
         }
@@ -95,9 +95,10 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
                 rapid,
                 progress,
                 diagnostics,
+                diagnosticEntries,
                 complete: complete && step.exitCode === 0,
                 controller,
-                language: turning ? 'fanuc_turn' : 'fanuc_mill',
+                language: resolved,
             },
         };
     } finally {
@@ -231,7 +232,7 @@ function previewHtml(
     data-cnc-error="${label('Could not read drawing.dxf from the CNC project.')}"
     data-cam-empty="${label('This CNC project has no saved toolpaths.')}"
     data-cam-error="${label('Could not display the saved CNC toolpaths.')}"
-    data-cam-partial="${label('Some CAM operations have no current calculation.')}"
+    data-cam-partial="${label('CAM preview is incomplete or contains schematic drilling cycles.')}"
     data-step-error="${label('Could not read the STEP geometry.')}" data-stl-error="${label('Could not read the STL geometry.')}"
     data-pdf-empty="${label('The PDF contains no extractable text.')}"
     data-selection-error="${label('Geometry selection is not available for this preview.')}" data-select-geometry="${label('Select geometry')}"
@@ -669,6 +670,25 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     controller = active;
                     try {
                         if (document.format !== 'nc') {
+                            if (
+                                document.format === 'drawing' &&
+                                path.extname(document.uri.fsPath).toLowerCase() === '.cnc'
+                            ) {
+                                const { drawing, cam } = readCncProject(
+                                    await readFile(document.uri.fsPath, { signal: active.signal }),
+                                );
+                                if (!active.signal.aborted) {
+                                    await post({
+                                        type: 'data',
+                                        id: request.id,
+                                        project: {
+                                            drawing: Uint8Array.from(drawing).buffer,
+                                            cam: Uint8Array.from(cam).buffer,
+                                        },
+                                    });
+                                }
+                                return;
+                            }
                             if (!active.signal.aborted) {
                                 await post({
                                     type: 'data',

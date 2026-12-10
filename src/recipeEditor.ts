@@ -144,6 +144,7 @@ const labelKeys = [
     'Hide preview',
     'Unsupported entities: {0}',
     'Schematic preview: STEP/STL sources are not rendered and boolean results are approximate.',
+    '3D schematic preview exceeded its resource limit. Use the actual MiniCAD result.',
     '3D preview is unavailable. Build the extension to enable it.',
     'Select: click an entity; picked handles can be used by selection fields.',
     'Line: click start and end.',
@@ -404,6 +405,7 @@ async function readThree(
         if (!/^[a-f0-9]{16}$/.test(revision)) return {};
         const root = vscode.Uri.joinPath(previewRoot, 'webview', revision);
         await stat(vscode.Uri.joinPath(root, 'three-view.js').fsPath);
+        await stat(vscode.Uri.joinPath(root, 'cad', 'cad.js').fsPath);
         const cube = vscode.Uri.joinPath(root, 'view-cube.js');
         const cubeExists = await stat(cube.fsPath).then(
             () => true,
@@ -430,6 +432,7 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
         extrude: t('Extrude Closed Profiles'),
         revolve: t('Revolve Closed Profiles'),
     };
+    const html = await readFile(vscode.Uri.joinPath(root, 'index.html').fsPath, 'utf8');
     const panel = vscode.window.createWebviewPanel(
         'cadcam.recipeEditor',
         titles[options.mode],
@@ -444,7 +447,6 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
     const version = Date.now().toString(36);
     const style = `${webview.asWebviewUri(vscode.Uri.joinPath(root, 'style.css')).toString()}?v=${version}`;
     const script = `${webview.asWebviewUri(vscode.Uri.joinPath(root, 'app.js')).toString()}?v=${version}`;
-    const html = await readFile(vscode.Uri.joinPath(root, 'index.html').fsPath, 'utf8');
     let settled = false;
     let sent = false;
     let previewRunning = false;

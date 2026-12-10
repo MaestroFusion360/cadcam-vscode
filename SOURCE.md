@@ -30,7 +30,7 @@ The converter's GPL-3.0 license text is copied into the VSIX at
 
 ## Build
 
-Requirements: Node.js 22 or newer, npm 10 or newer, and network access only for
+Requirements: Node.js 22.13 or newer, npm 10 or newer, and network access only for
 the first install.
 
 ```bash

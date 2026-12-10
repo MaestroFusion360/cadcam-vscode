@@ -83,7 +83,7 @@ export function listNativeCommands(app: App, subcommand: string[] = []) {
 function rawTokens(flag: string, value: NativeValue) {
     const values = Array.isArray(value) ? value : [value];
     if (!values.length) {
-        return [flag];
+        return [];
     }
     if (values.length === 1) {
         const [only] = values;
@@ -103,6 +103,7 @@ export function nativeArgv(
     const provided = new Map<string, { value: NativeValue; negative?: boolean }>();
     const raw: string[] = [];
     for (const [name, value] of Object.entries(options)) {
+        if (Array.isArray(value) && value.length === 0) continue;
         const word = name.replace(/^--?/, '').replaceAll('_', '-');
         const argument = command.arguments.find(
             (item) => item.name === word || item.flags?.some((flag) => flag.replace(/^--?/, '') === word),

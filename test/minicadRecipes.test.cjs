@@ -134,7 +134,8 @@ function prompts(ui, { input, output } = {}) {
 }
 
 test('numeric input is deterministic and rejects incomplete or non-finite fields', () => {
-    assert.deepEqual(parseNumbers(' -1,25 +2e1 .5 ', 3), [-1.25, 20, 0.5]);
+    assert.deepEqual(parseNumbers(' -1.25 +2e1 .5 ', 3), [-1.25, 20, 0.5]);
+    for (const value of ['1,000', '1 000', '1.000,5']) assert.equal(parseNumbers(value, 1), undefined);
     for (const value of ['1', '1 2 3', 'Infinity 4', 'NaN 4', '1e1000 4', '0x10 4', '15mm 2']) {
         assert.equal(parseNumbers(value, 2), undefined, value);
     }

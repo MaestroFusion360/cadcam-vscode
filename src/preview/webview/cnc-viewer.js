@@ -3,7 +3,7 @@ import { runPreviewTask } from './worker-task.js';
 export async function cncViewer(viewport, data, signal, name) {
     let project;
     try {
-        project = await runPreviewTask('cnc', { data }, [data], signal);
+        project = await runPreviewTask('cnc', { data }, [data.drawing, data.cam], signal);
     } catch (error) {
         signal.throwIfAborted();
         throw new Error(document.body.dataset.cncError, { cause: error });
@@ -13,7 +13,11 @@ export async function cncViewer(viewport, data, signal, name) {
         const { traceViewer } = await import('./geometry.js');
         signal.throwIfAborted();
         const view = traceViewer(viewport, trace, 'xy', true, true);
-        return { ...view, notice: trace.complete ? undefined : document.body.dataset.camPartial };
+        return {
+            ...view,
+            notice: trace.complete ? undefined : document.body.dataset.camPartial,
+            traceError: trace.diagnostics?.length ? trace.diagnostics.join('\n') : undefined,
+        };
     }
     const { drawingViewer } = await import('./drawing-viewer.js');
     const view = await drawingViewer(viewport, drawing.buffer, signal, name.replace(/\.cnc$/i, '.dxf'));

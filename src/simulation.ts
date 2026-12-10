@@ -88,9 +88,12 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         throw new Error(t('MiniCAD Setup must supply valid stock bounds and a G54–G59 coordinate system.'));
     }
     const used = new Set(operations.map((operation) => operation.parameters?.tool));
+    if (used.has(undefined) || used.has(null)) {
+        throw new Error(t('MiniCAD operation does not specify a tool.'));
+    }
     const selected = tools.filter((tool) => record(tool) && used.has(tool.number)).map(toolRecord);
     if (selected.length !== used.size) {
-        throw new Error(t('MiniCAD did not report physical geometry for every tool used in the program.'));
+        throw new Error(t('MiniCAD did not report every tool referenced by the program.'));
     }
     const nc = path.basename(program);
     const sha256 = createHash('sha256')

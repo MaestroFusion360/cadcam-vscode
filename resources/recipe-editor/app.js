@@ -1439,6 +1439,8 @@
         }
         if (!state.threeUri) {
             target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
+        } else if (state.view3d?.schematicLimited) {
+            target.textContent = L('3D schematic preview exceeded its resource limit. Use the actual MiniCAD result.');
         } else if (
             state.objects.some((object) => object && (object.source !== undefined || object.boolean !== undefined))
         ) {
@@ -1591,8 +1593,14 @@
         const { THREE, group } = view;
         disposeGroup(group);
         const byName = new Map(state.objects.map((object) => [object.name, object]));
+        view.schematicLimited = false;
+        let visited = 0;
         const build = (object, depth = 0) => {
-            if (!object || depth > 12) return undefined;
+            if (!object) return undefined;
+            if (depth > 12 || ++visited > 4096) {
+                view.schematicLimited = true;
+                return undefined;
+            }
             if (object.primitive) {
                 const mesh = primitiveMesh(THREE, object);
                 if (mesh) applyTransform3d(THREE, mesh, object.transform);
@@ -1823,7 +1831,7 @@
             : result.incomplete === undefined
               ? ''
               : template('Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
-                  result.incomplete + 1, state.actions[result.incomplete].op));
+                  result.incomplete + 1, state.actions[result.incomplete]?.op ?? '?'));
         warning.hidden = !warning.textContent;
         for (let index = 0; !result.native && index < (result.incomplete ?? state.actions.length); index += 1) {
             const action = state.actions[index];
@@ -2008,7 +2016,8 @@
         const dx2 = x4 - x3;
         const dy2 = y4 - y3;
         const denominator = dx1 * dy2 - dy1 * dx2;
-        if (Math.abs(denominator) < 1e-9) return undefined;
+        const lengthProduct = Math.hypot(dx1, dy1) * Math.hypot(dx2, dy2);
+        if (!Number.isFinite(lengthProduct) || lengthProduct === 0 || Math.abs(denominator) <= 1e-9 * lengthProduct) return undefined;
         const t = ((x3 - x1) * dy2 - (y3 - y1) * dx2) / denominator;
         return [x1 + dx1 * t, y1 + dy1 * t];
     }
@@ -2275,9 +2284,16 @@
             segments: [...(entity.segments ?? [])],
         }));
         const baked = new Set();
+        const layers = new Set(['0', ...(state.base.layers ?? []).filter((layer) => layer && typeof layer.name === 'string').map((layer) => layer.name), ...entities.map((entity) => entity.layer)]);
         for (let index = 0; index < state.actions.length; index += 1) {
             const action = state.actions[index];
-            if (!action || typeof action !== 'object') continue;
+            if (!action || typeof action !== 'object') return { entities, baked, incomplete: index };
+            const layer = action.op === 'layer' && typeof action.name === 'string' ? action.name.trim() : '';
+            if (layer && !layers.has(layer) && action.visible !== false && action.locked !== true) {
+                layers.add(layer);
+                baked.add(index);
+                continue;
+            }
             if (['line', 'circle', 'arc', 'rectangle', 'lwpolyline'].includes(action.op)) {
                 const segments = actionSegments(action);
                 if (segments.length) {
@@ -2289,13 +2305,14 @@
                         segments,
                         ...(action.closed ? { closed: true } : {}),
                     });
+                    layers.add(layerName(action.layer));
                     baked.add(index);
-                }
+                } else return { entities, baked, incomplete: index };
                 continue;
             }
             // The local evaluator is not MiniCAD. Stop at operations whose output
             // cannot be derived faithfully, rather than drawing a false result.
-            if (['offset', 'trim', 'join', 'requirements_edit', 'table_edit'].includes(action.op))
+            if (['offset', 'trim', 'join', 'fastener', 'requirements', 'table', 'requirements_edit', 'table_edit', 'layer'].includes(action.op))
                 return { entities, baked, incomplete: index };
             if (action.select?.outer || action.select?.holes)
                 return { entities, baked, incomplete: index };
@@ -2334,13 +2351,16 @@
                         if (action.layer) entity.layer = action.layer;
                     }
                 }
+                if (action.layer) layers.add(action.layer);
                 baked.add(index);
                 continue;
             }
             if (action.op === 'fillet' || action.op === 'chamfer') {
                 if (!bakeCorner(action, entities, index)) return { entities, baked, incomplete: index };
                 baked.add(index);
+                continue;
             }
+            return { entities, baked, incomplete: index };
         }
         return { entities, baked };
     }
@@ -2485,14 +2505,16 @@
         }
         if (segment.kind === 'ellipse') {
             const sweep = ellipseSweep(segment);
-            const count = Math.max(12, Math.ceil(Math.abs(sweep) / 4));
+            const center = toScreen(...segment.center);
+            const scale = state.scale;
+            const start = segment.startAngle * RAD;
             ctx.beginPath();
-            for (let index = 0; index <= count; index += 1) {
-                const point = ellipsePoint(segment, segment.startAngle + (sweep * index) / count);
-                const screen = toScreen(point[0], point[1]);
-                if (index) ctx.lineTo(screen.x, screen.y);
-                else ctx.moveTo(screen.x, screen.y);
-            }
+            ctx.save();
+            // Canvas transforms the unit-circle path to the exact affine ellipse.
+            ctx.transform(segment.u[0] * scale, -segment.u[1] * scale,
+                segment.v[0] * scale, -segment.v[1] * scale, center.x, center.y);
+            ctx.arc(0, 0, 1, start, start + sweep * RAD, sweep < 0);
+            ctx.restore();
             ctx.stroke();
             return;
         }
@@ -2591,7 +2613,8 @@
                 }
             }
             if (bestDistance < 11) return best;
-            const step = gridStep();
+            if (!(state.gridSize > 0)) return point;
+            const step = state.gridSize;
             return { x: Math.round(point.x / step) * step, y: Math.round(point.y / step) * step };
         } finally {
             paintRect = null;
@@ -2610,6 +2633,70 @@
         }
         return normalizeAngle(start - current) <= normalizeAngle(start - end) + 1e-6;
     }
+    // Isolate real polynomial roots on a bounded interval using derivative roots.
+    // Between successive derivative roots the polynomial is monotone. Include
+    // stationary roots at the boundaries as well as sign-changing roots.
+    function polynomialRoots(coefficients, low, high) {
+        const scale = Math.max(...coefficients.map(Math.abs));
+        if (!scale || !Number.isFinite(scale)) return [];
+        const c = coefficients.map((value) => value / scale);
+        while (c.length > 1 && c.at(-1) === 0) c.pop();
+        if (c.length === 1) return [];
+        if (c.length === 2) {
+            const root = -c[0] / c[1];
+            return root >= low && root <= high ? [root] : [];
+        }
+        const evaluate = (x) => c.reduceRight((sum, value) => sum * x + value, 0);
+        const critical = polynomialRoots(c.slice(1).map((value, i) => value * (i + 1)), low, high);
+        const bounds = [low, ...critical.filter((x) => x > low && x < high), high].sort((a, b) => a - b);
+        const roots = bounds.filter((x) => Math.abs(evaluate(x)) <= 32 * Number.EPSILON);
+        for (let i = 1; i < bounds.length; i++) {
+            let a = bounds[i - 1], b = bounds[i];
+            let fa = evaluate(a), fb = evaluate(b);
+            if (fa === 0 || fb === 0 || Math.sign(fa) === Math.sign(fb)) continue;
+            while (b - a > 8 * Number.EPSILON) {
+                const mid = (a + b) / 2;
+                const fm = evaluate(mid);
+                if (fm === 0) { a = b = mid; break; }
+                if (Math.sign(fa) === Math.sign(fm)) { a = mid; fa = fm; }
+                else b = mid;
+            }
+            roots.push((a + b) / 2);
+        }
+        return roots;
+    }
+    function nearestEllipsePoint(point, segment) {
+        const first = segment.startAngle * RAD;
+        const sweep = ellipseSweep(segment) * RAD;
+        const end = first + sweep;
+        let best = ellipsePoint(segment, segment.startAngle);
+        let distance = Math.hypot(point.x - best[0], point.y - best[1]);
+        const consider = (angle) => {
+            const p = ellipsePoint(segment, angle / RAD);
+            const d = Math.hypot(point.x - p[0], point.y - p[1]);
+            if (d < distance) { best = p; distance = d; }
+        };
+        consider(end);
+        const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+        const r = [segment.center[0] - point.x, segment.center[1] - point.y];
+        const magnitude = Math.max(...r.map(Math.abs), ...segment.u.map(Math.abs), ...segment.v.map(Math.abs));
+        if (!magnitude || !Number.isFinite(magnitude)) return best;
+        const rn = r.map((v) => v / magnitude);
+        const count = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
+        for (let i = 0; i < count; i++) {
+            const a = first + sweep * i / count, b = first + sweep * (i + 1) / count;
+            const mid = (a + b) / 2, cos = Math.cos(mid), sin = Math.sin(mid);
+            const u = segment.u.map((v, j) => (v / magnitude) * cos + (segment.v[j] / magnitude) * sin);
+            const v = segment.v.map((v, j) => (v / magnitude) * cos - (segment.u[j] / magnitude) * sin);
+            // d/dθ |r + u cosθ + v sinθ|² / 2 = A cosθ + B sinθ + C sinθ cosθ + D cos(2θ).
+            const A = dot(rn, v), B = -dot(rn, u), C = dot(v, v) - dot(u, u), D = dot(u, v);
+            const bound = Math.tan(Math.abs(b - a) / 4);
+            const roots = polynomialRoots([A + D, 2 * (B + C), -6 * D, 2 * (B - C), D - A], -bound, bound);
+            consider(a); consider(b);
+            for (const root of roots) consider(mid + 2 * Math.atan(root));
+        }
+        return best;
+    }
     function nearestOnSegment(point, segment) {
         if (segment.kind === 'line') {
             const dx = segment.end[0] - segment.start[0];
@@ -2623,33 +2710,7 @@
                 : 0;
             return [segment.start[0] + dx * t, segment.start[1] + dy * t];
         }
-        if (segment.kind === 'ellipse') {
-            const sweep = ellipseSweep(segment);
-            const steps = 64;
-            let best = 0;
-            let bestDistance = Infinity;
-            for (let index = 0; index <= steps; index += 1) {
-                const ratio = index / steps;
-                const pointAt = ellipsePoint(segment, segment.startAngle + sweep * ratio);
-                const distance = (point.x - pointAt[0]) ** 2 + (point.y - pointAt[1]) ** 2;
-                if (distance < bestDistance) {
-                    bestDistance = distance;
-                    best = ratio;
-                }
-            }
-            let low = Math.max(0, best - 1 / steps);
-            let high = Math.min(1, best + 1 / steps);
-            for (let iteration = 0; iteration < 24; iteration += 1) {
-                const first = low + (high - low) / 3;
-                const second = high - (high - low) / 3;
-                const a = ellipsePoint(segment, segment.startAngle + sweep * first);
-                const b = ellipsePoint(segment, segment.startAngle + sweep * second);
-                if ((point.x - a[0]) ** 2 + (point.y - a[1]) ** 2 < (point.x - b[0]) ** 2 + (point.y - b[1]) ** 2)
-                    high = second;
-                else low = first;
-            }
-            return ellipsePoint(segment, segment.startAngle + sweep * ((low + high) / 2));
-        }
+        if (segment.kind === 'ellipse') return nearestEllipsePoint(point, segment);
         const dx = point.x - segment.center[0];
         const dy = point.y - segment.center[1];
         const length = Math.hypot(dx, dy);
@@ -3706,7 +3767,7 @@
             return { error: L('Only corners between straight edges can be rounded locally.') };
         }
         const tangent = mode === 'fillet' ? size * Math.tan(angle / 2) : size;
-        if (!Number.isFinite(tangent) || tangent <= 0 || tangent > inLength || tangent > outLength) {
+        if (!Number.isFinite(tangent) || tangent <= 0 || tangent >= inLength || tangent >= outLength) {
             return { error: L('Corner size is too large for this step.') };
         }
         const cross = inDirection[0] * outDirection[1] - inDirection[1] * outDirection[0];
@@ -3832,15 +3893,12 @@
             let reverse = false;
             for (let index = 0; index < items.length; index += 1) {
                 if (used.has(index)) continue;
-                if (samePoint(items[index].start, end)) {
-                    found = index;
-                    break;
-                }
-                if (samePoint(items[index].end, end)) {
-                    found = index;
-                    reverse = true;
-                    break;
-                }
+                const atStart = samePoint(items[index].start, end);
+                const atEnd = samePoint(items[index].end, end);
+                if (!atStart && !atEnd) continue;
+                if (found >= 0 || (atStart && atEnd)) return undefined;
+                found = index;
+                reverse = atEnd;
             }
             if (found < 0) return undefined;
             used.add(found);

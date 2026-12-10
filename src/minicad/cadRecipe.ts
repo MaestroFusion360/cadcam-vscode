@@ -215,10 +215,10 @@ async function actionFields(
                     closed: await yesNo(ui, 'Close the polyline?'),
                 };
             }
-            const vertices = [
-                await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
-                await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3),
-            ];
+            const vertices = drawn?.map(({ x, y }) => [x, y, 0]) ?? [];
+            while (vertices.length < 2) {
+                vertices.push(await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3));
+            }
             while (await yesNo(ui, 'Add another vertex?')) {
                 vertices.push(await numbers(ui, 'Vertex (X Y in mm, bulge; use 0 for a straight segment)', 3));
             }

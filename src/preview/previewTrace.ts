@@ -29,6 +29,16 @@ function subtract(a: Point, b: Point): Point {
     return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
+// EGP v2.9.8: kernel/api/trace_geometry.py stamps every resolved motion with
+// x_scale=0.5 for fanuc_turn and 1.0 for fanuc_mill. The CLI trace JSON has no
+// top-level machine language. Require unanimous, explicit motion metadata.
+export function traceLanguage(report: unknown): 'fanuc_mill' | 'fanuc_turn' | undefined {
+    if (!record(report) || !Array.isArray(report.motions) || !report.motions.length) return undefined;
+    if (report.motions.every((motion) => record(motion) && motion.x_scale === 0.5)) return 'fanuc_turn';
+    if (report.motions.every((motion) => record(motion) && motion.x_scale === 1)) return 'fanuc_mill';
+    return undefined;
+}
+
 function invalidGeometry(): never {
     throw new Error(t('EGP returned invalid trajectory geometry.'));
 }
@@ -48,6 +58,8 @@ function arcPoints(start: Point, end: Point, arc: unknown, orientation: unknown)
         }
         normal = [dot(orientation[0], normal), dot(orientation[1], normal), dot(orientation[2], normal)];
     }
+    // EGP v2.9.8 kernel/geometry/arcs.py resolves center in physical radial XYZ.
+    // Only the programmed start/end X require x_scale; never scale the center twice.
     const center = arc.center;
     const offset = subtract(start, center);
     const axialStart = dot(offset, normal);
@@ -92,6 +104,15 @@ export function previewTrace(report: unknown, turning = false) {
     const rapid: number[] = [];
     const progress = new Uint32Array((report.motions.length + 1) * 2);
     let motionIndex = 0;
+    const diagnosticEntries = Array.isArray(report.diagnostics)
+        ? report.diagnostics
+              .filter(record)
+              .flatMap(({ line, message }) =>
+                  typeof message === 'string'
+                      ? [{ line: finite(line) && Number.isSafeInteger(line) && line > 0 ? line : undefined, message }]
+                      : [],
+              )
+        : [];
     const diagnostics = Array.isArray(report.diagnostics)
         ? report.diagnostics
               .filter(record)
@@ -105,6 +126,8 @@ export function previewTrace(report: unknown, turning = false) {
     for (const motion of report.motions) {
         if (
             !record(motion) ||
+            typeof motion.move !== 'number' ||
+            ![0, 1, 2, 3].includes(motion.move) ||
             !point([motion.start_x, motion.start_y, motion.start_z]) ||
             !point([motion.end_x, motion.end_y, motion.end_z])
         ) {
@@ -115,7 +138,9 @@ export function previewTrace(report: unknown, turning = false) {
         const end = [motion.end_x, motion.end_y, motion.end_z] as Point;
         start[0] *= scale;
         end[0] *= scale;
-        const machinePoints = motion.arc ? arcPoints(start, end, motion.arc, motion.orientation) : [start, end];
+        const isArc = motion.move === 2 || motion.move === 3;
+        if (isArc !== Boolean(motion.arc)) return invalidGeometry();
+        const machinePoints = isArc ? arcPoints(start, end, motion.arc, motion.orientation) : [start, end];
         const points = turning ? machinePoints.map(([x, y, z]) => [z, x, y]) : machinePoints;
         const added = (points.length - 1) * 2;
         if ((cutting.length + rapid.length) / 3 + added > maxVertices) {
@@ -134,6 +159,7 @@ export function previewTrace(report: unknown, turning = false) {
         rapid: new Float64Array(rapid).buffer,
         progress: progress.buffer,
         diagnostics,
+        diagnosticEntries,
         complete: report.ok !== false && report.complete !== false,
     };
 }

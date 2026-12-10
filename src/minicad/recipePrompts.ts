@@ -91,7 +91,7 @@ export function parseNumbers(input: string, count: number) {
     const words = input.trim().split(/\s+/);
     if (words.length !== count) return;
     const values = words.map((word) =>
-        /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(word) ? Number(word.replace(',', '.')) : NaN,
+        /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(word) ? Number(word) : NaN,
     );
     return values.every(Number.isFinite) ? values : undefined;
 }
@@ -105,10 +105,15 @@ export async function numbers(
 ) {
     const validate = (value: string) => {
         const parsed = parseNumbers(value, count);
-        if (!parsed) return t('Enter {0} finite numbers separated by spaces.', String(count));
+        if (!parsed) return t('Enter {0} finite numbers using a decimal point, separated by spaces.', String(count));
         return rule && !rule(parsed) ? t(invalid) : undefined;
     };
-    const value = await enter(ui, title, validate, count > 1 ? 'Separate the numbers with spaces.' : undefined);
+    const value = await enter(
+        ui,
+        title,
+        validate,
+        'Use a decimal point, without thousands separators. Separate coordinates with spaces.',
+    );
     const error = validate(value);
     if (error) throw new Error(error);
     return parseNumbers(value, count)!;

@@ -223,8 +223,25 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         if (action === 'export') {
             const start = 3 + offset;
             const options = args.slice(start);
-            const separator = options.indexOf('--');
-            const index = separator === -1 ? options.findIndex((arg) => !arg.startsWith('-')) : separator + 1;
+            const match = nativeCommandForArgv(app, args);
+            const flags = match?.command.arguments.filter((argument) => argument.flags && !argument.beforeSubcommand);
+            const positions: number[] = [];
+            let literal = false;
+            for (let index = 0; index < options.length; index++) {
+                const arg = options[index];
+                if (!literal && arg === '--') {
+                    literal = true;
+                    continue;
+                }
+                if (!literal && arg.startsWith('-')) {
+                    const flag = flags?.find((item) => item.flags?.includes(arg.split('=', 1)[0]));
+                    if (!flag || flag.type !== 'boolean' || arg.includes('=')) {
+                        throw new Error(t('Cannot check paths for native argument: {0}', arg));
+                    }
+                } else positions.push(index);
+            }
+            if (positions.length !== 1) throw new Error(t('Specify the tool library export file.'));
+            const [index] = positions;
             const file = options[index];
             if (!file) {
                 throw new Error(t('Specify the tool library export file.'));

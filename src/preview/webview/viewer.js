@@ -83,19 +83,14 @@ function updateDiagnosticsButton() {
     diagnostics.title = label;
     diagnostics.setAttribute('aria-label', label);
 }
+let diagnosticEntries = [];
 function formatDiagnostics(text) {
-    if (!sourceLines.length) return text;
-    return text
-        .split('\n')
-        .map((line) => {
-            const match = /^(Line|Строка)\s+(\d+)\s*:\s*(.*)$/i.exec(line);
-            if (!match) return line;
-            const frame = sourceLines[Number(match[2]) - 1]?.trim();
-            if (!frame) return line;
-            const reason = match[3].trim();
-            return `${match[1]} ${match[2]}: ${frame}${reason ? ` — ${reason}` : ''}`;
-        })
-        .join('\n');
+    if (!sourceLines.length || !diagnosticEntries.length) return text;
+    const frames = diagnosticEntries.flatMap(({ line }) => {
+        const frame = Number.isSafeInteger(line) && line > 0 ? sourceLines[line - 1]?.trim() : undefined;
+        return frame ? [`${line}: ${frame}`] : [];
+    });
+    return frames.length ? `${text}\n${[...new Set(frames)].join('\n')}` : text;
 }
 function showStatus(text = '', isError = false) {
     diagnosticsText = text;
@@ -179,6 +174,7 @@ function load() {
     source.hidden = document.body.dataset.canOpen !== 'true';
     source.textContent = sourceLabel;
     sourceLines = [];
+    diagnosticEntries = [];
     sourceLinesRequested = false;
     diagnosticsVisible = true;
     diagnosticsText = '';
@@ -241,6 +237,10 @@ window.addEventListener('message', async ({ data: result }) => {
         const trace = result.trace;
         if (format === 'nc') {
             effectiveLanguage = trace.language;
+            if (openNative && language?.value === 'auto' && effectiveLanguage) {
+                api.postMessage({ type: 'nativeState', id: current, language: effectiveLanguage });
+            }
+            diagnosticEntries = trace.diagnosticEntries ?? [];
             automatic.textContent = trace.controller ? `${automaticLabel} · ${trace.controller}` : automaticLabel;
             if (!trace.cutting.byteLength && !trace.rapid.byteLength) {
                 reportError(new Error([empty, ...(trace.diagnostics ?? [])].join('\n')));
@@ -275,7 +275,12 @@ window.addEventListener('message', async ({ data: result }) => {
                     ? (await import('./cnc-viewer.js')).cncViewer
                     : (await import('./drawing-viewer.js')).drawingViewer;
             signal.throwIfAborted();
-            const drawing = await drawingView(viewport, data, signal, document.body.dataset.sourceName);
+            const drawing = await drawingView(
+                viewport,
+                drawingArchive === 'true' ? result.project : data,
+                signal,
+                document.body.dataset.sourceName,
+            );
             if (signal.aborted) return drawing.dispose();
             viewer = drawing;
             if (drawing.traceError) logError(drawing.traceError);

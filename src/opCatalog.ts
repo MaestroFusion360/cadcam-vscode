@@ -647,6 +647,27 @@ export function validateCad(recipe: unknown, mode: 'create' | 'edit'): string[] 
             const error = validateField(action[field.key], spec);
             if (error) errors.push(t('Operation {0}: {1}', index + 1, error));
         }
+        if (
+            action.op === 'lwpolyline' &&
+            Array.isArray(action.vertices) &&
+            action.vertices.length >= 2 &&
+            action.vertices.every(
+                (vertex) => Array.isArray(vertex) && isFiniteNumber(vertex[0]) && isFiniteNumber(vertex[1]),
+            )
+        ) {
+            const vertices = action.vertices;
+            const same = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1];
+            if (vertices.slice(1).some((vertex, i) => same(vertices[i], vertex))) {
+                errors.push(
+                    t('Operation {0}: {1}', index + 1, t('Polyline segments must have distinct consecutive vertices.')),
+                );
+            }
+            if (action.closed === true && same(vertices[0], vertices.at(-1)!)) {
+                errors.push(
+                    t('Operation {0}: {1}', index + 1, t('Closed polylines must not repeat their first vertex.')),
+                );
+            }
+        }
     });
     return errors;
 }

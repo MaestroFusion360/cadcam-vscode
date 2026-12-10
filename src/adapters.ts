@@ -11,7 +11,7 @@ const scene: PathField = {
 };
 const program: PathField = {
     label: 'NC program',
-    extensions: ['nc', 'cnc', 'ptp', 'mpf', 'spf', 'tap', 'h', 'txt'],
+    extensions: ['nc', 'ptp', 'mpf', 'spf', 'tap', 'h', 'txt', 'gcode', 'iso'],
 };
 const directory: PathField = { label: 'Input folder', kind: 'directory' };
 const simulationBundle: PathField = {
@@ -262,7 +262,7 @@ export const operations = [
             })),
         ],
         { source: drawing },
-        file('NC program', 'program.nc', ...program.extensions!, 'iso', 'gcode'),
+        file('NC program', 'program.nc', ...program.extensions!),
         {
             postprocessor: {
                 label: 'Postprocessor',

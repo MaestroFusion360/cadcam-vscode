@@ -5,3 +5,4 @@ dist/
 *.vsix
 .cadcam/
 .playwright-mcp/
+tmp/

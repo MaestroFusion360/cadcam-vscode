@@ -33,16 +33,21 @@ const millimetersPerUnit = [
 ];
 
 function nearestSegment(entity, x, y) {
-    if (typeof entity.getPoint2dAt !== 'function') return undefined;
+    if (typeof entity.getPoint3dAt !== 'function') return undefined;
+    const normal = entity.normal;
+    if (normal && (Math.abs(normal.x) > 1e-9 || Math.abs(normal.y) > 1e-9 || Math.abs(normal.z) < 0.999999))
+        return undefined;
+    const sign = normal?.z < 0 ? -1 : 1;
     const count = entity.numberOfVertices;
     if (!Number.isInteger(count) || count < 2) return undefined;
     const closed = entity.closed === true;
     let best = Infinity;
     let index;
     for (let next = 1; next < count + (closed ? 1 : 0); next++) {
-        const a = entity.getPoint2dAt(next - 1);
-        const b = entity.getPoint2dAt(next % count);
-        const bulge = typeof entity.getBulgeAt === 'function' ? Number(entity.getBulgeAt(next - 1)) || 0 : 0;
+        const a = entity.getPoint3dAt(next - 1);
+        const b = entity.getPoint3dAt(next % count);
+        if (!a || !b || a.z !== 0 || b.z !== 0) return undefined;
+        const bulge = (typeof entity.getBulgeAt === 'function' ? Number(entity.getBulgeAt(next - 1)) || 0 : 0) * sign;
         let distance;
         if (Math.abs(bulge) > 1e-9) {
             const dx = b.x - a.x;
@@ -255,6 +260,7 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
                     let segment;
                     if (options.edges && (type === 'LWPOLYLINE' || type === 'POLYLINE')) {
                         segment = nearestSegment(entity, x, y);
+                        if (segment === undefined) continue;
                     }
                     return { id, handle: key, ...point, segment };
                 }

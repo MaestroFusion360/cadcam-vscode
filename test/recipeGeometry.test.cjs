@@ -336,3 +336,40 @@ test(
         }
     },
 );
+
+test('unsupported recipe operations stop dependent local geometry', () => {
+    for (const op of ['fastener', 'requirements', 'table', 'layer', 'unknown']) {
+        const g = editor([], [{ op }, { op: 'line', start: [0, 0], end: [10, 0] }]);
+        const result = g.resultGeometry();
+        assert.equal(result.incomplete, 0);
+        assert.equal(result.entities.length, 0);
+    }
+});
+
+test('corner consuming a whole neighboring edge is not locally baked', () => {
+    const g = editor();
+    g.L = (message) => message;
+    const vertices = [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+    ];
+    assert.ok(g.roundOneCorner(vertices, true, 1, 'chamfer', 10).error);
+    assert.ok(g.roundOneCorner(vertices, true, 1, 'chamfer', 5).vertices);
+});
+
+test('nearest ellipse point includes stationary minima and partial arc endpoints', () => {
+    const g = editor();
+    const ellipse = { center: [0, 0], u: [10000, 0], v: [0, 1], startAngle: 0, endAngle: 360, counterClockwise: true };
+    const p = g.nearestEllipsePoint({ x: 0, y: 0 }, ellipse);
+    assert.ok(Math.abs(Math.hypot(...p) - 1) < 1e-8);
+    near(g.nearestEllipsePoint({ x: 0, y: 0 }, { ...ellipse, endAngle: 45 }), g.ellipsePoint(ellipse, 45));
+});
+
+test('nonplanar DXF line remains native rather than becoming an editable projection', async () => {
+    const { adaptEntity } = await import('../resources/recipe-editor/recipe-drawing.mjs');
+    const line = { dxfTypeName: 'LINE', startPoint: { x: 0, y: 0, z: 0 }, endPoint: { x: 1, y: 1, z: 1 } };
+    assert.equal(adaptEntity(line).localEditable, false);
+    assert.equal(adaptEntity({ ...line, endPoint: { x: 1, y: 1, z: 0 } }).localEditable, true);
+});

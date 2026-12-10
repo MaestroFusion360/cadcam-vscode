@@ -991,5 +991,15 @@
   "The block contains curves that cannot be represented by a bulge polyline.": "Блок содержит кривые, которые нельзя представить полилинией с круговыми дугами.",
   "A source drawing is required.": "Требуется исходный чертёж.",
   "The 3D editor returned an invalid scene recipe.": "3D-редактор вернул некорректный рецепт сцены.",
-  "The drawing editor returned an invalid recipe.": "Редактор чертежей вернул некорректный рецепт."
+  "The drawing editor returned an invalid recipe.": "Редактор чертежей вернул некорректный рецепт.",
+  "SQLite is unavailable in this Node.js runtime.": "SQLite недоступен в текущей среде Node.js.",
+  "MiniCAD operation does not specify a tool.": "В операции MiniCAD не указан инструмент.",
+  "MiniCAD did not report every tool referenced by the program.": "MiniCAD не вернул все инструменты, указанные в программе.",
+  "Enter {0} finite numbers using a decimal point, separated by spaces.": "Введите {0} конечных чисел через пробел, используя десятичную точку.",
+  "Use a decimal point, without thousands separators. Separate coordinates with spaces.": "Используйте десятичную точку без разделителей тысяч. Разделяйте координаты пробелами.",
+  "CAM preview is incomplete or contains schematic drilling cycles.": "Предпросмотр CAM неполный или содержит схематические циклы сверления.",
+  "3D schematic preview exceeded its resource limit. Use the actual MiniCAD result.": "Превышено ограничение ресурсов схематического 3D-просмотра. Используйте результат MiniCAD.",
+  "Choose Milling or Turning to display the machining plane.": "Выберите фрезерование или точение для отображения плоскости обработки.",
+  "Polyline segments must have distinct consecutive vertices.": "Соседние вершины полилинии должны различаться.",
+  "Closed polylines must not repeat their first vertex.": "Замкнутая полилиния не должна повторять начальную вершину."
 }

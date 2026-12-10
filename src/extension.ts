@@ -313,7 +313,9 @@ async function showSceneInspector(source: string, report: unknown) {
     const subscription = panel.webview.onDidReceiveMessage(async (request: unknown) => {
         if (!record(request) || request.type !== 'save') return;
         const target = await vscode.window.showSaveDialog({
-            defaultUri: vscode.Uri.file(path.join(path.dirname(source), 'scene-report.json')),
+            defaultUri: path.isAbsolute(source)
+                ? vscode.Uri.file(path.join(path.dirname(source), 'scene-report.json'))
+                : undefined,
             filters: { JSON: ['json'] },
         });
         if (!target) return;
@@ -407,6 +409,7 @@ function promptsFor(
                     mode: 'points',
                     title: t(title),
                     count,
+                    min: count || 2,
                 });
                 if (!result) return result;
                 releaseSelections.push(result.release);

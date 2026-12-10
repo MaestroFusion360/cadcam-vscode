@@ -28,7 +28,8 @@ function appendArc(start, end, { center, plane = 17, code }, append) {
     const direction = clockwise ? -1 : 1;
     const sweep = MathUtils.euclideanModulo((last - first) * direction, fullCircle) || fullCircle;
     const step = Math.min(Math.PI / 36, 4 * Math.asin(Math.sqrt(Math.min(1, 0.02 / (2 * radius)))));
-    const count = Math.min(8192, Math.ceil(sweep / step));
+    const count = Math.ceil(sweep / step);
+    if (!Number.isFinite(count) || count > 8192) throw new Error('CAM arc exceeds preview accuracy resource limit');
     const curve = new EllipseCurve(...center, radius, radius, first, first + sweep * direction, clockwise);
     let before = start;
     for (let index = 1; index < count; index++) {
@@ -83,6 +84,7 @@ export function cncToolpath(project) {
     const cutting = [];
     const progress = [0, 0];
     let complete = true;
+    const diagnostics = [];
     const recordMove = () => {
         const rapidCount = rapid.length / 3;
         const cuttingCount = cutting.length / 3;
@@ -90,51 +92,66 @@ export function cncToolpath(project) {
             progress.push(rapidCount, cuttingCount);
         }
     };
-    for (const operation of project.operations) {
+    for (const [operationIndex, operation] of project.operations.entries()) {
         const motions = operation?.result_cache?.toolpath?.motions;
         if (!Array.isArray(motions) || operation.calculation_current === false) {
             complete = false;
             continue;
         }
-        const turning = (operation.machine ?? project.setup?.machine) === 'turning';
-        const origin = operation.origin ?? [0, 0];
-        if (!coordinates(origin, 2)) throw new Error('Invalid CAM operation origin');
-        // MiniCAD draws the turning section in the canvas XY plane as (Z, radius).
-        const display = turning
-            ? ([x, y, z]) => [z + origin[0], x + origin[1], y]
-            : ([x, y, z]) => [x + origin[0], y + origin[1], z];
-        const append = (segments) => (start, end) => {
-            if (start.every((value, index) => value === end[index])) return;
-            if ((cutting.length + rapid.length) / 3 >= 4_000_000) throw new Error('CAM preview vertex limit');
-            segments.push(...display(start), ...display(end));
-        };
-        const moveRapid = append(rapid);
-        const moveFeed = append(cutting);
-        let before;
-        for (const motion of motions) {
-            if (!coordinates(motion?.end, 3) || typeof motion.code !== 'string') throw new Error('Invalid CAM motion');
-            if (drillingCycles.has(motion.code)) {
-                before = appendDrilling(
-                    before,
-                    motion,
-                    operation.parameters,
-                    (start, end) => {
-                        moveRapid(start, end);
-                        recordMove();
-                    },
-                    (start, end) => {
-                        moveFeed(start, end);
-                        recordMove();
-                    },
-                );
-                continue;
+        const checkpoint = [rapid.length, cutting.length, progress.length];
+        try {
+            const turning = (operation.machine ?? project.setup?.machine) === 'turning';
+            const origin = operation.origin ?? [0, 0];
+            if (!coordinates(origin, 2)) throw new Error('Invalid CAM operation origin');
+            // MiniCAD draws the turning section in the canvas XY plane as (Z, radius).
+            const display = turning
+                ? ([x, y, z]) => [z + origin[0], x + origin[1], y]
+                : ([x, y, z]) => [x + origin[0], y + origin[1], z];
+            const append = (segments) => (start, end) => {
+                if (start.every((value, index) => value === end[index])) return;
+                if ((cutting.length + rapid.length) / 3 >= 4_000_000) throw new Error('CAM preview vertex limit');
+                segments.push(...display(start), ...display(end));
+            };
+            const moveRapid = append(rapid);
+            const moveFeed = append(cutting);
+            let before;
+            for (const motion of motions) {
+                if (
+                    !coordinates(motion?.end, 3) ||
+                    (!['G0', 'G1', 'G2', 'G3'].includes(motion.code) && !drillingCycles.has(motion.code))
+                )
+                    throw new Error('Invalid or unsupported CAM motion');
+                if (drillingCycles.has(motion.code)) {
+                    // A cached cycle is not a resolved machine trajectory.
+                    complete = false;
+                    before = appendDrilling(
+                        before,
+                        motion,
+                        operation.parameters,
+                        (start, end) => {
+                            moveRapid(start, end);
+                            recordMove();
+                        },
+                        (start, end) => {
+                            moveFeed(start, end);
+                            recordMove();
+                        },
+                    );
+                    continue;
+                }
+                if (before) {
+                    if (motion.code === 'G2' || motion.code === 'G3') appendArc(before, motion.end, motion, moveFeed);
+                    else (motion.code === 'G0' ? moveRapid : moveFeed)(before, motion.end);
+                }
+                recordMove();
+                before = motion.end;
             }
-            if (before) {
-                if (motion.code === 'G2' || motion.code === 'G3') appendArc(before, motion.end, motion, moveFeed);
-                else (motion.code === 'G0' ? moveRapid : moveFeed)(before, motion.end);
-            }
-            recordMove();
-            before = motion.end;
+        } catch (error) {
+            rapid.length = checkpoint[0];
+            cutting.length = checkpoint[1];
+            progress.length = checkpoint[2];
+            complete = false;
+            diagnostics.push(`CAM operation ${operationIndex + 1}: ${error.message}`);
         }
     }
     return {
@@ -142,5 +159,6 @@ export function cncToolpath(project) {
         cutting: Float64Array.from(cutting).buffer,
         progress: Uint32Array.from(progress).buffer,
         complete,
+        diagnostics,
     };
 }
