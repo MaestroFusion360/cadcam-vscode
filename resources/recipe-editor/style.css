@@ -29,20 +29,22 @@ button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackg
 button.danger { color: var(--danger); }
 button.wide { width: 100%; }
 
-.app-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--vscode-editorGroupHeader-tabsBackground, var(--panel)); min-height: 40px; }
+.app-header { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--vscode-editorGroupHeader-tabsBackground, var(--panel)); min-height: 48px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .title { display: flex; align-items: baseline; gap: 7px; font-weight: 600; white-space: nowrap; }
 .mark { color: var(--accent); }
 .subtitle { color: var(--muted); font-size: 11px; font-weight: 400; }
 .dirty { color: var(--warn); font-size: 11px; font-weight: 400; }
-.tool-group { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 5px; }
-.tool-group + .tool-group { margin-left: 2px; padding-left: 7px; border-left: 1px solid var(--border); }
-.tool { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; background: transparent; color: var(--vscode-foreground, #ccc); border: 1px solid transparent; }
+.tool-group { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; padding: 2px; border-radius: 5px; }
+.tool-group + .tool-group { margin-left: 3px; padding-left: 10px; border-left: 1px solid var(--border); }
+.tool { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; background: transparent; color: var(--vscode-foreground, #ccc); border: 1px solid transparent; }
 .tool:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, #45494e); }
 .tool.active { background: var(--accent-bg); color: var(--accent-fg); border-color: var(--accent); }
 .tool[aria-pressed='true'] { color: var(--accent); }
 .tool.active[aria-pressed='true'] { color: var(--accent-fg); }
-.tool svg, .layer-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-#grid-size { width: 7ch; padding: 3px 4px; border: 1px solid var(--input-border); border-radius: 3px; background: var(--input); color: inherit; }
+.tool svg, .layer-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.command-ops { display: contents; }
+.app-header .tool-group:not(:has(button:not([hidden]))) { display: none; }
+#grid-size { width: 7ch; height: 32px; padding: 4px 6px; border: 1px solid var(--input-border); border-radius: 3px; background: var(--input); color: inherit; }
 .layer-control { gap: 3px; }
 .layer-icon { display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; color: var(--muted); }
 .layer-control input { width: 8ch; padding: 4px 5px; border: 1px solid var(--input-border); border-radius: 3px; background: var(--input); color: inherit; }
@@ -60,6 +62,7 @@ button.wide { width: 100%; }
 .stage-hint { position: absolute; left: 12px; top: 12px; max-width: min(430px, 70%); padding: 6px 9px; border: 1px solid var(--border); border-radius: 4px; background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--muted); line-height: 1.35; pointer-events: none; }
 .stage-hint:empty { display: none; }
 .geometry-warning { position: absolute; left: 12px; right: 12px; bottom: 46px; margin: 0; padding: 8px; border: 1px solid var(--warn); background: var(--panel); color: var(--warn); pointer-events: none; }
+.cad-pick-controls { position: absolute; top: 54px; left: 12px; display: flex; gap: 6px; }
 .corner-panel { position: absolute; left: 12px; bottom: 12px; z-index: 6; width: 250px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--panel) 96%, transparent); box-shadow: 0 8px 28px rgb(0 0 0 / 35%); }
 .corner-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .corner-head strong { font-size: 12px; }
@@ -72,6 +75,7 @@ button.wide { width: 100%; }
 
 .zoom-controls { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 3px; }
 .zoom-controls button { width: 28px; height: 28px; padding: 0; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; }
+.zoom-controls .cad-recovery { width: auto; padding: 0 8px; font-size: inherit; }
 .zoom-controls button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 
 .view-cube { position: absolute; top: 12px; right: 12px; width: 140px; height: 140px; z-index: 2; pointer-events: none; }
@@ -112,6 +116,14 @@ button.wide { width: 100%; }
 .number-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 11px; }
 .number-grid input { background: var(--input); border: 1px solid var(--input-border); border-radius: 3px; padding: 4px 6px; width: 100%; }
 .selection-box { border: 1px dashed var(--border); border-radius: 4px; padding: 7px; }
+.structured-field { display: grid; gap: 6px; min-width: 0; }
+.structured-field > button { justify-self: start; }
+.array-entry { display: grid; gap: 5px; border-bottom: 1px solid var(--border); padding-block: 4px; }
+.table-grid { max-height: 270px; overflow: auto; }
+.table-grid textarea { width: 120px; min-width: 100px; }
+#scene-list { margin: 0 0 8px; width: 100%; }
+#native-report { padding: 0 10px 6px; }
+#native-report pre { max-height: 200px; overflow: auto; margin: 6px 0 0; }
 .vertex-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .vertex-table th { text-align: left; color: var(--muted); font-weight: 400; font-size: 11px; padding: 2px; }
 .vertex-table td { padding: 2px; }

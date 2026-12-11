@@ -6,8 +6,10 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
-const { nativeCadPreview } = require('../out/minicad/cadPreview');
-const { validateCad } = require('../out/opCatalog');
+const { nativeCadPreview, nativeCadStage } = require('../out/minicad/cadPreview');
+const { annotationEditor } = require('../out/minicad/cadAnnotations');
+const { normalizeCad, publicCatalog, validateCad, validateScene } = require('../out/opCatalog');
+const { migrateScene, rebaseScene } = require('../out/minicad/nativeRecipe');
 const { runProcess } = require('../out/processRunner');
 
 // Exercise the actual functions in the webview IIFE without mocking the geometry.
@@ -42,6 +44,7 @@ function editor(entities = [], actions = []) {
         const isPoint = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
         const layerName = (value) => typeof value === 'string' && value.trim() ? value.trim() : '0';
         const isLayerVisible = (value) => !state.hiddenLayers.has(layerName(value));
+        function isCadMode() { return state.mode === 'create' || state.mode === 'edit'; }
         ${declarations.join('\n')}`,
         context,
     );
@@ -54,6 +57,115 @@ function near(actual, expected, tolerance = 1e-8) {
     );
 }
 const line = (handle, start, end) => ({ handle, type: 'LINE', layer: '0', segments: [{ kind: 'line', start, end }] });
+
+test('delete on a selected hatch appends a native edit, preserving the existing recipe steps', () => {
+    const hatch = { handle: 'A1', type: 'HATCH', layer: '0', native: true, segments: [] };
+    const previous = { op: 'circle', center: [0, 0], radius: 5 };
+    const g = editor([hatch], [previous]);
+    Object.assign(g.state, {
+        selected: 0,
+        picked: new Set(['A1']),
+        cadDesired: { key: 'current' },
+        cadFrame: { key: 'current', completed: 1, entities: [hatch] },
+    });
+    g.isCadMode = () => true;
+    g.cadFrameReady = () => true;
+    g.commit = (mutate, selected) => {
+        mutate();
+        g.state.selected = selected;
+    };
+    g.deleteSelection();
+    assert.deepEqual(JSON.parse(JSON.stringify(g.state.actions)), [
+        previous,
+        { op: 'delete', select: { handles: ['A1'] } },
+    ]);
+    assert.equal(g.state.selected, 1);
+});
+
+test('a late drawing result cannot become the input of a newer operation', () => {
+    const g = editor();
+    const circle = { op: 'circle', center: [0, 0], radius: 5 };
+    const old = { version: 1, actions: [circle] };
+    const newer = { version: 1, actions: [circle, { op: 'delete', select: { handles: ['2A'] } }] };
+    Object.assign(g.state, {
+        cadStageRequest: { id: 1, key: JSON.stringify(old), count: 1, document: old },
+        cadDesired: { key: JSON.stringify(newer), count: 2, document: newer },
+        cadFrames: new Map(),
+    });
+    let replaced = false;
+    let requested = false;
+    g.showCadFrame = () => {
+        replaced = true;
+    };
+    g.requestCadStage = () => {
+        requested = true;
+    };
+    g.receiveCadStage({ id: 1, completed: 1, bytes: 'old bytes' });
+    assert.equal(replaced, false);
+    assert.equal(requested, true);
+});
+
+test('preview retains the exact native prefix before an unfinished or rejected action', async () => {
+    const circle = { op: 'circle', center: [0, 0], radius: 5 };
+    const calls = [];
+    const inspect = async (args) => {
+        const recipe = JSON.parse(await readFile(args[args.indexOf('--recipe') + 1], 'utf8'));
+        calls.push(recipe.actions);
+        if (recipe.actions.length > 1) throw new Error('CAD action 2 (scale): invalid input');
+        await writeFile(args[args.indexOf('-o') + 1], 'native circle');
+    };
+    const incomplete = await nativeCadStage(
+        inspect,
+        {
+            version: 1,
+            actions: [
+                circle,
+                {
+                    op: 'scale',
+                    center: [0, 0],
+                    factor: 2,
+                },
+            ],
+        },
+        'create',
+    );
+    assert.equal(incomplete.completed, 1);
+    assert.match(incomplete.error, /Operation 2/);
+    assert.deepEqual(calls, [[circle]]);
+    const scale = { op: 'scale', center: [0, 0], factor: 2, select: { handles: ['A'] } };
+    const rejected = await nativeCadStage(inspect, { version: 1, actions: [circle, scale] }, 'create');
+    assert.equal(rejected.completed, 1);
+    assert.equal(Buffer.from(rejected.bytes, 'base64').toString(), 'native circle');
+    assert.deepEqual(calls, [[circle], [circle, scale], [circle]]);
+});
+
+test('annotation forms use native content and preserve single-line and multiline text types', () => {
+    const report = {
+        texts: [
+            { handle: 'AB', type: 'TEXT', text: 'Single line' },
+            { handle: 'AC', type: 'MTEXT', text: 'Two\nlines' },
+        ],
+        hatches: [{ handle: 'AD', pattern: 'ANSI31', angle_deg: 15, scale: 2, solid: false }],
+    };
+    assert.deepEqual(annotationEditor(report, 'AB'), {
+        op: 'text_edit',
+        fields: { text: 'Single line' },
+        multiline: false,
+    });
+    assert.deepEqual(annotationEditor(report, 'AC'), {
+        op: 'text_edit',
+        fields: { text: 'Two\nlines' },
+        multiline: true,
+    });
+    assert.deepEqual(annotationEditor(report, 'AD'), {
+        op: 'hatch_edit',
+        fields: { pattern: 'ANSI31', angle: 15, scale: 2, solid: false },
+    });
+    assert.deepEqual(
+        validateCad({ version: 1, actions: [{ op: 'text_edit', select: { handles: ['AC'] }, text: 'Two\nlines' }] }),
+        [],
+    );
+});
 const dxf = (...pairs) => pairs.join('\n') + '\n';
 const simpleDrawing = dxf(
     0,
@@ -372,4 +484,236 @@ test('nonplanar DXF line remains native rather than becoming an editable project
     const line = { dxfTypeName: 'LINE', startPoint: { x: 0, y: 0, z: 0 }, endPoint: { x: 1, y: 1, z: 1 } };
     assert.equal(adaptEntity(line).localEditable, false);
     assert.equal(adaptEntity({ ...line, endPoint: { x: 1, y: 1, z: 0 } }).localEditable, true);
+});
+
+test('local geometry stops before creating or moving entities onto a locked or missing layer', () => {
+    const locked = { name: 'LOCKED', locked: true };
+    const original = line('A', [0, 0], [10, 0]);
+    for (const action of [
+        { op: 'line', start: [0, 0], end: [1, 0], layer: 'locked' },
+        { op: 'line', start: [0, 0], end: [1, 0], layer: 'MISSING' },
+        { op: 'move', select: { handles: ['A'] }, delta: [1, 0], layer: 'LOCKED' },
+        { op: 'move', select: { handles: ['A'] }, delta: [1, 0], layer: 'LOCKED', copy: true },
+        { op: 'move', select: { handles: ['A'] }, delta: [1, 0], layer: 'MISSING' },
+    ]) {
+        const g = editor([original], [action]);
+        g.state.base.layers = [locked];
+        const result = g.resultGeometry();
+        assert.equal(result.incomplete, 0);
+        assert.equal(result.entities.length, 1);
+        near(result.entities[0].segments[0].start, [0, 0]);
+    }
+    const g = editor([{ ...original, layer: 'LOCKED' }], [{ op: 'delete', select: { handles: ['A'] } }]);
+    g.state.base.layers = [locked];
+    assert.equal(g.resultGeometry().incomplete, 0);
+});
+
+test('coincident mirror axis is rejected by both recipe validation and local geometry', () => {
+    const action = {
+        op: 'mirror',
+        select: { handles: ['A'] },
+        axis: [
+            [1, 1],
+            [1, 1],
+        ],
+    };
+    assert.match(validateCad({ version: 1, actions: [action] }, 'edit').join(' '), /two distinct points/);
+    const g = editor([line('A', [0, 0], [10, 0])], [action]);
+    assert.equal(g.resultGeometry().incomplete, 0);
+    assert.equal(g.resultGeometry().baked.size, 0);
+});
+
+test('editor documents preserve native ordered actions, optional fields and unknown data', () => {
+    const scene = {
+        version: 1,
+        objects: [
+            {
+                name: 'part',
+                primitive: 'box',
+                size: [40, 30, 20],
+                transform: {
+                    rotate: [
+                        ['Z', 90],
+                        ['X', 30],
+                        ['Z', -5],
+                    ],
+                },
+            },
+            { name: 'assembly', source: 'models/parts.step', assembly: true, transform: null },
+        ],
+        actions: [
+            { op: 'chamfer', object: 'part', size: 1, select: { kind: 'face', selector: { kind: 'top' } } },
+            { op: 'position', object: 'part', point: [50, 0, 10] },
+            { op: 'rectangular_array', object: 'part', counts: [2, 1], steps: [60, 0] },
+            { op: 'section', object: 'part', axis: 'Z', offset: 10, positive: false },
+            { op: 'material', object: 'part', material: null },
+            { op: 'undo' },
+            { op: 'redo' },
+        ],
+    };
+    assert.deepEqual(validateScene(scene), []);
+    const g = editor();
+    g.isProfileMode = () => false;
+    g.isSceneMode = () => true;
+    g.edit = (mutate) => mutate();
+    g.state.selected = 0;
+    g.setDocument(structuredClone(scene));
+    assert.deepEqual(JSON.parse(JSON.stringify(g.documentValue())), scene);
+    g.setActionField('size', 2);
+    g.state.selected = 1;
+    g.setObjectField('name', 'original assembly');
+    assert.deepEqual(JSON.parse(JSON.stringify(g.documentValue())), {
+        ...scene,
+        actions: [{ ...scene.actions[0], size: 2 }, ...scene.actions.slice(1)],
+        objects: [scene.objects[0], { ...scene.objects[1], name: 'original assembly' }],
+    });
+    const future = { ...scene, metadata: { kept: false }, actions: [{ op: 'future', data: [1, null] }] };
+    g.setDocument(structuredClone(future));
+    assert.deepEqual(JSON.parse(JSON.stringify(g.documentValue())), future);
+    assert.match(validateScene(future).join(' '), /Unsupported fields: metadata.*Unknown operation future/);
+    const absent = { version: scene.version, objects: scene.objects };
+    for (const value of [absent, { ...absent, actions: [] }]) {
+        g.setDocument(structuredClone(value));
+        assert.deepEqual(JSON.parse(JSON.stringify(g.documentValue())), value);
+    }
+    const cad = {
+        version: 1,
+        actions: [
+            {
+                op: 'hatch',
+                select: {
+                    layers: ['MATERIAL'],
+                    area: { min: 10 },
+                    bounds: { xmin: 0, xmax: 100, ymin: 0, ymax: 50 },
+                    center: { x: 50, y: 25 },
+                    outer: false,
+                },
+                pattern: 'gost_metal',
+                solid: false,
+            },
+            { op: 'requirements', items: [{ catalog: 'deburr' }, 'Check\nall edges'] },
+            {
+                op: 'table',
+                cells: [
+                    ['A | B', ''],
+                    ['line 1\nline 2', 'D'],
+                ],
+                rotation: 30,
+                row_heights: [10, null],
+                merges: [[0, 0, 1, 2]],
+                alignments: [[0, 0, 1]],
+            },
+            {
+                op: 'lwpolyline',
+                vertices: [
+                    [0, 0, 0.3],
+                    [3, 5, 0],
+                ],
+                closed: false,
+            },
+        ],
+    };
+    assert.deepEqual(validateCad(cad), []);
+    assert.deepEqual(normalizeCad(cad), cad);
+    g.isSceneMode = () => false;
+    g.setDocument(structuredClone(cad));
+    g.state.selected = 0;
+    g.setActionField('angle', 15);
+    assert.deepEqual(JSON.parse(JSON.stringify(g.documentValue())), {
+        ...cad,
+        actions: [{ ...cad.actions[0], angle: 15 }, ...cad.actions.slice(1)],
+    });
+    const legacy = {
+        ...cad,
+        extra: { values: [] },
+        actions: [
+            {
+                op: 'lwpolyline',
+                vertices: [
+                    [0, 0],
+                    [1, 1, 0.3],
+                ],
+                closed: false,
+                extra: 7,
+            },
+        ],
+    };
+    assert.deepEqual(normalizeCad(legacy), {
+        ...legacy,
+        actions: [
+            {
+                ...legacy.actions[0],
+                vertices: [
+                    [0, 0, 0],
+                    [1, 1, 0.3],
+                ],
+            },
+        ],
+    });
+});
+
+test('legacy body visibility migrates only where action ordering is unambiguous', () => {
+    const body = { name: ' part ', primitive: 'box', visible: false };
+    const legacy = { version: 1, objects: [body, { name: 'tool', primitive: 'sphere', visible: true }] };
+    const migrated = migrateScene(legacy);
+    assert.deepEqual(migrated, {
+        version: 1,
+        objects: [
+            { name: ' part ', primitive: 'box' },
+            { name: 'tool', primitive: 'sphere' },
+        ],
+        actions: [{ op: 'visible', object: 'part', value: false }],
+    });
+    assert.deepEqual(validateScene(migrated), []);
+    const ambiguous = { ...legacy, actions: [{ op: 'copy', object: 'part', name: 'other' }] };
+    assert.equal(migrateScene(ambiguous), ambiguous);
+    assert.match(validateScene(ambiguous).join(' '), /Unsupported fields: visible/);
+    const base = path.resolve('source-recipe');
+    const destination = path.resolve('target-recipe');
+    const scene = {
+        ...migrated,
+        objects: [...migrated.objects, { name: 'assembly', source: 'part.step', assembly: true }],
+    };
+    const rebased = rebaseScene(scene, base, destination);
+    assert.equal(path.resolve(destination, rebased.objects[2].source), path.join(base, 'part.step'));
+    assert.equal(scene.objects[2].source, 'part.step');
+    assert.deepEqual(rebased.actions, scene.actions);
+    assert.match(
+        validateScene({ ...scene, objects: [{ name: 'mesh', source: 'part.stl', assembly: true }] }).join(' '),
+        /requires STEP/,
+    );
+});
+
+test('structural CAD validation covers table layout, selector modes, lineweights and corners', () => {
+    const valid = (action) => validateCad({ version: 1, actions: [action] });
+    assert.deepEqual(valid({ op: 'layer', name: 'Geometry', lineweight: -3, visible: false, locked: false }), []);
+    assert.match(valid({ op: 'layer', name: 'Geometry', lineweight: 0.55 }).join(' '), /integer required/);
+    assert.match(valid({ op: 'layer', name: 'Geometry', lineweight: 12 }).join(' '), /invalid choice/);
+    assert.match(valid({ op: 'hatch', select: { handles: ['AB'], area: { min: 10 } } }).join(' '), /Invalid selection/);
+    assert.match(
+        valid({ op: 'hatch', select: { bounds: { xmin: 2, xmax: 1, ymin: 0, ymax: 2 } } }).join(' '),
+        /Invalid selection/,
+    );
+    assert.match(
+        valid({ op: 'hatch', select: { center: { x: 5, y: 1, tolerance: -1 } } }).join(' '),
+        /Invalid selection/,
+    );
+    assert.deepEqual(valid({ op: 'hatch_edit', select: { handles: ['AB'] }, solid: false }), []);
+    assert.deepEqual(valid({ op: 'requirements_edit', select: { handles: ['AB'] }, scale: 2 }), []);
+    assert.deepEqual(valid({ op: 'table_edit', select: { handles: ['AB'] }, merges: [], alignments: [] }), []);
+    assert.match(valid({ op: 'table', cells: Array(101).fill(['']) }).join(' '), /100 rows/);
+    assert.match(valid({ op: 'table', cells: [Array(51).fill('')] }).join(' '), /50 columns/);
+    assert.match(
+        valid({ op: 'table', cells: [['one', 'two']], merges: [[0, 0, 1, 2]] }).join(' '),
+        /Clear the other cells/,
+    );
+    const picks = [
+        { handle: 'AC', point: [0, 0] },
+        { handle: 'AB', point: [1, 0] },
+    ];
+    const corners = [{ handle: 'BA', point: [3, 1] }, { picks }];
+    assert.deepEqual(valid({ op: 'fillet', radius: 3, corners, layer: 'OUT' }), []);
+    assert.deepEqual(valid({ op: 'chamfer', distance: 3, picks }), []);
+    assert.match(valid({ op: 'fillet', radius: 3, picks, corners }).join(' '), /Choose edge picks/);
+    assert.equal(publicCatalog().sceneActions.length, 27);
 });

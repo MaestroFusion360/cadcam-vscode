@@ -80,17 +80,18 @@ test('engineering preview preserves resolved EGP helices and physical lathe coor
                 end_y: 0,
                 end_z: -10,
                 x_scale: 0.5,
-                arc: { center: [0, 0, 0], plane: 18, sweep: Math.PI / 2, clockwise: true },
+                arc: { center: [0, 0, 0], radius: 10, plane: 18, sweep: Math.PI / 2, clockwise: true },
             },
             {
                 move: 3,
-                start_x: 10,
+                start_x: 20,
                 start_y: 0,
                 start_z: 0,
-                end_x: 10,
+                end_x: 20,
                 end_y: 0,
                 end_z: -4,
-                arc: { center: [0, 0, 0], plane: 17, sweep: Math.PI * 2, clockwise: false },
+                x_scale: 0.5,
+                arc: { center: [0, 0, 0], radius: 10, plane: 17, sweep: Math.PI * 2, clockwise: false },
             },
         ],
     });
@@ -1176,7 +1177,7 @@ test('EGP turning trace retains a nonzero physical arc center and requires unani
         end_y: 0,
         end_z: -5,
         x_scale: 0.5,
-        arc: { center: [10, 0, 0], plane: 18, sweep: Math.PI / 2, clockwise: true },
+        arc: { center: [10, 0, 0], radius: 5, plane: 18, sweep: Math.PI / 2, clockwise: true },
     };
     assert.equal(traceLanguage({ motions: [motion] }), 'fanuc_turn');
     assert.equal(traceLanguage({ motions: [motion, { ...motion, x_scale: 1 }] }), undefined);
@@ -1209,7 +1210,7 @@ test('CNC ZIP reader validates BOM manifest, every member CRC and member uniquen
         ['drawing.dxf', 'drawing'],
         ['cam.json', '{}'],
     ];
-    function archive(members, badCrc = false) {
+    function archive(members, badCrc = false, { streamed = false, zip64 = false, signature = true } = {}) {
         const local = [],
             central = [];
         let offset = 0;
@@ -1220,22 +1221,46 @@ test('CNC ZIP reader validates BOM manifest, every member CRC and member uniquen
             const l = Buffer.alloc(30),
                 c = Buffer.alloc(46);
             l.writeUInt32LE(0x04034b50);
-            l.writeUInt16LE(20, 4);
-            l.writeUInt32LE(crc, 14);
-            l.writeUInt32LE(data.length, 18);
-            l.writeUInt32LE(data.length, 22);
+            l.writeUInt16LE(zip64 ? 45 : 20, 4);
+            l.writeUInt16LE(streamed ? 8 : 0, 6);
+            l.writeUInt32LE(streamed ? 0 : crc, 14);
+            const size = zip64 ? 0xffffffff : streamed ? 0 : data.length;
+            l.writeUInt32LE(size, 18);
+            l.writeUInt32LE(size, 22);
             l.writeUInt16LE(n.length, 26);
+            const extra = Buffer.alloc(zip64 ? 20 : 0);
+            if (zip64) {
+                extra.writeUInt16LE(1);
+                extra.writeUInt16LE(16, 2);
+                extra.writeBigUInt64LE(BigInt(streamed ? 0 : data.length), 4);
+                extra.writeBigUInt64LE(BigInt(streamed ? 0 : data.length), 12);
+                l.writeUInt16LE(extra.length, 28);
+            }
+            const descriptor = Buffer.alloc(streamed ? (signature ? 4 : 0) + (zip64 ? 20 : 12) : 0);
+            if (streamed) {
+                const start = signature ? 4 : 0;
+                if (signature) descriptor.writeUInt32LE(0x08074b50);
+                descriptor.writeUInt32LE(crc, start);
+                if (zip64) {
+                    descriptor.writeBigUInt64LE(BigInt(data.length), start + 4);
+                    descriptor.writeBigUInt64LE(BigInt(data.length), start + 12);
+                } else {
+                    descriptor.writeUInt32LE(data.length, start + 4);
+                    descriptor.writeUInt32LE(data.length, start + 8);
+                }
+            }
             c.writeUInt32LE(0x02014b50);
-            c.writeUInt16LE(20, 4);
-            c.writeUInt16LE(20, 6);
+            c.writeUInt16LE(zip64 ? 45 : 20, 4);
+            c.writeUInt16LE(zip64 ? 45 : 20, 6);
+            c.writeUInt16LE(streamed ? 8 : 0, 8);
             c.writeUInt32LE(crc, 16);
             c.writeUInt32LE(data.length, 20);
             c.writeUInt32LE(data.length, 24);
             c.writeUInt16LE(n.length, 28);
             c.writeUInt32LE(offset, 42);
-            local.push(l, n, data);
+            local.push(l, n, extra, data, descriptor);
             central.push(c, n);
-            offset += l.length + n.length + data.length;
+            offset += l.length + n.length + extra.length + data.length + descriptor.length;
         }
         const directory = Buffer.concat(central),
             end = Buffer.alloc(22);
@@ -1249,8 +1274,84 @@ test('CNC ZIP reader validates BOM manifest, every member CRC and member uniquen
     const valid = archive(entries);
     assert.equal(readCncProject(valid).cam.toString(), '{}');
     assert.equal(readCncDrawing(valid).toString(), 'drawing');
+    for (const offset of [14, 18, 22]) {
+        const damaged = Buffer.from(valid);
+        damaged.writeUInt32LE((damaged.readUInt32LE(offset) ^ 1) >>> 0, offset);
+        assert.throws(() => readCncProject(damaged), /local header disagrees/);
+    }
+    for (const zip64 of [false, true]) {
+        assert.equal(readCncDrawing(archive(entries, false, { zip64 })).toString(), 'drawing');
+        for (const signature of [false, true]) {
+            const streamed = archive(entries, false, { streamed: true, zip64, signature });
+            assert.equal(readCncDrawing(streamed).toString(), 'drawing');
+            const descriptor =
+                30 + Buffer.byteLength(entries[0][0]) + (zip64 ? 20 : 0) + Buffer.byteLength(entries[0][1]);
+            streamed[descriptor + (signature ? 4 : 0)] ^= 1;
+            assert.throws(() => readCncDrawing(streamed), /data descriptor disagrees/);
+        }
+    }
     assert.throws(() => readCncDrawing(archive(entries, true)), /CRC mismatch: cam.json/);
     assert.throws(() => readCncProject(archive([...entries, entries[1]])), /Duplicate ZIP entry/);
     assert.throws(() => readCncProject(archive(entries.slice(0, 2))), /Invalid CNC project members/);
     assert.throws(() => readCncProject(valid.subarray(0, -1)), /end of central directory/);
+});
+
+test('EGP trace rejects invalid or conflicting scale metadata even with an explicit mode', () => {
+    const motion = { move: 1, start_x: 1, start_y: 0, start_z: 0, end_x: 2, end_y: 0, end_z: 0, x_scale: 1 };
+    for (const x_scale of [0, -1, 2, undefined, NaN, 0.5]) {
+        assert.throws(() => previewTrace({ motions: [{ ...motion, x_scale }] }, false), /invalid trajectory/);
+    }
+    assert.throws(() => previewTrace({ motions: [motion, { ...motion, x_scale: 0.5 }] }), /invalid trajectory/);
+    assert.doesNotThrow(() => previewTrace({ motions: [{ ...motion, x_scale: 0.5 }] }, true));
+});
+
+test('EGP trace rejects inconsistent arc radius, sweep and normal', () => {
+    const motion = {
+        move: 3,
+        start_x: 1,
+        start_y: 0,
+        start_z: 0,
+        end_x: 0,
+        end_y: 1,
+        end_z: 0,
+        x_scale: 1,
+        arc: { center: [0, 0, 0], radius: 1, plane: 17, sweep: Math.PI / 2, clockwise: false },
+    };
+    assert.doesNotThrow(() => previewTrace({ motions: [motion] }, false));
+    assert.throws(() => previewTrace({ motions: [{ ...motion, end_x: 20, end_y: 20 }] }), /invalid trajectory/);
+    for (const fields of [{ sweep: Math.PI }, { radius: 2 }, { normal: [0, 0, 2] }, { clockwise: true }]) {
+        assert.throws(
+            () => previewTrace({ motions: [{ ...motion, arc: { ...motion.arc, ...fields } }] }),
+            /invalid trajectory/,
+        );
+    }
+});
+
+test('EGP arc sampling bounds chord error and rejects an arc exceeding the segment limit', () => {
+    const radius = 100000;
+    const motion = {
+        move: 3,
+        start_x: radius,
+        start_y: 0,
+        start_z: 0,
+        end_x: 0,
+        end_y: radius,
+        end_z: 0,
+        x_scale: 1,
+        arc: { center: [0, 0, 0], radius, plane: 17, sweep: Math.PI / 2, clockwise: false },
+    };
+    const cut = new Float64Array(previewTrace({ motions: [motion] }, false).cutting);
+    for (let i = 0; i < cut.length; i += 6) {
+        const x = (cut[i] + cut[i + 3]) / 2;
+        const y = (cut[i + 1] + cut[i + 4]) / 2;
+        assert.ok(radius - Math.hypot(x, y) <= 0.01 + 1e-8);
+    }
+    const large = 1e12;
+    assert.throws(
+        () =>
+            previewTrace({
+                motions: [{ ...motion, start_x: large, end_y: large, arc: { ...motion.arc, radius: large } }],
+            }),
+        /trajectory that is too large/,
+    );
 });

@@ -11,6 +11,16 @@
         locale: 'en',
         operations: [],
         primitives: [],
+        sceneActions: [],
+        sceneList: 'objects',
+        documentFields: { version: 1 },
+        recipeBase: '',
+        actionsPresent: false,
+        contourFields: [],
+        fasteners: null,
+        fastenerError: '',
+        fastenersRequested: false,
+        applyRequest: null,
         actions: [],
         objects: [],
         profile: null,
@@ -32,6 +42,7 @@
         picked: new Set(),
         pickedPoints: new Map(),
         hiddenLayers: new Set(),
+        shownLayers: new Set(),
         currentLayer: '0',
         pickMode: null,
         pickKind: null,
@@ -58,6 +69,14 @@
         nativePreview: null,
         nativePreviewRequest: null,
         nativePreviewId: 0,
+        cadFrame: null,
+        cadDesired: null,
+        cadStageRequest: null,
+        cadStageTimer: 0,
+        cadFrames: new Map(),
+        cadPicker: null,
+        cadFramed: false,
+        cadAutoFit: true,
         loading: true,
         paletteFocus: null,
     };
@@ -99,13 +118,19 @@
             : Number.isFinite(Number(value))
               ? Number(value)
               : undefined;
-    const opDef = (op) => state.operations.find((item) => item.op === op);
+    const opDef = (op) => (isSceneMode() ? state.sceneActions : state.operations).find((item) => item.op === op);
     const primitiveDef = (id) => state.primitives.find((item) => item.id === id);
     const isProfileMode = () => state.mode === 'extrude' || state.mode === 'revolve';
     const isSceneMode = () => state.mode === 'scene';
     const layerName = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '0');
-    const isLayerVisible = (value) => !state.hiddenLayers.has(layerName(value));
-    const currentList = () => (isSceneMode() ? state.objects : isProfileMode() ? state.base.profiles : state.actions);
+    const isLayerVisible = (value) => {
+        const name = layerName(value);
+        return !state.hiddenLayers.has(name) &&
+            (state.shownLayers.has(name) || state.cadFrame?.layers.find((layer) => layer.name === name)?.visible !== false);
+    };
+    const isBodyList = () => isSceneMode() && state.sceneList === 'objects';
+    const currentList = () => (isBodyList() ? state.objects : isProfileMode() ? state.base.profiles : state.actions);
+    const isCadMode = () => !isSceneMode() && !isProfileMode();
 
     function status(text, kind = '') {
         $('status').textContent = text || '';
@@ -113,7 +138,7 @@
     }
 
     /* ------------------------------------------------------------- history */
-    const serialize = () => JSON.stringify({ actions: state.actions, objects: state.objects, profile: state.profile });
+    const serialize = () => JSON.stringify({ actions: state.actions, objects: state.objects, profile: state.profile, actionsPresent: state.actionsPresent });
     const documentSnapshot = () => JSON.stringify(documentValue());
     function refreshDirty() {
         state.dirty = state.savedSnapshot !== null && documentSnapshot() !== state.savedSnapshot;
@@ -127,10 +152,12 @@
                 mode: state.mode,
                 source: state.source,
                 document: documentValue(),
+                recipeBase: state.recipeBase,
                 savedSnapshot: state.savedSnapshot,
                 snap: state.snap,
                 gridSize: state.gridSize,
                 hiddenLayers: [...state.hiddenLayers],
+                shownLayers: [...state.shownLayers],
                 currentLayer: state.currentLayer,
             });
         } catch {
@@ -159,6 +186,7 @@
         }
     }
     function clearGeometrySelection() {
+        stopCadPicking();
         state.picked.clear();
         state.pickedPoints.clear();
         state.pendingPicks = [];
@@ -172,6 +200,8 @@
             button.textContent = `${L('Use picked')} (0)`;
         }
         state.nativePreview = null;
+        state.topologyReport = null;
+        state.regionPick = undefined;
     }
     function commit(mutate, select) {
         flushEdit();
@@ -187,7 +217,8 @@
     function edit(mutate) {
         if (!state.editSnapshot) state.editSnapshot = serialize();
         mutate();
-        clearGeometrySelection();
+        if (!isCadMode()) clearGeometrySelection();
+        syncCadStage();
         refreshDirty();
         renderList();
         renderJson();
@@ -231,8 +262,58 @@
     }
 
     /* --------------------------------------------------------------- layout */
+    const commandGroups = [
+        { id: 'modify-ops', ops: ['move', 'rotate', 'scale', 'mirror', 'offset', 'trim', 'join', 'delete'] },
+        { id: 'annotation-ops', ops: ['hatch', 'table', 'requirements', 'fastener'] },
+        { id: 'layer-ops', ops: ['layer'] },
+    ];
+    const commandIcons = {
+        move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+        rotate: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v5h-5"/>',
+        scale: '<path d="M4 20L20 4"/><path d="M20 4h-6M20 4v6M4 20h6M4 20v-6"/>',
+        mirror: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M10 5v14H3zM14 5v14h7z"/>',
+        offset: '<path d="M4 12A8 8 0 0 1 12 20"/><path d="M4 8A12 12 0 0 1 16 20"/><path d="M4 4A16 16 0 0 1 20 20"/>',
+        trim: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.2 8.2L12 12M20 4L8.2 15.8M14.8 14.8L20 20"/>',
+        join: '<path d="M9 15l6-6"/><path d="M8 11l-3 3a3 3 0 0 0 4.2 4.2l3-3"/><path d="M16 13l3-3a3 3 0 0 0-4.2-4.2l-3 3"/>',
+        delete: '<path d="M4 20h16"/><path d="M7 16l9-9 4 4-7 7H7z"/>',
+        hatch: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M6.5 13.5l7-7M6.5 19l12.5-12.5M12 19l7.5-7.5"/>',
+        table: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M9 10v10M15 10v10"/>',
+        requirements: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/>',
+        fastener: '<path d="M9 3h6l2 4-2 4H9L7 7z"/><path d="M12 11v9M9.5 14h5M9.5 17h5"/>',
+        layer: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5M3 16l9 5 9-5"/>',
+    };
+    function renderCommandBar() {
+        const cad = isCadMode();
+        for (const id of ['modify-tools', 'annotation-tools', 'layer-tools']) {
+            const group = $(id);
+            if (group) group.hidden = !cad;
+        }
+        if (!cad) return;
+        const definitions = new Map((state.operations ?? []).map((operation) => [operation.op, operation]));
+        for (const group of commandGroups) {
+            const target = $(group.id);
+            if (!target) continue;
+            target.replaceChildren();
+            for (const op of group.ops) {
+                const definition = definitions.get(op);
+                if (!definition || (definition.mode !== state.mode && definition.mode !== 'both')) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'tool';
+                button.dataset.op = op;
+                const label = definition.label || op;
+                button.title = label;
+                button.setAttribute('aria-label', label);
+                button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${commandIcons[op] ?? '<path d="M4 20L20 4"/>'}</svg>`;
+                button.addEventListener('click', () => addOperation(op));
+                target.append(button);
+            }
+        }
+    }
     function renderAll() {
+        syncCadStage();
         updateModeUi();
+        renderCommandBar();
         renderList();
         renderForm();
         renderJson();
@@ -257,9 +338,11 @@
               ? L('native 3d command')
               : L('CAD recipe v1');
         $('mode-kind').textContent = state.source ? `${kind} · ${state.source.split(/[\\/]/).pop()}` : kind;
-        $('list-title').textContent = isSceneMode() ? L('Bodies') : isProfileMode() ? L('Profiles') : L('Steps');
-        $('add-item').hidden = isProfileMode();
-        $('add-item').textContent = `+ ${isSceneMode() ? L('Add body') : L('Add operation')}`;
+        $('scene-list').hidden = !isSceneMode();
+        $('scene-list').value = state.sceneList;
+        $('list-title').textContent = isBodyList() ? L('Bodies') : isProfileMode() ? L('Profiles') : L('Steps');
+        $('add-item').hidden = isProfileMode() || isCadMode();
+        $('add-item').textContent = `+ ${isBodyList() ? L('Add body') : isSceneMode() ? L('Add action') : L('Add operation')}`;
         $('apply').textContent = isProfileMode() ? L('Apply parameters') : L('Apply');
         $('save').hidden = isProfileMode();
         $('open-recipe').hidden = isProfileMode();
@@ -274,7 +357,7 @@
         $('snap').disabled = isSceneMode();
         $('delete').disabled = isProfileMode();
         $('coords').hidden = isSceneMode();
-        $('list-empty').textContent = isSceneMode()
+        $('list-empty').textContent = isBodyList()
             ? L('No bodies yet.')
             : isProfileMode()
               ? L('No profiles yet.')
@@ -338,7 +421,7 @@
             title.className = 'item-title';
             const summary = document.createElement('div');
             summary.className = 'item-summary';
-            if (isSceneMode()) {
+            if (isBodyList()) {
                 title.textContent = item.name || L('Body');
                 summary.textContent = sceneSummary(item);
             } else {
@@ -348,7 +431,7 @@
                     : item.op
                       ? String(item.op)
                       : L('invalid object');
-                summary.textContent = actionSummary(item);
+                summary.textContent = isSceneMode() ? item.object || '' : actionSummary(item);
             }
             main.append(title, summary);
             li.append(number, main);
@@ -363,20 +446,30 @@
         });
     }
     function updateButtons() {
+        updateCadPickControls();
         const selected = isProfileMode() ? null : currentList()[state.selected];
+        const picked = pickedCadEntities();
+        const annotation = picked.length === 1 && isAnnotation(picked[0]);
+        const selectionCanModify = canAppendUsingSelection();
+        $('delete').disabled = isProfileMode() || (isCadMode() ? !picked.length || !selectionCanModify : !selected);
+        $('edit-annotation').hidden = !annotation;
+        $('edit-annotation').disabled = !selectionCanModify || Boolean(state.annotationRequest);
+        const editAnnotation = L(picked[0]?.type === 'HATCH' ? 'Edit hatch'
+            : ['TEXT', 'MTEXT'].includes(picked[0]?.type) ? 'Edit text' : 'Edit annotation');
+        $('edit-annotation').title = editAnnotation;
+        $('edit-annotation').setAttribute('aria-label', editAnnotation);
         $('dirty').hidden = !state.dirty;
-        const native = $('native-preview');
-        native.hidden = isSceneMode() || isProfileMode();
-        native.disabled = state.loading || state.cadLoading || Boolean(state.nativePreviewRequest) || !state.actions.length;
-        $('apply').disabled = state.loading || state.cadLoading || Boolean(state.cadError && state.mode === 'edit' && !state.nativePreview);
-        native.textContent = L(state.nativePreview ? 'Return to recipe preview' : 'Preview in MiniCAD');
+        $('apply').disabled = state.loading || Boolean(state.applyRequest);
+        const report = state.topologyReport ?? state.nativePreview?.report;
+        $('native-report').hidden = !report;
+        $('native-report-json').textContent = report ? JSON.stringify(report, null, 2) : '';
         $('duplicate-item').disabled = !selected || isProfileMode();
         $('move-up').disabled = !selected || state.selected <= 0;
         $('move-down').disabled = !selected || state.selected >= currentList().length - 1;
         $('delete-item').disabled = !selected || isProfileMode();
         let editorTitle = isProfileMode() ? L('Profiles') : L('Parameters');
         if (selected) {
-            const label = isSceneMode()
+            const label = isBodyList()
                 ? selected.name || L('Body')
                 : (opDef(selected.op)?.label ?? selected.op ?? L('invalid object'));
             editorTitle = `${state.selected + 1}. ${L(label, label)}`;
@@ -387,11 +480,17 @@
         updateHistory();
     }
     function select(index) {
+        stopCadPicking();
         if (state.pickKind) clearCornerTool();
         flushEdit();
+        if (state.selected !== index && state.nativePreview?.prefix !== index) clearGeometrySelection();
+        state.topologyReport = null;
         state.selected = index;
         state.tab = 'params';
         renderAll();
+        const action = isCadMode() && state.actions[index];
+        const field = action && initialCadField(action);
+        if (field) beginCadPicking(action, field);
     }
     function setTab(tab) {
         state.tab = tab;
@@ -417,7 +516,7 @@
         const item = currentList()[state.selected];
         if (!item) return;
         $('form-empty').hidden = true;
-        if (isSceneMode()) renderSceneForm(form, item);
+        if (isBodyList()) renderSceneForm(form, item);
         else renderActionForm(form, item);
     }
     function fieldRow(labelText, required) {
@@ -438,17 +537,28 @@
         const { row, label } = fieldRow(L(field.label, field.label), field.required);
         switch (field.kind) {
             case 'boolean': {
-                row.classList.add('inline');
-                const input = document.createElement('input');
-                input.type = 'checkbox';
-                input.checked = value === true;
-                input.addEventListener('change', () => change(input.checked));
-                label.prepend(input);
-                row.append(label);
+                if (!field.required || field.nullable) {
+                    row.append(label, choiceInput([
+                        ['', L('Default')], ['true', L('Yes')], ['false', L('No')],
+                    ], value === undefined ? '' : String(value), (next) => change(next === '' ? undefined : next === 'true')));
+                } else {
+                    row.classList.add('inline');
+                    const input = document.createElement('input');
+                    input.type = 'checkbox';
+                    input.checked = value === true;
+                    input.addEventListener('change', () => change(input.checked));
+                    label.prepend(input);
+                    row.append(label);
+                }
                 break;
             }
             case 'number':
             case 'integer': {
+                if (field.values) {
+                    row.append(label, choiceInput([['', L('Default')], ...field.values.map((item) => [String(item), String(item)])],
+                        value === undefined ? '' : String(value), (next) => change(num(next))));
+                    break;
+                }
                 const input = document.createElement('input');
                 input.type = 'number';
                 input.inputMode = 'decimal';
@@ -456,44 +566,34 @@
                 if (field.min !== undefined) input.min = String(field.min);
                 if (field.max !== undefined) input.max = String(field.max);
                 input.value = value === undefined || value === null || value === '' ? '' : String(value);
-                input.addEventListener('input', () => change(num(input.value)));
+                input.addEventListener('input', () => change(input.value === '' && field.nullable ? null : num(input.value)));
                 row.append(label, input);
                 break;
             }
-            case 'text': {
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.value = value === undefined || value === null ? '' : String(value);
-                input.addEventListener('input', () => change(input.value));
+            case 'text':
+            case 'multiline':
+            case 'reference': {
+                const input = document.createElement(field.kind === 'multiline' ? 'textarea' : 'input');
+                if (field.kind !== 'multiline') input.type = 'text';
+                input.value = typeof value === 'string' ? value : '';
+                if (field.kind === 'reference') input.setAttribute('list', 'scene-names');
+                input.addEventListener('input', () => change(input.value || (field.nullable ? null : undefined)));
                 row.append(label, input);
+                if (field.nullable) row.append(editorButton('Clear material', () => {
+                    input.value = '';
+                    change(null);
+                }));
                 break;
             }
             case 'choice': {
-                const select = document.createElement('select');
-                for (const choice of field.choices ?? []) {
-                    const option = document.createElement('option');
-                    option.value = choice.value;
-                    option.textContent = L(choice.label, choice.label);
-                    select.append(option);
-                }
-                const initial =
-                    value === undefined ? String(field.default ?? field.choices?.[0]?.value ?? '') : String(value);
-                select.value = initial;
-                if (initial && select.value !== initial) {
-                    const option = document.createElement('option');
-                    option.value = initial;
-                    option.textContent = initial;
-                    select.append(option);
-                    select.value = initial;
-                }
-                select.addEventListener('change', () => change(select.value));
-                row.append(label, select);
+                const entries = [['', L(field.required ? 'Select' : 'Default')], ...(field.choices ?? []).map(({ value, label }) => [value, L(label)])];
+                row.append(label, choiceInput(entries, value ?? '', (next) => change(next || undefined)));
                 break;
             }
             case 'point':
             case 'vector': {
-                let current = Array.isArray(value) ? [...value] : [...(field.default ?? [0, 0])];
-                const count = field.count ?? 2;
+                const count = field.count ?? (field.kind === 'vector' ? 3 : 2);
+                const current = Array.isArray(value) ? [...value] : [];
                 const axes = ['X', 'Y', 'Z'].slice(0, count);
                 const grid = document.createElement('div');
                 grid.className = 'number-grid';
@@ -504,12 +604,11 @@
                     const input = document.createElement('input');
                     input.type = 'number';
                     input.step = 'any';
-                    input.value = isNumber(Number(current[index])) ? String(Number(current[index])) : '0';
+                    input.value = current[index] ?? '';
                     input.addEventListener('input', () => {
-                        const next = current.map(Number);
-                        next[index] = num(input.value);
-                        current = next;
-                        change(next);
+                        current[index] = num(input.value);
+                        const next = Array.from({ length: count }, (_, position) => current[position] ?? null);
+                        change(next.every((item) => item === null) ? undefined : next);
                     });
                     cell.append(input);
                     grid.append(cell);
@@ -625,44 +724,52 @@
             }
             case 'selection': {
                 row.append(label);
-                row.append(renderSelection(value, change));
+                row.append(renderSelection(field, value, change));
                 break;
             }
             case 'picks': {
                 row.append(label);
-                row.append(renderPicks(value, field.count ?? 2, change));
+                row.append(renderPicks(value, field.count ?? 2, change, field.key));
                 break;
             }
-            case 'items': {
-                const textarea = document.createElement('textarea');
-                textarea.value = Array.isArray(value) ? value.join('\n') : '';
-                textarea.addEventListener('input', () =>
-                    change(
-                        textarea.value
-                            .split(/\r?\n/)
-                            .map((line) => line.trim())
-                            .filter(Boolean),
-                    ),
-                );
-                row.append(label, textarea);
+            case 'items':
+                row.append(label, renderRequirements(value, change));
+                break;
+            case 'cells':
+                row.append(label, renderCells(value, change));
+                break;
+            case 'array':
+                row.append(label, renderArray(value, change, (item, update) =>
+                    renderField(field.item, item, (next) => update(next ?? null)), () => fieldDefault(field.item), field));
+                break;
+            case 'group':
+                row.append(label, renderGroup(field, value, change));
+                break;
+            case 'primitiveParameters':
+                row.append(label, renderGroup({ ...field, fields: primitiveDef(field.primitive)?.fields }, value, change));
+                break;
+            case 'tuple': {
+                const values = Array.isArray(value) ? [...value] : [];
+                const box = document.createElement('div');
+                box.className = 'selection-box';
+                for (const [index, member] of field.fields.entries()) {
+                    box.append(renderField(member, values[index], (next) => {
+                        values[index] = next ?? null;
+                        change([...values]);
+                    }));
+                }
+                row.append(label, box);
                 break;
             }
-            case 'cells': {
-                const textarea = document.createElement('textarea');
-                textarea.value = Array.isArray(value)
-                    ? value.map((cells) => (Array.isArray(cells) ? cells.join(' | ') : String(cells))).join('\n')
-                    : '';
-                textarea.addEventListener('input', () =>
-                    change(
-                        textarea.value
-                            .split(/\r?\n/)
-                            .filter((line) => line.length)
-                            .map((line) => line.split('|').map((cell) => cell.trim())),
-                    ),
-                );
-                row.append(label, textarea);
+            case 'corners':
+                row.append(label, renderCorners(value, change));
                 break;
-            }
+            case 'selector':
+                row.append(label, renderSelector(value, change, field.depth ?? 0));
+                break;
+            case 'parameterMap':
+                row.append(label, renderParameterMap(value, change));
+                break;
             case 'layer': {
                 const input = document.createElement('input');
                 input.type = 'text';
@@ -689,10 +796,342 @@
         if (help) row.append(help);
         return row;
     }
-    function renderSelection(value, change) {
+    function editorButton(label, action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = L(label);
+        button.addEventListener('click', action);
+        return button;
+    }
+
+    function choiceInput(entries, current, change) {
+        const select = document.createElement('select');
+        const options = entries.some(([value]) => value === current) || current === '' ? entries : [...entries, [current, current]];
+        for (const [value, label] of options) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            select.append(option);
+        }
+        select.value = current;
+        select.addEventListener('change', () => change(select.value));
+        return select;
+    }
+
+    function fieldDefault(field) {
+        if (field.default !== undefined) return clone(field.default);
+        if (field.nullable) return null;
+        if (field.kind === 'tuple') return field.fields.map(fieldDefault);
+        if (field.kind === 'group') return Object.fromEntries(field.fields
+            .filter((member) => member.default !== undefined || member.required)
+            .map((member) => [member.key, fieldDefault(member)]));
+        if (['array', 'corners', 'items', 'cells'].includes(field.kind)) return [];
+        if (field.kind === 'integer' || field.kind === 'number') return field.min ?? null;
+        if (field.kind === 'choice') return field.required ? field.choices[0]?.value : undefined;
+        return undefined;
+    }
+
+    function renderGroup(field, value, change) {
+        const box = document.createElement('div');
+        box.className = 'selection-box structured-field';
+        let current = value;
+        const draw = () => {
+            box.replaceChildren();
+            if (current === undefined || current === null) {
+                box.append(editorButton('Set value', () => {
+                    current = fieldDefault({ ...field, kind: 'group', nullable: false, fields: field.fields ?? [] });
+                    change(current);
+                    draw();
+                }));
+                return;
+            }
+            for (const member of field.fields ?? []) {
+                box.append(renderField(member, current[member.key], (next) => {
+                    current = { ...current, [member.key]: next };
+                    if (next === undefined) delete current[member.key];
+                    change(current);
+                }));
+            }
+            if (!field.required) box.append(editorButton('Unset', () => {
+                current = undefined;
+                change(undefined);
+                draw();
+            }));
+        };
+        draw();
+        return box;
+    }
+
+    function renderArray(value, change, renderItem, initial, options = {}) {
+        const box = document.createElement('div');
+        box.className = 'selection-box structured-field';
+        let values = Array.isArray(value) ? [...value] : undefined;
+        const update = (index, item) => {
+            values = values.map((value, position) => position === index ? item : value);
+            change(values);
+        };
+        const draw = () => {
+            box.replaceChildren();
+            (values ?? []).forEach((item, index) => {
+                const entry = document.createElement('div');
+                entry.className = 'array-entry';
+                entry.append(renderItem(item, (next) => update(index, next)));
+                const actions = document.createElement('div');
+                actions.className = 'inline-actions';
+                if (options.ordered || options.key === 'rotate') {
+                    for (const [delta, label] of [[-1, 'Up'], [1, 'Down']]) {
+                        const target = index + delta;
+                        const button = editorButton(label, () => {
+                            const next = [...values];
+                            [next[index], next[target]] = [next[target], next[index]];
+                            values = next;
+                            change(values);
+                            draw();
+                        });
+                        button.disabled = target < 0 || target >= values.length;
+                        actions.append(button);
+                    }
+                }
+                actions.append(editorButton('Delete', () => {
+                    values = values.filter((_, position) => position !== index);
+                    change(values);
+                    draw();
+                }));
+                entry.append(actions);
+                box.append(entry);
+            });
+            box.append(editorButton('Add', () => {
+                values = [...(values ?? []), initial()];
+                change(values);
+                draw();
+            }));
+            if (values !== undefined && !options.required) box.append(editorButton('Unset', () => {
+                values = undefined;
+                change(undefined);
+                draw();
+            }));
+            if (values === undefined && options.empty) box.append(editorButton('Set empty list', () => {
+                values = [];
+                change(values);
+                draw();
+            }));
+        };
+        draw();
+        return box;
+    }
+
+    function renderRequirements(value, change) {
+        return renderArray(value, change, (item, update) => {
+            const box = document.createElement('div');
+            let current = item;
+            const draw = () => {
+                const text = document.createElement('textarea');
+                const catalogue = current && typeof current === 'object';
+                text.value = catalogue ? current.catalog ?? '' : (current ?? '');
+                text.setAttribute('aria-label', L(catalogue ? 'Catalogue key' : 'Requirement text'));
+                text.addEventListener('input', () => {
+                    current = catalogue ? { ...current, catalog: text.value } : text.value;
+                    update(current);
+                });
+                box.replaceChildren(choiceInput([['text', L('Requirement text')], ['catalog', L('Catalogue key')]],
+                    catalogue ? 'catalog' : 'text', (kind) => {
+                        current = kind === 'text' ? '' : { catalog: '' };
+                        update(current);
+                        draw();
+                    }), text);
+            };
+            draw();
+            return box;
+        }, () => '', { ordered: true, empty: true });
+    }
+
+    function renderCells(value, change) {
+        const box = document.createElement('div');
+        box.className = 'selection-box structured-field';
+        let cells = Array.isArray(value) && value.every(Array.isArray) ? value.map((row) => [...row]) : undefined;
+        const update = (next) => {
+            cells = next;
+            change(cells);
+            draw();
+        };
+        const draw = () => {
+            box.replaceChildren();
+            if (!cells?.length) {
+                box.append(editorButton('Set cells', () => update([['']])));
+                return;
+            }
+            const grid = document.createElement('div');
+            grid.className = 'table-grid';
+            const table = document.createElement('table');
+            cells.forEach((row, r) => {
+                const tr = table.insertRow();
+                const heading = document.createElement('th');
+                heading.textContent = String(r);
+                tr.append(heading);
+                row.forEach((value, c) => {
+                    const input = document.createElement('textarea');
+                    input.rows = 2;
+                    input.value = value === null ? 'None' : typeof value === 'string' ? value : String(value);
+                    input.setAttribute('aria-label', template('Row {0}, column {1}', r, c));
+                    input.addEventListener('input', () => {
+                        cells = cells.map((row, ri) => ri === r ? row.map((cell, ci) => ci === c ? input.value : cell) : row);
+                        change(cells);
+                    });
+                    tr.insertCell().append(input);
+                });
+            });
+            grid.append(table);
+            const buttons = document.createElement('div');
+            buttons.className = 'inline-actions';
+            const addRow = editorButton('Add row', () => update([...cells, cells[0].map(() => '')]));
+            addRow.disabled = cells.length >= 100;
+            const addColumn = editorButton('Add column', () => update(cells.map((row) => [...row, ''])));
+            addColumn.disabled = cells[0].length >= 50;
+            const removeRow = editorButton('Remove last row', () => update(cells.slice(0, -1)));
+            removeRow.disabled = cells.length < 2;
+            const removeColumn = editorButton('Remove last column', () => update(cells.map((row) => row.slice(0, -1))));
+            removeColumn.disabled = cells[0].length < 2;
+            buttons.append(addRow, addColumn, removeRow, removeColumn, editorButton('Unset', () => update(undefined)));
+            box.append(grid, buttons);
+        };
+        draw();
+        return box;
+    }
+
+    function renderCorners(value, change) {
+        return renderArray(value, change, (item, update) => {
+            const box = document.createElement('div');
+            let corner = item;
+            const draw = () => {
+                const edges = Array.isArray(corner?.picks);
+                const apply = (picks) => update(edges ? { ...corner, picks } : { ...corner, ...picks[0] });
+                box.replaceChildren(choiceInput([['rectangle', L('Rectangle corner')], ['edges', L('Two edges')]],
+                    edges ? 'edges' : 'rectangle', (kind) => {
+                        corner = kind === 'edges' ? { picks: [] } : { handle: '', point: [0, 0] };
+                        update(corner);
+                        draw();
+                    }), renderPicks(edges ? corner.picks : [corner], edges ? 2 : 1, (picks) => {
+                        const next = picks.map((pick) => {
+                            if (edges) return pick;
+                            const { segment, ...rectangle } = pick;
+                            return rectangle;
+                        });
+                        apply(next);
+                    }, 'corners'));
+            };
+            draw();
+            return box;
+        }, () => ({ handle: '', point: [0, 0] }), { ordered: true });
+    }
+
+    function renderSelector(value, change, depth) {
+        const box = document.createElement('div');
+        box.className = 'selection-box structured-field';
+        let current = value;
+        const kinds = Object.keys(state.topologySelectors);
+        const draw = () => {
+            box.replaceChildren(choiceInput([['', L('Unset')], ...kinds.map((kind) => [kind, kind])],
+                current?.kind ?? '', (kind) => {
+                    current = kind ? { kind } : undefined;
+                    change(current);
+                    draw();
+                }));
+            if (!current) return;
+            const kind = current.kind;
+            if (depth > 32) {
+                box.append(hint(L('Selector nesting limit exceeded')));
+                return;
+            }
+            const set = (key, next) => {
+                current = { ...current, [key]: next };
+                if (next === undefined) delete current[key];
+                change(current);
+            };
+            const fields = Object.hasOwn(state.topologySelectors, kind) ? state.topologySelectors[kind] : [];
+            for (const field of fields) {
+                box.append(renderField({ ...field, depth: depth + 1 }, current[field.key], (next) => set(field.key, next)));
+            }
+        };
+        draw();
+        return box;
+    }
+
+    function renderParameterValue(value, change) {
+        const box = document.createElement('div');
+        let current = value;
+        const types = [['text', 'Text', ''], ['number', 'Number', 0], ['boolean', 'Boolean', false],
+            ['array', 'List', []], ['parameterMap', 'Object', {}], ['null', 'Null', null]];
+        const draw = () => {
+            const type = current === null ? 'null' : Array.isArray(current) ? 'array' :
+                typeof current === 'object' ? 'parameterMap' : typeof current === 'string' ? 'text' : typeof current;
+            const set = (next) => {
+                current = next ?? null;
+                change(current);
+            };
+            box.replaceChildren(choiceInput(types.map(([key, label]) => [key, L(label)]), type, (kind) => {
+                set(clone(types.find(([key]) => key === kind)[2]));
+                draw();
+            }));
+            if (type === 'array') box.append(renderArray(current, set, renderParameterValue, () => null, { required: true, ordered: true }));
+            else if (type === 'parameterMap') box.append(renderParameterMap(current, set));
+            else if (type !== 'null') box.append(renderField({ key: 'value', label: 'Value', kind: type, required: true }, current,
+                (next) => set(type === 'text' ? next ?? '' : next)));
+        };
+        draw();
+        return box;
+    }
+
+    function renderParameterMap(value, change) {
+        const box = document.createElement('div');
+        box.className = 'selection-box structured-field';
+        let current = { ...value };
+        const draw = () => {
+            box.replaceChildren();
+            for (const key of Object.keys(current)) {
+                const entry = document.createElement('div');
+                entry.className = 'array-entry';
+                const title = document.createElement('strong');
+                title.textContent = key;
+                entry.append(title, renderParameterValue(current[key], (next) => {
+                    current = { ...current, [key]: next };
+                    change(current);
+                }), editorButton('Delete', () => {
+                    const { [key]: removed, ...next } = current;
+                    current = next;
+                    change(current);
+                    draw();
+                }));
+                box.append(entry);
+            }
+            const input = document.createElement('input');
+            input.setAttribute('aria-label', L('Parameter name'));
+            input.placeholder = L('Parameter name');
+            box.append(input, editorButton('Add', () => {
+                const key = input.value.trim();
+                if (!key || Object.hasOwn(current, key)) return;
+                current = { ...current, [key]: null };
+                change(current);
+                draw();
+            }));
+        };
+        draw();
+        return box;
+    }
+
+    function renderSelection(field, value, change) {
         let selection = value && typeof value === 'object' ? { ...value } : {};
         const box = document.createElement('div');
         box.className = 'selection-box';
+        const action = state.actions[state.selected];
+        const pick = editorButton('Select on drawing', () => beginCadPicking(action, field, change));
+        const advanced = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = Object.keys(selection).length ? L('Selection filters (configured)') : L('Selection filters');
+        advanced.append(summary);
+        const set = (next) => {
+            selection = next;
+            change(Object.keys(next).length ? next : undefined);
+        };
         const manual = document.createElement('div');
         manual.className = 'field-row';
         const manualLabel = document.createElement('label');
@@ -702,29 +1141,10 @@
         handles.placeholder = 'AB, AC';
         handles.value = Array.isArray(selection.handles) ? selection.handles.join(', ') : '';
         handles.addEventListener('input', () => {
-            const next = {
-                ...selection,
-                handles: handles.value
-                    .split(/[\s,]+/)
-                    .filter(Boolean)
-                    .map((item) => item.toUpperCase()),
-            };
-            if (!next.handles.length) delete next.handles;
-            selection = next;
-            change(next);
+            const values = handles.value.split(/[\s,]+/).filter(Boolean).map((item) => item.toUpperCase());
+            set(values.length ? { handles: [...new Set(values)] } : {});
         });
         manual.append(manualLabel, handles);
-        const usePicked = document.createElement('button');
-        usePicked.type = 'button';
-        usePicked.dataset.usePicked = '';
-        usePicked.textContent = `${L('Use picked')} (${state.picked.size})`;
-        usePicked.disabled = !state.picked.size;
-        usePicked.addEventListener('click', () => {
-            const next = { ...selection, handles: [...state.picked] };
-            selection = next;
-            change(next);
-            renderForm();
-        });
         const layers = document.createElement('div');
         layers.className = 'field-row';
         const layersLabel = document.createElement('label');
@@ -742,8 +1162,9 @@
                     .filter(Boolean),
             };
             if (!next.layers.length) delete next.layers;
-            selection = next;
-            change(next);
+            delete next.handles;
+            handles.value = '';
+            set(next);
         });
         layers.append(layersLabel, layersInput);
         const types = document.createElement('div');
@@ -763,38 +1184,34 @@
                     .filter(Boolean),
             };
             if (!next.types.length) delete next.types;
-            selection = next;
-            change(next);
+            delete next.handles;
+            handles.value = '';
+            set(next);
         });
         types.append(typesLabel, typesInput);
-        const flags = document.createElement('div');
-        flags.className = 'field-row inline';
-        for (const [key, labelText] of [
-            ['outer', 'Outer profiles'],
-            ['holes', 'Nested holes'],
-        ]) {
-            const label = document.createElement('label');
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.checked = selection[key] === true;
-            checkbox.addEventListener('change', () => {
-                const next = { ...selection };
-                if (checkbox.checked) next[key] = true;
-                else delete next[key];
-                selection = next;
-                change(next);
-            });
-            label.append(checkbox, document.createTextNode(L(labelText, labelText)));
-            flags.append(label);
+        box.append(pick);
+        if (selection.handles?.length) box.append(hint(template('Selected objects: {0}', selection.handles.length)));
+        advanced.append(manual, layers, types);
+        for (const field of state.contourFields) {
+            advanced.append(renderField(field, selection[field.key], (value) => {
+                const next = { ...selection, [field.key]: value };
+                if (value === undefined) delete next[field.key];
+                delete next.handles;
+                handles.value = '';
+                set(next);
+            }));
         }
-        box.append(manual, usePicked, layers, types, flags);
+        box.append(advanced);
         return box;
     }
-    function renderPicks(value, count, change) {
+    function renderPicks(value, count, change, key) {
         let picks = Array.isArray(value) ? value.map((pick) => ({ ...pick })) : [];
         const box = document.createElement('div');
         box.className = 'selection-box pick-list';
-        if (state.picked.size && picks.length < count) {
+        if (isCadMode() && key) {
+            box.append(editorButton('Pick on drawing', () =>
+                beginCadPicking(state.actions[state.selected], { key, kind: 'picks', count }, change, false)));
+        } else if (state.picked.size && picks.length < count) {
             const usePicked = document.createElement('button');
             usePicked.type = 'button';
             usePicked.dataset.usePicked = '';
@@ -881,34 +1298,234 @@
         const heading = document.createElement('h3');
         heading.textContent = L(definition.label, definition.label);
         section.append(heading);
+        if (action.op === 'fastener' && !isSceneMode()) {
+            if (!state.fastenersRequested) {
+                state.fastenersRequested = true;
+                post({ type: 'fastener-catalog' });
+            }
+            if (!state.fasteners) section.append(hint(state.fastenerError
+                ? `${L('Enter catalogue values for MiniCAD to validate during preview and apply.')} ${state.fastenerError}`
+                : L('Loading the MiniCAD fastener catalogue…')));
+        }
         for (const field of definition.fields) {
+            if (!isSceneMode() && action.op === 'trim' && field.key === 'cutters' && action.mode !== 'segment' && !action.cutters) continue;
             const spec = cadField(action, field);
-            section.append(renderField(spec, action[field.key], (value) => setActionField(field.key, value)));
+            const choices = action.op === 'fastener' && !isSceneMode() ? fastenerChoices(action, field.key) : undefined;
+            const set = (value) => setActionField(field.key, value);
+            if (choices !== undefined) {
+                const { row, label } = fieldRow(L(spec.label), spec.required);
+                const input = choiceInput([['', L(spec.required ? 'Select' : 'Default')], ...choices.map((value) => [String(value), String(value)])],
+                    String(action[field.key] ?? ''), (next) => set(next === '' ? undefined : spec.kind === 'text' ? next : Number(next)));
+                input.id = nextId(field.key);
+                label.htmlFor = input.id;
+                row.append(label, input);
+                section.append(row);
+                continue;
+            }
+            const existing = state.annotationFields?.action === action ? state.annotationFields.fields[field.key] : undefined;
+            const value = Object.hasOwn(action, field.key) ? action[field.key] : existing;
+            section.append(renderField(spec, value, set));
+            if (isCadMode() && ['point', 'axis'].includes(spec.kind)) {
+                section.append(editorButton(template('Pick {0} on drawing', spec.label), () =>
+                    beginCadPicking(action, spec, set)));
+            }
+        }
+        if (isSceneMode() && definition.fields.some((field) => ['select', 'face', 'first', 'reference_face', 'indices'].includes(field.key))) {
+            const row = fieldRow(L('Inspect input topology'));
+            const kind = choiceInput(['face', 'edge', 'vertex'].map((value) => [value, L(value)]),
+                action.select?.kind ?? action.first?.kind ?? (['fillet', 'chamfer'].includes(action.op) ? 'edge' : 'face'), () => {});
+            const body = document.createElement('input');
+            body.setAttribute('list', 'scene-names');
+            body.setAttribute('aria-label', L('Body'));
+            body.placeholder = L('Body');
+            body.value = action.object ?? action.first?.object ?? '';
+            row.row.append(row.label, body, kind, editorButton('Inspect', () => {
+                const object = body.value;
+                if (!object.trim()) {
+                    status(L('Choose a body to inspect.'), 'error');
+                    return;
+                }
+                const id = ++state.nativePreviewId;
+                const current = documentValue();
+                state.topologyRequest = { id, snapshot: documentSnapshot(), base: state.recipeBase, index: state.selected };
+                status(L('Reading topology from MiniCAD…'));
+                post({ type: 'topology', id, base: state.recipeBase, object, kind: kind.value,
+                    document: { ...current, actions: state.actions.slice(0, state.selected) } });
+            }));
+            section.append(row.row);
         }
         form.append(section);
-        const help = hint(L(definition.description, definition.description));
+        const help = definition.description !== definition.label && hint(L(definition.description));
         if (help) form.append(help);
     }
+
+    // MiniCAD cad fasteners reports the dimensions and applicability of each catalogue row.
+    function fastenerChoices(action, key) {
+        const catalogue = state.fasteners;
+        if (!catalogue) return undefined;
+        if (key === 'standard') return Object.keys(catalogue);
+        const rows = Object.hasOwn(catalogue, action.standard) ? catalogue[action.standard] : [];
+        if (key === 'size') return rows.map(({ size }) => size);
+        const row = rows.find(({ size }) => size === action.size);
+        if (!row) return undefined;
+        const stud = Array.isArray(row.executions);
+        const pitches = !action.standard.startsWith('ISO') && Number.isFinite(row.pitch)
+            ? [row.pitch, ...(row.fine_pitches_mm ?? [])] : [];
+        const pitch = action.pitch ?? pitches[0];
+        const engagement = action.engagement_pitch ?? pitch;
+        if (key === 'pitch') return pitches;
+        if (key === 'engagement_pitch') return !stud ? [] : action.execution === 2 && pitches.includes(pitch) ? [pitch] : pitches;
+        if (key === 'execution') return row.executions ?? [];
+        if (key === 'length') return stud && pitch !== engagement
+            ? row.lengths_mm.filter((_, index) => row.thread_lengths_mm[index] !== 'X') : row.lengths_mm;
+        return undefined;
+    }
+
     function cadField(action, field) {
-        if (action.op === 'trim' && field.key === 'picks' && action.mode === 'segment') return { ...field, count: 1 };
-        if (action.op === 'trim' && field.key === 'cutters' && action.mode === 'segment') return { ...field, required: true };
+        if (action.op === 'text_edit' && field.key === 'text' && state.annotationFields?.action === action &&
+            state.annotationFields.multiline === false) return { ...field, kind: 'text' };
+        if (field.kind === 'primitiveParameters') return { ...field, primitive: action.primitive };
+        if (!isSceneMode() && action.op === 'trim' && action.mode === 'segment') {
+            if (field.key === 'picks') return { ...field, count: 1 };
+            if (field.key === 'cutters') return { ...field, required: true };
+        }
         return field;
+    }
+
+    function initialCadField(action) {
+        const fields = (opDef(action.op)?.fields ?? []).map((field) => cadField(action, field));
+        return fields.find((field) => field.kind === 'picks' && !action[field.key] && !action.corners) ??
+            fields.find((field) => ['selection', 'axis'].includes(field.kind) && field.required && !action[field.key]);
+    }
+
+    function beginCadPicking(action, field, apply, redrawForm = true) {
+        if (!isCadMode()) return;
+        setTool('select');
+        state.picked.clear();
+        state.pickedPoints.clear();
+        state.cadPicker = {
+            action, field: cadField(action, field), apply, picks: [],
+        };
+        syncCadStage();
+        if (redrawForm) renderForm();
+        updateButtons();
+        draw();
+    }
+
+    function stopCadPicking() {
+        if (!state.cadPicker) return;
+        state.cadPicker = null;
+        state.hoverEdge = null;
+    }
+
+    function updateCadPickControls() {
+        const picker = state.cadPicker;
+        $('cad-pick-controls').hidden = !picker;
+        const failed = state.cadFrame?.key === state.cadDesired?.key && state.cadFrame?.error &&
+            state.cadFrame.completed < state.cadDesired.count ? state.cadFrame.completed : undefined;
+        $('cad-fix-step').hidden = !isCadMode() || failed === undefined;
+        if (failed !== undefined) $('cad-fix-step').textContent = template('Edit step {0}', failed + 1);
+        if (!isCadMode()) return;
+        $('cad-pick-done').hidden = picker?.field.kind !== 'selection';
+        $('cad-pick-done').disabled = !picker?.picks.length ||
+            (picker.action.op === 'join' && picker.picks.length < 2);
+        if (!picker) {
+            if (state.tool === 'select') $('stage-hint').textContent = L('Select objects on the drawing, then choose an operation.');
+            return;
+        }
+        const { field, picks } = picker;
+        const message = field.kind === 'selection' ? L('Click an object to use it. Shift+click to select multiple objects.')
+            : field.kind === 'picks' ? template('Pick edge {0} of {1}.', picks.length + 1, field.count ?? 2)
+            : field.kind === 'axis' || field.key === 'delta' ? template('Pick point {0} of 2.', picks.length + 1)
+            : L('Click the point on the drawing.');
+        $('stage-hint').textContent = message;
+    }
+
+    function finishCadPicking() {
+        const picker = state.cadPicker;
+        if (!picker || !picker.picks.length) return;
+        const { field, picks, action, apply } = picker;
+        if (state.actions[state.selected] !== action) return;
+        const count = field.kind === 'axis' || field.key === 'delta' ? 2 : field.count ?? 2;
+        if (field.kind === 'selection') {
+            if (action.op === 'join' && picks.length < 2) return;
+        } else if (picks.length !== (field.kind === 'point' && field.key !== 'delta' ? 1 : count)) return;
+        const [first, second] = picks;
+        let value;
+        if (field.kind === 'selection') value = { handles: picks.map(({ handle }) => handle) };
+        else if (field.kind === 'picks') value = picks;
+        else if (field.kind === 'axis') value = picks;
+        else if (field.key === 'delta') value = [second[0] - first[0], second[1] - first[1]];
+        else value = first;
+        stopCadPicking();
+        if (apply) apply(value);
+        else setActionField(field.key, value);
+        const next = initialCadField(action);
+        if (next && next.key !== field.key) beginCadPicking(action, next, undefined, false);
+        renderForm();
+        syncCadStage();
+        updateButtons();
+        draw();
+    }
+
+    function pickForCadStep(point, extend) {
+        const picker = state.cadPicker;
+        const { field, picks, action } = picker;
+        if (field.kind === 'point' || field.kind === 'axis') {
+            picks.push([point.x, point.y]);
+            if ((field.kind === 'point' && field.key !== 'delta') || picks.length === 2) finishCadPicking();
+            updateCadPickControls();
+            draw();
+            return;
+        }
+        const edge = hitEntityEdge(point, false, field.kind === 'picks');
+        if (!edge || !isNativeHandle(edge.entity.handle)) return;
+        const { entity, segmentIndex } = edge;
+        const segment = ['LWPOLYLINE', 'POLYLINE'].includes(entity.type) ? segmentIndex : undefined;
+        const item = { handle: entity.handle, point: edge.point, ...(segment === undefined ? {} : { segment }) };
+        if (field.kind === 'picks') {
+            if (picks.some((pick) => pick.handle === item.handle && pick.segment === item.segment)) return;
+            picks.push(item);
+            if (picks.length === (field.count ?? 2)) finishCadPicking();
+            updateCadPickControls();
+            draw();
+            return;
+        }
+        const previous = picks.findIndex((pick) => pick.handle === item.handle);
+        if (previous < 0) picks.push(item);
+        else picks.splice(previous, 1);
+        const single = ['hatch_edit', 'table_edit', 'requirements_edit', 'text_edit'].includes(action.op);
+        if ((single || !extend) && (action.op !== 'join' || picks.length > 1)) finishCadPicking();
+        updateCadPickControls();
+        draw();
     }
     function setActionField(key, value) {
         const action = state.actions[state.selected];
         if (!action) return;
+        const trimModeChanged = action.op === 'trim' && key === 'mode';
+        if (state.cadPicker?.action === action && (state.cadPicker.field.key === key || trimModeChanged)) stopCadPicking();
         edit(() => {
-            if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length))
+            if (value === undefined || (key === 'picks' && !value.length))
                 delete action[key];
             else action[key] = value;
+            if (trimModeChanged) {
+                if (value !== 'segment') delete action.cutters;
+                if (action.picks?.length !== (value === 'segment' ? 1 : 2)) delete action.picks;
+            }
         });
-        if (action.op === 'trim' && key === 'mode') renderForm();
+        if (trimModeChanged && isCadMode()) {
+            const field = initialCadField(action);
+            if (field) beginCadPicking(action, field, undefined, false);
+        }
+        if (trimModeChanged ||
+            (action.op === 'create' && key === 'primitive') ||
+            (action.op === 'fastener' && ['standard', 'size', 'pitch', 'engagement_pitch', 'execution'].includes(key))) renderForm();
     }
     function setObjectField(key, value) {
         const object = state.objects[state.selected];
         if (!object) return;
         edit(() => {
-            if (value === undefined || value === null || value === '') delete object[key];
+            if (value === undefined) delete object[key];
             else object[key] = value;
         });
     }
@@ -967,14 +1584,16 @@
         nameInput.addEventListener('input', () => setObjectField('name', nameInput.value));
         nameRow.row.append(nameRow.label, nameInput);
         section.append(nameRow.row);
-        section.append(
-            renderField({ key: 'visible', label: 'Visible', kind: 'boolean' }, object.visible !== false, (value) =>
-                edit(() => {
-                    if (value) delete object.visible;
-                    else object.visible = false;
-                }),
-            ),
-        );
+        const visibility = fieldRow(L('Visible'));
+        visibility.row.append(visibility.label, choiceInput([
+            ['', L('Add visibility action')], ['true', L('Yes')], ['false', L('No')],
+        ], '', (value) => {
+            if (value === '' || !object.name?.trim()) return;
+            const at = state.actions.length;
+            state.sceneList = 'actions';
+            commit(() => state.actions.push({ op: 'visible', object: object.name.trim(), value: value === 'true' }), at);
+        }));
+        section.append(visibility.row);
         if (kind === 'primitive') {
             const primitive = primitiveDef(object.primitive);
             const select = document.createElement('select');
@@ -989,14 +1608,8 @@
             select.id = nextId('primitive');
             primitiveRow.label.htmlFor = select.id;
             select.addEventListener('change', () => {
-                const index = state.objects.indexOf(object);
-                const definition = primitiveDef(select.value);
-                const next = { name: object.name, primitive: select.value };
-                for (const field of definition?.fields ?? [])
-                    if (field.default !== undefined) next[field.key] = clone(field.default);
-                commit(() => {
-                    state.objects[index] = next;
-                }, index);
+                setObjectField('primitive', select.value);
+                renderForm();
             });
             primitiveRow.row.append(primitiveRow.label, select);
             section.append(primitiveRow.row);
@@ -1010,12 +1623,15 @@
             row.label.htmlFor = input.id;
             input.value = object.source ?? '';
             input.addEventListener('input', () => setObjectField('source', input.value));
+            input.addEventListener('change', renderForm);
             row.row.append(row.label, input);
             section.append(row.row);
+            section.append(renderField({ key: 'assembly', label: 'Preserve STEP assembly', kind: 'boolean' },
+                object.assembly, (value) => setObjectField('assembly', value)));
         } else {
             const index = state.objects.indexOf(object);
             const earlier = (index < 0 ? state.objects : state.objects.slice(0, index))
-                .map((item) => item.name)
+                .map((item) => item?.name)
                 .filter((name) => typeof name === 'string' && name.trim());
             const booleanLabels = { union: L('Union'), cut: L('Cut'), intersection: L('Intersection') };
             for (const [key, labelKey, values] of [
@@ -1048,70 +1664,7 @@
             }
         }
         form.append(section);
-        if (kind !== 'boolean') {
-            const transform = object.transform && typeof object.transform === 'object' ? object.transform : {};
-            const setTransform = (key, value) => {
-                edit(() => {
-                    const next =
-                        object.transform && typeof object.transform === 'object' ? { ...object.transform } : {};
-                    if (value === undefined || value === '' || (Array.isArray(value) && !value.length))
-                        delete next[key];
-                    else next[key] = value;
-                    if (Object.keys(next).length) object.transform = next;
-                    else delete object.transform;
-                });
-            };
-            const transformSection = document.createElement('div');
-            transformSection.className = 'form-section';
-            const transformHeading = document.createElement('h3');
-            transformHeading.textContent = L('Transform');
-            transformSection.append(transformHeading);
-            transformSection.append(
-                renderField(
-                    { key: 'translate', label: 'Translation (X, Y, Z)', kind: 'vector', count: 3 },
-                    Array.isArray(transform.translate) ? transform.translate : [0, 0, 0],
-                    (value) => setTransform('translate', value),
-                ),
-            );
-            transformSection.append(
-                renderField(
-                    { key: 'scale', label: 'Scale', kind: 'number', min: 1e-9, step: 0.01 },
-                    transform.scale,
-                    (value) => setTransform('scale', value),
-                ),
-            );
-            let rotation = Array.isArray(transform.rotate) ? transform.rotate : [];
-            for (const axisName of ['X', 'Y', 'Z']) {
-                const current = rotation.find((entry) => Array.isArray(entry) && entry[0] === axisName);
-                transformSection.append(
-                    renderField(
-                        { key: `rotate${axisName}`, label: `Rotate ${axisName} (degrees)`, kind: 'number', step: 0.01 },
-                        current?.[1] ?? 0,
-                        (value) => {
-                            const next = rotation.filter((entry) => !Array.isArray(entry) || entry[0] !== axisName);
-                            if (value) next.push([axisName, value]);
-                            rotation = next;
-                            setTransform('rotate', next.length ? next : undefined);
-                        },
-                    ),
-                );
-            }
-            const mirrorRow = fieldRow(L('Mirror axis'));
-            const mirror = document.createElement('select');
-            for (const value of ['', 'X', 'Y', 'Z']) {
-                const option = document.createElement('option');
-                option.value = value;
-                option.textContent = value || L('None');
-                mirror.append(option);
-            }
-            mirror.value = transform.mirror ?? '';
-            mirror.id = nextId('mirror');
-            mirrorRow.label.htmlFor = mirror.id;
-            mirror.addEventListener('change', () => setTransform('mirror', mirror.value || undefined));
-            mirrorRow.row.append(mirrorRow.label, mirror);
-            transformSection.append(mirrorRow.row);
-            form.append(transformSection);
-        }
+        if (state.transform) form.append(renderField(state.transform, object.transform, (value) => setObjectField('transform', value)));
     }
 
     /* ------------------------------------------------------------- profiles */
@@ -1223,16 +1776,37 @@
 
     /* ---------------------------------------------------------------- JSON */
     function documentValue() {
-        if (isSceneMode()) return { version: 1, objects: state.objects };
         if (isProfileMode()) return state.profile;
-        return { version: 1, actions: state.actions };
+        if (isSceneMode()) return {
+            ...state.documentFields,
+            objects: state.objects,
+            ...(state.actionsPresent || state.actions.length ? { actions: state.actions } : {}),
+        };
+        return { ...state.documentFields, actions: state.actions };
+    }
+
+    function setDocument(document) {
+        const { objects, actions, ...fields } = document;
+        state.documentFields = fields;
+        state.objects = Array.isArray(objects) ? objects : [];
+        state.actions = Array.isArray(actions) ? actions : [];
+        state.actionsPresent = Array.isArray(actions);
+        if (!state.actionsPresent && Object.hasOwn(document, 'actions')) state.documentFields.actions = actions;
+        state.sceneList = 'objects';
     }
     function renderJson() {
         $('json').value = JSON.stringify(documentValue(), null, 2);
     }
     function renderLayerNames() {
+        const refs = new Set(state.objects.map((object) => object?.name).filter(Boolean));
+        for (const action of state.actions) if (isSceneMode() && ['create', 'copy'].includes(action?.op) && action.name) refs.add(action.name);
+        $('scene-names').replaceChildren(...Array.from(refs, (name) => {
+            const option = document.createElement('option');
+            option.value = name;
+            return option;
+        }));
         const names = new Set(['0']);
-        for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
+        for (const layer of state.cadFrame?.layers ?? state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
         for (const action of state.actions)
             if (action && action.op === 'layer' && action.name) names.add(String(action.name));
         $('layer-names').replaceChildren(
@@ -1245,8 +1819,8 @@
     }
     function layerNames() {
         const names = new Set(['0']);
-        for (const layer of state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
-        for (const entity of state.base.entities ?? [])
+        for (const layer of state.cadFrame?.layers ?? state.base.layers ?? []) if (layer && typeof layer.name === 'string') names.add(layer.name);
+        for (const entity of state.cadFrame?.entities ?? state.base.entities ?? [])
             if (entity && typeof entity.layer === 'string') names.add(entity.layer);
         for (const profile of state.base.profiles ?? [])
             if (profile && typeof profile.layer === 'string') names.add(profile.layer);
@@ -1264,13 +1838,8 @@
         const list = $('layer-list');
         if (!list) return;
         const counts = new Map();
-        for (const entity of state.base.entities ?? []) {
+        for (const entity of state.cadFrame?.entities ?? state.base.entities ?? []) {
             const name = layerName(entity?.layer);
-            counts.set(name, (counts.get(name) ?? 0) + 1);
-        }
-        for (const action of state.actions) {
-            if (!action || typeof action !== 'object') continue;
-            const name = layerName(action.layer);
             counts.set(name, (counts.get(name) ?? 0) + 1);
         }
         for (const profile of state.base.profiles ?? []) {
@@ -1289,11 +1858,16 @@
                 item.className = `layer-item${name === current ? ' current' : ''}`;
                 const toggle = document.createElement('input');
                 toggle.type = 'checkbox';
-                toggle.checked = !state.hiddenLayers.has(name);
+                toggle.checked = isLayerVisible(name);
                 toggle.setAttribute('aria-label', name);
                 toggle.addEventListener('change', () => {
-                    if (toggle.checked) state.hiddenLayers.delete(name);
-                    else state.hiddenLayers.add(name);
+                    if (toggle.checked) {
+                        state.hiddenLayers.delete(name);
+                        state.shownLayers.add(name);
+                    } else {
+                        state.shownLayers.delete(name);
+                        state.hiddenLayers.add(name);
+                    }
                     persistDraft();
                     renderLayerList();
                     draw();
@@ -1306,6 +1880,7 @@
                 const choose = () => {
                     state.currentLayer = name;
                     state.hiddenLayers.delete(name);
+                    state.shownLayers.add(name);
                     persistDraft();
                     renderLayerList();
                     status(template('Current layer: {0}', name), 'ok');
@@ -1439,34 +2014,12 @@
         }
         if (!state.threeUri) {
             target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
-        } else if (state.view3d?.schematicLimited) {
-            target.textContent = L('3D schematic preview exceeded its resource limit. Use the actual MiniCAD result.');
-        } else if (
-            state.objects.some((object) => object && (object.source !== undefined || object.boolean !== undefined))
-        ) {
-            target.textContent = L(
-                'Schematic preview: STEP/STL sources are not rendered and boolean results are approximate.',
-            );
+        } else if (state.nativePreview) {
+            target.textContent = L('Native MiniCAD result');
         } else {
-            target.textContent = '';
+            target.textContent = L('Schematic preview of initial primitives.');
         }
         target.hidden = !target.textContent;
-    }
-
-    function setWireframe(THREE, target, color) {
-        target.traverse((item) => {
-            if (!item.isMesh) return;
-            const previous = item.material;
-            if (Array.isArray(previous)) previous.forEach((material) => material.dispose?.());
-            else previous?.dispose?.();
-            item.material = new THREE.MeshBasicMaterial({
-                color,
-                wireframe: true,
-                transparent: true,
-                opacity: 0.55,
-                depthWrite: false,
-            });
-        });
     }
 
     function disposeGroup(group) {
@@ -1592,55 +2145,21 @@
         if (!view || !isSceneMode()) return;
         const { THREE, group } = view;
         disposeGroup(group);
-        const byName = new Map(state.objects.map((object) => [object.name, object]));
-        view.schematicLimited = false;
-        let visited = 0;
-        const build = (object, depth = 0) => {
-            if (!object) return undefined;
-            if (depth > 12 || ++visited > 4096) {
-                view.schematicLimited = true;
-                return undefined;
+        if (state.nativePreview) {
+            const loader = new THREE.STLLoader();
+            for (const encoded of state.nativePreview.meshes ?? []) {
+                const bytes = Uint8Array.from(atob(encoded), (byte) => byte.charCodeAt(0));
+                const geometry = loader.parse(bytes.buffer);
+                group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x7bb5db, roughness: 0.65 })));
             }
-            if (object.primitive) {
+        } else {
+            for (const object of state.objects) {
+                if (!object?.primitive) continue;
                 const mesh = primitiveMesh(THREE, object);
-                if (mesh) applyTransform3d(THREE, mesh, object.transform);
-                return mesh;
+                if (!mesh) continue;
+                applyTransform3d(THREE, mesh, object.transform);
+                group.add(mesh);
             }
-            if (object.boolean) {
-                const mode = String(object.boolean);
-                const base = byName.get(String(object.base ?? ''));
-                if (!base) return undefined;
-                const baseMesh = build(base, depth + 1);
-                if (!baseMesh) return undefined;
-                const tool = byName.get(String(object.tool ?? ''));
-                const toolMesh = tool ? build(tool, depth + 1) : undefined;
-                const holder = new THREE.Group();
-                if (mode === 'intersection') {
-                    setWireframe(THREE, baseMesh, 0x9fb4c9);
-                    holder.add(baseMesh);
-                    if (toolMesh) {
-                        setWireframe(THREE, toolMesh, 0xe8a33d);
-                        holder.add(toolMesh);
-                    }
-                } else if (mode === 'cut') {
-                    holder.add(baseMesh);
-                    if (toolMesh) {
-                        setWireframe(THREE, toolMesh, 0xe8a33d);
-                        holder.add(toolMesh);
-                    }
-                } else {
-                    holder.add(baseMesh);
-                    if (toolMesh) holder.add(toolMesh);
-                }
-                applyTransform3d(THREE, holder, object.transform);
-                return holder;
-            }
-            return undefined;
-        };
-        for (const object of state.objects) {
-            if (!object || object.source) continue;
-            const mesh = build(object);
-            if (mesh) group.add(mesh);
         }
         if (group.children.length && (forceFit || view.lastCount !== state.objects.length)) {
             fit3d();
@@ -1720,7 +2239,99 @@
         return state.theme;
     }
     function drawingKey() {
+        if (isCadMode()) return state.cadFrame?.bytes ?? state.baseBytes;
         return state.nativePreview?.bytes ?? state.baseBytes;
+    }
+    function syncCadStage() {
+        if (state.loading || !isCadMode()) return;
+        const index = state.cadPicker ? state.actions.indexOf(state.cadPicker.action) : -1;
+        if (index < 0) state.cadPicker = null;
+        const count = index < 0 ? state.actions.length : index;
+        const document = { ...documentValue(), actions: state.actions.slice(0, count) };
+        const key = JSON.stringify(document);
+        if (state.cadDesired?.key === key) return;
+        state.cadDesired = { key, count, document };
+        state.picked.clear();
+        state.pickedPoints.clear();
+        clearTimeout(state.cadStageTimer);
+        state.cadStageTimer = 0;
+        const cached = state.cadFrames.get(key);
+        if (!count || cached) {
+            showCadFrame(cached ?? { key, completed: 0, bytes: state.baseBytes });
+        } else {
+            state.cadStageTimer = setTimeout(() => {
+                state.cadStageTimer = 0;
+                requestCadStage();
+            }, 180);
+        }
+    }
+
+    function showCadFrame(frame) {
+        state.cadFrame = { ...frame, entities: [], layers: [] };
+        if (frame.bytes === state.cadKey && state.cadLoaded) {
+            Object.assign(state.cadFrame, state.cadLoaded);
+        } else if (frame.bytes === state.baseBytes) {
+            state.cadFrame.entities = state.base.entities;
+            state.cadFrame.layers = state.base.layers ?? [];
+        }
+        draw();
+    }
+
+    function requestCadStage() {
+        const wanted = state.cadDesired;
+        if (!wanted?.count || state.cadStageRequest || state.cadFrame?.key === wanted.key) return;
+        const cached = state.cadFrames.get(wanted.key);
+        if (cached) {
+            showCadFrame(cached);
+            updateButtons();
+            return;
+        }
+        const id = ++state.nativePreviewId;
+        state.cadStageRequest = { ...wanted, id };
+        post({ type: 'cad-stage', id, document: wanted.document });
+    }
+
+    function receiveCadStage(data) {
+        const request = state.cadStageRequest;
+        if (!request || request.id !== data.id) return;
+        state.cadStageRequest = null;
+        const frame = {
+            key: request.key,
+            completed: data.completed,
+            error: data.error,
+            bytes: data.bytes ?? state.baseBytes,
+        };
+        state.cadFrames.set(frame.key, frame);
+        if (frame.completed < request.count) {
+            const key = JSON.stringify({ ...request.document, actions: request.document.actions.slice(0, frame.completed) });
+            state.cadFrames.set(key, { ...frame, key, error: undefined });
+        }
+        while (state.cadFrames.size > 4) state.cadFrames.delete(state.cadFrames.keys().next().value);
+        if (state.cadDesired?.key === frame.key) {
+            showCadFrame(frame);
+            updateButtons();
+        } else if (!state.cadStageTimer) {
+            requestCadStage();
+        }
+    }
+
+    function cadFrameReady() {
+        return state.cadFrame?.key === state.cadDesired?.key && Boolean(state.cadFrame) &&
+            state.cadFrame.completed === state.cadDesired.count &&
+            !state.cadLoading && !state.cadError && state.cadKey === drawingKey();
+    }
+    function currentCadDrawingNeedsFit() {
+        const entities = state.cadFrame?.entities ?? [];
+        if (!entities.length) return false;
+        if (!state.cadFramed) return true;
+        if (!state.cadAutoFit || state.cadPicker || !cadFrameReady()) return false;
+        const { width, height } = canvas.getBoundingClientRect();
+        return entities.some((entity) => {
+            if (!isLayerVisible(entity.layer) || !entity.bounds) return false;
+            const [x0, y0, x1, y1] = entity.bounds;
+            const min = toScreen(x0, y1), max = toScreen(x1, y0);
+            return min.x < 0 || min.y < 0 || max.x > width || max.y > height;
+        });
     }
     function applyProfileReport() {
         if (!isProfileMode()) return;
@@ -1751,10 +2362,12 @@
                         state.cadScene = await adapter.createRecipeDrawing(host, state.cadUri);
                     }
                     const drawing = await state.cadScene.open(key);
+                    state.cadLoaded = drawing;
+                    if (state.cadFrame?.bytes === key) Object.assign(state.cadFrame, drawing);
                     if (key === state.baseBytes) {
                         state.base.entities = drawing.entities;
                         state.base.layers = drawing.layers;
-                        if (!state.baseLoaded && !state.restoredLayers) {
+                        if (!isCadMode() && !state.baseLoaded && !state.restoredLayers) {
                             state.hiddenLayers = new Set(drawing.layers.filter((layer) => !layer.visible).map((layer) => layer.name));
                         }
                         state.baseLoaded = true;
@@ -1772,15 +2385,29 @@
                 state.cadScene = null;
                 host.replaceChildren();
             } finally {
+                if (!key || state.cadError) state.cadLoaded = null;
                 state.cadKey = key;
                 state.cadLoading = false;
                 $('loading').hidden = true;
                 if (key === drawingKey()) {
+                    if (isCadMode()) {
+                        renderLayerNames();
+                        renderLayerList();
+                        updateButtons();
+                        if (currentCadDrawingNeedsFit()) {
+                            state.cadFramed = true;
+                            fit();
+                        }
+                        draw();
+                        return;
+                    }
                     renderAll();
                     if (state.cadError) status(state.cadError, 'error');
                     else {
                         fit();
-                        status(state.nativePreview ? L('MiniCAD result (read-only). Return to the recipe to edit.')
+                        status(state.nativePreview?.prefix === state.actions.length ? L('Select objects in the MiniCAD result.')
+                            : state.nativePreview?.prefix !== undefined ? L('MiniCAD input geometry for the selected step.')
+                            : state.nativePreview ? L('MiniCAD result (read-only). Return to the recipe to edit.')
                             : `${L('Source')}: ${state.base.entities.length} ${L('entities')}`, 'ok');
                     }
                 } else draw();
@@ -1810,7 +2437,12 @@
         );
         const result = displayedGeometry();
         if (state.cadScene && drawingKey()) {
-            state.cadScene.sync(result, state.hiddenLayers, new Set([...state.picked, ...profileHandles]), state.pan, state.scale, width, height);
+            const pickerHandles = state.cadPicker?.field.kind === 'selection'
+                ? state.cadPicker.picks.map(({ handle }) => handle)
+                : [];
+            const hidden = new Set(state.hiddenLayers);
+            for (const layer of state.cadFrame?.layers ?? []) if (!isLayerVisible(layer.name)) hidden.add(layer.name);
+            state.cadScene.sync(result, hidden, new Set([...state.picked, ...profileHandles, ...pickerHandles]), state.pan, state.scale, width, height);
         }
         for (const entity of result.entities) {
             if (!isLayerVisible(entity.layer)) continue;
@@ -1825,12 +2457,16 @@
             );
         }
         const warning = $('geometry-warning');
-        warning.textContent = state.cadError || (result.native
+        warning.textContent = state.cadError || (isCadMode()
+            ? state.cadFrame?.key === state.cadDesired?.key
+                ? state.cadFrame?.error ?? ''
+                : L('Calculating preview in MiniCAD…')
+            : result.native
             ? [L('MiniCAD result (read-only). Return to the recipe to edit.'),
                 ...(result.warnings.length ? [template('Unsupported entities: {0}', result.warnings.join(', '))] : [])].join(' ')
             : result.incomplete === undefined
               ? ''
-              : template('Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
+              : template('Preview stops before step {0} ({1}).',
                   result.incomplete + 1, state.actions[result.incomplete]?.op ?? '?'));
         warning.hidden = !warning.textContent;
         for (let index = 0; !result.native && index < (result.incomplete ?? state.actions.length); index += 1) {
@@ -1839,9 +2475,13 @@
             if (!isLayerVisible(action.layer)) continue;
             drawAction(action, state.selected === index);
         }
-        if (!result.native && (result.incomplete === undefined || canPickPrefix(result))) {
+        if (isCadMode() ? cadFrameReady() : !result.native && (result.incomplete === undefined || canPickPrefix(result))) {
             ctx.fillStyle = theme().orange;
             for (const pick of state.pickedPoints.values()) marker(pick.point, 4);
+            for (const pick of state.cadPicker?.picks ?? []) {
+                if (state.cadPicker.field.kind === 'picks') drawEdgeHighlight(pick, theme().orange, 3);
+                marker(pick.point ?? pick, 4);
+            }
         }
         if (!result.native && state.hoverEdge) {
             if (state.hoverEdge.action !== undefined) drawActionEdgeHighlight(state.hoverEdge, theme().blue, 3);
@@ -1857,7 +2497,7 @@
                 marker(pick.point, 4);
             }
         }
-        if (!result.native && result.incomplete === undefined) drawDraft();
+        if (isCadMode() ? cadFrameReady() : !result.native && result.incomplete === undefined) drawDraft();
         drawPointer(width, height);
         paintRect = null;
     }
@@ -1956,7 +2596,7 @@
     }
     function drawEdgeHighlight(target, color, width) {
         if (!target) return;
-        const entities = entitiesByHandle(target.handle).filter((entity) => isLayerVisible(entity.layer));
+        const entities = entitiesByHandle(target.handle, displayedGeometry().entities).filter((entity) => isLayerVisible(entity.layer));
         if (!entities.length) return;
         let segment;
         const index = target.segmentIndex ?? target.segment;
@@ -2221,13 +2861,14 @@
                 f: center[1] - factor * center[1],
             };
         }
-        if (action.op === 'mirror' && Array.isArray(action.axis) && action.axis.length === 2) {
+        if (action.op === 'mirror') {
+            if (!Array.isArray(action.axis) || action.axis.length !== 2) return undefined;
             const [first, second] = action.axis;
-            if (!isPoint(first) || !isPoint(second)) return identity;
+            if (!isPoint(first) || !isPoint(second)) return undefined;
             const dx = second[0] - first[0];
             const dy = second[1] - first[1];
             const length = Math.hypot(dx, dy);
-            if (length < 1e-12) return identity;
+            if (!Number.isFinite(length) || length === 0) return undefined;
             const ux = dx / length;
             const uy = dy / length;
             const xx = ux * ux - uy * uy;
@@ -2279,22 +2920,32 @@
         return true;
     }
     function resultGeometry() {
+        const layerKey = (name) => layerName(name).toLowerCase();
+        const lockedLayers = new Set((state.base.layers ?? [])
+            .filter((layer) => layer && typeof layer.name === 'string' && layer.locked)
+            .map((layer) => layerKey(layer.name)));
+        for (const entity of state.base.entities ?? []) {
+            if (entity.locked) lockedLayers.add(layerKey(entity.layer));
+        }
         let entities = (state.base.entities ?? []).map((entity) => ({
             ...entity,
+            locked: lockedLayers.has(layerKey(entity.layer)),
             segments: [...(entity.segments ?? [])],
         }));
         const baked = new Set();
-        const layers = new Set(['0', ...(state.base.layers ?? []).filter((layer) => layer && typeof layer.name === 'string').map((layer) => layer.name), ...entities.map((entity) => entity.layer)]);
+        const layers = new Set(['0', ...(state.base.layers ?? []).filter((layer) => layer && typeof layer.name === 'string').map((layer) => layerKey(layer.name)), ...entities.map((entity) => layerKey(entity.layer))]);
+        const validTarget = (name) => layers.has(layerKey(name)) && !lockedLayers.has(layerKey(name));
         for (let index = 0; index < state.actions.length; index += 1) {
             const action = state.actions[index];
             if (!action || typeof action !== 'object') return { entities, baked, incomplete: index };
             const layer = action.op === 'layer' && typeof action.name === 'string' ? action.name.trim() : '';
-            if (layer && !layers.has(layer) && action.visible !== false && action.locked !== true) {
-                layers.add(layer);
+            if (layer && !layers.has(layerKey(layer)) && action.visible !== false && action.locked !== true && !action.linetype) {
+                layers.add(layerKey(layer));
                 baked.add(index);
                 continue;
             }
             if (['line', 'circle', 'arc', 'rectangle', 'lwpolyline'].includes(action.op)) {
+                if (!validTarget(action.layer)) return { entities, baked, incomplete: index };
                 const segments = actionSegments(action);
                 if (segments.length) {
                     entities.push({
@@ -2305,16 +2956,15 @@
                         segments,
                         ...(action.closed ? { closed: true } : {}),
                     });
-                    layers.add(layerName(action.layer));
                     baked.add(index);
                 } else return { entities, baked, incomplete: index };
                 continue;
             }
             // The local evaluator is not MiniCAD. Stop at operations whose output
             // cannot be derived faithfully, rather than drawing a false result.
-            if (['offset', 'trim', 'join', 'fastener', 'requirements', 'table', 'requirements_edit', 'table_edit', 'layer'].includes(action.op))
+            if (['offset', 'trim', 'join', 'fastener', 'requirements', 'table', 'requirements_edit', 'table_edit', 'hatch', 'hatch_edit', 'text_edit', 'layer'].includes(action.op))
                 return { entities, baked, incomplete: index };
-            if (action.select?.outer || action.select?.holes)
+            if (action.select && ['outer', 'holes', 'area', 'bounds', 'center'].some((key) => Object.hasOwn(action.select, key)))
                 return { entities, baked, incomplete: index };
             if (Array.isArray(action.select?.handles) && action.select.handles.some((handle) => !isNativeHandle(handle) ||
                 !entitiesByHandle(handle, entities).length))
@@ -2330,6 +2980,9 @@
             }
             if (['move', 'rotate', 'scale', 'mirror'].includes(action.op)) {
                 const matrix = transformMatrix(action);
+                if (!matrix || !Object.values(matrix).every(Number.isFinite) ||
+                    (action.layer && !validTarget(action.layer)))
+                    return { entities, baked, incomplete: index };
                 const selected = entities.filter((entity) => selectedBy(entity, action.select));
                 if (!selected.length || selected.some((entity) => entity.text || entity.insert || entity.localEditable === false || entity.locked))
                     return { entities, baked, incomplete: index };
@@ -2340,7 +2993,7 @@
                             handle: `@copy${index}_${entities.length}`,
                             actionIndex: index,
                             modified: true,
-                            layer: action.layer || entity.layer,
+                            layer: action.layer ? layerName(action.layer) : entity.layer,
                             segments: entity.segments.map((segment) => transformSegment(segment, matrix)),
                         });
                     }
@@ -2348,15 +3001,15 @@
                     for (const entity of selected) {
                         entity.segments = entity.segments.map((segment) => transformSegment(segment, matrix));
                         entity.modified = true;
-                        if (action.layer) entity.layer = action.layer;
+                        if (action.layer) entity.layer = layerName(action.layer);
                     }
                 }
-                if (action.layer) layers.add(action.layer);
                 baked.add(index);
                 continue;
             }
             if (action.op === 'fillet' || action.op === 'chamfer') {
-                if (!bakeCorner(action, entities, index)) return { entities, baked, incomplete: index };
+                if (action.corners || action.layer || !bakeCorner(action, entities, index))
+                    return { entities, baked, incomplete: index };
                 baked.add(index);
                 continue;
             }
@@ -2366,6 +3019,7 @@
     }
 
     function displayedGeometry() {
+        if (isCadMode()) return { ...(state.cadFrame ?? state.base), native: true, baked: new Set() };
         return state.nativePreview
             ? { ...state.nativePreview, native: true, baked: new Set() }
             : resultGeometry();
@@ -2588,14 +3242,14 @@
         ctx.stroke();
     }
     function snap(point, event) {
-        if (state.cadLoading || state.cadError || state.nativePreview || !state.snap || event?.altKey) return point;
+        if (state.cadLoading || state.cadError || (isCadMode() ? !cadFrameReady() : state.nativePreview) || !state.snap || event?.altKey) return point;
         paintRect = canvas.getBoundingClientRect();
         try {
             let best = point;
             let bestDistance = 11;
             const screen = toScreen(point.x, point.y);
             const candidates = [];
-            const result = resultGeometry();
+            const result = isCadMode() ? displayedGeometry() : resultGeometry();
             if (result.incomplete !== undefined) return point;
             for (const entity of result.entities) {
                 if (!isLayerVisible(entity?.layer)) continue;
@@ -2734,14 +3388,40 @@
         return !state.nativePreview && result.incomplete !== undefined &&
             state.selected === result.incomplete && state.tool === 'select' && !state.pickMode;
     }
-    function hitEntityEdge(point, forCorner = false) {
-        const result = resultGeometry();
+    function pickedCadEntities() {
+        return isCadMode() && state.picked.size
+            ? displayedGeometry().entities.filter((entity) => state.picked.has(entity.handle) && isNativeHandle(entity.handle))
+            : [];
+    }
+
+    function isAnnotation(entity) {
+        return ['HATCH', 'INSERT', 'TEXT', 'MTEXT'].includes(entity.type);
+    }
+
+    function canAppendUsingSelection() {
+        return isCadMode() && !state.cadPicker && cadFrameReady();
+    }
+
+    function pickingNativeInputs() {
+        const prefix = state.nativePreview?.prefix;
+        return prefix !== undefined && (prefix === state.selected || prefix === state.actions.length) &&
+            state.tool === 'select' && !state.pickMode;
+    }
+
+    function hitEntityEdge(point, forCorner = false, edgesOnly = false) {
+        const nativeInputs = !forCorner && pickingNativeInputs();
+        const cad = isCadMode();
+        const result = cad ? displayedGeometry() : nativeInputs ? state.nativePreview : resultGeometry();
         const inputOnly = !forCorner && canPickPrefix(result);
-        if (state.cadLoading || state.cadError || state.nativePreview || (result.incomplete !== undefined && !inputOnly)) return undefined;
+        if (cad ? !cadFrameReady() : state.cadLoading || state.cadError || (state.nativePreview && !nativeInputs) ||
+            (result.incomplete !== undefined && !inputOnly)) return undefined;
+        if (!cad && !nativeInputs && state.tab === 'params' && state.tool === 'select' && !state.pickMode &&
+            (state.actions.length > 1 || result.baked.size) &&
+            (state.selected !== result.incomplete || state.selected > 0)) return undefined;
         let best;
         let distance = 9 / state.scale;
         for (const entity of result.entities) {
-            if (!isLayerVisible(entity.layer) || entity.locked) continue;
+            if (!isLayerVisible(entity.layer) || entity.locked || (nativeInputs && !isNativeHandle(entity.handle))) continue;
             if (forCorner && entity.localEditable === false) continue;
             if ((forCorner || inputOnly) && !isNativeHandle(entity.handle)) continue;
             for (let segmentIndex = 0; segmentIndex < entity.segments.length; segmentIndex += 1) {
@@ -2755,7 +3435,7 @@
                 }
             }
         }
-        if (!best && !forCorner && state.cadScene) {
+        if (!best && !forCorner && !edgesOnly && state.cadScene) {
             for (const handle of state.cadScene.pick(point)) {
                 const entity = result.entities.find((item) => item.handle === handle && item.native && !item.modified &&
                     item.localEditable === false && !item.locked && isLayerVisible(item.layer));
@@ -2809,8 +3489,22 @@
     }
     function click(event) {
         if (event.button !== 0) return;
-        const result = resultGeometry();
-        if (state.cadLoading || state.cadError || state.nativePreview || (result.incomplete !== undefined && !canPickPrefix(result))) {
+        if (isCadMode()) {
+            if (!cadFrameReady()) {
+                status(state.cadError || state.cadFrame?.error || L('Calculating preview in MiniCAD…'), 'error');
+                return;
+            }
+            if (state.cadPicker) {
+                const point = toWorld(event.clientX, event.clientY);
+                const coordinates = ['axis', 'point'].includes(state.cadPicker.field.kind);
+                pickForCadStep(coordinates ? snap(point, event) : point, event.shiftKey);
+                return;
+            }
+        }
+        const result = isCadMode() ? state.cadFrame : resultGeometry();
+        const nativeInputs = pickingNativeInputs();
+        if (!isCadMode() && (state.cadLoading || state.cadError || (state.nativePreview && !nativeInputs) ||
+            (!nativeInputs && result.incomplete !== undefined && !canPickPrefix(result)))) {
             status(L('Canvas picking is unavailable in this preview.'), 'error');
             return;
         }
@@ -2884,7 +3578,7 @@
             return;
         }
         if (state.tool === 'select') {
-            const action = hitAction(point);
+            const action = isCadMode() ? -1 : hitAction(point);
             if (action >= 0) {
                 state.selected = action;
                 state.tab = 'params';
@@ -2906,12 +3600,15 @@
                     });
                 }
                 status(L('Handle: {0}').replace('{0}', entity.handle));
+                updateButtons();
                 draw();
                 renderForm();
             }
             return;
         }
         if (!state.draft) state.draft = { tool: state.tool, points: [] };
+        const last = state.draft.points.at(-1);
+        if (state.tool === 'polyline' && last && Math.hypot(last.x - point.x, last.y - point.y) < 1e-9) return;
         state.draft.points.push(point);
         const points = state.draft.points;
         if (state.tool === 'line' && points.length === 2) {
@@ -2951,13 +3648,17 @@
         status(L('Operation added.'));
     }
     function finishDraft() {
-        if (state.nativePreview || resultGeometry().incomplete !== undefined || !state.draft) return;
+        if (!state.draft || (isCadMode() ? !cadFrameReady() : state.nativePreview || resultGeometry().incomplete !== undefined)) return;
         if (state.draft.tool === 'polyline') {
-            if (state.draft.points.length >= 2) {
+            const points = [...state.draft.points];
+            const closed = $('closed').getAttribute('aria-pressed') === 'true';
+            const first = points[0], last = points.at(-1);
+            if (closed && points.length > 2 && Math.hypot(first.x - last.x, first.y - last.y) < 1e-9) points.pop();
+            if (points.length >= 2) {
                 addAction({
                     op: 'lwpolyline',
-                    vertices: state.draft.points.map((point) => [point.x, point.y, 0]),
-                    closed: $('closed').getAttribute('aria-pressed') === 'true',
+                    vertices: points.map((point) => [point.x, point.y, 0]),
+                    closed,
                 });
             } else {
                 state.draft = null;
@@ -3047,6 +3748,7 @@
         draw();
     }
     function zoom(factor) {
+        state.cadAutoFit = false;
         const rect = canvas.getBoundingClientRect();
         const before = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
         state.scale = Math.max(1e-4, Math.min(200, state.scale * factor));
@@ -3057,9 +3759,10 @@
     }
 
     /* -------------------------------------------------------------- palette */
-    function openPalette() {
+    function openPalette(kind = 'operations') {
         state.paletteFocus = document.activeElement;
-        $('palette-title').textContent = isSceneMode() ? L('Add body') : L('Add operation');
+        state.paletteKind = kind;
+        $('palette-title').textContent = kind === 'annotations' ? L('Select annotation') : $('add-item').textContent.slice(2);
         $('palette').hidden = false;
         $('palette-search').value = '';
         renderPalette();
@@ -3086,7 +3789,33 @@
         container.replaceChildren();
         const query = $('palette-search').value.trim().toLowerCase();
         const hintElement = $('palette-hint');
-        if (isSceneMode()) {
+        if (state.paletteKind === 'annotations') {
+            const grid = document.createElement('div');
+            grid.className = 'palette-grid';
+            const entities = displayedGeometry().entities.filter((entity) =>
+                isAnnotation(entity) && entity.native && isNativeHandle(entity.handle) &&
+                !entity.locked && isLayerVisible(entity.layer));
+            for (const entity of entities) {
+                const label = `${entity.type} #${entity.handle} · ${entity.layer}`;
+                if (query && !label.toLowerCase().includes(query)) continue;
+                const button = editorButton(label, () => {
+                    state.picked.clear();
+                    state.pickedPoints.clear();
+                    state.picked.add(entity.handle);
+                    closePalette();
+                    updateButtons();
+                    renderForm();
+                    draw();
+                    status(template('Handle: {0}', entity.handle));
+                });
+                button.className = 'palette-item';
+                grid.append(button);
+            }
+            hintElement.textContent = grid.childElementCount ? '' : L('No selectable annotations.');
+            container.append(grid);
+            return;
+        }
+        if (isBodyList()) {
             const section = groupHeading(container, L('Bodies'));
             const grid = document.createElement('div');
             grid.className = 'palette-grid';
@@ -3117,9 +3846,9 @@
             return;
         }
         const groups = new Map();
-        for (const operation of state.operations) {
+        for (const operation of isSceneMode() ? state.sceneActions : state.operations) {
             if (operation.mode !== state.mode && operation.mode !== 'both') continue;
-            const group =
+            const group = isSceneMode() ? 'actions' :
                 operation.op === 'layer'
                     ? 'layer'
                     : ['requirements', 'table', 'requirements_edit', 'table_edit'].includes(operation.op)
@@ -3142,6 +3871,7 @@
             groups.get(group).push(operation);
         }
         const names = {
+            actions: L('Actions'),
             geometry: L('Create geometry'),
             modify: L('Modify geometry'),
             annotate: L('Annotations'),
@@ -3161,9 +3891,12 @@
                 button.className = 'palette-item';
                 const strong = document.createElement('strong');
                 strong.textContent = label;
-                const span = document.createElement('span');
-                span.textContent = description;
-                button.append(strong, span);
+                button.append(strong);
+                if (description !== label) {
+                    const span = document.createElement('span');
+                    span.textContent = description;
+                    button.append(span);
+                }
                 button.addEventListener('click', () => {
                     addOperation(operation.op);
                     closePalette();
@@ -3191,14 +3924,21 @@
                 ];
         }
         const targetLayer = (state.currentLayer || '').trim();
-        if (targetLayer && definition.fields.some((field) => field.key === 'layer')) action.layer = targetLayer;
-        const at = state.selected >= 0 ? state.selected + 1 : state.actions.length;
+        if (!isSceneMode() && targetLayer && targetLayer !== '0' && definition.fields.some((field) => field.key === 'layer')) action.layer = targetLayer;
+        const useSelection = canAppendUsingSelection() && state.picked.size && definition.fields.some(({ key }) => key === 'select');
+        if (useSelection && (!['hatch_edit', 'table_edit', 'requirements_edit', 'text_edit'].includes(op) || state.picked.size === 1)) {
+            action.select = { handles: [...state.picked] };
+        }
+        const at = isCadMode() || state.selected < 0 ? state.actions.length : state.selected + 1;
+        if (isCadMode()) setTool('select');
         state.tab = 'params';
         commit(() => state.actions.splice(at, 0, action), at);
+        const field = isCadMode() && initialCadField(action);
+        if (field) beginCadPicking(action, field);
         status(L('Operation added.'));
     }
     function uniqueName() {
-        const names = new Set(state.objects.map((item) => item.name));
+        const names = new Set(state.objects.map((item) => item?.name));
         let index = 1;
         while (names.has(`Body ${index}`)) index += 1;
         return `Body ${index}`;
@@ -3238,236 +3978,46 @@
         }, target);
     }
     function duplicateItem() {
-        if (isProfileMode() || isSceneMode()) {
-            const item = state.objects[state.selected];
-            if (!item) return;
-            const copy = clone(item);
-            copy.name = uniqueName();
-            commit(() => state.objects.splice(state.selected + 1, 0, copy), state.selected + 1);
-            return;
-        }
-        const item = state.actions[state.selected];
+        if (isProfileMode()) return;
+        const list = currentList();
+        const item = list[state.selected];
         if (!item) return;
-        commit(() => state.actions.splice(state.selected + 1, 0, clone(item)), state.selected + 1);
+        const copy = clone(item);
+        if (isBodyList()) copy.name = uniqueName();
+        commit(() => list.splice(state.selected + 1, 0, copy), state.selected + 1);
     }
     function deleteItem() {
-        if (isProfileMode()) return;
-        if (isSceneMode()) {
-            if (state.selected < 0) return;
-            commit(() => state.objects.splice(state.selected, 1), Math.min(state.selected, state.objects.length - 2));
+        if (isProfileMode() || state.selected < 0) return;
+        const list = currentList();
+        commit(() => list.splice(state.selected, 1), Math.min(state.selected, list.length - 2));
+    }
+
+    function deleteSelection() {
+        if (isCadMode() && state.picked.size) {
+            if (!canAppendUsingSelection()) {
+                status(L('Select objects in the MiniCAD result before editing the drawing.'), 'error');
+                return;
+            }
+            const action = { op: 'delete', select: { handles: [...state.picked] } };
+            const at = state.actions.length;
+            state.tab = 'params';
+            commit(() => state.actions.push(action), at);
             return;
         }
-        if (state.selected < 0) return;
-        commit(() => state.actions.splice(state.selected, 1), Math.min(state.selected, state.actions.length - 2));
+        if (!isCadMode()) deleteItem();
+    }
+
+    function editAnnotation() {
+        const picked = pickedCadEntities();
+        if (picked.length !== 1 || !canAppendUsingSelection() || state.annotationRequest) return;
+        const { handle } = picked[0];
+        const id = ++state.nativePreviewId;
+        state.annotationRequest = { id, snapshot: documentSnapshot(), handle };
+        updateButtons();
+        post({ type: 'annotation', id, handle, document: documentValue() });
     }
 
     /* --------------------------------------------------------------- output */
-    function fieldError(field, value) {
-        const label = L(field.label, field.label);
-        if (value === undefined || value === null || value === '')
-            return field.required ? `${label}: ${L('required')}` : undefined;
-        switch (field.kind) {
-            case 'number':
-            case 'integer': {
-                if (!isNumber(value)) return `${label}: ${L('finite number required')}`;
-                if (field.kind === 'integer' && !Number.isInteger(value)) return `${label}: ${L('integer required')}`;
-                if (field.min !== undefined && value < field.min)
-                    return `${label}: ${template('below {0}', field.min)}`;
-                if (field.max !== undefined && value > field.max)
-                    return `${label}: ${template('above {0}', field.max)}`;
-                return undefined;
-            }
-            case 'text':
-                return typeof value === 'string' && value.trim() ? undefined : `${label}: ${L('text required')}`;
-            case 'boolean':
-                return typeof value === 'boolean' ? undefined : `${label}: ${L('boolean required')}`;
-            case 'choice':
-                return (field.choices ?? []).some((choice) => choice.value === value)
-                    ? undefined
-                    : `${label}: ${L('invalid choice')}`;
-            case 'point':
-            case 'vector': {
-                const count = field.count ?? (field.kind === 'point' ? 2 : 3);
-                return Array.isArray(value) && value.length === count && value.every(isNumber)
-                    ? undefined
-                    : `${label}: ${template('{0} finite values required', count)}`;
-            }
-            case 'axis':
-                return Array.isArray(value) && value.length === 2 && value.every(isPoint)
-                    ? undefined
-                    : `${label}: ${L('two points required')}`;
-            case 'vertices': {
-                if (!Array.isArray(value) || value.length < 2) return `${label}: ${L('at least two vertices')}`;
-                const valid = value.every(
-                    (vertex) =>
-                        Array.isArray(vertex) &&
-                        vertex.length >= 2 &&
-                        vertex.length <= 3 &&
-                        isNumber(vertex[0]) &&
-                        isNumber(vertex[1]) &&
-                        (vertex.length < 3 || isNumber(vertex[2])),
-                );
-                return valid ? undefined : `${label}: ${L('each vertex needs X, Y and an optional bulge')}`;
-            }
-            case 'picks': {
-                const count = field.count ?? 2;
-                if (!Array.isArray(value) || value.length !== count)
-                    return `${label}: ${template('{0} picks required', count)}`;
-                const valid = value.every(
-                    (pick) =>
-                        pick &&
-                        typeof pick === 'object' &&
-                        typeof pick.handle === 'string' &&
-                        /^[0-9A-F]+$/i.test(pick.handle) &&
-                        isPoint(pick.point) &&
-                        (pick.segment === undefined || (Number.isInteger(pick.segment) && pick.segment >= 0)),
-                );
-                return valid
-                    ? undefined
-                    : `${label}: ${L('each pick needs a handle, a point and an optional segment index')}`;
-            }
-            case 'selection': {
-                const selection = value && typeof value === 'object' ? value : {};
-                if (selection.handles !== undefined &&
-                    (!Array.isArray(selection.handles) || !selection.handles.every(isNativeHandle)))
-                    return `${label}: ${L('Selection handles must be hexadecimal entity handles.')}`;
-                const has =
-                    (Array.isArray(selection.handles) && selection.handles.length) ||
-                    (Array.isArray(selection.layers) && selection.layers.length) ||
-                    (Array.isArray(selection.types) && selection.types.length) ||
-                    selection.outer === true ||
-                    selection.holes === true;
-                return has ? undefined : `${label}: ${L('choose handles, layers or types')}`;
-            }
-            case 'items':
-                if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one text line required')}`;
-                return value.every((item) => typeof item === 'string' && item.trim())
-                    ? undefined
-                    : `${label}: ${L('text lines must not be empty')}`;
-            case 'cells': {
-                if (!Array.isArray(value) || !value.length) return `${label}: ${L('at least one row required')}`;
-                const width = Array.isArray(value[0]) ? value[0].length : 0;
-                return width &&
-                    value.every(
-                        (row) =>
-                            Array.isArray(row) && row.length === width && row.every((cell) => typeof cell === 'string'),
-                    )
-                    ? undefined
-                    : `${label}: ${L('every row must have the same cells')}`;
-            }
-            case 'layer':
-                return typeof value === 'string' && value.trim() ? undefined : `${label}: ${L('layer name required')}`;
-            default:
-                return undefined;
-        }
-    }
-    function transformErrorLocal(transform) {
-        if (transform === undefined) return undefined;
-        if (!transform || typeof transform !== 'object' || Array.isArray(transform))
-            return L('Transform must be an object.');
-        if (
-            transform.translate !== undefined &&
-            (!Array.isArray(transform.translate) ||
-                transform.translate.length !== 3 ||
-                !transform.translate.every(isNumber))
-        ) {
-            return L('Translation requires three finite values.');
-        }
-        if (transform.rotate !== undefined) {
-            if (!Array.isArray(transform.rotate)) return L('Rotation must be a list of axis and angle pairs.');
-            for (const entry of transform.rotate) {
-                if (
-                    !Array.isArray(entry) ||
-                    entry.length !== 2 ||
-                    !['X', 'Y', 'Z'].includes(String(entry[0]).toUpperCase()) ||
-                    !isNumber(entry[1])
-                ) {
-                    return L('Rotation requires an axis and an angle.');
-                }
-            }
-        }
-        if (transform.scale !== undefined && (!isNumber(transform.scale) || transform.scale <= 0))
-            return L('Scale must be a positive number.');
-        if (transform.mirror !== undefined && !['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase()))
-            return L('Mirror axis must be X, Y or Z.');
-        return undefined;
-    }
-    function validateActionsLocal() {
-        if (!state.actions.length) return [L('Add at least one operation.')];
-        const errors = [];
-        state.actions.forEach((action, index) => {
-            if (!action || typeof action !== 'object' || Array.isArray(action)) {
-                errors.push(template('Operation {0}: {1}', index + 1, L('invalid object')));
-                return;
-            }
-            const definition = opDef(action.op);
-            if (!definition) {
-                errors.push(template('Operation {0}: {1}', index + 1, L('missing op')));
-                return;
-            }
-            if (definition.mode !== state.mode && definition.mode !== 'both') {
-                errors.push(template('Operation {0}: {1}', index + 1, L('not available in this mode')));
-                return;
-            }
-            for (const field of definition.fields) {
-                const error = fieldError(cadField(action, field), action[field.key]);
-                if (error) errors.push(template('Operation {0}: {1}', index + 1, error));
-            }
-        });
-        return errors;
-    }
-    function validateSceneLocal() {
-        if (!state.objects.length) return [L('Add at least one body.')];
-        const errors = [];
-        const names = new Set();
-        state.objects.forEach((object, index) => {
-            if (!object || typeof object !== 'object' || Array.isArray(object)) {
-                errors.push(template('Body {0}: {1}', index + 1, L('invalid object')));
-                return;
-            }
-            const push = (message) => errors.push(template('Body {0}: {1}', index + 1, message));
-            const name = typeof object.name === 'string' ? object.name.trim() : '';
-            if (!name) push(L('name required'));
-            else if (names.has(name)) push(L('duplicate name'));
-            else names.add(name);
-            const kinds = ['primitive', 'source', 'boolean'].filter((key) => object[key] !== undefined);
-            if (kinds.length !== 1) push(L('exactly one of primitive, source or boolean is required'));
-            if (typeof object.primitive === 'string') {
-                const definition = primitiveDef(object.primitive);
-                if (!definition) push(L('unknown primitive'));
-                else
-                    for (const field of definition.fields) {
-                        const error = fieldError(field, object[field.key]);
-                        if (error) push(error);
-                    }
-            } else if (object.primitive !== undefined) {
-                push(L('unknown primitive'));
-            }
-            if (
-                object.source !== undefined &&
-                (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source))
-            ) {
-                push(L('STEP or STL source required'));
-            }
-            if (
-                object.boolean !== undefined &&
-                (typeof object.boolean !== 'string' || !['union', 'cut', 'intersection'].includes(object.boolean))
-            ) {
-                push(L('invalid boolean operation'));
-            }
-            if (typeof object.boolean === 'string' && ['union', 'cut', 'intersection'].includes(object.boolean)) {
-                for (const key of ['base', 'tool']) {
-                    const reference = object[key];
-                    if (typeof reference !== 'string' || !names.has(reference) || reference === name) {
-                        push(template('{0} must reference an earlier body', key));
-                    }
-                }
-            }
-            const transformError = transformErrorLocal(object.transform);
-            if (transformError) push(transformError);
-        });
-        return errors;
-    }
     function validateProfileLocal() {
         const profile = state.profile ?? {};
         const errors = [];
@@ -3486,52 +4036,24 @@
         }
         return errors;
     }
-    function validateDocument() {
-        if (isProfileMode()) return validateProfileLocal();
-        if (isSceneMode()) return validateSceneLocal();
-        return validateActionsLocal();
-    }
-    function previewInMiniCad() {
-        if (state.nativePreview) {
-            state.nativePreview = null;
-            updateButtons();
-            fit();
-            status('');
-            return;
-        }
-        if (state.cadLoading || state.nativePreviewRequest || isSceneMode() || isProfileMode()) return;
+    function apply() {
+        if (state.loading || state.applyRequest) return;
         flushEdit();
-        const errors = validateDocument();
+        const errors = isProfileMode() ? validateProfileLocal() : [];
         if (errors.length) {
             status(errors.join('\n'), 'error');
             return;
         }
         const id = ++state.nativePreviewId;
-        state.nativePreviewRequest = { id, snapshot: documentSnapshot() };
+        state.applyRequest = { id, snapshot: documentSnapshot(), base: state.recipeBase };
         updateButtons();
-        status(L('Calculating preview in MiniCAD…'));
-        post({ type: 'native-preview', id, document: documentValue() });
-    }
-    function apply() {
-        if (state.loading || state.cadLoading || (state.cadError && state.mode === 'edit' && !state.nativePreview)) return;
-        flushEdit();
-        const errors = validateDocument();
-        if (errors.length) {
-            status(errors.join('\n'), 'error');
-            return;
-        }
         status(L('Applying…'));
-        post({ type: 'apply', document: documentValue() });
+        post({ type: 'apply', id, document: documentValue(), base: state.recipeBase });
     }
     function save() {
         if (isProfileMode()) return;
         flushEdit();
-        const errors = validateDocument();
-        if (errors.length) {
-            status(errors.join('\n'), 'error');
-            return;
-        }
-        post({ type: 'save', document: documentValue() });
+        post({ type: 'save', document: documentValue(), base: state.recipeBase });
     }
     function openRecipe() {
         if (isProfileMode()) return;
@@ -3549,9 +4071,14 @@
         button.addEventListener('click', () => setTab(button.dataset.tab));
     $('undo').addEventListener('click', undo);
     $('redo').addEventListener('click', redo);
-    $('delete').addEventListener('click', deleteItem);
-    $('fillet-tool').addEventListener('click', () => startCornerTool('fillet'));
-    $('chamfer-tool').addEventListener('click', () => startCornerTool('chamfer'));
+    $('delete').addEventListener('click', deleteSelection);
+    $('fillet-tool').addEventListener('click', () => addOperation('fillet'));
+    $('chamfer-tool').addEventListener('click', () => addOperation('chamfer'));
+    $('cad-pick-done').addEventListener('click', finishCadPicking);
+    $('cad-pick-cancel').addEventListener('click', () => setTool('select'));
+    $('cad-fix-step').addEventListener('click', () => {
+        if (state.cadFrame?.key === state.cadDesired?.key && state.cadFrame?.error) select(state.cadFrame.completed);
+    });
     $('corner-add').addEventListener('click', addCornerOperation);
     $('corner-close').addEventListener('click', () => {
         clearCornerTool();
@@ -3571,8 +4098,12 @@
     });
     $('zoom-in').addEventListener('click', () => zoom(1.2));
     $('zoom-out').addEventListener('click', () => zoom(1 / 1.2));
-    $('zoom-fit').addEventListener('click', () => (isSceneMode() ? fit3d() : fit()));
-    $('add-item').addEventListener('click', openPalette);
+    $('zoom-fit').addEventListener('click', () => {
+        state.cadAutoFit = true;
+        if (isSceneMode()) fit3d();
+        else fit();
+    });
+    $('add-item').addEventListener('click', () => openPalette());
     $('palette-close').addEventListener('click', closePalette);
     $('palette-cancel').addEventListener('click', closePalette);
     $('palette').addEventListener('click', (event) => {
@@ -3602,7 +4133,17 @@
     });
     $('open-recipe').addEventListener('click', openRecipe);
     $('apply').addEventListener('click', apply);
-    $('native-preview').addEventListener('click', previewInMiniCad);
+    $('edit-annotation').addEventListener('click', editAnnotation);
+    $('dimensions').addEventListener('click', () => {
+        flushEdit();
+        post({ type: 'dimensions', document: documentValue() });
+    });
+    $('scene-list').addEventListener('change', (event) => {
+        flushEdit();
+        state.sceneList = event.target.value;
+        state.selected = -1;
+        renderAll();
+    });
     $('save').addEventListener('click', save);
     $('cancel').addEventListener('click', () => {
         flushEdit();
@@ -3648,6 +4189,7 @@
     });
     canvas.addEventListener('pointermove', (event) => {
         if (pointerDown.active && (pointerDown.button === 1 || pointerDown.button === 2)) {
+            state.cadAutoFit = false;
             state.pan.x -= (event.clientX - pointerDown.x) / state.scale;
             state.pan.y -= (event.clientY - pointerDown.y) / state.scale;
             pointerDown.x = event.clientX;
@@ -3712,6 +4254,7 @@
         'wheel',
         (event) => {
             event.preventDefault();
+            state.cadAutoFit = false;
             const before = toWorld(event.clientX, event.clientY);
             state.scale = Math.max(1e-4, Math.min(200, state.scale * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
             const after = toWorld(event.clientX, event.clientY);
@@ -4052,6 +4595,7 @@
         draw();
     }
     function setTool(tool) {
+        stopCadPicking();
         state.tool = tool;
         state.draft = null;
         clearCornerTool();
@@ -4069,6 +4613,8 @@
             arc: L('Arc: click the centre, start and end.'),
         };
         $('stage-hint').textContent = hints[tool] ?? '';
+        syncCadStage();
+        updateCadPickControls();
         draw();
     }
 
@@ -4105,17 +4651,18 @@
             if (typeof document.operation !== 'string' || !Array.isArray(document.handles) || !document.handles.length)
                 return false;
             state.profile = document;
-        } else if (isSceneMode()) {
-            if (!Array.isArray(document.objects) || !document.objects.length) return false;
-            state.objects = document.objects;
         } else {
-            if (!Array.isArray(document.actions) || !document.actions.length) return false;
-            state.actions = document.actions;
+            if (document.version !== 1 || !Array.isArray(isSceneMode() ? document.objects : document.actions)) return false;
+            setDocument(document);
+            if (typeof saved.recipeBase === 'string') state.recipeBase = saved.recipeBase;
         }
         if (typeof saved.snap === 'boolean') state.snap = saved.snap;
         if (Number.isFinite(saved.gridSize)) state.gridSize = saved.gridSize;
         if (Array.isArray(saved.hiddenLayers)) {
             state.hiddenLayers = new Set(saved.hiddenLayers.filter((name) => typeof name === 'string'));
+        }
+        if (Array.isArray(saved.shownLayers)) {
+            state.shownLayers = new Set(saved.shownLayers.filter((name) => typeof name === 'string'));
         }
         if (typeof saved.currentLayer === 'string') state.currentLayer = saved.currentLayer;
         state.savedSnapshot = typeof saved.savedSnapshot === 'string' ? saved.savedSnapshot : null;
@@ -4160,7 +4707,13 @@
             document.documentElement.lang = state.locale;
             state.labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
             state.operations = Array.isArray(data.catalog?.operations) ? data.catalog.operations : [];
-            state.primitives = Array.isArray(data.catalog?.primitives) ? data.catalog.primitives : [];
+            state.primitives = data.catalog?.primitives ?? [];
+            state.sceneActions = data.catalog?.sceneActions ?? [];
+            state.contourFields = data.catalog?.contourFields ?? [];
+            state.topologySelectors = data.catalog?.topologySelectors ?? {};
+            state.transform = data.catalog?.transform;
+            state.recipeBase = data.recipeBase ?? '';
+            $('dimensions').hidden = !data.dimensions || state.mode !== 'edit';
             document.title = data.title || L('Recipe editor');
             state.profile = data.profile && typeof data.profile === 'object' ? data.profile : null;
             state.source = typeof data.source === 'string' ? data.source : '';
@@ -4224,12 +4777,16 @@
             renderAll();
             return;
         }
-        if (data.type === 'native-preview') {
+        if (data.type === 'cad-stage') {
+            receiveCadStage(data);
+            return;
+        }
+        if (data.type === 'native-preview' && isSceneMode()) {
             const request = state.nativePreviewRequest;
             if (!request || request.id !== data.id) return;
             state.nativePreviewRequest = null;
             updateButtons();
-            if (request.snapshot !== documentSnapshot()) {
+            if (request.snapshot !== documentSnapshot() || request.base !== state.recipeBase) {
                 status(L('The recipe changed; the preview was discarded.'));
                 return;
             }
@@ -4240,13 +4797,46 @@
             clearCornerTool();
             clearGeometrySelection();
             state.draft = null;
-            if (typeof data.bytes !== 'string' || !data.bytes) {
-                status(L('The source drawing could not be read for the canvas.'), 'error');
+            state.nativePreview = { meshes: data.meshes ?? [], report: data.report };
+            renderAll();
+            sync3d(true);
+            status(data.meshes?.length ? L('Native MiniCAD result') : L('No visible bodies in the MiniCAD result.'));
+            return;
+        }
+        if (data.type === 'topology') {
+            const request = state.topologyRequest;
+            if (!request || request.id !== data.id) return;
+            state.topologyRequest = null;
+            if (request.snapshot !== documentSnapshot() || request.base !== state.recipeBase || request.index !== state.selected) {
+                status(L('The recipe changed; the preview was discarded.'));
+            } else if (data.error) {
+                status(data.error, 'error');
+            } else {
+                state.topologyReport = data.report;
+                updateButtons();
+                $('native-report').open = true;
+                status('');
+            }
+            return;
+        }
+        if (data.type === 'annotation') {
+            const request = state.annotationRequest;
+            if (!request || request.id !== data.id) return;
+            state.annotationRequest = null;
+            updateButtons();
+            if (request.snapshot !== documentSnapshot() || !state.picked.has(request.handle)) return;
+            if (data.error) {
+                status(String(data.error), 'error');
                 return;
             }
-            state.nativePreview = { bytes: data.bytes, entities: [], warnings: [] };
-            renderAll();
-            draw();
+            const at = state.actions.length;
+            state.tab = 'params';
+            const action = { op: data.op, select: { handles: [request.handle] } };
+            if (data.op === 'text_edit') action.text = data.fields.text;
+            commit(() => state.actions.push(action), at);
+            state.annotationFields = { action, fields: data.fields, multiline: data.multiline };
+            renderForm();
+            status('');
             return;
         }
         if (data.type === 'loaded') {
@@ -4261,15 +4851,9 @@
                 status(L('This recipe does not match the editor mode.'), 'error');
                 return;
             }
-            const document = data.document ?? {};
-            const validEntries = (items) =>
-                Array.isArray(items) && items.every((item) => item && typeof item === 'object' && !Array.isArray(item));
-            if (data.kind === 'cad' && validEntries(document.actions)) state.actions = document.actions;
-            else if (data.kind === 'scene' && validEntries(document.objects)) state.objects = document.objects;
-            else {
-                status(L('The recipe must be CAD recipe v1 or scene recipe v1.'), 'error');
-                return;
-            }
+            flushEdit();
+            setDocument(data.document);
+            state.recipeBase = data.base ?? state.recipeBase;
             state.selected = -1;
             clearGeometrySelection();
             state.history.length = 0;
@@ -4289,8 +4873,28 @@
             status(String(data.message ?? ''), 'error');
             return;
         }
+        if (data.type === 'apply-checked') {
+            const request = state.applyRequest;
+            if (!request || request.id !== data.id) return;
+            state.applyRequest = null;
+            updateButtons();
+            if (request.snapshot !== documentSnapshot() || request.base !== state.recipeBase) {
+                status(L('The recipe changed during validation. Apply again.'));
+            } else if (data.error) {
+                status(String(data.error), 'error');
+            } else {
+                post({ type: 'confirm-apply', id: data.id });
+            }
+            return;
+        }
+        if (data.type === 'fastener-catalog') {
+            state.fasteners = data.standards ?? null;
+            state.fastenerError = data.error ?? '';
+            if (!isSceneMode() && currentList()[state.selected]?.op === 'fastener') renderForm();
+            return;
+        }
         if (data.type === 'saved') {
-            state.savedSnapshot = documentSnapshot();
+            state.savedSnapshot = data.snapshot;
             refreshDirty();
             updateButtons();
             persistDraft();
@@ -4312,6 +4916,10 @@
             }
             if (!$('palette').hidden) {
                 closePalette();
+                return;
+            }
+            if (state.cadPicker) {
+                setTool('select');
                 return;
             }
             if (state.pickMode) {
@@ -4346,13 +4954,14 @@
         if (event.key === 'Enter') {
             if (interactive) return;
             event.preventDefault();
-            finishDraft();
+            if (state.cadPicker) finishCadPicking();
+            else finishDraft();
             return;
         }
         if (event.key === 'Delete' || event.key === 'Backspace') {
-            if (state.selected >= 0) {
+            if (state.selected >= 0 || (isCadMode() && state.picked.size)) {
                 event.preventDefault();
-                deleteItem();
+                deleteSelection();
             }
         } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
             event.preventDefault();
@@ -4374,6 +4983,7 @@
             ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', '='].includes(event.key)
         ) {
             event.preventDefault();
+            state.cadAutoFit = false;
             const step = 40 / state.scale;
             if (event.key === 'ArrowLeft') state.pan.x -= step;
             else if (event.key === 'ArrowRight') state.pan.x += step;

@@ -34,6 +34,59 @@ function readUInt64LE(data: Buffer, offset: number): number {
     return Number(value);
 }
 
+// A streamed member may use zero placeholders in the local header. ZIP64
+// local sizes are stored in the extra field in uncompressed/compressed order.
+function localSizes(data: Buffer, offset: number, extra: Buffer) {
+    let compressed = data.readUInt32LE(offset + 18);
+    let uncompressed = data.readUInt32LE(offset + 22);
+    const zip64 = compressed === 0xffffffff || uncompressed === 0xffffffff;
+    if (zip64) {
+        let field = 0;
+        while (field + 4 <= extra.length) {
+            const id = extra.readUInt16LE(field);
+            const end = field + 4 + extra.readUInt16LE(field + 2);
+            if (end > extra.length) throw new Error('ZIP local extra field is truncated');
+            if (id === 1) {
+                let value = field + 4;
+                if (uncompressed === 0xffffffff && value + 8 <= end) {
+                    uncompressed = readUInt64LE(extra, value);
+                    value += 8;
+                }
+                if (compressed === 0xffffffff && value + 8 <= end) compressed = readUInt64LE(extra, value);
+                break;
+            }
+            field = end;
+        }
+        if (compressed === 0xffffffff || uncompressed === 0xffffffff) {
+            throw new Error('Unresolved ZIP64 local entry');
+        }
+    }
+    return { compressed, uncompressed, zip64 };
+}
+
+function checkDescriptor(
+    data: Buffer,
+    offset: number,
+    limit: number,
+    crc: number,
+    compressed: number,
+    uncompressed: number,
+    zip64: boolean,
+) {
+    // APPNOTE permits descriptors with or without the optional signature.
+    const size = zip64 ? 20 : 12;
+    const matches = (start: number) => {
+        if (start + size > limit || data.readUInt32LE(start) !== crc) return false;
+        return zip64
+            ? data.readBigUInt64LE(start + 4) === BigInt(compressed) &&
+                  data.readBigUInt64LE(start + 12) === BigInt(uncompressed)
+            : data.readUInt32LE(start + 4) === compressed && data.readUInt32LE(start + 8) === uncompressed;
+    };
+    if (matches(offset)) return;
+    if (offset + 4 <= limit && data.readUInt32LE(offset) === 0x08074b50 && matches(offset + 4)) return;
+    throw new Error('ZIP data descriptor disagrees with central directory');
+}
+
 export function readZipEntry(data: Buffer, name: string, cnc = false): Buffer | undefined {
     const target = name;
     const eocd = findEndOfCentralDirectory(data);
@@ -71,6 +124,7 @@ export function readZipEntry(data: Buffer, name: string, cnc = false): Buffer | 
         const extraLength = data.readUInt16LE(cursor + 30);
         const commentLength = data.readUInt16LE(cursor + 32);
         let localOffset = data.readUInt32LE(cursor + 42);
+        const zip64Sizes = compressed === 0xffffffff || uncompressed === 0xffffffff;
         const entryName = data.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8');
         const next = cursor + 46 + nameLength + extraLength + commentLength;
         if (next > directoryOffset + directorySize) throw new Error('ZIP directory entry is truncated');
@@ -130,6 +184,29 @@ export function readZipEntry(data: Buffer, name: string, cnc = false): Buffer | 
                 throw new Error('ZIP local header disagrees with central directory');
             }
             if (start + compressed > directoryOffset) throw new Error('ZIP entry is truncated');
+            const local = localSizes(data, localOffset, data.subarray(localOffset + 30 + localNameLength, start));
+            const localCrc = data.readUInt32LE(localOffset + 14);
+            const crc = data.readUInt32LE(cursor + 16);
+            const streamed = Boolean(flags & 8);
+            const agrees = (value: number, expected: number) => value === expected || (streamed && value === 0);
+            if (
+                !agrees(localCrc, crc) ||
+                !agrees(local.compressed, compressed) ||
+                !agrees(local.uncompressed, uncompressed)
+            ) {
+                throw new Error('ZIP local header disagrees with central directory');
+            }
+            if (streamed) {
+                checkDescriptor(
+                    data,
+                    start + compressed,
+                    directoryOffset,
+                    crc,
+                    compressed,
+                    uncompressed,
+                    local.zip64 || zip64Sizes,
+                );
+            }
             if (method === 0) {
                 if (compressed > MAX_ENTRY_SIZE) throw new Error('ZIP entry is too large');
                 if (uncompressed !== 0xffffffff && uncompressed !== compressed) {

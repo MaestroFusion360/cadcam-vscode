@@ -1,5 +1,6 @@
 import { t } from './localization';
 import { record } from './model';
+import { sceneActions, SOLID_BOOLEANS, SOLID_TRANSFORM, TOPOLOGY_SELECTORS } from './minicad/sceneContract';
 
 /**
  * Native MiniCAD contracts for the single recipe editor.
@@ -17,12 +18,16 @@ export type Selection = {
     types?: string[];
     outer?: boolean;
     holes?: boolean;
+    area?: { min?: number; max?: number };
+    bounds?: { xmin: number; xmax: number; ymin: number; ymax: number };
+    center?: { x: number; y: number; tolerance?: number };
 };
 
 export type FieldKind =
     | 'number'
     | 'integer'
     | 'text'
+    | 'multiline'
     | 'boolean'
     | 'choice'
     | 'point'
@@ -33,6 +38,14 @@ export type FieldKind =
     | 'selection'
     | 'items'
     | 'cells'
+    | 'array'
+    | 'group'
+    | 'tuple'
+    | 'corners'
+    | 'selector'
+    | 'reference'
+    | 'parameterMap'
+    | 'primitiveParameters'
     | 'layer';
 
 export interface FieldChoice {
@@ -45,13 +58,20 @@ export interface FieldDef {
     label: string;
     kind: FieldKind;
     required?: boolean;
+    nullable?: boolean;
     default?: unknown;
     min?: number;
+    exclusiveMin?: number;
     max?: number;
     step?: number;
     choices?: readonly FieldChoice[];
     count?: number;
     help?: string;
+    values?: readonly number[];
+    fields?: readonly FieldDef[];
+    item?: FieldDef;
+    empty?: boolean;
+    numericText?: boolean;
 }
 
 export interface OperationDef {
@@ -63,15 +83,158 @@ export interface OperationDef {
 }
 
 const layer: FieldDef = { key: 'layer', label: 'Target layer', kind: 'layer' };
-const pick = (count = 2): FieldDef => ({
+const pick = (count = 2, required = true): FieldDef => ({
     key: 'picks',
     label: 'Edges',
     kind: 'picks',
-    required: true,
+    required,
     count,
     help: 'Handle and a point on the kept edge. A polyline pick also needs its segment index.',
 });
 const choice = (value: string, label = value): FieldChoice => ({ value, label });
+const quantity = (key: string, label: string, numericText = false): FieldDef => ({
+    key,
+    label,
+    kind: 'number',
+    exclusiveMin: 0,
+    numericText,
+});
+const items: FieldDef = { key: 'items', label: 'Requirements items', kind: 'items' };
+const requirementFields: FieldDef[] = [
+    items,
+    {
+        key: 'template',
+        label: 'Requirements template',
+        kind: 'group',
+        fields: [
+            { key: 'version', label: 'Version', kind: 'integer', required: true, default: 1, values: [1] },
+            { ...items, required: true },
+            { ...quantity('width', 'Width (mm)'), required: true },
+        ],
+    },
+    { key: 'origin', label: 'Origin', kind: 'point', help: 'Leave unset for automatic placement on creation.' },
+    quantity('width', 'Width (mm)'),
+    quantity('scale', 'Text scale'),
+    { key: 'language', label: 'Language', kind: 'choice', choices: ['en', 'ru'].map((value) => choice(value)) },
+];
+const dimensionOverrides = (key: string, label: string): FieldDef => ({
+    key,
+    label,
+    kind: 'array',
+    item: { ...quantity('dimension', 'Size (mm)', true), required: true, nullable: true },
+    help: 'Use the default size for any row or column without an override.',
+});
+const tableFields: FieldDef[] = [
+    { key: 'cells', label: 'Cells', kind: 'cells' },
+    quantity('height', 'Text height (mm)', true),
+    quantity('column_width', 'Default column width (mm)', true),
+    quantity('row_height', 'Default row height (mm)', true),
+    dimensionOverrides('column_widths', 'Column widths'),
+    dimensionOverrides('row_heights', 'Row heights'),
+    ...(['merges', 'alignments'] as const).map((key): FieldDef => ({
+        key,
+        label: key === 'merges' ? 'Merged cells' : 'Cell alignments',
+        kind: 'array',
+        empty: true,
+        item: {
+            key: 'cell',
+            label: 'Cell',
+            kind: 'tuple',
+            fields: [
+                { key: 'row', label: 'Row index', kind: 'integer', min: 0, required: true, default: 0 },
+                { key: 'column', label: 'Column index', kind: 'integer', min: 0, required: true, default: 0 },
+                ...(key === 'merges'
+                    ? [
+                          {
+                              key: 'rows',
+                              label: 'Rows spanned',
+                              kind: 'integer' as const,
+                              min: 1,
+                              required: true,
+                              default: 1,
+                          },
+                          {
+                              key: 'columns',
+                              label: 'Columns spanned',
+                              kind: 'integer' as const,
+                              min: 1,
+                              required: true,
+                              default: 2,
+                          },
+                      ]
+                    : [
+                          {
+                              key: 'alignment',
+                              label: 'Alignment (DXF 1–9)',
+                              kind: 'integer' as const,
+                              min: 1,
+                              max: 9,
+                              required: true,
+                              default: 5,
+                          },
+                      ]),
+            ],
+        },
+    })),
+];
+export const LINEWEIGHTS = [
+    -3, -2, -1, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211,
+];
+export const HATCH_PATTERNS = [
+    'gost_metal',
+    'gost_non-metal',
+    'gost_stone',
+    'gost_ceramics',
+    'gost_concrete',
+    'gost_glass',
+    'gost_liquid',
+    'gost_ground',
+    'gost_ground1',
+    'gost_artificial_stone',
+    'gost_ferroconcrete',
+    'gost_ferroconcrete1',
+    'gost_wood1',
+    'gost_sand',
+    'gost_wood',
+];
+const hatchFields: FieldDef[] = [
+    { key: 'pattern', label: 'Pattern', kind: 'choice', choices: HATCH_PATTERNS.map((value) => choice(value)) },
+    quantity('scale', 'Pattern scale'),
+    { key: 'angle', label: 'Angle (degrees)', kind: 'number' },
+    { key: 'solid', label: 'Solid fill', kind: 'boolean' },
+];
+const corners: FieldDef = { key: 'corners', label: 'Corners', kind: 'corners' };
+
+export const CONTOUR_SELECTION_FIELDS: FieldDef[] = [
+    { key: 'outer', label: 'Outer profiles', kind: 'boolean' },
+    { key: 'holes', label: 'Nested holes', kind: 'boolean' },
+    {
+        key: 'area',
+        label: 'Area (mm²)',
+        kind: 'group',
+        empty: true,
+        fields: [
+            { key: 'min', label: 'Minimum', kind: 'number' },
+            { key: 'max', label: 'Maximum', kind: 'number' },
+        ],
+    },
+    {
+        key: 'bounds',
+        label: 'Bounds (mm)',
+        kind: 'group',
+        fields: ['xmin', 'xmax', 'ymin', 'ymax'].map((key) => ({ key, label: key, kind: 'number', required: true })),
+    },
+    {
+        key: 'center',
+        label: 'Centre (mm)',
+        kind: 'group',
+        fields: [
+            { key: 'x', label: 'X', kind: 'number', required: true },
+            { key: 'y', label: 'Y', kind: 'number', required: true },
+            { key: 'tolerance', label: 'Tolerance (mm)', kind: 'number', min: 0 },
+        ],
+    },
+];
 
 export const CAD_OPERATIONS: readonly OperationDef[] = [
     {
@@ -92,7 +255,15 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         mode: 'both',
         fields: [
             { key: 'center', label: 'Centre', kind: 'point', required: true, default: [0, 0] },
-            { key: 'radius', label: 'Radius', kind: 'number', required: true, min: 1e-9, step: 0.01, default: 25 },
+            {
+                key: 'radius',
+                label: 'Radius',
+                kind: 'number',
+                required: true,
+                exclusiveMin: 0,
+                step: 0.01,
+                default: 25,
+            },
             layer,
         ],
     },
@@ -103,7 +274,15 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         mode: 'both',
         fields: [
             { key: 'center', label: 'Centre', kind: 'point', required: true, default: [0, 0] },
-            { key: 'radius', label: 'Radius', kind: 'number', required: true, min: 1e-9, step: 0.01, default: 25 },
+            {
+                key: 'radius',
+                label: 'Radius',
+                kind: 'number',
+                required: true,
+                exclusiveMin: 0,
+                step: 0.01,
+                default: 25,
+            },
             {
                 key: 'start_angle',
                 label: 'Start angle (degrees)',
@@ -117,8 +296,6 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
                 label: 'Signed sweep (degrees)',
                 kind: 'number',
                 required: true,
-                min: -359.999,
-                max: 359.999,
                 step: 0.01,
                 default: 90,
             },
@@ -154,32 +331,35 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         mode: 'both',
         fields: [
             { key: 'name', label: 'Layer name', kind: 'text', required: true },
-            { key: 'color', label: 'DXF colour (ACI 1–255)', kind: 'integer', min: 1, max: 255, default: 7 },
-            { key: 'lineweight', label: 'Lineweight', kind: 'number', min: 0, step: 0.01 },
-            { key: 'linetype', label: 'Existing linetype', kind: 'text' },
-            { key: 'visible', label: 'Visible', kind: 'boolean', default: true },
-            { key: 'locked', label: 'Locked', kind: 'boolean', default: false },
+            { key: 'color', label: 'DXF colour (ACI 1–255)', kind: 'integer', min: 1, max: 255 },
+            { key: 'lineweight', label: 'Lineweight', kind: 'integer', values: LINEWEIGHTS },
+            { key: 'linetype', label: 'Existing linetype', kind: 'text', empty: true },
+            { key: 'visible', label: 'Visible', kind: 'boolean' },
+            { key: 'locked', label: 'Locked', kind: 'boolean' },
         ],
     },
     {
         op: 'fastener',
         label: 'Standard fastener',
         description: 'Native editable fastener symbol from the built-in catalogue.',
-        mode: 'create',
+        mode: 'both',
         fields: [
-            { key: 'standard', label: 'Standard', kind: 'text', required: true, default: 'ISO4017' },
-            { key: 'size', label: 'Size', kind: 'text', required: true, default: 'M6' },
-            { key: 'length', label: 'Length', kind: 'number', min: 1e-9, step: 0.01 },
-            { key: 'x', label: 'X', kind: 'number', required: true, step: 0.01, default: 0 },
-            { key: 'y', label: 'Y', kind: 'number', required: true, step: 0.01, default: 0 },
+            { key: 'standard', label: 'Standard', kind: 'text', required: true },
+            { key: 'size', label: 'Size', kind: 'text', required: true },
+            quantity('length', 'Length (mm)'),
+            quantity('pitch', 'Thread pitch (mm)'),
+            quantity('engagement_pitch', 'Engagement pitch (mm)'),
+            { key: 'execution', label: 'Execution', kind: 'integer', min: 1 },
+            { key: 'x', label: 'X', kind: 'number' },
+            { key: 'y', label: 'Y', kind: 'number' },
+            { key: 'rotation', label: 'Rotation (degrees)', kind: 'number' },
             {
                 key: 'representation',
                 label: 'Views',
                 kind: 'choice',
-                required: true,
-                choices: [choice('front'), choice('side'), choice('both')],
-                default: 'both',
+                choices: ['front', 'side', 'both'].map((value) => choice(value)),
             },
+            layer,
         ],
     },
     {
@@ -187,63 +367,78 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         label: 'Technical requirements',
         description: 'Native technical requirements text block.',
         mode: 'both',
-        fields: [
-            { key: 'items', label: 'Lines', kind: 'items', required: true },
-            { key: 'origin', label: 'Origin', kind: 'point', default: [0, 0] },
-            { key: 'width', label: 'Width', kind: 'number', min: 1e-9, step: 0.01, default: 100 },
-            { key: 'scale', label: 'Text scale', kind: 'number', min: 1e-9, step: 0.01, default: 1 },
-            {
-                key: 'language',
-                label: 'Language',
-                kind: 'choice',
-                choices: [choice('en'), choice('ru')],
-                default: 'en',
-            },
-            layer,
-        ],
+        fields: [...requirementFields, layer],
     },
     {
         op: 'table',
         label: 'Table',
-        description: 'Native editable LINE/MTEXT table.',
+        description: 'Native editable table.',
         mode: 'both',
         fields: [
-            { key: 'cells', label: 'Cells (rows, separated by |)', kind: 'cells', required: true },
-            { key: 'x', label: 'X', kind: 'number', required: true, step: 0.01, default: 0 },
-            { key: 'y', label: 'Y', kind: 'number', required: true, step: 0.01, default: 0 },
-            { key: 'height', label: 'Text height', kind: 'number', min: 1e-9, step: 0.01, default: 2.5 },
+            { ...tableFields[0], required: true },
+            ...tableFields.slice(1),
+            { key: 'x', label: 'X', kind: 'number', numericText: true },
+            { key: 'y', label: 'Y', kind: 'number', numericText: true },
+            { key: 'rotation', label: 'Rotation (degrees)', kind: 'number', numericText: true },
             layer,
         ],
     },
     {
         op: 'requirements_edit',
         label: 'Edit technical requirements',
-        description: 'Replace the contents of one requirements block.',
-        mode: 'edit',
+        description: 'Edit the contents and placement of one requirements block.',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Requirements block', kind: 'selection', required: true },
-            { key: 'items', label: 'Lines', kind: 'items', required: true },
-            { key: 'origin', label: 'Origin', kind: 'point' },
-            { key: 'width', label: 'Width', kind: 'number', min: 1e-9, step: 0.01 },
-            { key: 'scale', label: 'Text scale', kind: 'number', min: 1e-9, step: 0.01 },
-            { key: 'language', label: 'Language', kind: 'choice', choices: [choice('en'), choice('ru')] },
+            ...requirementFields,
         ],
     },
     {
         op: 'table_edit',
         label: 'Edit table',
-        description: 'Replace the cells of one table.',
-        mode: 'edit',
+        description: 'Edit the cells or formatting of one table.',
+        mode: 'both',
+        fields: [{ key: 'select', label: 'Table', kind: 'selection', required: true }, ...tableFields],
+    },
+    {
+        op: 'hatch',
+        label: 'Hatch',
+        description: 'Hatch selected boundaries and islands or a region picked by point.',
+        mode: 'both',
         fields: [
-            { key: 'select', label: 'Table', kind: 'selection', required: true },
-            { key: 'cells', label: 'Cells (rows, separated by |)', kind: 'cells', required: true },
+            { key: 'select', label: 'Boundaries and islands', kind: 'selection', required: true },
+            {
+                key: 'point',
+                label: 'Point inside region',
+                kind: 'point',
+                help: 'Leave unset to use selected closed contours.',
+            },
+            ...hatchFields,
+            layer,
+        ],
+    },
+    {
+        op: 'hatch_edit',
+        label: 'Edit hatch',
+        description: 'Change the appearance of an existing hatch.',
+        mode: 'both',
+        fields: [{ key: 'select', label: 'Hatch', kind: 'selection', required: true }, ...hatchFields],
+    },
+    {
+        op: 'text_edit',
+        label: 'Edit text',
+        description: 'Change an existing TEXT or MTEXT annotation.',
+        mode: 'both',
+        fields: [
+            { key: 'select', label: 'Text entity', kind: 'selection', required: true },
+            { key: 'text', label: 'Text content', kind: 'multiline', required: true },
         ],
     },
     {
         op: 'move',
         label: 'Move',
         description: 'Move or copy selected geometry.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Geometry', kind: 'selection', required: true },
             { key: 'delta', label: 'Displacement', kind: 'point', required: true, default: [10, 0] },
@@ -255,7 +450,7 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         op: 'rotate',
         label: 'Rotate',
         description: 'Rotate selected geometry about a centre.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Geometry', kind: 'selection', required: true },
             { key: 'center', label: 'Centre', kind: 'point', required: true, default: [0, 0] },
@@ -268,11 +463,11 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         op: 'scale',
         label: 'Scale',
         description: 'Scale selected geometry about a centre.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Geometry', kind: 'selection', required: true },
             { key: 'center', label: 'Centre', kind: 'point', required: true, default: [0, 0] },
-            { key: 'factor', label: 'Scale factor', kind: 'number', required: true, min: 1e-9, default: 2 },
+            { key: 'factor', label: 'Scale factor', kind: 'number', required: true, exclusiveMin: 0, default: 2 },
             { key: 'copy', label: 'Keep the original', kind: 'boolean', default: false },
             layer,
         ],
@@ -281,7 +476,7 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         op: 'mirror',
         label: 'Mirror',
         description: 'Mirror selected geometry across an axis.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Geometry', kind: 'selection', required: true },
             { key: 'axis', label: 'Mirror axis', kind: 'axis', required: true },
@@ -293,14 +488,15 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         op: 'offset',
         label: 'Offset',
         description: 'Offset selected contours or curves.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             { key: 'select', label: 'Geometry', kind: 'selection', required: true },
-            { key: 'distance', label: 'Offset distance', kind: 'number', required: true, min: 1e-9, default: 2 },
+            { key: 'distance', label: 'Offset distance', kind: 'number', required: true, exclusiveMin: 0, default: 2 },
             {
                 key: 'side',
                 label: 'Side',
                 kind: 'choice',
+                required: true,
                 choices: [choice('left'), choice('right'), choice('inside'), choice('outside')],
                 default: 'left',
             },
@@ -327,51 +523,56 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
         op: 'trim',
         label: 'Trim',
         description: 'Trim edges or remove a polyline segment.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
             {
                 key: 'mode',
                 label: 'Mode',
                 kind: 'choice',
                 choices: [choice('first'), choice('both'), choice('segment')],
-                default: 'both',
+                default: 'first',
             },
             pick(),
             { key: 'cutters', label: 'Cutters (segment mode)', kind: 'selection' },
+            layer,
         ],
     },
     {
         op: 'fillet',
         label: 'Fillet',
         description: 'Round the corner between two edges.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
-            pick(),
-            { key: 'radius', label: 'Fillet radius', kind: 'number', required: true, min: 1e-9, default: 1 },
+            pick(2, false),
+            corners,
+            layer,
+            { key: 'radius', label: 'Fillet radius', kind: 'number', required: true, exclusiveMin: 0, default: 1 },
         ],
     },
     {
         op: 'chamfer',
         label: 'Chamfer',
         description: 'Bevel the corner between two edges.',
-        mode: 'edit',
+        mode: 'both',
         fields: [
-            pick(),
-            { key: 'distance', label: 'Chamfer distance', kind: 'number', required: true, min: 1e-9, default: 1 },
+            pick(2, false),
+            corners,
+            layer,
+            { key: 'distance', label: 'Chamfer distance', kind: 'number', required: true, exclusiveMin: 0, default: 1 },
         ],
     },
     {
         op: 'join',
         label: 'Join',
         description: 'Join selected geometry.',
-        mode: 'edit',
+        mode: 'both',
         fields: [{ key: 'select', label: 'Geometry', kind: 'selection', required: true }, layer],
     },
     {
         op: 'delete',
         label: 'Delete',
         description: 'Delete selected geometry.',
-        mode: 'edit',
+        mode: 'both',
         fields: [{ key: 'select', label: 'Geometry', kind: 'selection', required: true }],
     },
 ] as const;
@@ -398,14 +599,14 @@ export const SCENE_PRIMITIVES: readonly ScenePrimitiveDef[] = [
         id: 'cylinder',
         label: 'Cylinder',
         fields: [
-            { key: 'radius', label: 'Radius', kind: 'number', min: 1e-9, default: 20 },
+            { key: 'radius', label: 'Radius', kind: 'number', exclusiveMin: 0, default: 20 },
             { key: 'height', label: 'Signed height', kind: 'number', default: 40 },
         ],
     },
     {
         id: 'sphere',
         label: 'Sphere',
-        fields: [{ key: 'radius', label: 'Radius', kind: 'number', min: 1e-9, default: 20 }],
+        fields: [{ key: 'radius', label: 'Radius', kind: 'number', exclusiveMin: 0, default: 20 }],
     },
     {
         id: 'cone',
@@ -420,8 +621,8 @@ export const SCENE_PRIMITIVES: readonly ScenePrimitiveDef[] = [
         id: 'torus',
         label: 'Torus',
         fields: [
-            { key: 'major_radius', label: 'Major radius', kind: 'number', min: 1e-9, default: 25 },
-            { key: 'minor_radius', label: 'Minor radius', kind: 'number', min: 1e-9, default: 5 },
+            { key: 'major_radius', label: 'Major radius', kind: 'number', exclusiveMin: 0, default: 25 },
+            { key: 'minor_radius', label: 'Minor radius', kind: 'number', exclusiveMin: 0, default: 5 },
         ],
     },
     {
@@ -429,7 +630,7 @@ export const SCENE_PRIMITIVES: readonly ScenePrimitiveDef[] = [
         label: 'Prism',
         fields: [
             { key: 'sides', label: 'Sides (3–128)', kind: 'integer', min: 3, max: 128, default: 6 },
-            { key: 'radius', label: 'Radius', kind: 'number', min: 1e-9, default: 20 },
+            { key: 'radius', label: 'Radius', kind: 'number', exclusiveMin: 0, default: 20 },
             { key: 'height', label: 'Signed height', kind: 'number', default: 40 },
         ],
     },
@@ -438,7 +639,7 @@ export const SCENE_PRIMITIVES: readonly ScenePrimitiveDef[] = [
         label: 'Pyramid',
         fields: [
             { key: 'sides', label: 'Sides (3–128)', kind: 'integer', min: 3, max: 128, default: 4 },
-            { key: 'radius', label: 'Base radius', kind: 'number', min: 1e-9, default: 20 },
+            { key: 'radius', label: 'Base radius', kind: 'number', exclusiveMin: 0, default: 20 },
             { key: 'top_radius', label: 'Top radius', kind: 'number', min: 0, default: 0 },
             { key: 'height', label: 'Signed height', kind: 'number', default: 40 },
         ],
@@ -449,6 +650,10 @@ export const SCENE_MAP: ReadonlyMap<string, ScenePrimitiveDef> = new Map(
     SCENE_PRIMITIVES.map((primitive) => [primitive.id, primitive]),
 );
 
+export const SCENE_ACTIONS = sceneActions(SCENE_PRIMITIVES.map(({ id }) => id));
+export const SCENE_ACTION_MAP = new Map(SCENE_ACTIONS.map((operation) => [operation.op, operation]));
+const primitiveKeys = SCENE_PRIMITIVES.flatMap(({ fields }) => fields.map(({ key }) => key));
+
 export function isFiniteNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);
 }
@@ -458,55 +663,87 @@ export function isPoint(value: unknown): value is Point {
 }
 
 export function selectionOf(value: unknown): Selection | undefined {
-    if (!record(value)) return undefined;
-    const result: Selection = {};
-    if (Array.isArray(value.handles)) {
-        const handles = value.handles.filter(
-            (item): item is string => typeof item === 'string' && /^[\dA-F]+$/i.test(item),
-        );
-        if (handles.length === value.handles.length) result.handles = handles.map((item) => item.toUpperCase());
+    if (!record(value) || !Object.keys(value).length) return undefined;
+    if ('handles' in value && Object.keys(value).length !== 1) return undefined;
+    if (value.outer === true && value.holes === true) return undefined;
+    const filters = !unknownFields(value, [
+        'handles',
+        'layers',
+        'types',
+        ...CONTOUR_SELECTION_FIELDS.map(({ key }) => key),
+    ]);
+    if (!filters) return undefined;
+    for (const key of ['handles', 'layers', 'types']) {
+        if (!(key in value)) continue;
+        const names = value[key];
+        if (
+            !Array.isArray(names) ||
+            !names.length ||
+            !names.every((name) => typeof name === 'string' && name.length > 0) ||
+            new Set(names).size !== names.length
+        )
+            return undefined;
     }
-    if (Array.isArray(value.layers)) {
-        const layers = value.layers.filter(
-            (item): item is string => typeof item === 'string' && item.trim().length > 0,
-        );
-        if (layers.length === value.layers.length) result.layers = layers.map((item) => item.trim());
+    if (CONTOUR_SELECTION_FIELDS.some((field) => validateField(value[field.key], field))) return undefined;
+    for (const [key, pairs] of [
+        ['area', [['min', 'max']]],
+        [
+            'bounds',
+            [
+                ['xmin', 'xmax'],
+                ['ymin', 'ymax'],
+            ],
+        ],
+    ] as const) {
+        const filter = value[key];
+        if (
+            record(filter) &&
+            pairs.some(
+                ([min, max]) => isFiniteNumber(filter[min]) && isFiniteNumber(filter[max]) && filter[min] > filter[max],
+            )
+        )
+            return undefined;
     }
-    if (Array.isArray(value.types)) {
-        const types = value.types.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-        if (types.length === value.types.length) result.types = types.map((item) => item.trim());
-    }
-    if (value.outer === true) result.outer = true;
-    if (value.holes === true) result.holes = true;
-    return result;
+    return value as Selection;
 }
 
-export function selectionEmpty(selection: Selection | undefined) {
-    return (
-        !selection ||
-        (!selection.handles?.length &&
-            !selection.layers?.length &&
-            !selection.types?.length &&
-            selection.outer !== true &&
-            selection.holes !== true)
-    );
+function unknownFields(value: JsonRecord, allowed: readonly string[]) {
+    const extra = Object.keys(value).filter((key) => !allowed.includes(key));
+    return extra.length ? t('Unsupported fields: {0}', extra.join(', ')) : undefined;
 }
 
-export function validateField(value: unknown, field: FieldDef): string | undefined {
+function fieldErrors(value: JsonRecord, fields: readonly FieldDef[], other: string[] = [], depth = 0) {
+    const errors = fields.flatMap((field) => validateField(value[field.key], field, depth) ?? []);
+    const extra = unknownFields(value, [...other, ...fields.map(({ key }) => key)]);
+    if (extra) errors.push(extra);
+    return errors;
+}
+
+export function validateField(value: unknown, field: FieldDef, depth = 0): string | undefined {
     const label = t(field.label);
-    if (value === undefined || value === null || value === '') {
+    if (value === undefined) {
         return field.required ? `${label}: ${t('required')}` : undefined;
     }
+    if (value === null && field.nullable) return undefined;
     switch (field.kind) {
         case 'number':
-        case 'integer':
-            if (!isFiniteNumber(value)) return `${label}: ${t('finite number required')}`;
-            if (field.kind === 'integer' && !Number.isInteger(value)) return `${label}: ${t('integer required')}`;
-            if (field.min !== undefined && value < field.min) return `${label}: ${t('below {0}', field.min)}`;
-            if (field.max !== undefined && value > field.max) return `${label}: ${t('above {0}', field.max)}`;
+        case 'integer': {
+            const numeric = field.numericText && typeof value === 'string' && value.trim() ? Number(value) : value;
+            if (!isFiniteNumber(numeric)) return `${label}: ${t('finite number required')}`;
+            if (field.kind === 'integer' && !Number.isInteger(numeric)) return `${label}: ${t('integer required')}`;
+            if (field.min !== undefined && numeric < field.min) return `${label}: ${t('below {0}', field.min)}`;
+            if (field.max !== undefined && numeric > field.max) return `${label}: ${t('above {0}', field.max)}`;
+            if (field.exclusiveMin !== undefined && numeric <= field.exclusiveMin)
+                return `${label}: ${t('above {0}', field.exclusiveMin)}`;
+            if (field.values && !field.values.includes(numeric)) return `${label}: ${t('invalid choice')}`;
             return undefined;
+        }
+        case 'reference':
+        case 'multiline':
         case 'text':
-            return typeof value === 'string' && value.trim() ? undefined : `${label}: ${t('text required')}`;
+            return typeof value === 'string' && (value.trim() || field.empty || field.nullable)
+                ? undefined
+                : `${label}: ${t('text required')}`;
         case 'boolean':
             return typeof value === 'boolean' ? undefined : `${label}: ${t('boolean required')}`;
         case 'choice':
@@ -523,22 +760,23 @@ export function validateField(value: unknown, field: FieldDef): string | undefin
                 ? undefined
                 : `${label}: ${t('{0} finite values required', count)}`;
         }
-        case 'axis':
-            return Array.isArray(value) && value.length === 2 && value.every(isPoint)
-                ? undefined
-                : `${label}: ${t('two points required')}`;
+        case 'axis': {
+            if (!Array.isArray(value) || value.length !== 2 || !value.every(isPoint))
+                return `${label}: ${t('two points required')}`;
+            const length = Math.hypot(value[1][0] - value[0][0], value[1][1] - value[0][1]);
+            return Number.isFinite(length) && length > 0 ? undefined : `${label}: ${t('two distinct points required')}`;
+        }
         case 'vertices': {
             if (!Array.isArray(value) || value.length < 2) return `${label}: ${t('at least two vertices')}`;
             const valid = value.every(
                 (vertex) =>
                     Array.isArray(vertex) &&
-                    vertex.length >= 2 &&
-                    vertex.length <= 3 &&
+                    vertex.length === 3 &&
                     isFiniteNumber(vertex[0]) &&
                     isFiniteNumber(vertex[1]) &&
-                    (vertex.length < 3 || isFiniteNumber(vertex[2])),
+                    isFiniteNumber(vertex[2]),
             );
-            return valid ? undefined : `${label}: ${t('each vertex needs X, Y and an optional bulge')}`;
+            return valid ? undefined : `${label}: ${t('each vertex needs X, Y and bulge')}`;
         }
         case 'picks': {
             const count = field.count ?? 2;
@@ -548,6 +786,7 @@ export function validateField(value: unknown, field: FieldDef): string | undefin
                     record(pick) &&
                     typeof pick.handle === 'string' &&
                     /^[0-9A-F]+$/i.test(pick.handle) &&
+                    !unknownFields(pick, ['handle', 'point', 'segment']) &&
                     isPoint(pick.point) &&
                     (pick.segment === undefined || (Number.isInteger(pick.segment) && (pick.segment as number) >= 0)),
             );
@@ -556,119 +795,254 @@ export function validateField(value: unknown, field: FieldDef): string | undefin
                 : `${label}: ${t('each pick needs a handle, a point and an optional segment index')}`;
         }
         case 'selection':
+            return selectionOf(value) ? undefined : `${label}: ${t('Invalid selection filters.')}`;
+        case 'corners':
             if (
-                record(value) &&
-                value.handles !== undefined &&
-                (!Array.isArray(value.handles) ||
-                    !value.handles.every((handle) => typeof handle === 'string' && /^[0-9A-F]+$/i.test(handle)))
-            ) {
-                return `${label}: ${t('Selection handles must be hexadecimal entity handles.')}`;
-            }
-            return selectionEmpty(selectionOf(value)) ? `${label}: ${t('choose handles, layers or types')}` : undefined;
-        case 'items': {
-            if (!Array.isArray(value) || !value.length) return `${label}: ${t('at least one text line required')}`;
-            return value.every((item) => typeof item === 'string' && item.trim())
-                ? undefined
-                : `${label}: ${t('text lines must not be empty')}`;
-        }
-        case 'cells': {
-            if (!Array.isArray(value) || !value.length) return `${label}: ${t('at least one row required')}`;
-            const width = Array.isArray(value[0]) ? value[0].length : 0;
-            return width &&
+                Array.isArray(value) &&
+                value.length &&
+                value.every((corner) => {
+                    if (!record(corner)) return false;
+                    return 'picks' in corner
+                        ? !unknownFields(corner, ['picks']) && !validateField(corner.picks, pick())
+                        : !unknownFields(corner, ['handle', 'point']) && !validateField([corner], pick(1));
+                })
+            )
+                return undefined;
+            return `${label}: ${t('Each corner needs a rectangle point or two edge picks.')}`;
+        case 'items':
+            return Array.isArray(value) &&
                 value.every(
-                    (row) =>
-                        Array.isArray(row) && row.length === width && row.every((cell) => typeof cell === 'string'),
+                    (item) =>
+                        typeof item === 'string' ||
+                        (record(item) && typeof item.catalog === 'string' && Object.keys(item).length === 1),
                 )
                 ? undefined
-                : `${label}: ${t('every row must have the same cells')}`;
+                : `${label}: ${t('Expected text or catalogue items.')}`;
+        case 'cells': {
+            if (!Array.isArray(value) || !value.length || value.length > 100)
+                return `${label}: ${t('Use 1 to 100 rows and 1 to 50 columns.')}`;
+            const width = Array.isArray(value[0]) ? value[0].length : 0;
+            return width && width <= 50 && value.every((row) => Array.isArray(row) && row.length === width)
+                ? undefined
+                : `${label}: ${t('Use a rectangular grid with 1 to 50 columns.')}`;
         }
+        case 'group':
+            return record(value)
+                ? fieldErrors(value, field.fields ?? []).join('; ') || undefined
+                : `${label}: ${t('Expected an object.')}`;
+        case 'tuple': {
+            const fields = field.fields ?? [];
+            if (Array.isArray(value) && value.length === fields.length)
+                return (
+                    fields.flatMap((member, index) => validateField(value[index], member) ?? []).join('; ') || undefined
+                );
+            return `${label}: ${t('{0} values required', fields.length)}`;
+        }
+        case 'array':
+            if (!Array.isArray(value) || (field.required && !field.empty && !value.length))
+                return `${label}: ${t('Expected a list of values.')}`;
+            return field.item
+                ? value.flatMap((item) => validateField(item, field.item!) ?? []).join('; ') || undefined
+                : undefined;
+        case 'selector': {
+            if (depth > 32) return t('Selector nesting limit exceeded');
+            if (!record(value) || typeof value.kind !== 'string' || !Object.hasOwn(TOPOLOGY_SELECTORS, value.kind))
+                return t('Unknown geometry selector');
+            const errors = fieldErrors(value, TOPOLOGY_SELECTORS[value.kind], ['kind'], depth + 1);
+            if (
+                ['top', 'bottom', 'normal', 'parallel'].includes(value.kind) &&
+                Array.isArray(value.value) &&
+                value.value.every((component) => component === 0)
+            )
+                errors.push(t('Selector axis must be nonzero.'));
+            return errors.join('\n') || undefined;
+        }
+        case 'parameterMap':
+        case 'primitiveParameters':
+            return record(value) ? undefined : `${label}: ${t('Expected an object.')}`;
         case 'layer':
-            return typeof value === 'string' && value.trim() ? undefined : `${label}: ${t('layer name required')}`;
+            return typeof value === 'string' && value.length ? undefined : `${label}: ${t('layer name required')}`;
         default:
             return undefined;
     }
 }
 
-function validateTransform(value: unknown): string | undefined {
-    if (value === undefined) return undefined;
-    if (!record(value)) return t('Transform must be an object.');
-    if (
-        value.translate !== undefined &&
-        (!Array.isArray(value.translate) || value.translate.length !== 3 || !value.translate.every(isFiniteNumber))
-    ) {
-        return t('Translation requires three finite values.');
-    }
-    if (value.rotate !== undefined) {
-        if (!Array.isArray(value.rotate)) return t('Rotation must be a list of axis and angle pairs.');
-        for (const entry of value.rotate) {
-            if (
-                !Array.isArray(entry) ||
-                entry.length !== 2 ||
-                !['X', 'Y', 'Z'].includes(String(entry[0]).toUpperCase()) ||
-                !isFiniteNumber(entry[1])
-            ) {
-                return t('Rotation requires an axis and an angle.');
-            }
-        }
-    }
-    if (value.scale !== undefined && (!isFiniteNumber(value.scale) || value.scale <= 0)) {
-        return t('Scale must be a positive number.');
-    }
-    if (value.mirror !== undefined && !['X', 'Y', 'Z'].includes(String(value.mirror).toUpperCase())) {
-        return t('Mirror axis must be X, Y or Z.');
-    }
-    return undefined;
-}
-
-export function validateCad(recipe: unknown, mode: 'create' | 'edit'): string[] {
+export function validateCad(recipe: unknown): string[] {
     if (!record(recipe) || recipe.version !== 1 || !Array.isArray(recipe.actions))
         return [t('CAD recipe v1 actions required.')];
     if (!recipe.actions.length) return [t('Add at least one operation.')];
+    const errors = [unknownFields(recipe, ['version', 'actions'])].filter((error): error is string => Boolean(error));
+    return [...errors, ...recipe.actions.flatMap(validateCadStep)];
+}
+
+export function validateCadStep(action: unknown, index: number): string[] {
     const errors: string[] = [];
-    recipe.actions.forEach((action, index) => {
-        if (!record(action) || typeof action.op !== 'string') {
-            errors.push(t('Operation {0}: {1}', index + 1, t('missing op')));
-            return;
+    if (!record(action) || typeof action.op !== 'string') {
+        return [t('Operation {0}: {1}', index + 1, t('missing op'))];
+    }
+    const operation = CAD_MAP.get(action.op);
+    if (!operation) {
+        return [t('Operation {0}: {1}', index + 1, t('Unknown operation {0}', action.op))];
+    }
+    const addError = (error: string) => errors.push(t('Operation {0}: {1}', index + 1, error));
+    const fields = operation.fields.map((field) =>
+        action.op === 'trim' && action.mode === 'segment'
+            ? field.key === 'picks'
+                ? { ...field, count: 1 }
+                : field.key === 'cutters'
+                  ? { ...field, required: true }
+                  : field
+            : field,
+    );
+    fieldErrors(action, fields, ['op']).forEach(addError);
+    if (action.op === 'trim' && 'cutters' in action && action.mode !== 'segment')
+        addError(t('Cutters require segment mode.'));
+    if (['fillet', 'chamfer'].includes(action.op) && 'picks' in action === 'corners' in action)
+        addError(t('Choose edge picks or a list of corners.'));
+    if (
+        ['requirements', 'requirements_edit'].includes(action.op) &&
+        (('items' in action && 'template' in action) ||
+            (action.op === 'requirements' && !('items' in action || 'template' in action)))
+    )
+        addError(t('Choose requirements items or a template.'));
+    if (action.op === 'table' || action.op === 'table_edit') validateTableLayout(action).forEach(addError);
+    if (
+        action.op === 'lwpolyline' &&
+        Array.isArray(action.vertices) &&
+        action.vertices.length >= 2 &&
+        action.vertices.every(
+            (vertex) => Array.isArray(vertex) && isFiniteNumber(vertex[0]) && isFiniteNumber(vertex[1]),
+        )
+    ) {
+        const vertices = action.vertices;
+        const same = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1];
+        if (vertices.slice(1).some((vertex, i) => same(vertices[i], vertex))) {
+            errors.push(
+                t('Operation {0}: {1}', index + 1, t('Polyline segments must have distinct consecutive vertices.')),
+            );
         }
-        const operation = CAD_MAP.get(action.op);
-        if (!operation || (operation.mode !== mode && operation.mode !== 'both')) {
-            errors.push(t('Operation {0}: {1}', index + 1, t('not available in this mode')));
-            return;
+        if (action.closed === true && same(vertices[0], vertices.at(-1)!)) {
+            errors.push(t('Operation {0}: {1}', index + 1, t('Closed polylines must not repeat their first vertex.')));
         }
-        for (const field of operation.fields) {
-            const spec =
-                action.op === 'trim' && action.mode === 'segment'
-                    ? field.key === 'picks'
-                        ? { ...field, count: 1 }
-                        : field.key === 'cutters'
-                          ? { ...field, required: true }
-                          : field
-                    : field;
-            const error = validateField(action[field.key], spec);
-            if (error) errors.push(t('Operation {0}: {1}', index + 1, error));
+    }
+    return errors;
+}
+
+function validateTableLayout(action: JsonRecord): string[] {
+    if (!Array.isArray(action.cells) || !Array.isArray(action.cells[0])) return [];
+    const [rows, columns] = [action.cells.length, action.cells[0].length];
+    const errors: string[] = [];
+    for (const [key, count] of [
+        ['row_heights', rows],
+        ['column_widths', columns],
+    ] as const) {
+        const values = action[key];
+        if (Array.isArray(values) && values.length !== count)
+            errors.push(t('Table dimension overrides must match the grid size.'));
+    }
+    if (Array.isArray(action.merges)) {
+        const occupied = new Set<number>();
+        for (const merge of action.merges) {
+            if (!Array.isArray(merge) || merge.length !== 4 || !merge.every(Number.isInteger)) continue;
+            const [r, c, height, width] = merge as number[];
+            if (
+                r < 0 ||
+                c < 0 ||
+                height < 1 ||
+                width < 1 ||
+                height * width === 1 ||
+                r + height > rows ||
+                c + width > columns
+            ) {
+                errors.push(t('Invalid or overlapping merged cells.'));
+                break;
+            }
+            const span = Array.from(
+                { length: height * width },
+                (_, index) => (r + Math.floor(index / width)) * columns + c + (index % width),
+            );
+            if (span.some((cell) => occupied.has(cell))) {
+                errors.push(t('Invalid or overlapping merged cells.'));
+                break;
+            }
+            if (
+                span
+                    .slice(1)
+                    .some(
+                        (cell) =>
+                            action.cells instanceof Array &&
+                            action.cells[Math.floor(cell / columns)]?.[cell % columns] !== '',
+                    )
+            ) {
+                errors.push(t('Clear the other cells before merging.'));
+                break;
+            }
+            span.forEach((cell) => occupied.add(cell));
         }
+    }
+    if (Array.isArray(action.alignments)) {
+        const occupied = new Set<string>();
+        for (const value of action.alignments) {
+            if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isInteger)) continue;
+            const [r, c] = value as number[];
+            const key = `${r},${c}`;
+            if (r < 0 || c < 0 || r >= rows || c >= columns || occupied.has(key)) {
+                errors.push(t('Invalid cell alignment.'));
+                break;
+            }
+            occupied.add(key);
+        }
+    }
+    return errors;
+}
+
+function sceneActionErrors(action: JsonRecord): string[] {
+    const errors: string[] = [];
+    if (
+        record(action.select) &&
+        ('indices' in action.select === 'selector' in action.select ||
+            (action.select.kind === 'vertex' && 'selector' in action.select))
+    )
+        errors.push(t('Choose indices or a selector. Vertices require indices.'));
+    if (action.op === 'hole') {
+        if ((action.through === true) === 'depth' in action) errors.push(t('Specify depth only for a blind hole.'));
+        if (!('thread' in action || 'diameter' in action)) errors.push(t('Plain holes require a diameter.'));
+        const kind = action.kind ?? 'simple';
+        const requirements: Record<string, (string | undefined)[]> = {
+            chamfer: ['chamfer_width', 'chamfer_angle'],
+            counterbore: ['head_diameter', 'head_depth'],
+            countersink: ['head_diameter', 'head_angle'],
+        };
+        if (kind === 'chamfer' && !('chamfer_width' in action))
+            errors.push(t('Entry chamfer requires a chamfer width.'));
+        if ((kind === 'counterbore' || kind === 'countersink') && !('head_diameter' in action))
+            errors.push(t('The selected hole type requires a head diameter.'));
+        if (kind === 'counterbore' && !('head_depth' in action)) errors.push(t('Counterbore requires a head depth.'));
+        const permitted = typeof kind === 'string' && Object.hasOwn(requirements, kind) ? requirements[kind] : [];
         if (
-            action.op === 'lwpolyline' &&
-            Array.isArray(action.vertices) &&
-            action.vertices.length >= 2 &&
-            action.vertices.every(
-                (vertex) => Array.isArray(vertex) && isFiniteNumber(vertex[0]) && isFiniteNumber(vertex[1]),
-            )
-        ) {
-            const vertices = action.vertices;
-            const same = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1];
-            if (vertices.slice(1).some((vertex, i) => same(vertices[i], vertex))) {
-                errors.push(
-                    t('Operation {0}: {1}', index + 1, t('Polyline segments must have distinct consecutive vertices.')),
-                );
-            }
-            if (action.closed === true && same(vertices[0], vertices.at(-1)!)) {
-                errors.push(
-                    t('Operation {0}: {1}', index + 1, t('Closed polylines must not repeat their first vertex.')),
-                );
-            }
+            Object.values(requirements)
+                .flat()
+                .some((key) => key && key in action && !permitted.includes(key))
+        )
+            errors.push(t('Use only the dimensions of the selected hole type.'));
+        for (const key of ['drill_angle', 'chamfer_angle', 'head_angle']) {
+            const angle = action[key];
+            if (isFiniteNumber(angle) && (angle >= 180 || angle < 0 || (angle === 0 && key !== 'drill_angle')))
+                errors.push(t('{0} requires an angle below 180 degrees.', key));
         }
-    });
+        if (action.through === true && 'drill_angle' in action)
+            errors.push(t('Through holes do not take a drill angle.'));
+    }
+    if (action.op === 'chamfer' && 'size2' in action !== 'reference_face' in action)
+        errors.push(t('Two-distance chamfer requires size2 and reference_face.'));
+    if (action.op === 'pivot' && (action.mode === 'custom') !== 'point' in action)
+        errors.push(t('Only a custom pivot takes a point.'));
+    if (action.op === 'create') {
+        if ('object' in action !== 'face' in action || ('face' in action && 'plane' in action))
+            errors.push(t('Choose a standard plane or a face on a body.'));
+        const primitive = SCENE_MAP.get(action.primitive as string);
+        if (primitive && record(action.parameters)) errors.push(...fieldErrors(action.parameters, primitive.fields));
+    }
     return errors;
 }
 
@@ -676,57 +1050,76 @@ export function validateScene(recipe: unknown): string[] {
     if (!record(recipe) || recipe.version !== 1 || !Array.isArray(recipe.objects))
         return [t('Scene recipe v1 objects required.')];
     if (!recipe.objects.length) return [t('Add at least one body.')];
-    const errors: string[] = [];
+    const errors = [unknownFields(recipe, ['version', 'objects', 'actions'])].filter((error): error is string =>
+        Boolean(error),
+    );
     const names = new Set<string>();
     recipe.objects.forEach((object, index) => {
+        const addError = (error: string) => errors.push(t('Body {0}: {1}', index + 1, error));
         if (!record(object)) {
-            errors.push(t('Body {0}: {1}', index + 1, t('invalid object')));
+            addError(t('invalid object'));
             return;
         }
         const name = typeof object.name === 'string' ? object.name.trim() : '';
-        if (!name) errors.push(t('Body {0}: {1}', index + 1, t('name required')));
-        else if (names.has(name)) errors.push(t('Body {0}: {1}', index + 1, t('duplicate name')));
-        else names.add(name);
-        const kinds = ['primitive', 'source', 'boolean'].filter((key) => object[key] !== undefined);
+        if (!name) addError(t('name required'));
+        else if (names.has(name)) addError(t('duplicate name'));
+        const kinds = ['primitive', 'source', 'boolean'].filter((key) => key in object);
         if (kinds.length !== 1) {
-            errors.push(t('Body {0}: {1}', index + 1, t('exactly one of primitive, source or boolean is required')));
+            addError(t('exactly one of primitive, source or boolean is required'));
+            return;
         }
-        if (object.primitive !== undefined) {
-            if (typeof object.primitive !== 'string') {
-                errors.push(t('Body {0}: {1}', index + 1, t('unknown primitive')));
-            } else {
-                const primitive = SCENE_MAP.get(object.primitive);
-                if (!primitive) errors.push(t('Body {0}: {1}', index + 1, t('unknown primitive')));
-                else
-                    for (const field of primitive.fields) {
-                        const error = validateField(object[field.key], field);
-                        if (error) errors.push(t('Body {0}: {1}', index + 1, error));
-                    }
+        const common = ['name', 'transform', kinds[0]];
+        let extra: string | undefined;
+        if ('primitive' in object) {
+            const primitive = SCENE_MAP.get(object.primitive as string);
+            if (!primitive) addError(t('unknown primitive'));
+            else
+                for (const field of primitive.fields) {
+                    const error = validateField(object[field.key], field);
+                    if (error) addError(error);
+                }
+            extra = unknownFields(object, [...common, ...primitiveKeys]);
+        } else if ('source' in object) {
+            if (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source)) {
+                addError(t('STEP or STL source required'));
+            } else if (object.assembly === true && /\.stl$/i.test(object.source)) {
+                addError(t('Assembly import requires STEP.'));
             }
-        }
-        if (
-            object.source !== undefined &&
-            (typeof object.source !== 'string' || !/\.(step|stp|stl)$/i.test(object.source))
-        ) {
-            errors.push(t('Body {0}: {1}', index + 1, t('STEP or STL source required')));
-        }
-        if (
-            object.boolean !== undefined &&
-            (typeof object.boolean !== 'string' || !['union', 'cut', 'intersection'].includes(object.boolean))
-        ) {
-            errors.push(t('Body {0}: {1}', index + 1, t('invalid boolean operation')));
-        }
-        if (typeof object.boolean === 'string' && ['union', 'cut', 'intersection'].includes(object.boolean)) {
+            if ('assembly' in object && typeof object.assembly !== 'boolean')
+                addError(t('Assembly must be a boolean.'));
+            extra = unknownFields(object, [...common, 'assembly']);
+        } else {
+            if (!SOLID_BOOLEANS.includes(object.boolean as string)) addError(t('invalid boolean operation'));
             for (const key of ['base', 'tool']) {
                 const reference = object[key];
-                if (typeof reference !== 'string' || !names.has(reference) || reference === name) {
-                    errors.push(t('Body {0}: {1} must reference an earlier body', index + 1, key));
-                }
+                if (typeof reference !== 'string' || !names.has(reference.trim()))
+                    addError(t('{0} must reference an earlier body', key));
             }
+            extra = unknownFields(object, [...common, 'base', 'tool']);
         }
-        const transformError = validateTransform(object.transform);
-        if (transformError) errors.push(t('Body {0}: {1}', index + 1, transformError));
+        if (extra) addError(extra);
+        const transformError = validateField(object.transform, SOLID_TRANSFORM);
+        if (transformError) addError(transformError);
+        if (name) names.add(name);
     });
+    if ('actions' in recipe) {
+        if (!Array.isArray(recipe.actions)) errors.push(t('Scene actions must be an array.'));
+        else
+            recipe.actions.forEach((action, index) => {
+                const addError = (error: string) => errors.push(t('Action {0}: {1}', index + 1, error));
+                if (!record(action) || typeof action.op !== 'string') {
+                    addError(t('missing op'));
+                    return;
+                }
+                const operation = SCENE_ACTION_MAP.get(action.op);
+                if (!operation) {
+                    addError(t('Unknown operation {0}', action.op));
+                    return;
+                }
+                fieldErrors(action, operation.fields, ['op']).forEach(addError);
+                sceneActionErrors(action).forEach(addError);
+            });
+    }
     return errors;
 }
 
@@ -759,31 +1152,25 @@ export function validateProfile(profile: unknown): string[] {
     return errors;
 }
 
-export function normalizeCad(recipe: unknown): { version: 1; actions: JsonRecord[] } {
-    const actions = (record(recipe) && Array.isArray(recipe.actions) ? recipe.actions : []).map((action) => {
-        if (!record(action) || typeof action.op !== 'string') return action;
-        const operation = CAD_MAP.get(action.op);
-        if (!operation) return action;
-        const result: JsonRecord = { op: action.op };
-        for (const field of operation.fields) {
-            const value = action[field.key];
-            if (value === undefined || value === null || value === '') continue;
-            result[field.key] = value;
-        }
-        return result;
+export function normalizeCad<T>(recipe: T): T {
+    if (!record(recipe) || !Array.isArray(recipe.actions)) return recipe;
+    let changed = false;
+    const actions = recipe.actions.map((action) => {
+        if (!record(action) || action.op !== 'lwpolyline' || !Array.isArray(action.vertices)) return action;
+        if (!action.vertices.some((vertex) => isPoint(vertex))) return action;
+        changed = true;
+        return { ...action, vertices: action.vertices.map((vertex) => (isPoint(vertex) ? [...vertex, 0] : vertex)) };
     });
-    return { version: 1, actions: actions as JsonRecord[] };
+    return changed ? { ...recipe, actions } : recipe;
 }
 
 export function publicCatalog() {
     return {
-        operations: CAD_OPERATIONS.map((operation) => ({
-            ...operation,
-            fields: operation.fields.map((field) => ({ ...field })),
-        })),
-        primitives: SCENE_PRIMITIVES.map((primitive) => ({
-            ...primitive,
-            fields: primitive.fields.map((field) => ({ ...field })),
-        })),
+        operations: CAD_OPERATIONS,
+        primitives: SCENE_PRIMITIVES,
+        sceneActions: SCENE_ACTIONS,
+        transform: SOLID_TRANSFORM,
+        contourFields: CONTOUR_SELECTION_FIELDS,
+        topologySelectors: TOPOLOGY_SELECTORS,
     };
 }

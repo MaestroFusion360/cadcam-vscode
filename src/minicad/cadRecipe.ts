@@ -1,5 +1,6 @@
 import { t } from '../localization';
 import { record } from '../model';
+import { CAD_MAP, CAD_OPERATIONS, HATCH_PATTERNS } from '../opCatalog';
 import {
     EntityPick,
     RecipeCancelled,
@@ -21,34 +22,6 @@ export interface CadRecipe {
     version: 1;
     actions: { op: string; [key: string]: unknown }[];
 }
-
-const createActions = {
-    line: 'Line',
-    circle: 'Circle',
-    arc: 'Arc',
-    rectangle: 'Rectangle',
-    lwpolyline: 'Polyline',
-    layer: 'Create or configure layer',
-    hatch: 'Hatch',
-    requirements: 'Technical requirements',
-    table: 'Table',
-    fastener: 'Standard fastener',
-} as const;
-const editActions = {
-    move: 'Move geometry',
-    rotate: 'Rotate geometry',
-    scale: 'Scale geometry',
-    mirror: 'Mirror geometry',
-    offset: 'Offset geometry',
-    join: 'Join geometry',
-    delete: 'Delete geometry',
-    trim: 'Trim geometry',
-    fillet: 'Fillet corner',
-    chamfer: 'Chamfer corner',
-    hatch_edit: 'Edit hatch',
-    requirements_edit: 'Edit technical requirements',
-    table_edit: 'Edit table cells',
-} as const;
 
 const point = async (ui: RecipePrompts, title: string) => {
     const picked = await ui.selectPoints?.(title, 1, ui.activeFile);
@@ -179,11 +152,7 @@ async function fastener(ui: RecipePrompts) {
     return { standard, size, ...(length === undefined ? {} : { length }), x, y, representation };
 }
 
-async function actionFields(
-    ui: RecipePrompts,
-    op: keyof typeof createActions | keyof typeof editActions,
-    drawing?: DrawingInfo,
-): Promise<Record<string, unknown>> {
+async function actionFields(ui: RecipePrompts, op: string, drawing?: DrawingInfo): Promise<Record<string, unknown>> {
     switch (op) {
         case 'line':
         case 'rectangle': {
@@ -234,10 +203,12 @@ async function actionFields(
         case 'requirements':
         case 'table': {
             const fields = await annotation(ui, op);
+            if (op === 'requirements') {
+                const automatic = await yesNo(ui, 'Place requirements automatically?');
+                return automatic ? fields : { ...fields, origin: await point(ui, 'Annotation origin (X Y in mm)') };
+            }
             const [x, y] = await point(ui, 'Annotation origin (X Y in mm)');
-            return op === 'table'
-                ? { ...fields, x, y, height: await number(ui, 'Table text height (mm)', positive) }
-                : { ...fields, origin: [x, y], width: await number(ui, 'Requirements width (mm)', positive) };
+            return { ...fields, x, y, height: await number(ui, 'Table text height (mm)', positive) };
         }
         case 'trim': {
             const mode = await pick(
@@ -263,9 +234,20 @@ async function actionFields(
             break;
     }
     const types =
-        op === 'hatch_edit' ? ['HATCH'] : op === 'table_edit' || op === 'requirements_edit' ? ['INSERT'] : undefined;
-    const select = await selectGeometry(ui, drawing!, { editable: true, types, closed: op === 'hatch' });
+        op === 'text_edit'
+            ? ['TEXT', 'MTEXT']
+            : op === 'table_edit' || op === 'requirements_edit'
+              ? ['INSERT']
+              : undefined;
+    const byPoint = op === 'hatch' && (await yesNo(ui, 'Pick a point inside the hatch region?'));
+    const select = await selectGeometry(ui, drawing!, {
+        editable: op !== 'hatch',
+        types,
+        closed: op === 'hatch' && !byPoint,
+    });
     switch (op) {
+        case 'text_edit':
+            return { select, text: await enter(ui, 'Text content') };
         case 'move':
             return {
                 select,
@@ -311,12 +293,18 @@ async function actionFields(
             };
         case 'hatch':
         case 'hatch_edit': {
+            const region = byPoint ? { point: await point(ui, 'Point inside region') } : {};
             const solid = await yesNo(ui, 'Use solid fill?');
-            if (solid) return { select, solid };
+            if (solid) return { select, ...region, solid };
             return {
                 select,
                 solid,
-                pattern: await enter(ui, 'Hatch pattern name (for example ANSI31)'),
+                ...region,
+                pattern: await pick(
+                    ui,
+                    'Hatch pattern',
+                    HATCH_PATTERNS.map((value) => ({ value, label: value })),
+                ),
                 scale: await number(ui, 'Hatch scale', positive),
                 angle: await number(ui, 'Hatch angle (degrees)'),
             };
@@ -353,16 +341,17 @@ export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promis
     const layers = drawing?.layers.filter((layer) => !layer.locked).map(({ name }) => name) ?? ['0'];
     const actions: CadRecipe['actions'] = [];
     do {
-        const available = { ...createActions, ...editActions };
-        const items = choices(available).filter(
-            ({ value }) => drawing || (!(value in editActions) && value !== 'hatch'),
+        const available = CAD_OPERATIONS.filter(
+            ({ fields }) => drawing || !fields.some(({ kind }) => ['selection', 'picks', 'corners'].includes(kind)),
         );
-        const op = await pick(ui, 'Add drawing action', items);
+        const op = await pick(
+            ui,
+            'Add drawing action',
+            available.map(({ op: value, label }) => ({ value, label: t(label) })),
+        );
         const fields = await actionFields(ui, op, drawing);
         if (op === 'layer' && !layers.includes(String(fields.name))) layers.push(String(fields.name));
-        const layer = ['layer', 'delete', 'hatch_edit', 'table_edit', 'requirements_edit'].includes(op)
-            ? ''
-            : await targetLayer(ui, layers);
+        const layer = CAD_MAP.get(op)?.fields.some(({ key }) => key === 'layer') ? await targetLayer(ui, layers) : '';
         actions.push({ op, ...fields, ...(layer ? { layer } : {}) });
     } while (await yesNo(ui, 'Add another drawing action?'));
     return { version: 1, actions };

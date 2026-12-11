@@ -20,7 +20,7 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 | View binary and ASCII STL models | None — built-in Three.js viewer |
 | View PDF documents | None — built-in PDF.js viewer |
 | View saved MiniCAD `.cnc` projects | None — reads saved toolpaths or the embedded DXF |
-| CAD and 3D commands, CAM operations, toolpath generation and postprocessing | MiniCAD CLI |
+| CAD and 3D recipe editing and native previews, CAM operations, toolpath generation and postprocessing | MiniCAD CLI |
 | G-code analysis, NC toolpath previews and NC/DXF exports | EGP CLI |
 | Open a CNC project in MiniCAD | MiniCAD desktop application |
 | Launch machining simulations or open an NC program in EGP | EGP desktop application; EGP CLI where required by the operation |
@@ -78,12 +78,23 @@ All commands use the `CAD/CAM:` prefix. Numeric recipe prompts use a decimal poi
 
 Commands use a compatible file from the active editor or preview as the default input. The sidebar filters file-specific MiniCAD commands by format. Use the Command Palette to pick another input file. EGP commands still take the active NC program, while batch analysis and batch export ask for a folder.
 
-### MiniCAD without a recipe file
+### CAD and 3D recipe editors
 
-1. Use **Create Drawing** to add geometry and layers, or open a DXF drawing or MiniCAD `.cnc` project and use **Edit Drawing Geometry** to select profiles, layers or entity types and apply edits. Add actions in the order MiniCAD should execute them. The recipe editor uses MLightCAD to load and display the DXF drawing, including the embedded `drawing.dxf` in a CNC project. Supported planar geometry is available for interactive editing and snapping; other entities, such as text, hatches, tables and drafting annotations, are displayed where supported by MLightCAD and are not necessarily editable. MiniCAD CLI applies the recipe and calculates the resulting geometry.
-2. Use **Build 3D Model** to specify primitives, import STEP/STL files, position bodies or combine exact bodies. Use **Extrude Closed Profiles** or **Revolve Closed Profiles** for drawing profiles. Select the outer profile and its inner boundaries to preserve holes.
-3. Use **Generate CAM Toolpaths** from a drawing or CNC project. Reuse its saved Setup and tools when available, or enter stock, tooling and machining parameters. Choose the geometry for each operation. MiniCAD validates the selection and calculates the toolpath.
-4. Choose a new output path. **Repeat Run** retains the entered recipe and lets you choose a new destination. **Use an existing recipe file** is available for CAD, CAM and 3D scenes. Custom scenarios and agent calls can continue supplying their existing `inputs.recipe` and `inputs.scene` paths.
+Use **Create Drawing** to start a CAD recipe or **Edit Drawing Geometry** to work on an existing DXF or MiniCAD `.cnc` project. MiniCAD evaluates each change and MLightCAD displays the resulting drawing. Select entities before running a command, or choose the command and pick its inputs on the canvas. Use Shift+click to select multiple entities, then press Enter or click **Done**. The parameter panel also accepts handles, layers, entity types and contour filters. When you change the inputs of an earlier step, the canvas shows the drawing as it was just before that step. **Generate dimensions** uses the current drawing in Edit Drawing Geometry and saves a separate output.
+
+Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step. To build a body from a drawing, use **Extrude Closed Profiles** or **Revolve Closed Profiles**. Select the outer profile and its inner boundaries to preserve holes.
+
+Use **JSON → Open recipe…** to reopen a version-1 CAD or scene recipe. **Save JSON** retains action order, identifiers and nested parameters. When you save a scene to a different directory, relative STEP/STL paths are adjusted to refer to the same files. **Apply** validates the current recipe in MiniCAD before the output is written.
+
+MiniCAD supplies the fastener catalogue. Technical requirements can use catalogue keys or a template. Automatic placement requires a drawing with a title block. Enter an explicit origin for other drawings.
+
+Use **Hatch** in the toolbar to add a hatch to selected boundaries or pick a point inside a region. Select a hatch, table, technical requirements block, TEXT or MTEXT on the canvas and use **Edit annotation** to change its parameters in the recipe editor. Text editing uses MiniCAD's `text_edit` action and retains the entity handle and placement. Press **Delete** to remove a selected entity from the current drawing.
+
+### CAM and saved recipes
+
+Use **Generate CAM Toolpaths** from a drawing or CNC project. Reuse its saved Setup and tools when available, or enter stock, tooling and machining parameters. Choose the geometry for each operation. MiniCAD validates the selection and calculates the toolpath.
+
+**Use an existing recipe file** is available for CAD, CAM and 3D scenes. Custom scenarios and agent calls accept file paths through `inputs.recipe` and `inputs.scene`. **Repeat Run** retains the recipe and lets you choose a new destination.
 
 ### CAD and 3D — requires MiniCAD CLI
 
@@ -92,9 +103,9 @@ Commands use a compatible file from the active editor or preview as the default 
 | Inspect Drawing | Inspect drawing geometry and properties. |
 | Create Drawing | Enter geometry and dimensions for a new drawing. |
 | Edit Drawing Geometry | Open a DXF drawing or MiniCAD CNC project in the MLightCAD-based recipe editor, select supported geometry and apply ordered edits using MiniCAD CLI. |
-| Dimension Plate Drawing | Recognize a plate and add coordinate dimensions or a dimension table. |
+| Dimension Plate Drawing | Add coordinate dimensions, a dimension table or both, with optional hole fit and thread tolerance class. |
 | Render Drawing | Export a drawing or selected sheet as SVG. |
-| Build 3D Model | Assemble primitives and imported bodies into a 3D model. |
+| Build 3D Model | Define primitives and imported bodies, then execute ordered 3D scene actions. |
 | Inspect 3D Model | Report properties of a STEP/STL file or bodies in a scene. |
 | Export 3D Model | Export a model file, scene or selected body as STEP or STL. |
 | Insert 3D Reference into CNC Project | Insert a reference mesh and, for an exact body, its projected outline. |

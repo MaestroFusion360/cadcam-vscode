@@ -141,15 +141,23 @@ export const operations = [
     mini(
         'generateDimensions',
         ['dimension'],
-        ['${source}', '--dimension-mode', '${dimensionMode}'],
+        [
+            '${source}',
+            '--dimension-mode',
+            '${dimensionMode}',
+            option('holeFit', '--hole-fit'),
+            option('threadClass', '--thread-class'),
+        ],
         { source: drawing },
         { ...project, path: 'dimensioned.dxf' },
         {
             dimensionMode: {
                 label: 'Dimension mode',
                 choices: ['coordinates', 'table', 'both'],
-                default: 'both',
+                default: 'coordinates',
             },
+            holeFit: { label: 'Hole fit', optional: true },
+            threadClass: { label: 'Thread tolerance class', optional: true },
         },
     ),
     mini(

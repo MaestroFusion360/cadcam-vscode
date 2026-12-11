@@ -1,8 +1,8 @@
 import { t } from '../localization';
 import { record, strings } from '../model';
+import type { Selection } from '../opCatalog';
+export type { Selection } from '../opCatalog';
 import { RecipeCancelled, RecipePrompts, choices, enter, pick, rows, select, textValue } from './recipePrompts';
-
-export type Selection = { handles: string[] } | { layers: string[]; types?: string[] };
 
 export interface DrawingInfo {
     layers: { name: string; count: number; types: string[]; visible: boolean; locked: boolean }[];

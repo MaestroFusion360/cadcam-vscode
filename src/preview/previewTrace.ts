@@ -3,6 +3,8 @@ import { record } from '../model';
 
 type Point = [number, number, number];
 
+// EGP v2.9.8 resolve_arc uses a 0.01 mm default radial tolerance.
+const arcTolerance = 0.01;
 const planeNormals = new Map<number, Point>([
     [17, [0, 0, 1]],
     [18, [0, 1, 0]],
@@ -44,7 +46,18 @@ function invalidGeometry(): never {
 }
 
 function arcPoints(start: Point, end: Point, arc: unknown, orientation: unknown): Point[] {
-    if (!record(arc) || !point(arc.center) || !finite(arc.sweep) || arc.sweep <= 0 || !finite(arc.plane)) {
+    if (
+        !record(arc) ||
+        !point(arc.center) ||
+        !finite(arc.radius) ||
+        arc.radius <= 0 ||
+        !finite(arc.sweep) ||
+        arc.sweep <= 0 ||
+        !finite(arc.plane) ||
+        !planeNormals.has(arc.plane) ||
+        typeof arc.clockwise !== 'boolean' ||
+        (arc.normal != null && !point(arc.normal))
+    ) {
         return invalidGeometry();
     }
     const explicit = point(arc.normal);
@@ -58,6 +71,9 @@ function arcPoints(start: Point, end: Point, arc: unknown, orientation: unknown)
         }
         normal = [dot(orientation[0], normal), dot(orientation[1], normal), dot(orientation[2], normal)];
     }
+    const normalLength = Math.hypot(...normal);
+    if (!finite(normalLength) || Math.abs(normalLength - 1) > 1e-9) return invalidGeometry();
+    normal = [normal[0] / normalLength, normal[1] / normalLength, normal[2] / normalLength];
     // EGP v2.9.8 kernel/geometry/arcs.py resolves center in physical radial XYZ.
     // Only the programmed start/end X require x_scale; never scale the center twice.
     const center = arc.center;
@@ -73,25 +89,59 @@ function arcPoints(start: Point, end: Point, arc: unknown, orientation: unknown)
     // EGP records clockwise in plane coordinates. X × Z is −Y, opposite our G18 normal.
     const direction = Boolean(arc.clockwise) !== (arc.plane === 18) ? -1 : 1;
     const sweep = arc.sweep;
-    const segments = Math.min(16384, Math.max(2, Math.ceil(sweep / (Math.PI / 60))));
+    const endOffset = subtract(end, center);
+    const axialEnd = dot(endOffset, normal);
+    const endRadial: Point = [
+        endOffset[0] - normal[0] * axialEnd,
+        endOffset[1] - normal[1] * axialEnd,
+        endOffset[2] - normal[2] * axialEnd,
+    ];
+    const startRadius = Math.hypot(...radial);
+    const endRadius = Math.hypot(...endRadial);
+    if (
+        !finite(startRadius) ||
+        !finite(endRadius) ||
+        startRadius <= 0 ||
+        endRadius <= 0 ||
+        Math.abs(startRadius - arc.radius) > arcTolerance ||
+        Math.abs(endRadius - arc.radius) > arcTolerance
+    ) {
+        return invalidGeometry();
+    }
+    function radialAt(angle: number): Point {
+        const a = Math.cos(angle);
+        const b = direction * Math.sin(angle);
+        return [radial[0] * a + tangent[0] * b, radial[1] * a + tangent[1] * b, radial[2] * a + tangent[2] * b];
+    }
+    // Both endpoints may differ from the declared radius by the native tolerance.
+    // Check the swept endpoint too, rather than silently inserting a closing chord.
+    const swept = radialAt(sweep);
+    if (!point(swept) || Math.hypot(...subtract(swept, endRadial)) > 2 * arcTolerance) return invalidGeometry();
+    // Bound the chord error of the sampled circle (separate from native endpoint
+    // tolerance). Keep the angular cap for small circles and reject oversized arcs.
+    const step = Math.min(Math.PI / 60, 4 * Math.asin(Math.sqrt(Math.min(1, arcTolerance / startRadius / 2))));
+    const segments = Math.max(2, Math.ceil(sweep / step));
+    if (!Number.isSafeInteger(segments) || segments > 16384) {
+        throw new Error(t('EGP returned a trajectory that is too large.'));
+    }
     const points = [start];
     for (let index = 1; index < segments; index++) {
         const ratio = index / segments;
-        const angle = sweep * ratio;
         const axial = axialStart + travel * ratio;
-        const a = Math.cos(angle);
-        const b = direction * Math.sin(angle);
-        points.push([
-            center[0] + radial[0] * a + tangent[0] * b + normal[0] * axial,
-            center[1] + radial[1] * a + tangent[1] * b + normal[1] * axial,
-            center[2] + radial[2] * a + tangent[2] * b + normal[2] * axial,
-        ]);
+        const r = radialAt(sweep * ratio);
+        const sample: Point = [
+            center[0] + r[0] + normal[0] * axial,
+            center[1] + r[1] + normal[1] * axial,
+            center[2] + r[2] + normal[2] * axial,
+        ];
+        if (!point(sample)) return invalidGeometry();
+        points.push(sample);
     }
     points.push(end);
     return points;
 }
 
-export function previewTrace(report: unknown, turning = false) {
+export function previewTrace(report: unknown, turning?: boolean) {
     if (!record(report) || !Array.isArray(report.motions)) {
         throw new Error(t('EGP did not return a motion trace.'));
     }
@@ -99,6 +149,10 @@ export function previewTrace(report: unknown, turning = false) {
     const maxMotions = 1_000_000;
     if (report.motions.length > maxMotions) {
         throw new Error(t('EGP returned a trajectory that is too large.'));
+    }
+    const language = traceLanguage(report);
+    if (report.motions.length && (!language || (turning !== undefined && turning !== (language === 'fanuc_turn')))) {
+        return invalidGeometry();
     }
     const cutting: number[] = [];
     const rapid: number[] = [];
@@ -133,7 +187,7 @@ export function previewTrace(report: unknown, turning = false) {
         ) {
             return invalidGeometry();
         }
-        const scale = finite(motion.x_scale) ? motion.x_scale : 1;
+        const scale = language === 'fanuc_turn' ? 0.5 : 1;
         const start = [motion.start_x, motion.start_y, motion.start_z] as Point;
         const end = [motion.end_x, motion.end_y, motion.end_z] as Point;
         start[0] *= scale;

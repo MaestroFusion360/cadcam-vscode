@@ -15,27 +15,37 @@
         <span id="mode-kind" class="subtitle"></span>
         <span id="dirty" class="dirty" hidden data-i18n="modified">modified</span>
     </div>
-    <div class="tool-group" id="geometry-tools" role="group" aria-label="Geometry" data-i18n-aria="Geometry">
+    <div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History">
+        <button type="button" class="tool" id="undo" data-i18n-title="Undo (Ctrl+Z)" data-i18n-aria="Undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H5v4"/><path d="M5 11a8 8 0 1 1 2.3 5.7"/></svg></button>
+        <button type="button" class="tool" id="redo" data-i18n-title="Redo (Ctrl+Y)" data-i18n-aria="Redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 7h4v4"/><path d="M19 11a8 8 0 1 0-2.3 5.7"/></svg></button>
+        <button type="button" class="tool" id="delete" data-i18n-title="Delete selected (Del)" data-i18n-aria="Delete" title="Delete selected (Del)" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg></button>
+    </div>
+    <div class="tool-group" id="geometry-tools" role="group" aria-label="Draw" data-i18n-aria="Draw">
         <button type="button" class="tool" data-tool="select" data-i18n-title="Select (Esc)" data-i18n-aria="Select" title="Select (Esc)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.4L10 19z"/></svg></button>
         <button type="button" class="tool active" data-tool="line" data-i18n-title="Line" data-i18n-aria="Line" title="Line" aria-label="Line"><svg viewBox="0 0 24 24"><path d="M4 20L20 4"/><circle cx="4" cy="20" r="1.5"/><circle cx="20" cy="4" r="1.5"/></svg></button>
         <button type="button" class="tool" data-tool="polyline" data-i18n-title="Polyline (Enter to finish)" data-i18n-aria="Polyline" title="Polyline (Enter to finish)" aria-label="Polyline"><svg viewBox="0 0 24 24"><path d="M3 18l5-9 5 4 8-9"/><circle cx="3" cy="18" r="1.4"/><circle cx="8" cy="9" r="1.4"/><circle cx="13" cy="13" r="1.4"/><circle cx="21" cy="4" r="1.4"/></svg></button>
         <button type="button" class="tool" data-tool="rectangle" data-i18n-title="Rectangle" data-i18n-aria="Rectangle" title="Rectangle" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14"/></svg></button>
         <button type="button" class="tool" data-tool="circle" data-i18n-title="Circle" data-i18n-aria="Circle" title="Circle" aria-label="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.2"/></svg></button>
         <button type="button" class="tool" data-tool="arc" data-i18n-title="Arc" data-i18n-aria="Arc" title="Arc" aria-label="Arc"><svg viewBox="0 0 24 24"><path d="M4 18A10 10 0 0 1 20 8"/><circle cx="4" cy="18" r="1.4"/><circle cx="20" cy="8" r="1.4"/></svg></button>
-        <button type="button" class="tool" id="fillet-tool" data-i18n-title="Fillet two edges" data-i18n-aria="Fillet" title="Fillet two edges" aria-label="Fillet"><svg viewBox="0 0 24 24"><path d="M4 20V9a5 5 0 0 1 5-5h11"/><path d="M4 20h4M15 4v4"/></svg></button>
-        <button type="button" class="tool" id="chamfer-tool" data-i18n-title="Chamfer two edges" data-i18n-aria="Chamfer" title="Chamfer two edges" aria-label="Chamfer"><svg viewBox="0 0 24 24"><path d="M4 20V10l6-6h10"/><path d="M4 20h4M16 4v4"/></svg></button>
         <button type="button" class="tool toggle" id="closed" data-i18n-title="Closed polyline" data-i18n-aria="Closed polyline" title="Closed polyline" aria-label="Closed polyline" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 5h10l4 7-4 7H7l-4-7z"/></svg></button>
     </div>
-    <div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History">
-        <button type="button" class="tool" id="undo" data-i18n-title="Undo (Ctrl+Z)" data-i18n-aria="Undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H5v4"/><path d="M5 11a8 8 0 1 1 2.3 5.7"/></svg></button>
-        <button type="button" class="tool" id="redo" data-i18n-title="Redo (Ctrl+Y)" data-i18n-aria="Redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 7h4v4"/><path d="M19 11a8 8 0 1 0-2.3 5.7"/></svg></button>
-        <button type="button" class="tool" id="delete" data-i18n-title="Delete selected (Del)" data-i18n-aria="Delete" title="Delete selected (Del)" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg></button>
+    <div class="tool-group" id="modify-tools" role="group" aria-label="Modify" hidden>
+        <button type="button" class="tool" id="fillet-tool" data-i18n-title="Fillet two edges" data-i18n-aria="Fillet" title="Fillet two edges" aria-label="Fillet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9a5 5 0 0 1 5-5h11"/><path d="M4 20h4M15 4v4"/></svg></button>
+        <button type="button" class="tool" id="chamfer-tool" data-i18n-title="Chamfer two edges" data-i18n-aria="Chamfer" title="Chamfer two edges" aria-label="Chamfer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10l6-6h10"/><path d="M4 20h4M16 4v4"/></svg></button>
+        <span id="modify-ops" class="command-ops"></span>
+    </div>
+    <div class="tool-group" id="annotation-tools" role="group" aria-label="Annotations" hidden>
+        <span id="annotation-ops" class="command-ops"></span>
+        <button type="button" class="tool" id="edit-annotation" data-i18n-title="Edit annotation" data-i18n-aria="Edit annotation" title="Edit annotation" aria-label="Edit annotation" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M14 6l4 4"/></svg></button>
+        <button type="button" class="tool" id="dimensions" data-i18n-title="Generate dimensions" data-i18n-aria="Generate dimensions" title="Generate dimensions" aria-label="Generate dimensions" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14M20 5v14M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/></svg></button>
+    </div>
+    <div class="tool-group" id="layer-tools" role="group" aria-label="Layers" hidden>
+        <span id="layer-ops" class="command-ops"></span>
     </div>
     <div class="tool-group" id="view-tools" role="group" aria-label="View" data-i18n-aria="View">
         <button type="button" class="tool toggle active" id="snap" data-i18n-title="Snap" data-i18n-aria="Snap" title="Snap" aria-label="Snap" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/></svg></button>
         <select id="grid-size" data-i18n-title="Grid size" data-i18n-aria="Grid size" title="Grid size" aria-label="Grid size"><option value="0" data-i18n="Auto">Auto</option><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
     </div>
-    <button type="button" id="native-preview" data-i18n="Preview in MiniCAD" hidden>Preview in MiniCAD</button>
     <span id="coords">0, 0</span>
 </header>
 
@@ -50,6 +60,10 @@
         </div>
         <div id="stage-hint" class="stage-hint"></div>
         <p id="geometry-warning" class="geometry-warning" role="status" hidden></p>
+        <div id="cad-pick-controls" class="cad-pick-controls" hidden>
+            <button type="button" id="cad-pick-done" class="primary" data-i18n="Done">Done</button>
+            <button type="button" id="cad-pick-cancel" data-i18n="Cancel selection">Cancel selection</button>
+        </div>
         <div id="corner" class="corner-panel" role="group" aria-labelledby="corner-title" hidden>
             <div class="corner-head">
                 <strong id="corner-title"></strong>
@@ -63,6 +77,7 @@
             </div>
         </div>
         <div class="zoom-controls">
+            <button type="button" id="cad-fix-step" class="cad-recovery" hidden></button>
             <button type="button" id="zoom-in" data-i18n-title="Zoom in" data-i18n-aria="Zoom in" aria-label="Zoom in">+</button>
             <button type="button" id="zoom-out" data-i18n-title="Zoom out" data-i18n-aria="Zoom out" aria-label="Zoom out">−</button>
             <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -82,6 +97,10 @@
         </nav>
         <section id="tab-list" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-list">
             <div class="panel-head"><span id="list-title">Steps</span><span id="item-count" class="count">0</span></div>
+            <select id="scene-list" aria-label="Scene contents" data-i18n-aria="Scene contents" hidden>
+                <option value="objects" data-i18n="Bodies">Bodies</option>
+                <option value="actions" data-i18n="Actions">Actions</option>
+            </select>
             <ol id="item-list" class="item-list"></ol>
             <p id="list-empty" class="empty" data-i18n="No operations yet.">No operations yet.</p>
             <button type="button" id="add-item" class="wide primary" data-i18n="Add operation">+ Add operation</button>
@@ -109,6 +128,7 @@
             <ul id="layer-list" class="layer-list"></ul>
             <p class="hint" data-i18n="Hide layers to exclude them from the canvas and from edge picks. Click a layer to make it current.">Hide layers to exclude them from the canvas and from edge picks. Click a layer to make it current.</p>
         </section>
+        <details id="native-report" hidden><summary data-i18n="MiniCAD report">MiniCAD report</summary><pre id="native-report-json"></pre></details>
         <footer class="footer-actions"><button type="button" id="apply" class="primary">Apply</button><button type="button" id="save" data-i18n="Save JSON">Save JSON</button><button type="button" id="cancel" data-i18n="Cancel">Cancel</button></footer>
         <p id="status" class="status" role="status" aria-live="polite"></p>
     </aside>
@@ -131,6 +151,7 @@
     </div>
 </div>
 <datalist id="layer-names"></datalist>
+<datalist id="scene-names"></datalist>
 <script src="{{script}}"></script>
 </body>
 </html>

@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, readFile, rm, stat } = require('node:fs/promises');
+const { mkdtemp, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { createCommands, miniCadCommandFormats } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { buildCadRecipe } = require('../out/minicad/cadRecipe');
@@ -13,6 +15,10 @@ const { parseDrawingInfo } = require('../out/minicad/selection');
 const { withRecipeFile, writeRecipe } = require('../out/minicad/interactive');
 const { resolveSettings } = require('../out/settings');
 const { execute } = require('../out/workflow');
+const { nativeCadPreview } = require('../out/minicad/cadPreview');
+const { nativeScenePreview, rebaseScene, validateNativeRecipe } = require('../out/minicad/nativeRecipe');
+const { publicCatalog, validateCad, validateScene } = require('../out/opCatalog');
+const { readUserPresetDefinition, saveUserPreset, loadUserPresets } = require('../out/recipeStore');
 
 const catalog = createCommands(path.resolve(__dirname, '../presets/builtin.json'), commandText);
 const drawingReport = {
@@ -532,4 +538,302 @@ test(
             assert.equal(statistics.status, 'ok', statistics.error);
             assert.ok(statistics.steps[0].report.objects[0].volume > 0);
         }),
+);
+
+test(
+    'real MiniCAD evaluates editor CAD previews, annotations, corners and dimensions',
+    {
+        skip: !process.env.CADCAM_MINICAD_LAUNCHER,
+    },
+    () =>
+        fixture(async (root) => {
+            const settings = resolveSettings(
+                root,
+                (key) => (key === 'minicad.cliPath' ? JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER) : undefined),
+                {},
+            );
+            const inspect = async (args) => {
+                const run = await execute(
+                    [{ app: 'minicad', args, cwd: root, launcher: settings.launchers.minicad }],
+                    settings,
+                    { signal: new AbortController().signal, log: () => undefined },
+                );
+                assert.equal(run.status, 'ok', run.error);
+                return run.steps[0].report;
+            };
+            // Hatch boundaries and table formatting from MiniCAD's CLI hatch and table tests.
+            const recipe = {
+                version: 1,
+                actions: [
+                    { op: 'rectangle', start: [0, 0], end: [40, 40] },
+                    { op: 'circle', center: [8, 8], radius: 3 },
+                    { op: 'hatch', pattern: 'gost_metal', select: { types: ['LWPOLYLINE', 'CIRCLE'] } },
+                    {
+                        op: 'table',
+                        cells: [
+                            ['Title', ''],
+                            ['A', 'B'],
+                        ],
+                        height: 2,
+                        column_widths: [20, 30],
+                        row_heights: [10, 15],
+                        merges: [[0, 0, 1, 2]],
+                        alignments: [[0, 0, 1]],
+                        x: 65,
+                        y: 25,
+                        rotation: 20,
+                    },
+                    { op: 'requirements', origin: [90, 20], items: [{ catalog: 'deburr' }, 'Check all edges.'] },
+                ],
+            };
+            assert.deepEqual(validateCad(recipe), []);
+            const apply = (document, output, source) =>
+                withRecipeFile(async (file) => {
+                    await writeRecipe({ kind: 'cad', field: 'recipe', value: document }, file);
+                    await inspect([
+                        'cad',
+                        'apply',
+                        ...(source ? [] : ['--new']),
+                        '--recipe',
+                        file,
+                        '-o',
+                        output,
+                        '--json',
+                        ...(source ? ['--', source] : []),
+                    ]);
+                });
+            await validateNativeRecipe(inspect, 'cad', recipe);
+            assert.ok((await nativeCadPreview(inspect, recipe, 'create')).length > 0);
+            const source = path.join(root, 'annotation-source.dxf');
+            await apply(recipe, source);
+            const original = await inspect(['inspect', '--geometry', '--json', '--', source]);
+            const [table] = original.tables;
+            const [hatch] = original.hatches;
+            const handle = original.contour_details.find(({ area }) => area === 1600).handles[0];
+            const change = {
+                version: 1,
+                actions: [
+                    { op: 'hatch_edit', select: { handles: [hatch.handle] }, pattern: 'gost_glass', angle: 15 },
+                    {
+                        op: 'table_edit',
+                        select: { handles: [table.handle] },
+                        cells: [
+                            ['New title', ''],
+                            ['C', 'D'],
+                        ],
+                    },
+                    {
+                        op: 'requirements_edit',
+                        select: { handles: [original.requirements.handle] },
+                        template: original.requirements.template,
+                    },
+                    {
+                        op: 'fillet',
+                        radius: 2,
+                        corners: [
+                            { handle, point: [1, 0] },
+                            { handle, point: [0, 39] },
+                        ],
+                    },
+                    { op: 'fastener', standard: 'ISO4017', size: 'M6', length: 20, rotation: 30, x: 150, y: 50 },
+                ],
+            };
+            assert.deepEqual(validateCad(change), []);
+            await validateNativeRecipe(inspect, 'cad', change, source);
+            const applied = path.join(root, 'annotation-applied.dxf');
+            assert.ok((await nativeCadPreview(inspect, change, 'edit', source)).length > 0);
+            await apply(change, applied, source);
+            const report = await inspect(['inspect', '--geometry', '--json', '--', applied]);
+            assert.deepEqual(report.hatches[0].boundary_tags, hatch.boundary_tags);
+            assert.equal(report.hatches[0].angle_deg, 15);
+            assert.deepEqual(report.tables[0].parameters.column_widths, [20, 30]);
+            assert.deepEqual(report.tables[0].parameters.merges, [[0, 0, 1, 2]]);
+            assert.equal(report.tables[0].parameters.cells[0][0], 'New title');
+            assert.deepEqual(report.requirements, original.requirements);
+            assert.equal(report.fasteners.length, 1);
+
+            const plate = {
+                version: 1,
+                actions: [
+                    { op: 'rectangle', start: [0, 0], end: [70, 50] },
+                    { op: 'circle', center: [25, 20], radius: 4 },
+                    { op: 'circle', center: [45, 30], radius: 4 },
+                ],
+            };
+            const drawing = path.join(root, 'plate.dxf');
+            await apply(plate, drawing);
+            const dimensioned = path.join(root, 'dimensioned.dxf');
+            const dimensions = await inspect([
+                'dimension',
+                '--dimension-mode',
+                'both',
+                '-o',
+                dimensioned,
+                '--json',
+                '--',
+                drawing,
+            ]);
+            assert.ok(dimensions.dimensions > 0);
+            const reopened = path.join(root, 'dimensioned-edited.dxf');
+            await apply(
+                { version: 1, actions: [{ op: 'layer', name: 'OTHER', lineweight: 25 }] },
+                reopened,
+                dimensioned,
+            );
+            const after = await inspect(['inspect', '--geometry', '--json', '--', reopened]);
+            assert.ok(after.layers.some((layer) => layer.types.DIMENSION > 0));
+        }),
+);
+
+test(
+    'real MiniCAD previews ordered 3D actions and preserves STEP assembly paths on reopening',
+    {
+        skip: !process.env.CADCAM_MINICAD_LAUNCHER || !process.env.CADCAM_MINICAD_SOURCE,
+    },
+    () =>
+        fixture(async (root) => {
+            const settings = resolveSettings(
+                root,
+                (key) => (key === 'minicad.cliPath' ? JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER) : undefined),
+                {},
+            );
+            const inspect = async (args) => {
+                const run = await execute(
+                    [{ app: 'minicad', args, cwd: root, launcher: settings.launchers.minicad }],
+                    settings,
+                    { signal: new AbortController().signal, log: () => undefined },
+                );
+                assert.equal(run.status, 'ok', run.error);
+                return run.steps[0].report;
+            };
+            const examples = path.join(process.env.CADCAM_MINICAD_SOURCE, 'examples', 'cli');
+            const scene = JSON.parse(await readFile(path.join(examples, 'cli-3d-workspace.json'), 'utf8'));
+            assert.deepEqual(validateScene(scene), []);
+            const { meshes, report } = await nativeScenePreview(inspect, scene);
+            assert.equal(meshes.length, 2);
+            assert.ok(meshes.every((mesh) => Buffer.from(mesh, 'base64').length > 84));
+            assert.deepEqual(
+                report.actions.map(({ op }) => op),
+                scene.actions.map(({ op }) => op),
+            );
+            const sectioned = report.objects.find(({ name }) => name === 'part');
+            assert.deepEqual(sectioned.section, ['Z', 10, true]);
+            const assembly = path.join(root, 'parts.step');
+            await inspect([
+                '3d',
+                'apply',
+                '--all',
+                '-o',
+                assembly,
+                '--json',
+                '--',
+                path.join(examples, 'cli-3d-workspace.json'),
+            ]);
+            const imported = { version: 1, objects: [{ name: 'assembly', source: 'parts.step', assembly: true }] };
+            assert.deepEqual(validateScene(imported), []);
+            const importedReport = await validateNativeRecipe(inspect, 'scene', rebaseScene(imported, root));
+            assert.equal(importedReport.objects.length, 2);
+            assert.ok(importedReport.objects.every((body) => body.assembly?.path?.length));
+
+            const hidden = {
+                ...scene,
+                actions: [
+                    ...scene.actions,
+                    ...report.objects.map(({ name }) => ({ op: 'visible', object: name, value: false })),
+                ],
+            };
+            const hiddenPreview = await nativeScenePreview(inspect, hidden);
+            assert.deepEqual(hiddenPreview.meshes, []);
+            assert.ok(hiddenPreview.report.objects.every(({ visible }) => !visible));
+            const supported = new Set(publicCatalog().sceneActions.map(({ op }) => op));
+            assert.ok(scene.actions.every(({ op }) => supported.has(op)));
+
+            // SQLite scenario storage keeps the authored recipe as a separate JSON input.
+            const file = path.join(root, 'scenario-scene.json');
+            await writeFile(file, JSON.stringify(hidden));
+            const source = { workspaceFolder: root, presetsPath: '' };
+            const preset = {
+                id: 'user-scene',
+                name: 'Scene',
+                inputs: { scene: { label: 'Scene', path: file } },
+                steps: [{ app: 'minicad', command: ['3d', 'stats'], args: ['${scene}', '--json'] }],
+            };
+            await saveUserPreset(source, preset);
+            const definition = JSON.parse(await readUserPresetDefinition(source, preset.id));
+            assert.deepEqual(definition, preset);
+            const [stored] = await loadUserPresets(source);
+            assert.deepEqual(JSON.parse(await readFile(stored.inputs.scene.path, 'utf8')), hidden);
+        }),
+);
+
+test(
+    'editor and agent field contracts match the checked-out MiniCAD source',
+    {
+        skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON,
+    },
+    async () => {
+        const script = [
+            'import json',
+            'from ezdxf.lldxf.const import VALID_DXF_LINEWEIGHT_VALUES',
+            'from app.cli.cad_recipe import CAD_FIELDS, CREATE',
+            'from app.cli.contours import FILTER_KEYS',
+            'from app.cli.solid_actions import _REQUIRED, _OPTIONAL',
+            'from app.core.solid.shapes import PRIMITIVE_PARAMETER_KEYS',
+            'from app.dxf.annotations.hatch_patterns import PATTERN_NAMES',
+            'cad = {op: list(keys) for op, keys in CAD_FIELDS.items()}',
+            'for op, keys in cad.items():',
+            '  if op not in CREATE and op not in ("layer", "fillet", "chamfer", "trim"): keys.append("select")',
+            '  if op not in ("layer", "delete", "table_edit", "hatch_edit", "requirements_edit", "text_edit"): keys.append("layer")',
+            '  if op in ("move", "rotate", "scale", "mirror"): keys.append("copy")',
+            'solids = {op: {"required": list(keys), "optional": list(_OPTIONAL.get(op, ()))} for op, keys in _REQUIRED.items()}',
+            'for op, keys in solids.items():',
+            '  if op not in ("measure", "undo", "redo", "create"): keys["required"].append("object")',
+            'print(json.dumps({"cad": cad, "solids": solids, "primitives": PRIMITIVE_PARAMETER_KEYS, "filters": FILTER_KEYS,',
+            '  "patterns": PATTERN_NAMES, "lineweights": sorted(VALID_DXF_LINEWEIGHT_VALUES)}, default=list))',
+        ].join('\n');
+        const { stdout } = await promisify(execFile)(process.env.CADCAM_MINICAD_PYTHON, ['-B', '-c', script], {
+            cwd: process.env.CADCAM_MINICAD_SOURCE,
+            encoding: 'utf8',
+        });
+        const native = JSON.parse(stdout);
+        const schema = publicCatalog();
+        const keys = (fields) => fields.map(({ key }) => key).sort();
+        const operations = Object.fromEntries(schema.operations.map(({ op, fields }) => [op, keys(fields)]));
+        assert.deepEqual(
+            operations,
+            Object.fromEntries(Object.entries(native.cad).map(([op, fields]) => [op, fields.sort()])),
+        );
+        assert.deepEqual(Object.keys(native.solids).sort(), schema.sceneActions.map(({ op }) => op).sort());
+        for (const { op, fields } of schema.sceneActions) {
+            assert.deepEqual(keys(fields.filter(({ required }) => required)), native.solids[op].required.sort(), op);
+            assert.deepEqual(keys(fields.filter(({ required }) => !required)), native.solids[op].optional.sort(), op);
+        }
+        const primitives = Object.fromEntries(schema.primitives.map(({ id, fields }) => [id, keys(fields)]));
+        assert.deepEqual(
+            primitives,
+            Object.fromEntries(Object.entries(native.primitives).map(([name, fields]) => [name, fields.sort()])),
+        );
+        assert.deepEqual(['handles', 'layers', 'types', ...keys(schema.contourFields)].sort(), native.filters.sort());
+        assert.deepEqual(
+            schema.operations
+                .find(({ op }) => op === 'hatch')
+                .fields.find(({ key }) => key === 'pattern')
+                .choices.map(({ value }) => value),
+            native.patterns,
+        );
+        assert.deepEqual(
+            schema.operations.find(({ op }) => op === 'layer').fields.find(({ key }) => key === 'lineweight').values,
+            native.lineweights,
+        );
+        const settings = resolveSettings(process.env.CADCAM_MINICAD_SOURCE, () => undefined, {});
+        const { formats } = await catalog.list(settings, {});
+        assert.deepEqual(
+            formats.cadRecipe.actions,
+            Object.fromEntries(schema.operations.map(({ op, fields }) => [op, fields])),
+        );
+        assert.deepEqual(
+            formats.sceneRecipe.actions,
+            Object.fromEntries(schema.sceneActions.map(({ op, fields }) => [op, fields])),
+        );
+    },
 );

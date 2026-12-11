@@ -4,9 +4,26 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { t } from './localization';
 import { record } from './model';
-import { nativeCadPreview } from './minicad/cadPreview';
+import {
+    migrateScene,
+    nativeScenePreview,
+    rebaseScene,
+    validateNativeRecipe,
+    withRecipeFile,
+    writeNativeRecipe,
+} from './minicad/nativeRecipe';
+import { nativeCadStage, withNativeCadPreview } from './minicad/cadPreview';
+import { annotationEditor } from './minicad/cadAnnotations';
 import { readCncDrawing } from './minicad/zip';
-import { JsonRecord, normalizeCad, publicCatalog, validateCad, validateProfile, validateScene } from './opCatalog';
+import {
+    FieldDef,
+    JsonRecord,
+    normalizeCad,
+    publicCatalog,
+    validateCad,
+    validateProfile,
+    validateScene,
+} from './opCatalog';
 
 export type EditorMode = 'create' | 'edit' | 'scene' | 'extrude' | 'revolve';
 
@@ -35,7 +52,9 @@ export interface ProfileSummary {
 
 export interface EditorHost {
     inspect(args: string[]): Promise<unknown>;
-    openPreview?(file: string): Promise<void>;
+    inspectStage?(args: string[], signal: AbortSignal): Promise<unknown>;
+    dimensions?(file: string, temporarySource?: boolean): Promise<void>;
+    workingDirectory?: string;
     workspaceFolder?: string;
 }
 
@@ -52,6 +71,48 @@ export interface EditorOptions {
  * to the English key, so a missing entry degrades gracefully but is untranslated.
  */
 const labelKeys = [
+    'Actions',
+    'Add action',
+    'Scene contents',
+    'Add visibility action',
+    'Preserve STEP assembly',
+    'Native MiniCAD result',
+    'No visible bodies in the MiniCAD result.',
+    'Schematic preview of initial primitives. Use Preview in MiniCAD for the scene result.',
+    'MiniCAD report',
+    'Inspect input topology',
+    'Inspect',
+    'Choose a body to inspect.',
+    'Reading topology from MiniCAD…',
+    'Preview inputs for this step',
+    'MiniCAD input geometry for the selected step.',
+    'Select objects in the MiniCAD result.',
+    'Select objects in the MiniCAD result before editing the drawing.',
+    'Select annotation',
+    'Edit annotation',
+    'Edit text',
+    'No selectable annotations.',
+    'The recipe changed during validation. Apply again.',
+    'Generate dimensions',
+    'Set value',
+    'Unset',
+    'Set empty list',
+    'Set cells',
+    'Add row',
+    'Add column',
+    'Remove last row',
+    'Remove last column',
+    'Row {0}, column {1}',
+    'Pick region point',
+    'Click a point inside the hatch region.',
+    'Catalogue key',
+    'Corners',
+    'Rectangle corner',
+    'Two edges',
+    'Parameter name',
+    'Clear material',
+    'Loading the MiniCAD fastener catalogue…',
+    'Enter catalogue values for MiniCAD to validate during preview and apply.',
     'Create Drawing',
     'Edit Drawing Geometry',
     'Build 3D Model',
@@ -297,6 +358,20 @@ const labelKeys = [
     'Preview in MiniCAD',
     'Return to recipe preview',
     'Calculating preview in MiniCAD…',
+    'Select objects on the drawing, then choose an operation.',
+    'Click an object to use it. Shift+click to select multiple objects.',
+    'Pick edge {0} of {1}.',
+    'Pick point {0} of 2.',
+    'Click the point on the drawing.',
+    'Select on drawing',
+    'Pick on drawing',
+    'Pick {0} on drawing',
+    'Selection filters',
+    'Selection filters (configured)',
+    'Selected objects: {0}',
+    'Edit step {0}',
+    'Cancel selection',
+    'Done',
     'The recipe changed; the preview was discarded.',
     'MiniCAD result (read-only). Return to the recipe to edit.',
     'Preview stops before step {0} ({1}). Use Preview in MiniCAD to see the result.',
@@ -314,27 +389,34 @@ function asRecord(value: unknown): JsonRecord | undefined {
     return record(value) ? value : undefined;
 }
 
+function localizedField(field: FieldDef): FieldDef {
+    return {
+        ...field,
+        label: t(field.label),
+        ...(field.help ? { help: t(field.help) } : {}),
+        ...(field.choices ? { choices: field.choices.map((choice) => ({ ...choice, label: t(choice.label) })) } : {}),
+        ...(field.fields ? { fields: field.fields.map(localizedField) } : {}),
+        ...(field.item ? { item: localizedField(field.item) } : {}),
+    };
+}
+
 function localizedCatalog() {
     const catalog = publicCatalog();
+    const localize = <T extends { label: string; fields: readonly FieldDef[]; description?: string }>(spec: T) => ({
+        ...spec,
+        label: t(spec.label),
+        fields: spec.fields.map(localizedField),
+        ...(spec.description ? { description: t(spec.description) } : {}),
+    });
     return {
-        operations: catalog.operations.map((operation) => ({
-            ...operation,
-            label: t(operation.label),
-            description: t(operation.description),
-            fields: operation.fields.map((field) => ({
-                ...field,
-                label: t(field.label),
-                ...(field.help ? { help: t(field.help) } : {}),
-                ...(field.choices
-                    ? { choices: field.choices.map((choice) => ({ ...choice, label: t(choice.label) })) }
-                    : {}),
-            })),
-        })),
-        primitives: catalog.primitives.map((primitive) => ({
-            ...primitive,
-            label: t(primitive.label),
-            fields: primitive.fields.map((field) => ({ ...field, label: t(field.label) })),
-        })),
+        operations: catalog.operations.map(localize),
+        sceneActions: catalog.sceneActions.map(localize),
+        primitives: catalog.primitives.map(localize),
+        transform: localizedField(catalog.transform),
+        contourFields: catalog.contourFields.map(localizedField),
+        topologySelectors: Object.fromEntries(
+            Object.entries(catalog.topologySelectors).map(([kind, fields]) => [kind, fields.map(localizedField)]),
+        ),
     };
 }
 
@@ -450,11 +532,18 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
     let settled = false;
     let sent = false;
     let previewRunning = false;
+    let applyRunning = false;
+    const stageController = new AbortController();
+    let approved: { id: number; result: EditorResult } | undefined;
+    const initialBase = options.host.workingDirectory ?? options.host.workspaceFolder ?? os.homedir();
+    const baseDirectory = (payload: JsonRecord) =>
+        typeof payload.base === 'string' && path.isAbsolute(payload.base) ? payload.base : initialBase;
     let resolve!: (value: EditorResult | null) => void;
 
     const finish = (value: EditorResult | null) => {
         if (settled) return;
         settled = true;
+        stageController.abort();
         subscription.dispose();
         panel.dispose();
         resolve(value);
@@ -478,6 +567,8 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                     title: titles[options.mode],
                     source: options.source ?? '',
                     locale: vscode.env.language,
+                    recipeBase: initialBase,
+                    dimensions: Boolean(options.source && options.host.dimensions),
                     labels: labels(),
                     catalog: localizedCatalog(),
                     profile: initialProfile(options),
@@ -507,19 +598,130 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                 finish(null);
                 return;
             }
+            if (payload.type === 'fastener-catalog') {
+                try {
+                    const report = await options.host.inspect(['cad', 'fasteners', '--json']);
+                    if (!record(report) || !record(report.standards))
+                        throw new Error(t('MiniCAD fastener catalogue is unavailable.'));
+                    post({ type: 'fastener-catalog', standards: report.standards });
+                } catch (error) {
+                    post({ type: 'fastener-catalog', error: error instanceof Error ? error.message : String(error) });
+                }
+                return;
+            }
+            if (payload.type === 'dimensions') {
+                const { source, host } = options;
+                const { document } = payload;
+                const { inspect, dimensions } = host;
+                if (options.mode !== 'edit' || !source || !dimensions || !record(document)) return;
+                try {
+                    if (Array.isArray(document.actions) && !document.actions.length) await dimensions(source);
+                    else
+                        await withNativeCadPreview(inspect, document, 'edit', source, (drawing) =>
+                            dimensions(drawing, true),
+                        );
+                } catch (error) {
+                    post({ type: 'invalid', message: error instanceof Error ? error.message : String(error) });
+                }
+                return;
+            }
+            if (payload.type === 'annotation' && (options.mode === 'create' || options.mode === 'edit')) {
+                const { id, handle, document } = payload;
+                if (
+                    typeof id !== 'number' ||
+                    typeof handle !== 'string' ||
+                    !/^[0-9A-F]+$/.test(handle) ||
+                    !record(document) ||
+                    !Array.isArray(document.actions)
+                )
+                    return;
+                try {
+                    const inspect = (file: string) => options.host.inspect(['inspect', '--json', '--', file]);
+                    const report = document.actions.length
+                        ? await withNativeCadPreview(
+                              options.host.inspect,
+                              document,
+                              options.mode,
+                              options.source,
+                              inspect,
+                          )
+                        : options.source && (await inspect(options.source));
+                    post({ type: 'annotation', id, ...annotationEditor(report, handle) });
+                } catch (error) {
+                    post({ type: 'annotation', id, error: error instanceof Error ? error.message : String(error) });
+                }
+                return;
+            }
+            if (payload.type === 'topology' && options.mode === 'scene') {
+                const { id, document, object, kind } = payload;
+                if (
+                    !record(document) ||
+                    typeof id !== 'number' ||
+                    typeof object !== 'string' ||
+                    (kind !== 'edge' && kind !== 'face' && kind !== 'vertex')
+                )
+                    return;
+                try {
+                    const errors = validateScene(document);
+                    if (errors.length) throw new Error(errors.join('\n'));
+                    const report = await withRecipeFile(async (file) => {
+                        await writeNativeRecipe(file, rebaseScene(document, baseDirectory(payload)));
+                        return options.host.inspect([
+                            '3d',
+                            'topology',
+                            '--object',
+                            object,
+                            '--kind',
+                            kind,
+                            '--json',
+                            '--',
+                            file,
+                        ]);
+                    });
+                    post({ type: 'topology', id, report });
+                } catch (error) {
+                    post({ type: 'topology', id, error: error instanceof Error ? error.message : String(error) });
+                }
+                return;
+            }
+            if (payload.type === 'cad-stage' && (options.mode === 'create' || options.mode === 'edit')) {
+                const { id, document } = payload;
+                if (typeof id !== 'number' || !Number.isSafeInteger(id)) return;
+                try {
+                    const inspect = (args: string[]) =>
+                        options.host.inspectStage
+                            ? options.host.inspectStage(args, stageController.signal)
+                            : options.host.inspect(args);
+                    post({
+                        type: 'cad-stage',
+                        id,
+                        ...(await nativeCadStage(inspect, document, options.mode, options.source)),
+                    });
+                } catch (error) {
+                    post({
+                        type: 'cad-stage',
+                        id,
+                        completed: 0,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                }
+                return;
+            }
             if (payload.type === 'native-preview') {
-                if (previewRunning || (options.mode !== 'create' && options.mode !== 'edit')) return;
+                if (previewRunning || options.mode !== 'scene') return;
                 const id = payload.id;
                 if (typeof id !== 'number' || !Number.isSafeInteger(id)) return;
                 previewRunning = true;
                 try {
-                    const drawing = await nativeCadPreview(
+                    const document = asRecord(payload.document);
+                    if (!document) throw new Error(t('Expected an object.'));
+                    const errors = validateScene(document);
+                    if (errors.length) throw new Error(errors.join('\n'));
+                    const result = await nativeScenePreview(
                         (args) => options.host.inspect(args),
-                        payload.document,
-                        options.mode,
-                        options.source,
+                        rebaseScene(document, baseDirectory(payload)),
                     );
-                    post({ type: 'native-preview', id, bytes: drawing.toString('base64') });
+                    post({ type: 'native-preview', id, ...result });
                 } catch (error) {
                     post({ type: 'native-preview', id, error: error instanceof Error ? error.message : String(error) });
                 } finally {
@@ -527,34 +729,48 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                 }
                 return;
             }
+            if (payload.type === 'confirm-apply') {
+                if (approved && approved.id === payload.id) finish(approved.result);
+                return;
+            }
             if (payload.type === 'apply') {
+                if (applyRunning || typeof payload.id !== 'number') return;
+                const id = payload.id;
                 const document = asRecord(payload.document);
                 if (!document) return;
-                if (options.mode === 'create' || options.mode === 'edit') {
-                    const errors = validateCad(document, options.mode);
-                    if (errors.length) {
-                        post({ type: 'invalid', message: errors.join('\n') });
-                        return;
+                approved = undefined;
+                applyRunning = true;
+                try {
+                    let result: EditorResult;
+                    let errors: string[];
+                    if (options.mode === 'create' || options.mode === 'edit') {
+                        const recipe = normalizeCad(document);
+                        errors = validateCad(recipe);
+                        result = { kind: 'cad', recipe };
+                    } else if (options.mode === 'scene') {
+                        errors = validateScene(document);
+                        result = { kind: 'scene', recipe: rebaseScene(document, baseDirectory(payload)) };
+                    } else {
+                        const profile = document as unknown as ProfileParameters;
+                        errors = validateProfile(profile);
+                        result = { kind: 'profiles', profile: normalizeProfile(profile) };
                     }
-                    finish({ kind: 'cad', recipe: normalizeCad(document) as unknown as JsonRecord });
-                    return;
-                }
-                if (options.mode === 'scene') {
-                    const errors = validateScene(document);
-                    if (errors.length) {
-                        post({ type: 'invalid', message: errors.join('\n') });
-                        return;
+                    if (errors.length) throw new Error(errors.join('\n'));
+                    if (result.kind !== 'profiles') {
+                        await validateNativeRecipe(
+                            (args) => options.host.inspect(args),
+                            result.kind,
+                            result.recipe,
+                            options.source,
+                        );
                     }
-                    finish({ kind: 'scene', recipe: document });
-                    return;
+                    approved = { id, result };
+                    post({ type: 'apply-checked', id });
+                } catch (error) {
+                    post({ type: 'apply-checked', id, error: error instanceof Error ? error.message : String(error) });
+                } finally {
+                    applyRunning = false;
                 }
-                const profile = document as unknown as ProfileParameters;
-                const errors = validateProfile(profile);
-                if (errors.length) {
-                    post({ type: 'invalid', message: errors.join('\n') });
-                    return;
-                }
-                finish({ kind: 'profiles', profile: normalizeProfile(profile) });
                 return;
             }
             if (payload.type === 'save') {
@@ -571,11 +787,16 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                     saveLabel: t('Save recipe'),
                 });
                 if (!target) return;
+                const snapshot = JSON.stringify(document);
+                const output =
+                    options.mode === 'scene'
+                        ? rebaseScene(document, baseDirectory(payload), path.dirname(target.fsPath))
+                        : normalizeCad(document);
                 await vscode.workspace.fs.writeFile(
                     target,
-                    new TextEncoder().encode(`${JSON.stringify(document, null, 2)}\n`),
+                    new TextEncoder().encode(JSON.stringify(output, null, 2) + '\n'),
                 );
-                post({ type: 'saved', path: target.fsPath });
+                post({ type: 'saved', path: target.fsPath, snapshot });
                 return;
             }
             if (payload.type === 'open') {
@@ -597,7 +818,7 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                 }
                 let parsed: unknown;
                 try {
-                    parsed = JSON.parse(text);
+                    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
                 } catch {
                     post({ type: 'invalid', message: t('The recipe file is not valid JSON.') });
                     return;
@@ -607,20 +828,18 @@ export async function openRecipeEditor(extension: vscode.Uri, options: EditorOpt
                     post({ type: 'invalid', message: t('The recipe must be CAD recipe v1 or scene recipe v1.') });
                     return;
                 }
-                const kind = Array.isArray(document.actions)
-                    ? 'cad'
-                    : Array.isArray(document.objects)
-                      ? 'scene'
+                const kind = Array.isArray(document.objects)
+                    ? 'scene'
+                    : Array.isArray(document.actions)
+                      ? 'cad'
                       : undefined;
                 if (!kind) {
                     post({ type: 'invalid', message: t('The recipe must be CAD recipe v1 or scene recipe v1.') });
                     return;
                 }
-                const errors =
-                    kind === 'cad'
-                        ? validateCad(document, options.mode === 'edit' ? 'edit' : 'create')
-                        : validateScene(document);
-                post({ type: 'loaded', kind, document, errors });
+                const recipe = kind === 'cad' ? normalizeCad(document) : migrateScene(document);
+                const errors = kind === 'cad' ? validateCad(recipe) : validateScene(recipe);
+                post({ type: 'loaded', kind, document: recipe, errors, base: path.dirname(picked[0].fsPath) });
                 return;
             }
         } catch (error) {

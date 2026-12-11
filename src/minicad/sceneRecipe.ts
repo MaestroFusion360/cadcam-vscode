@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { t } from '../localization';
+import { SCENE_PRIMITIVES } from '../opCatalog';
 import { PathField, record } from '../model';
 import {
     RecipeCancelled,
@@ -22,17 +23,10 @@ export type SceneObject = { name: string; source?: string; [key: string]: unknow
 export interface SceneRecipe {
     version: 1;
     objects: SceneObject[];
+    actions?: { op: string; [key: string]: unknown }[];
 }
 
-const primitives = {
-    box: 'Box',
-    cylinder: 'Cylinder',
-    sphere: 'Sphere',
-    cone: 'Cone',
-    torus: 'Torus',
-    prism: 'Prism',
-    pyramid: 'Pyramid',
-} as const;
+const primitives = Object.fromEntries(SCENE_PRIMITIVES.map(({ id, label }) => [id, label]));
 
 export function isModelFile(value: string) {
     return modelFile.extensions!.includes(path.extname(value).slice(1).toLowerCase());
@@ -159,7 +153,12 @@ export async function buildSceneRecipe(ui: RecipePrompts, exactOnly = false, use
                 throw new Error(exactOnly ? t('Select a STEP file.') : t('Select a STEP or STL file.'));
             }
             if (source === active) active = undefined;
-            definition = { source };
+            definition = {
+                source,
+                ...(/\.(step|stp)$/i.test(source) && (await yesNo(ui, 'Preserve STEP assembly?'))
+                    ? { assembly: true }
+                    : {}),
+            };
         }
         objects.push({ name, ...definition, ...(await placement(ui)) });
     } while (await yesNo(ui, 'Add another 3D body?'));

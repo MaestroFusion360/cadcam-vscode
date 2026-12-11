@@ -1,11 +1,10 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Invocation } from '../commands';
 import { t } from '../localization';
-import { Preset, Settings } from '../model';
+import { Preset, Settings, record } from '../model';
 import { resolveWorkingDirectory } from '../settings';
 import { Job, Prompts } from '../workflow';
+import { nativeValidationArgs, withRecipeFile, writeNativeRecipe } from './nativeRecipe';
 import { buildCadRecipe, CadRecipe } from './cadRecipe';
 import { buildCamRecipe, CamRecipe } from './camRecipe';
 import { RecipeCancelled, RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
@@ -18,6 +17,8 @@ import {
     pickDrawingContours,
 } from './selection';
 import { buildSceneRecipe, importedScene, isModelFile, modelFile, SceneRecipe } from './sceneRecipe';
+
+export { withRecipeFile };
 
 export type GeneratedRecipe =
     | { kind: 'cad'; field: 'recipe'; value: CadRecipe }
@@ -200,7 +201,7 @@ export async function prepareMiniCad(
             draft = {
                 kind: 'scene',
                 field: 'scene',
-                value: await buildSceneRecipe(ui, key === 'json-to-step', key === 'create3DModel'),
+                value: await buildSceneRecipe(ui, key === 'json-to-step', true),
             };
         } else {
             const sourceKey = spec.source;
@@ -215,23 +216,39 @@ export async function prepareMiniCad(
         }
     }
 
+    const evaluated =
+        draft?.kind === 'scene' &&
+        (draft.value.actions?.length || draft.value.objects.some(({ assembly }) => assembly === true))
+            ? await withRecipeFile(async (file) => {
+                  await writeNativeRecipe(file, draft!.value);
+                  return ui.inspect(nativeValidationArgs('scene', file));
+              })
+            : undefined;
     if (field === 'scene' && preset.parameters?.object && parameters.object === undefined) {
         const names =
-            draft?.kind === 'scene'
-                ? draft.value.objects.map(({ name }) => name)
-                : modelNames(await ui.inspect(['3d', 'stats', '--json', '--', path.resolve(cwd, inputs.scene)]));
+            evaluated !== undefined
+                ? modelNames(evaluated)
+                : draft?.kind === 'scene'
+                  ? draft.value.objects.map(({ name }) => name)
+                  : modelNames(await ui.inspect(['3d', 'stats', '--json', '--', path.resolve(cwd, inputs.scene)]));
         parameters.object = await selectBody(ui, names, directModels.has(key));
     }
     if (draft?.kind === 'scene') {
-        preset = asMeshExport(
-            preset,
-            draft.value.objects.some(
-                ({ name, source }) =>
-                    source &&
-                    path.extname(source).toLowerCase() === '.stl' &&
-                    (!parameters.object || parameters.object === name),
-            ),
-        );
+        const includesMesh =
+            record(evaluated) && Array.isArray(evaluated.objects)
+                ? evaluated.objects.some(
+                      (object: unknown) =>
+                          record(object) &&
+                          object.kind === 'stl' &&
+                          (!parameters.object || parameters.object === object.name),
+                  )
+                : draft.value.objects.some(
+                      ({ name, source }) =>
+                          source &&
+                          path.extname(source).toLowerCase() === '.stl' &&
+                          (!parameters.object || parameters.object === name),
+                  );
+        preset = asMeshExport(preset, includesMesh);
     }
     if (key === 'transfer3DToCam' && inputs.drawing === undefined) {
         const existing =
@@ -278,28 +295,9 @@ export function profileArguments(id: string, jobs: Job[], parameters: Record<str
 }
 
 export function validationArguments(draft: GeneratedRecipe, file: string, source?: string) {
-    if (draft.kind === 'scene') return;
-    return [draft.kind, 'validate', '--recipe', file, '--json', ...(source ? ['--', source] : [])];
+    return nativeValidationArgs(draft.kind, file, source);
 }
 
 export async function writeRecipe(draft: GeneratedRecipe, file: string) {
-    const json = JSON.stringify(
-        draft.value,
-        (_, value: unknown) => {
-            if (typeof value === 'number' && !Number.isFinite(value))
-                throw new Error(t('Recipe dimensions must be finite.'));
-            return value;
-        },
-        2,
-    );
-    await writeFile(file, json + '\n', { encoding: 'utf8', flag: 'wx' });
-}
-
-export async function withRecipeFile<T>(use: (file: string) => Promise<T>) {
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'cadcam-recipe-'));
-    try {
-        return await use(path.join(directory, 'recipe.json'));
-    } finally {
-        await rm(directory, { recursive: true, force: true, maxRetries: 3 });
-    }
+    await writeNativeRecipe(file, draft.value);
 }

@@ -21,6 +21,7 @@ import { PathField, RunResult, Settings, message, record, strings } from './mode
 import { launchProgram, stopRunningProcesses } from './processRunner';
 import { Job, execute, planJob, rawJob } from './workflow';
 import { assertWithinRoots } from './destinations';
+import { resolveWorkingDirectory } from './settings';
 import { registerSidebar } from './sidebar';
 import { RunReplay, repeatInvocation } from './runHistory';
 import { savePendingScenario } from './scenarioEditor';
@@ -37,6 +38,14 @@ function requireTrust() {
     }
 }
 
+async function runMiniCadInspection(args: string[], settings: Settings, cwd: string | undefined, signal: AbortSignal) {
+    const job = rawJob('minicad', args, settings, cwd);
+    const result = await execute([job], settings, { signal, log: (value) => output.append(value) });
+    if (result.status === 'cancelled') throw new RecipeCancelled();
+    if (result.status !== 'ok') throw new Error(result.error);
+    return result.steps[0]?.report;
+}
+
 async function miniCadInspect(args: string[], settings: Settings, cwd?: string) {
     return vscode.window.withProgress(
         {
@@ -49,14 +58,7 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string) 
             const subscription = token.onCancellationRequested(() => controller.abort());
             if (token.isCancellationRequested) controller.abort();
             try {
-                const job = rawJob('minicad', args, settings, cwd);
-                const result = await execute([job], settings, {
-                    signal: controller.signal,
-                    log: (value) => output.append(value),
-                });
-                if (result.status === 'cancelled') throw new RecipeCancelled();
-                if (result.status !== 'ok') throw new Error(result.error);
-                return result.steps[0]?.report;
+                return await runMiniCadInspection(args, settings, cwd, controller.signal);
             } finally {
                 subscription.dispose();
             }
@@ -67,9 +69,15 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string) 
 function editorHost(settings: Settings, cwd?: string) {
     return {
         inspect: (args: string[]) => miniCadInspect(args, settings, cwd),
-        openPreview: async (file: string) => {
-            await engineeringPreview.open(vscode.Uri.file(file), settings);
+        inspectStage: (args: string[], signal: AbortSignal) => runMiniCadInspection(args, settings, cwd, signal),
+        dimensions: async (file: string, temporarySource = false) => {
+            await vscode.commands.executeCommand(
+                'cadcam.generateDimensions',
+                { inputs: { source: file }, workspaceFolder: settings.workspaceFolder, cwd, interactive: true },
+                temporarySource,
+            );
         },
+        workingDirectory: resolveWorkingDirectory(settings, cwd),
         workspaceFolder: settings.workspaceFolder,
     };
 }
@@ -734,6 +742,7 @@ export function activate(context: vscode.ExtensionContext) {
         token?: vscode.CancellationToken,
         fromTool = false,
         repeating?: Pick<RunReplay, 'workingDirectory'>,
+        temporarySource = false,
     ): Promise<RunResult> {
         const requestValue = value instanceof vscode.Uri ? undefined : value;
         const interactive =
@@ -797,7 +806,7 @@ export function activate(context: vscode.ExtensionContext) {
                 settings,
                 async (name, jobs, directory, resolved, preset = false) => {
                     title = name;
-                    if (resolved) {
+                    if (resolved && !temporarySource) {
                         replay = { command, request: resolved, preset, workingDirectory: settings.workingDirectory };
                     }
                     if (fromTool || repeating) {
@@ -837,7 +846,11 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Palette commands and agent tools share the command catalog and the same workflow runner.
     for (const id of commandIds) {
-        context.subscriptions.push(vscode.commands.registerCommand('cadcam.' + id, (value) => invoke(id, value)));
+        context.subscriptions.push(
+            vscode.commands.registerCommand('cadcam.' + id, (value, temporarySource) =>
+                invoke(id, value, undefined, false, undefined, id === 'generateDimensions' && temporarySource === true),
+            ),
+        );
     }
     context.subscriptions.push(
         vscode.commands.registerCommand('cadcam.configureApplications', async (value) => {

@@ -18,6 +18,7 @@ import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
 import { Job, Prompts, execute, preparePreset, rawJob } from './workflow';
+import { publicCatalog } from './opCatalog';
 
 export interface Invocation extends RunOptions {
     preset?: string;
@@ -116,33 +117,19 @@ async function postprocessFilename(
 
 // Recipe formats accepted by the catalog commands. They live in the catalog so an
 // agent can author inputs without reading the MiniCAD or EGP sources.
+const recipeContracts = publicCatalog();
 const formats = {
     cadRecipe: {
         description: 'Version 1 CAD recipe for createDrawing and applyCadRecipe.',
         root: '{"version": 1, "actions": [...]}',
-        selection: '{"handles": ["AB", "AC"]} or a filter such as {"layers": ["OUTLINE"], "types": ["CIRCLE"]}',
-        actions: {
-            line: 'start [x,y], end [x,y]',
-            circle: 'center [x,y], radius',
-            arc: 'center, radius, start_angle, sweep',
-            lwpolyline: 'vertices [[x,y,bulge], ...], closed',
-            rectangle: 'start [x,y], end [x,y]',
-            hatch: 'select, optional pattern, scale, angle, solid, point',
-            hatch_edit: 'select, optional pattern, scale, angle, solid',
-            layer: 'name, optional color 1..255, lineweight, linetype, visible, locked',
-            move: 'select, delta [dx,dy], optional copy',
-            rotate: 'select, center, angle, optional copy',
-            scale: 'select, center, factor, optional copy',
-            mirror: 'select, axis [[x1,y1],[x2,y2]], optional copy',
-            offset: 'select, distance, side, optional method, corner, keep_degenerate, replace',
-            trim: 'picks, optional mode, cutters',
-            fillet: 'picks or corners, radius',
-            chamfer: 'picks or corners, distance',
-            requirements: 'items or template, optional origin, width, scale, language',
-            requirements_edit: 'select, items or template, optional origin, width, scale, language',
-            join: 'select',
-            delete: 'select',
+        selection: {
+            handles: ['Use DXF entity handles as the sole filter'],
+            layers: ['Layer names'],
+            types: ['DXF types'],
+            contourFilters: recipeContracts.contourFields,
         },
+        actions: Object.fromEntries(recipeContracts.operations.map(({ op, fields }) => [op, fields])),
+        rules: 'Lengths are in millimetres and angles are in degrees. Trim segment mode requires one pick and cutters. The other trim modes require two picks. Fillet and chamfer take picks or corners. Requirements take items or template. Native CAD validation evaluates operations in order.',
         example: {
             version: 1,
             actions: [
@@ -182,21 +169,15 @@ const formats = {
     },
     sceneRecipe: {
         description:
-            'Version 1 3D scene recipe for create3DModel, inspect3DModel, export3DModel and transfer3DToCam. A scene is built from primitives or STEP/STL sources; a scene recipe does not accept DXF. To build a solid from closed DXF profiles use minicad.3d.extrude (thickness), minicad.3d.revolve (axis and angle) or the dxf-to-step preset.',
-        root: '{"version": 1, "objects": [...]}',
-        primitives: {
-            box: 'size [x, y, z]',
-            cylinder: 'radius, height',
-            sphere: 'radius',
-            cone: 'radius, optional top_radius, height',
-            torus: 'major_radius, minor_radius',
-            prism: 'sides 3..128, radius, height',
-            pyramid: 'sides, radius, optional top_radius, height',
-        },
-        object: 'Each object has a unique name and exactly one of primitive, source (a .step, .stp or .stl path relative to the recipe) or boolean. boolean is union, cut or intersection with base and tool names of earlier objects. transform holds translate [x, y, z], rotate [["Z", 90]], mirror "X" | "Y" | "Z" and scale.',
-        units: 'Millimetres. Primitives are built on the local XY plane with +Z as the normal; transforms apply about the world origin.',
-        actions:
-            'Optional actions array edits the scene: create, boolean, transform, hole, fillet, chamfer, rectangular_array, split, diagnose and resolve. There is no extrude or 2D-profile action.',
+            'Version 1 3D scene recipe for create3DModel, inspect3DModel, export3DModel and transfer3DToCam. A scene is built from primitives or STEP/STL sources. To build a solid from closed DXF profiles use minicad.3d.extrude (thickness), minicad.3d.revolve (axis and angle) or the dxf-to-step preset.',
+        root: '{"version": 1, "objects": [...], "actions": [...]}',
+        primitives: Object.fromEntries(recipeContracts.primitives.map(({ id, fields }) => [id, fields])),
+        object: 'Each object has a unique name and one of primitive, source or boolean. Source is a STEP/STP/STL path relative to the recipe and can use assembly for STEP. A boolean specifies base and tool names of earlier objects.',
+        transform: recipeContracts.transform,
+        units: 'Millimetres and degrees. Primitives use the support plane. Transform rotations run in array order.',
+        actions: Object.fromEntries(recipeContracts.sceneActions.map(({ op, fields }) => [op, fields])),
+        topologySelectors: recipeContracts.topologySelectors,
+        rules: 'Topology IDs start at one. Feature and history indices start at zero. Inspect topology with minicad 3d topology. Choose indices or a selector. Plain holes require diameter. Threaded holes use thread.diameter and thread.pitch. Blind holes require depth. Evaluate the ordered actions with minicad 3d stats.',
         exactness:
             'Primitive and STEP sources are exact B-Rep and export as exact STEP. STL sources and STL output are triangle meshes.',
         example: { version: 1, objects: [{ name: 'block', primitive: 'box', size: [70, 50, 10] }] },
