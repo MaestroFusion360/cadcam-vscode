@@ -93,33 +93,68 @@ export async function validateNativeRecipe(
     });
 }
 
-export async function nativeScenePreview(inspect: Inspect, recipe: JsonRecord) {
+interface SceneMeshOptions {
+    separate?: boolean;
+    object?: string;
+}
+
+async function sceneMeshes(
+    inspect: Inspect,
+    source: string,
+    directory: string,
+    report: unknown,
+    { separate, object }: SceneMeshOptions = {},
+) {
+    if (!record(report) || !Array.isArray(report.objects))
+        throw new Error(t('MiniCAD did not report the scene bodies.'));
+    const direct = /\.(step|stp|stl)$/i.test(source);
+    const bodies = report.objects.filter(
+        (body: unknown): body is JsonRecord =>
+            record(body) && typeof body.name === 'string' && (object ? body.name === object : body.visible !== false),
+    );
+    const meshes: string[] = [];
+    const meshNames: (string | null)[] = [];
+    const exportMesh = async (target: string[], name: string | null) => {
+        const output = path.join(directory, 'mesh-' + meshes.length + '.stl');
+        await inspect([
+            '3d',
+            'apply',
+            ...target,
+            '-o',
+            output,
+            '--json',
+            ...(direct ? ['--source', source] : ['--', source]),
+        ]);
+        meshes.push((await readFile(output)).toString('base64'));
+        meshNames.push(name);
+    };
+    if (bodies.length > 1 && !separate && !direct && bodies.every((body) => !body.section)) {
+        await exportMesh(['--all', '--visible-only'], null);
+    } else {
+        for (const body of bodies) {
+            const name = String(body.name);
+            await exportMesh(
+                [
+                    ...(direct ? (object ? ['--object', name] : []) : ['--object', name]),
+                    ...(body.section ? ['--section'] : []),
+                ],
+                name,
+            );
+        }
+    }
+    return { meshes, meshNames, report };
+}
+
+export async function nativeScenePreview(inspect: Inspect, recipe: JsonRecord, options?: SceneMeshOptions) {
     return withRecipeFile(async (file) => {
         await writeNativeRecipe(file, recipe);
         const report = await inspect(nativeValidationArgs('scene', file));
-        if (!record(report) || !Array.isArray(report.objects))
-            throw new Error(t('MiniCAD did not report the scene bodies.'));
-        const visible = report.objects.filter(
-            (body: unknown): body is JsonRecord => record(body) && body.visible === true,
-        );
-        const exportMesh = async (target: string[], name: string) => {
-            const output = path.join(path.dirname(file), name + '.stl');
-            await inspect(['3d', 'apply', ...target, '-o', output, '--json', '--', file]);
-            return (await readFile(output)).toString('base64');
-        };
-        const meshes: string[] = [];
-        if (visible.length && visible.every((body) => !body.section)) {
-            meshes.push(await exportMesh(['--all', '--visible-only'], 'scene'));
-        } else {
-            for (const [index, body] of visible.entries()) {
-                meshes.push(
-                    await exportMesh(
-                        ['--object', String(body.name), ...(body.section ? ['--section'] : [])],
-                        String(index),
-                    ),
-                );
-            }
-        }
-        return { meshes, report };
+        return sceneMeshes(inspect, file, path.dirname(file), report, options);
     });
+}
+
+export async function nativeModelPreview(inspect: Inspect, source: string, report: unknown, object?: string) {
+    return withRecipeFile((file) =>
+        sceneMeshes(inspect, source, path.dirname(file), report, { separate: true, object }),
+    );
 }

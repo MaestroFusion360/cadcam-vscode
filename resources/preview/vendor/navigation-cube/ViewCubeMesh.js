@@ -43,20 +43,20 @@ export class ViewCubeMesh extends THREE.Object3D {
         this._bgColor = this._options.colors.main;
         this._hoverColor = this._options.colors.hover;
         this._outlineColor = this._options.colors.outline;
+        this._cubeToWorld = new THREE.Quaternion();
+        if (this._options.coordinateSystem === 'Z-up') {
+            // Cube faces use +Y up and +Z front. CAD uses +Z up and -Y front.
+            this._cubeToWorld.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+        }
 
         this._build();
     }
 
     _build() {
-        const { size, edgeSize, coordinateSystem } = this._options;
+        const { size, edgeSize } = this._options;
         const faceSize = size - edgeSize * 2;
         const faceOffset = size / 2;
         const borderSize = edgeSize;
-
-        // Apply coordinate system rotation
-        if (coordinateSystem === 'Z-up') {
-            this.rotation.x = -Math.PI / 2;
-        }
 
         // Create main faces
         const cubeFaces = this._createCubeFaces(faceSize, faceOffset);
@@ -265,20 +265,6 @@ export class ViewCubeMesh extends THREE.Object3D {
      * Set cube rotation from quaternion
      */
     setQuaternion(quaternion) {
-        const coordinateSystem = this._options.coordinateSystem;
-
-        if (coordinateSystem === 'Z-up') {
-            // Convert from Z-up camera quaternion to Y-up ViewCube
-            const zUpToYUp = new THREE.Quaternion();
-            zUpToYUp.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-            const invertedQuat = quaternion.clone().invert();
-            const finalQuat = new THREE.Quaternion();
-            finalQuat.multiplyQuaternions(invertedQuat, zUpToYUp);
-            this.setRotationFromQuaternion(finalQuat);
-        } else {
-            // Y-up system - just invert
-            const invertedQuat = quaternion.clone().invert();
-            this.setRotationFromQuaternion(invertedQuat);
-        }
+        this.quaternion.copy(quaternion).invert().multiply(this._cubeToWorld);
     }
 }

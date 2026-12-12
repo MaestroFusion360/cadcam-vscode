@@ -92,6 +92,7 @@ export class ViewCube {
 
         // Create scene and camera
         this._scene = new THREE.Scene();
+        this._worldOrientation = new THREE.Quaternion();
         // An orientation cube is a diagram, not a perspective view. An
         // orthographic frustum keeps opposite edges parallel and makes the
         // face outlines readable at every orientation.
@@ -246,8 +247,8 @@ export class ViewCube {
      * @param {THREE.Camera} camera - The main scene camera
      */
     update(camera) {
-        if (camera && camera.quaternion) {
-            this._cube.setQuaternion(camera.quaternion);
+        if (camera) {
+            this._cube.setQuaternion(camera.getWorldQuaternion(this._worldOrientation));
         }
         this._renderer.render(this._scene, this._camera);
     }

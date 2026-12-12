@@ -79,7 +79,7 @@ async function browserAssets() {
 }
 
 async function prepare() {
-    const [assets, worker] = await Promise.all([
+    const [assets, worker, dwgDecoder] = await Promise.all([
         browserAssets(),
         build({
             entryPoints: [path.join(source, 'preview-worker.mjs')],
@@ -90,8 +90,18 @@ async function prepare() {
             external: ['fs', 'path'],
             write: false,
         }),
+        build({
+            entryPoints: [path.join(source, 'dwg-to-dxf.mjs')],
+            bundle: true,
+            minify: true,
+            platform: 'node',
+            format: 'esm',
+            target: 'node22',
+            write: false,
+        }),
     ]);
     assets.set('preview-worker.js', worker.outputFiles[0].contents);
+    assets.set(path.join('cad', 'dwg-to-dxf.mjs'), dwgDecoder.outputFiles[0].contents);
     const hash = createHash('sha256');
     for (const directory of [source, resources]) {
         for (const name of readdirSync(directory, { recursive: true }).sort()) {

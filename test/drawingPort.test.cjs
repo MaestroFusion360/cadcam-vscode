@@ -1,0 +1,931 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const { execFile } = require('node:child_process');
+const { test } = require('node:test');
+
+const port = '../resources/recipe-editor/drawing-editor/';
+const layer = () => ({ color: '#e4e6eb', visible: true, locked: false });
+const line = (start, end, layer = '0') => ({
+    kind: 'line',
+    vertices: [
+        [...start, 0],
+        [...end, 0],
+    ],
+    closed: false,
+    layer,
+});
+const polygon = (points) => ({
+    kind: 'polyline',
+    vertices: points.map((point) => [...point, 0]),
+    closed: true,
+    layer: '0',
+});
+const square = (a, b) =>
+    polygon([
+        [a, a],
+        [b, a],
+        [b, b],
+        [a, b],
+    ]);
+const linePoints = (entity) => entity.vertices.map((vertex) => vertex.slice(0, 2).map((value) => +value.toFixed(7)));
+
+class Element {
+    children = [];
+    dataset = {};
+    events = {};
+    attributes = {};
+    value = '';
+    classList = {
+        toggle() {},
+        remove() {},
+    };
+    addEventListener(name, callback) {
+        this.events[name] = callback;
+    }
+    setAttribute(name, value) {
+        this.attributes[name] = value;
+    }
+    focus() {
+        globalThis.document.activeElement = this;
+    }
+    select() {}
+    showModal() {
+        this.open = true;
+    }
+    close() {
+        this.open = false;
+    }
+    setCustomValidity() {}
+    append(...children) {
+        this.children.push(...children);
+    }
+    prepend(...children) {
+        this.children.unshift(...children);
+    }
+    add(child) {
+        this.append(child);
+    }
+    replaceChildren(...children) {
+        this.children = children;
+    }
+    getContext() {
+        return { save() {}, restore() {}, measureText: (value) => ({ width: value.length }) };
+    }
+}
+
+let browserPortInstance;
+async function browserPort() {
+    if (browserPortInstance) return browserPortInstance;
+    const elements = new Map();
+    const element = (id) => {
+        if (!elements.has(id)) elements.set(id, new Element());
+        return elements.get(id);
+    };
+    globalThis.document = {
+        getElementById: element,
+        createElement: () => new Element(),
+        querySelectorAll: () => [],
+    };
+    globalThis.Option = Element;
+    globalThis.ResizeObserver = class {
+        observe() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    const { MiniCAD } = await import(port + 'app.js');
+    const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
+    browserPortInstance = {
+        tools,
+        document: MiniCAD.getDocument,
+        selection: MiniCAD.getSelection,
+        exportDXF: MiniCAD.exportDXF,
+        openDXF: MiniCAD.openDXF,
+        element,
+        load(entities = [], layers = { 0: layer() }) {
+            for (const [id, value] of Object.entries({
+                value: 5,
+                value2: 0,
+                sweep: 90,
+                count: 6,
+                rows: 3,
+                'arc-side': 1,
+                'spacing-x': 10,
+                'spacing-y': 10,
+                'center-x': 0,
+                'center-y': 0,
+                text: '',
+                gridStep: 10,
+                'measure-kind': 'distance',
+                'offset-corner': 'round',
+            }))
+                element(id).value = String(value);
+            for (const id of ['copy', 'solid', 'trim-both']) element(id).checked = false;
+            element('rotate-items').checked = true;
+            MiniCAD.load({ entities: entities.map((entity, i) => ({ id: i + 1, ...entity })), layers });
+        },
+        tool(name) {
+            const button = tools.find((item) => item.dataset.mode === name);
+            assert.ok(button, name);
+            button.onclick();
+        },
+        points(points) {
+            const field = element('coordinate');
+            for (const point of points) {
+                field.value = point.join(',');
+                field.events.keydown({ key: 'Enter', target: field, preventDefault() {} });
+            }
+        },
+        click(id) {
+            element(id).onclick();
+        },
+    };
+    return browserPortInstance;
+}
+
+const construction = [
+    [
+        'Line',
+        [
+            [1, 2],
+            [4, 6],
+        ],
+        'line',
+    ],
+    [
+        'Horizontal',
+        [
+            [1, 2],
+            [4, 6],
+        ],
+        'line',
+    ],
+    [
+        'Vertical',
+        [
+            [1, 2],
+            [4, 6],
+        ],
+        'line',
+    ],
+    [
+        'Polyline',
+        [
+            [0, 0],
+            [20, 0],
+            [20, 10],
+        ],
+        'polyline',
+    ],
+    [
+        'Rectangle',
+        [
+            [0, 0],
+            [20, 10],
+        ],
+        'polyline',
+    ],
+    [
+        'Rectangle from center',
+        [
+            [0, 0],
+            [20, 10],
+        ],
+        'polyline',
+    ],
+    [
+        'Regular polygon',
+        [
+            [0, 0],
+            [20, 0],
+        ],
+        'polyline',
+    ],
+    [
+        'Circle',
+        [
+            [0, 0],
+            [20, 0],
+        ],
+        'circle',
+    ],
+    [
+        'Circle 2 points',
+        [
+            [-20, 0],
+            [20, 0],
+        ],
+        'circle',
+    ],
+    [
+        'Circle 3 points',
+        [
+            [-20, 0],
+            [0, 20],
+            [20, 0],
+        ],
+        'circle',
+    ],
+    [
+        'Arc 3 points',
+        [
+            [-20, 0],
+            [0, 20],
+            [20, 0],
+        ],
+        'arc',
+    ],
+    [
+        'Arc 2 points + R',
+        [
+            [-2, 0],
+            [2, 0],
+        ],
+        'arc',
+    ],
+    ['Arc angles', [[0, 0]], 'arc'],
+    [
+        'Ellipse',
+        [
+            [0, 0],
+            [20, 0],
+            [3, 10],
+        ],
+        'ellipse',
+    ],
+    [
+        'Spline',
+        [
+            [0, 0],
+            [10, 5],
+            [20, 5],
+            [30, 0],
+        ],
+        'spline',
+    ],
+    ['Point', [[1, 2]], 'point'],
+];
+
+test('all 40 drawing toolbar tools execute through their normal controls', async (t) => {
+    const ui = await browserPort();
+    const passed = new Set();
+    const scenario = async (command, run) => {
+        await t.test(command, () => {
+            run();
+            passed.add(command);
+        });
+    };
+    const entities = () => ui.document().entities;
+    const status = () => ui.element('status').textContent;
+    for (const [command, points, kind] of construction) {
+        await scenario(command, () => {
+            ui.load();
+            ui.tool(command);
+            ui.points(points);
+            if (['Polyline', 'Spline'].includes(command)) ui.click('apply');
+            assert.equal(entities().length, 1, status());
+            assert.equal(entities()[0].kind, kind);
+            if (command === 'Horizontal')
+                assert.deepEqual(linePoints(entities()[0]), [
+                    [1, 2],
+                    [4, 2],
+                ]);
+            if (command === 'Vertical')
+                assert.deepEqual(linePoints(entities()[0]), [
+                    [1, 2],
+                    [1, 6],
+                ]);
+        });
+    }
+    for (const command of ['Parallel line', 'Perpendicular line', 'Tangent line']) {
+        await scenario(command, () => {
+            ui.load();
+            ui.tool(command === 'Tangent line' ? 'Circle' : 'Line');
+            ui.points([
+                [0, 0],
+                [20, 0],
+            ]);
+            ui.tool(command);
+            ui.points([[10, 0].map((n) => (command === 'Tangent line' ? n * 2 : n)), [24, 0]]);
+            assert.equal(entities().length, 2, status());
+            assert.equal(entities()[1].kind, 'line');
+            const expected =
+                command === 'Parallel line'
+                    ? [
+                          [24, 0],
+                          [29, 0],
+                      ]
+                    : command === 'Perpendicular line'
+                      ? [
+                            [24, 0],
+                            [24, 5],
+                        ]
+                      : [
+                            [20, 0],
+                            [20, 5],
+                        ];
+            assert.deepEqual(linePoints(entities()[1]), expected);
+        });
+    }
+
+    for (const [command, points, expected] of [
+        [
+            'Move',
+            [
+                [0, 0],
+                [4, 5],
+            ],
+            [
+                [5, 5],
+                [9, 5],
+            ],
+        ],
+        [
+            'Rotate',
+            [
+                [0, 0],
+                [1, 0],
+                [0, 1],
+            ],
+            [
+                [0, 1],
+                [0, 5],
+            ],
+        ],
+        [
+            'Scale',
+            [
+                [0, 0],
+                [1, 0],
+                [3, 0],
+            ],
+            [
+                [3, 0],
+                [15, 0],
+            ],
+        ],
+        [
+            'Mirror',
+            [
+                [0, 0],
+                [0, 5],
+            ],
+            [
+                [-1, 0],
+                [-5, 0],
+            ],
+        ],
+    ]) {
+        await scenario(command, () => {
+            ui.load([line([1, 0], [5, 0])]);
+            ui.click('all');
+            ui.tool(command);
+            if (command === 'Mirror') assert.equal(ui.element('copy').checked, true);
+            ui.points(points);
+            assert.equal(entities().length, command === 'Mirror' ? 2 : 1, status());
+            assert.deepEqual(linePoints(entities().at(-1)), expected);
+            if (command === 'Mirror')
+                assert.deepEqual(linePoints(entities()[0]), [
+                    [1, 0],
+                    [5, 0],
+                ]);
+        });
+    }
+    await scenario('Offset', () => {
+        ui.load([line([0, 0], [30, 0])]);
+        ui.tool('Offset');
+        ui.points([
+            [10, 0],
+            [10, 10],
+        ]);
+        assert.equal(entities().length, 2, status());
+        assert.deepEqual(linePoints(entities()[1]), [
+            [0, 5],
+            [30, 5],
+        ]);
+        ui.load([square(0, 20)]);
+        ui.tool('Offset');
+        ui.points([
+            [9, 0],
+            [9, -10],
+        ]);
+        assert.equal(entities()[1].vertices.filter((vertex) => vertex[2] !== 0).length, 4);
+    });
+    await scenario('Trim', () => {
+        ui.load([line([0, 0], [20, 0]), line([10, -10], [10, 10])]);
+        ui.tool('Trim');
+        ui.points([
+            [2, 0],
+            [10, 7],
+        ]);
+        assert.deepEqual(linePoints(entities().at(-1)), [
+            [0, 0],
+            [10, 0],
+        ]);
+    });
+    await scenario('Trim segment', () => {
+        ui.load([line([0, 0], [30, 0]), line([10, -10], [10, 10]), line([20, -10], [20, 10])]);
+        ui.tool('Trim segment');
+        ui.points([[15, 0]]);
+        assert.deepEqual(entities().slice(-2).map(linePoints), [
+            [
+                [0, 0],
+                [10, 0],
+            ],
+            [
+                [20, 0],
+                [30, 0],
+            ],
+        ]);
+    });
+    await scenario('Break element', () => {
+        ui.load([line([0, 0], [30, 0])]);
+        ui.tool('Break element');
+        ui.points([[10, 0]]);
+        assert.deepEqual(entities().map(linePoints), [
+            [
+                [0, 0],
+                [10, 0],
+            ],
+            [
+                [10, 0],
+                [30, 0],
+            ],
+        ]);
+    });
+    await scenario('Join', () => {
+        ui.load([line([0, 0], [10, 0]), line([10, 0], [10, 20])]);
+        ui.click('all');
+        ui.tool('Join');
+        assert.equal(entities().length, 1, status());
+        assert.deepEqual(linePoints(entities()[0]), [
+            [0, 0],
+            [10, 0],
+            [10, 20],
+        ]);
+        ui.load([line([0, 0], [10, 0]), line([10, 0], [20, 0], 'other')], { 0: layer(), other: layer() });
+        ui.click('all');
+        ui.tool('Join');
+        assert.equal(entities().length, 2);
+        assert.match(status(), /same layer/);
+    });
+    for (const command of ['Fillet', 'Chamfer']) {
+        await scenario(command, () => {
+            ui.load([line([0, 0], [30, 0]), line([30, 0], [30, 30])]);
+            ui.tool(command);
+            ui.points([
+                [5, 0],
+                [30, 25],
+            ]);
+            assert.equal(entities().length, 3, status());
+            assert.equal(entities()[2].kind, command === 'Fillet' ? 'arc' : 'line');
+            assert.deepEqual(linePoints(entities()[0]), [
+                [0, 0],
+                [25, 0],
+            ]);
+        });
+    }
+    await scenario('Rectangular Array', () => {
+        ui.load([line([0, 0], [5, 0])]);
+        ui.click('all');
+        ui.tool('Rectangular Array');
+        ui.element('count').value = '1';
+        ui.element('rows').value = '2';
+        ui.click('apply');
+        assert.equal(entities().length, 2, status());
+        assert.deepEqual(linePoints(entities()[1]), [
+            [0, 10],
+            [5, 10],
+        ]);
+    });
+    await scenario('Circular Array', () => {
+        ui.load([line([10, 0], [20, 0])]);
+        ui.click('all');
+        ui.tool('Circular Array');
+        ui.element('count').value = '3';
+        ui.element('sweep').value = '180';
+        ui.points([[0, 0]]);
+        assert.equal(entities().length, 1, 'Moving the center should not apply the array');
+        ui.click('apply');
+        assert.deepEqual(entities().slice(1).map(linePoints), [
+            [
+                [0, 10],
+                [0, 20],
+            ],
+            [
+                [-10, 0],
+                [-20, 0],
+            ],
+        ]);
+    });
+    await scenario('Delete', () => {
+        ui.load([line([0, 0], [20, 20])]);
+        ui.click('all');
+        ui.tool('Delete');
+        assert.equal(entities().length, 0, status());
+        ui.click('undo');
+        assert.equal(entities().length, 1);
+        ui.click('redo');
+        assert.equal(entities().length, 0);
+    });
+
+    await scenario('Text', () => {
+        ui.load();
+        ui.tool('Text');
+        ui.points([
+            [1, 2],
+            [65, 20],
+        ]);
+        assert.equal(ui.element('text-dialog').open, true);
+        assert.equal(globalThis.document.activeElement, ui.element('text-content'));
+        assert.equal(entities().length, 0);
+        ui.element('text-content').value = 'Втулка\n{тип A} \\P';
+        ui.element('text-alignment').value = 'center';
+        ui.element('text-form').onsubmit({ preventDefault() {} });
+        assert.equal(ui.element('text-dialog').open, false);
+        assert.equal(entities()[0]?.text, 'Втулка\n{тип A} \\P', status());
+        assert.deepEqual(entities()[0].p, [1, 20]);
+        assert.equal(entities()[0].width, 64);
+        assert.equal(entities()[0].height, 5);
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].text, 'Втулка\n{тип A} \\P');
+        assert.equal(entities()[0].align, 'center');
+        assert.deepEqual(entities()[0].p, [1, 20]);
+        ui.tool('Text');
+        ui.points([
+            [20, 30],
+            [65, 45],
+        ]);
+        ui.element('text-cancel').onclick();
+        assert.equal(entities().length, 1);
+    });
+    await scenario('Hatch', () => {
+        ui.load([square(0, 20), square(5, 8), line([10, 0], [10, 20])]);
+        ui.tool('Hatch');
+        ui.points([[2, 10]]);
+        const hatch = entities().at(-1);
+        assert.equal(hatch.kind, 'hatch', status());
+        assert.equal(hatch.loops.length, 2);
+        assert.ok(hatch.loops[0].vertices.every(([x]) => x <= 10));
+    });
+    for (const [command, kind] of [
+        ['Dimension', 'aligned'],
+        ['Horizontal dimension', 'horizontal'],
+        ['Vertical dimension', 'vertical'],
+    ]) {
+        await scenario(command, () => {
+            ui.load();
+            ui.tool(command);
+            ui.points([
+                [1, 2],
+                [12, 14],
+                [20, 25],
+            ]);
+            assert.equal(entities()[0]?.dim, kind, status());
+            assert.equal(entities()[0].height, 5);
+            assert.equal(entities()[0].arrowSize, 1.25);
+            assert.equal(entities()[0].arrowWidth, 1.25 / 3);
+        });
+    }
+    await scenario('Leader', () => {
+        ui.load();
+        ui.tool('Leader');
+        ui.points([
+            [0, 0],
+            [15, 20],
+            [30, 25],
+        ]);
+        assert.equal(ui.element('text-dialog').open, true);
+        assert.equal(globalThis.document.activeElement, ui.element('text-content'));
+        assert.equal(entities().length, 0);
+        ui.element('text-content').value = 'Выноска';
+        ui.element('text-form').onsubmit({ preventDefault() {} });
+        assert.equal(entities()[0]?.kind, 'leader', status());
+        assert.deepEqual(entities()[0].points[2], [30, 20]);
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0]?.kind, 'leader');
+        assert.equal(entities()[0].text, 'Выноска');
+    });
+    await scenario('Measure', () => {
+        ui.load();
+        ui.tool('Measure');
+        ui.points([
+            [0, 0],
+            [3, 4],
+        ]);
+        assert.match(status(), /Distance 5 mm/);
+        assert.equal(entities().length, 0);
+        ui.load([square(0, 10)]);
+        ui.tool('Measure');
+        ui.element('measure-kind').value = 'area';
+        ui.points([[5, 0]]);
+        assert.match(status(), /Area 100 mm²/);
+    });
+    const commands = ui.tools.map((item) => item.dataset.mode).sort();
+    assert.equal(commands.length, 40);
+    assert.deepEqual([...passed].sort(), commands);
+});
+
+test('drawing snap buttons and point priorities match MiniCAD', async () => {
+    const ui = await browserPort();
+    const { createSnapIndex, snapAt, snapButtons } = await import(port + 'snap-index.js');
+    const buttons = ui.element('snap-tools').children;
+    assert.deepEqual(
+        buttons.map(({ dataset }) => dataset.snap),
+        snapButtons.map(([name]) => name),
+    );
+    const states = () => buttons.slice(0, 7).map(({ attributes }) => attributes['aria-pressed']);
+    assert.ok(states().every((state) => state === 'true'));
+    buttons.at(-1).onclick();
+    assert.ok(states().every((state) => state === 'false'));
+    buttons.at(-2).onclick();
+    assert.ok(states().every((state) => state === 'true'));
+    assert.equal(ui.element('grid').checked, true);
+
+    const geometry = [line([0, 0], [10, 0]), line([3, -5], [3, 5]), { kind: 'point', p: [5, 0] }];
+    const index = createSnapIndex(geometry);
+    const snap = (point, kinds, gridStep = 0) => snapAt(index, point, 0.75, new Set(kinds), [], gridStep);
+    assert.deepEqual(snap([5, 0.2], ['Points', 'Midpoints']), { kind: 'Points', point: [5, 0] });
+    assert.deepEqual(snap([5, 0.2], ['Midpoints']), { kind: 'Midpoints', point: [5, 0] });
+    assert.equal(snap([5, 0.2], ['Ends']), null);
+    assert.deepEqual(snap([3.2, 0.2], ['Intersections']), { kind: 'Intersections', point: [3, 0] });
+    assert.deepEqual(snap([7, 0.2], ['Nearest']), { kind: 'Nearest', point: [7, 0] });
+    assert.deepEqual(snap([15, -5], ['Grid'], 10), { kind: 'Grid', point: [20, 0] });
+    assert.equal(snap([15, -5], ['Grid']), null);
+    const ellipseIndex = createSnapIndex([
+        { kind: 'ellipse', center: [0, 0], major: [10, 0], ratio: 0.5 },
+        line([5, 2], [5, 7]),
+    ]);
+    const intersection = snapAt(ellipseIndex, [5, 4], 0.75, new Set(['Intersections']), [], 0);
+    assert.equal(intersection.kind, 'Intersections');
+    assert.ok(Math.abs(intersection.point[1] - (5 * Math.sqrt(3)) / 2) < 1e-10);
+    const nearest = snapAt(ellipseIndex, [0, 5.3], 0.75, new Set(['Nearest']), [], 0);
+    assert.equal(nearest.kind, 'Nearest');
+    assert.ok(Math.hypot(nearest.point[0], nearest.point[1] - 5) < 1e-6);
+});
+
+test('drawing units convert input and dimensions without changing the saved DXF units', async () => {
+    const ui = await browserPort();
+    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
+    const units = ui.element('drawing-units');
+    const choose = (value) => units.onchange({ target: { value } });
+    ui.load();
+    choose('in');
+    assert.ok(Math.abs(Number(ui.element('gridStep').value) * 25.4 - 10) < 1e-10);
+    ui.tool('Line');
+    ui.points([
+        [0, 0],
+        [1, 0],
+    ]);
+    assert.deepEqual(linePoints(ui.document().entities[0]), [
+        [0, 0],
+        [25.4, 0],
+    ]);
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [1, 0],
+        [0.5, 0.5],
+    ]);
+    const drawing = readDxfDocument(ui.exportDXF());
+    assert.equal(drawing.units, 4);
+    assert.match(tagValue(drawing.entities[1].tags, 1), /1 in/);
+    choose('mm');
+    assert.deepEqual(linePoints(ui.document().entities[0]), [
+        [0, 0],
+        [25.4, 0],
+    ]);
+
+    ui.load([line([0, 0], [1, 0])]);
+    ui.openDXF(ui.exportDXF().replace(/(\$INSUNITS\n70\n)4\n/, (_, header) => header + '1\n'));
+    assert.equal(readDxfDocument(ui.exportDXF()).units, 1);
+    ui.tool('Line');
+    ui.points([
+        [0, 25.4],
+        [50.8, 25.4],
+    ]);
+    assert.deepEqual(linePoints(ui.document().entities[1]), [
+        [0, 1],
+        [2, 1],
+    ]);
+    assert.equal(readDxfDocument(ui.exportDXF()).units, 1);
+});
+
+test('linear dimensions retain their native DXF entities, style and distinct graphics blocks when extended', async () => {
+    const ui = await browserPort();
+    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [30, 0],
+        [15, 12],
+    ]);
+    const first = ui.exportDXF();
+    ui.openDXF(first);
+    const entity = ui.document().entities[0];
+    assert.equal(entity.kind, 'dimension');
+    assert.equal(entity.height, 5);
+    assert.equal(entity.arrowSize, 1.25);
+    ui.tool('Vertical dimension');
+    ui.points([
+        [35, 0],
+        [35, 30],
+        [45, 15],
+    ]);
+    const drawing = readDxfDocument(ui.exportDXF());
+    assert.deepEqual(
+        drawing.entities.map(({ type }) => type),
+        ['DIMENSION', 'DIMENSION'],
+    );
+    assert.deepEqual(
+        drawing.entities.map(({ tags }) => tagValue(tags, 2)),
+        ['*D1', '*D2'],
+    );
+    assert.deepEqual([...drawing.blocks.keys()], ['*D1', '*D2']);
+    assert.deepEqual(
+        drawing.blocks.get('*D2').entities.map(({ type }) => type),
+        ['LINE', 'LINE', 'LINE', 'SOLID', 'SOLID', 'MTEXT'],
+    );
+    assert.equal(drawing.blockTable.entries.length, 2);
+});
+
+test('dimension tolerances can be set, edited after reopening and saved as a native DXF inscription', async () => {
+    const ui = await browserPort();
+    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
+    const { annotationData } = await import(port + 'annotation-data.js');
+    const setTolerance = (format, upper, lower) => {
+        ui.element('tolerance-format').value = format;
+        ui.element('tolerance-upper').value = String(upper);
+        ui.element('tolerance-lower').value = String(lower);
+        ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+        assert.equal(ui.element('tolerance-dialog').open, false, ui.element('tolerance-error').textContent);
+    };
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.click('tolerance-setup');
+    setTolerance('deviations', 0.02, -0.01);
+    ui.points([
+        [0, 0],
+        [30, 0],
+        [15, 10],
+    ]);
+    const first = ui.exportDXF();
+    ui.openDXF(first);
+    assert.deepEqual(ui.document().entities[0].tolerance, { format: 'deviations', upper: 0.02, lower: -0.01 });
+    ui.click('all');
+    ui.element('properties')
+        .children.find((element) => element.textContent === 'Edit tolerance')
+        .onclick();
+    setTolerance('symmetric', 0.15, 0);
+    const changed = readDxfDocument(ui.exportDXF());
+    const entity = changed.entities[0];
+    assert.equal(entity.type, 'DIMENSION');
+    assert.equal(annotationData(entity.tags).parameters.lower, -0.15);
+    assert.match(tagValue(entity.tags, 1), /30 ±0\.15/u);
+    const block = changed.blocks.get(tagValue(entity.tags, 2));
+    assert.equal(block.entities.filter(({ type }) => type === 'LINE').length, 3);
+    assert.match(tagValue(block.entities.at(-1).tags, 1), /30 ±0\.15/u);
+});
+
+test(
+    'construction results match the checked-out MiniCAD core',
+    {
+        skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON,
+    },
+    async () => {
+        const { Construction } = await import(port + 'construction.js');
+        const cases = construction
+            .filter(([command]) => command !== 'Point')
+            .map(([command, points]) => [
+                command,
+                points,
+                {
+                    value: 5,
+                    start_angle: 220,
+                    sweep: -95,
+                    count: 6,
+                    side: -1,
+                },
+            ]);
+        const script = [
+            'import json, sys',
+            'from app.core.operations.construction import ConstructionParameters, geometry_spec',
+            'cases = json.loads(sys.argv[1])',
+            'print(json.dumps([geometry_spec(mode, points, ConstructionParameters(**params)) for mode, points, params in cases]))',
+        ].join('\n');
+        const { stdout } = await promisify(execFile)(
+            process.env.CADCAM_MINICAD_PYTHON,
+            ['-B', '-c', script, JSON.stringify(cases)],
+            {
+                cwd: path.resolve(process.env.CADCAM_MINICAD_SOURCE),
+            },
+        );
+        const normalize = (value) =>
+            Array.isArray(value) ? value.map(normalize) : typeof value === 'number' ? +value.toFixed(7) : value;
+        const expected = JSON.parse(stdout);
+        cases.forEach(([mode, points, parameters], index) => {
+            assert.deepEqual(
+                normalize(
+                    Construction.geometry_spec(mode, points, new Construction.ConstructionParameters(parameters)),
+                ),
+                normalize(expected[index]),
+                mode,
+            );
+        });
+    },
+);
+
+test(
+    'editing, hatch regions, leader and both arrays agree with MiniCAD on reference cases',
+    {
+        skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON,
+    },
+    async () => {
+        const [{ Geometry: G }, { hatchRegion }, { leaderParts }, { circularArrayAngles, rectangularArrayOffsets }] =
+            await Promise.all(
+                ['geometry.js', 'hatch-region.js', 'leader.js', 'array.js'].map((file) => import(port + file)),
+            );
+        const script = [
+            'import json',
+            'from types import SimpleNamespace as NS',
+            'from app.core.geometry.contour_model import Contour, Segment',
+            'from app.core.geometry.contours import offset_contour',
+            'from app.core.geometry.editing import break_contour, corner_between_lines, corner_connector, join_open_corner, remove_segment_interval, trim_segment_to_segment',
+            'from app.core.geometry.regions import region_at_point',
+            'from app.core.leaders import leader_geometry',
+            'from app.ui.operations.workflow import CommandController',
+            'S = Segment',
+            'first, cutter = S((0,0),(30,0)), S((10,-10),(10,10))',
+            'trimmed = trim_segment_to_segment(first,cutter,(5,0))',
+            'cut = remove_segment_interval(first,[cutter,S((20,-10),(20,10))],(15,0))',
+            'open_line = Contour(((0,0,0),(30,0,0)),False)',
+            'connected = join_open_corner(open_line, Contour(((30,0,0),(30,30,0)),False))',
+            'corner = lambda fillet: corner_connector(corner_between_lines(first,S((30,0),(30,30)),(5,0),(30,25),5,fillet=fillet))',
+            'square = lambda a,b: Contour(((a,a,0),(b,a,0),(b,b,0),(a,b,0)),True)',
+            'hatch = region_at_point([*square(0,20).segments(),*square(5,8).segments(),S((10,0),(10,20))],(2,10))',
+            'spin = lambda n: NS(value=lambda:n)',
+            'fields = NS(rows=spin(2), columns=spin(1), spacing_x=spin(0), spacing_y=spin(10), count=spin(3), sweep=spin(180), x=spin(0), y=spin(0), rotate_items=NS(isChecked=lambda:True))',
+            'stub = NS(services=NS(document=lambda:NS(selected={1}),command_parameters=lambda:fields))',
+            'point = lambda v:list(v)[:2]',
+            'matrix_results = lambda name, p:[point(matrix.transform(p)) for matrix in CommandController.array_matrices(stub,name,[object()])]',
+            'segment = lambda part:[part.start,part.end,part.bulge]',
+            'print(json.dumps(dict(trim=segment(trimmed),cut=list(map(segment,cut)),broken=[c.vertices for c in break_contour(open_line,0,(10,0))],joined=connected.vertices,fillet=segment(corner(True)),chamfer=segment(corner(False)),offset=[c.vertices for c in offset_contour(open_line,5)],hatch=sorted(c.signed_area() for c in hatch),leader=leader_geometry((0,0),(15,20),(30,20)),rect=matrix_results("Rectangular Array",(0,0,0)),circle=matrix_results("Circular Array",(10,0,0)))))',
+        ].join('\n');
+        const { stdout } = await promisify(execFile)(process.env.CADCAM_MINICAD_PYTHON, ['-B', '-c', script], {
+            cwd: path.resolve(process.env.CADCAM_MINICAD_SOURCE),
+        });
+        const { Segment: S, Contour } = G;
+        const first = new S([0, 0], [30, 0]);
+        const cutter = new S([10, -10], [10, 10]);
+        const vertical = new S([30, 0], [30, 30]);
+        const openLine = new Contour(
+            [
+                [0, 0, 0],
+                [30, 0, 0],
+            ],
+            false,
+        );
+        const segment = ({ start, end, bulge }) => [start, end, bulge];
+        const corner = (fillet) =>
+            segment(G.corner_connector(G.corner_between_lines(first, vertical, [5, 0], [30, 25], 5, { fillet })));
+        const outer = new Contour(square(0, 20).vertices, true);
+        const inner = new Contour(square(5, 8).vertices, true);
+        const leader = leaderParts([
+            [0, 0],
+            [15, 20],
+            [30, 20],
+        ]);
+        const observed = {
+            trim: segment(G.trim_segment_to_segment(first, cutter, [5, 0])),
+            cut: G.remove_segment_interval(first, [cutter, new S([20, -10], [20, 10])], [15, 0]).map(segment),
+            broken: G.break_contour(openLine, 0, [10, 0]).map((part) => part.vertices),
+            joined: G.join_open_corner(
+                openLine,
+                new Contour(
+                    [
+                        [30, 0, 0],
+                        [30, 30, 0],
+                    ],
+                    false,
+                ),
+            ).vertices,
+            fillet: corner(true),
+            chamfer: corner(false),
+            offset: [G.raw_cut_offset(openLine, 5).vertices],
+            hatch: hatchRegion([...outer.segments(), ...inner.segments(), new S([10, 0], [10, 20])], [2, 10])
+                .map((part) => part.signed_area())
+                .sort((a, b) => a - b),
+            leader: [...leader.lines.map((value) => ['line', value]), ['solid', leader.head]],
+            rect: rectangularArrayOffsets(2, 1, 0, 10, 1),
+            circle: circularArrayAngles(3, 180, 1).map((angle) => [
+                10 * Math.cos(G.radians(angle)),
+                10 * Math.sin(G.radians(angle)),
+            ]),
+        };
+        const normalize = (value) =>
+            Array.isArray(value) ? value.map(normalize) : typeof value === 'number' ? +value.toFixed(7) || 0 : value;
+        for (const [command, result] of Object.entries(JSON.parse(stdout))) {
+            assert.deepEqual(normalize(observed[command]), normalize(result), command);
+        }
+    },
+);

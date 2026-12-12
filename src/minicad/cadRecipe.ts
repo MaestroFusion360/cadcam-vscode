@@ -318,24 +318,6 @@ async function actionFields(ui: RecipePrompts, op: string, drawing?: DrawingInfo
 }
 
 export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promise<CadRecipe> {
-    const editorRecipe = source
-        ? ui.editEditor
-            ? await ui.editEditor(source)
-            : undefined
-        : ui.drawingEditor
-          ? await ui.drawingEditor()
-          : undefined;
-    if (editorRecipe !== undefined) {
-        if (!editorRecipe) throw new RecipeCancelled();
-        const value =
-            record(editorRecipe) && editorRecipe.kind === 'cad' && record(editorRecipe.recipe)
-                ? editorRecipe.recipe
-                : editorRecipe;
-        if (!record(value) || value.version !== 1 || !Array.isArray(value.actions)) {
-            throw new Error(t('The drawing editor returned an invalid recipe.'));
-        }
-        return value as unknown as CadRecipe;
-    }
     ui = { ...ui, activeFile: source };
     const drawing = source ? (await inspectDrawing(ui, source)).drawing : undefined;
     const layers = drawing?.layers.filter((layer) => !layer.locked).map(({ name }) => name) ?? ['0'];

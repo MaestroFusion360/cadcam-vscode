@@ -1,6 +1,28 @@
+import { Vector3 } from './three-view.js';
 import { ViewCube } from './vendor/navigation-cube/index.js';
 
 let documentCube;
+
+export function orientCadView(controls, position, { center = controls.target, distance, zoom } = {}) {
+    const camera = controls.object;
+    const target = center.clone();
+    const direction = new Vector3(position.x, position.y, position.z).normalize();
+    if (!direction.lengthSq()) return;
+    // Keep the same screen-up meridian at both poles.
+    if (Math.hypot(direction.x, direction.y) < 1e-9) direction.y = -1e-6;
+    const radius = distance ?? (camera.position.distanceTo(controls.target) || 1);
+    const damping = controls.enableDamping;
+    // Consume pending orbit and pan motion before snapping to the fixed view.
+    if (damping) {
+        controls.enableDamping = false;
+        controls.update();
+    }
+    controls.target.copy(target);
+    camera.position.copy(target).addScaledVector(direction.normalize(), radius);
+    if (zoom !== undefined) camera.zoom = zoom;
+    controls.update();
+    controls.enableDamping = damping;
+}
 
 function createCube() {
     const host = document.createElement('div');

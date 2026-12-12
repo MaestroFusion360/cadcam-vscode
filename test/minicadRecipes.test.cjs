@@ -15,10 +15,15 @@ const { parseDrawingInfo } = require('../out/minicad/selection');
 const { withRecipeFile, writeRecipe } = require('../out/minicad/interactive');
 const { resolveSettings } = require('../out/settings');
 const { execute } = require('../out/workflow');
-const { nativeCadPreview } = require('../out/minicad/cadPreview');
-const { nativeScenePreview, rebaseScene, validateNativeRecipe } = require('../out/minicad/nativeRecipe');
-const { publicCatalog, validateCad, validateScene } = require('../out/opCatalog');
+const {
+    nativeModelPreview,
+    nativeScenePreview,
+    rebaseScene,
+    validateNativeRecipe,
+} = require('../out/minicad/nativeRecipe');
+const { publicCatalog, validateScene } = require('../out/opCatalog');
 const { readUserPresetDefinition, saveUserPreset, loadUserPresets } = require('../out/recipeStore');
+const { resolveGroupTransforms } = require('../out/recipeEditor/sceneTransform');
 
 const catalog = createCommands(path.resolve(__dirname, '../presets/builtin.json'), commandText);
 const drawingReport = {
@@ -541,151 +546,6 @@ test(
 );
 
 test(
-    'real MiniCAD evaluates editor CAD previews, annotations, corners and dimensions',
-    {
-        skip: !process.env.CADCAM_MINICAD_LAUNCHER,
-    },
-    () =>
-        fixture(async (root) => {
-            const settings = resolveSettings(
-                root,
-                (key) => (key === 'minicad.cliPath' ? JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER) : undefined),
-                {},
-            );
-            const inspect = async (args) => {
-                const run = await execute(
-                    [{ app: 'minicad', args, cwd: root, launcher: settings.launchers.minicad }],
-                    settings,
-                    { signal: new AbortController().signal, log: () => undefined },
-                );
-                assert.equal(run.status, 'ok', run.error);
-                return run.steps[0].report;
-            };
-            // Hatch boundaries and table formatting from MiniCAD's CLI hatch and table tests.
-            const recipe = {
-                version: 1,
-                actions: [
-                    { op: 'rectangle', start: [0, 0], end: [40, 40] },
-                    { op: 'circle', center: [8, 8], radius: 3 },
-                    { op: 'hatch', pattern: 'gost_metal', select: { types: ['LWPOLYLINE', 'CIRCLE'] } },
-                    {
-                        op: 'table',
-                        cells: [
-                            ['Title', ''],
-                            ['A', 'B'],
-                        ],
-                        height: 2,
-                        column_widths: [20, 30],
-                        row_heights: [10, 15],
-                        merges: [[0, 0, 1, 2]],
-                        alignments: [[0, 0, 1]],
-                        x: 65,
-                        y: 25,
-                        rotation: 20,
-                    },
-                    { op: 'requirements', origin: [90, 20], items: [{ catalog: 'deburr' }, 'Check all edges.'] },
-                ],
-            };
-            assert.deepEqual(validateCad(recipe), []);
-            const apply = (document, output, source) =>
-                withRecipeFile(async (file) => {
-                    await writeRecipe({ kind: 'cad', field: 'recipe', value: document }, file);
-                    await inspect([
-                        'cad',
-                        'apply',
-                        ...(source ? [] : ['--new']),
-                        '--recipe',
-                        file,
-                        '-o',
-                        output,
-                        '--json',
-                        ...(source ? ['--', source] : []),
-                    ]);
-                });
-            await validateNativeRecipe(inspect, 'cad', recipe);
-            assert.ok((await nativeCadPreview(inspect, recipe, 'create')).length > 0);
-            const source = path.join(root, 'annotation-source.dxf');
-            await apply(recipe, source);
-            const original = await inspect(['inspect', '--geometry', '--json', '--', source]);
-            const [table] = original.tables;
-            const [hatch] = original.hatches;
-            const handle = original.contour_details.find(({ area }) => area === 1600).handles[0];
-            const change = {
-                version: 1,
-                actions: [
-                    { op: 'hatch_edit', select: { handles: [hatch.handle] }, pattern: 'gost_glass', angle: 15 },
-                    {
-                        op: 'table_edit',
-                        select: { handles: [table.handle] },
-                        cells: [
-                            ['New title', ''],
-                            ['C', 'D'],
-                        ],
-                    },
-                    {
-                        op: 'requirements_edit',
-                        select: { handles: [original.requirements.handle] },
-                        template: original.requirements.template,
-                    },
-                    {
-                        op: 'fillet',
-                        radius: 2,
-                        corners: [
-                            { handle, point: [1, 0] },
-                            { handle, point: [0, 39] },
-                        ],
-                    },
-                    { op: 'fastener', standard: 'ISO4017', size: 'M6', length: 20, rotation: 30, x: 150, y: 50 },
-                ],
-            };
-            assert.deepEqual(validateCad(change), []);
-            await validateNativeRecipe(inspect, 'cad', change, source);
-            const applied = path.join(root, 'annotation-applied.dxf');
-            assert.ok((await nativeCadPreview(inspect, change, 'edit', source)).length > 0);
-            await apply(change, applied, source);
-            const report = await inspect(['inspect', '--geometry', '--json', '--', applied]);
-            assert.deepEqual(report.hatches[0].boundary_tags, hatch.boundary_tags);
-            assert.equal(report.hatches[0].angle_deg, 15);
-            assert.deepEqual(report.tables[0].parameters.column_widths, [20, 30]);
-            assert.deepEqual(report.tables[0].parameters.merges, [[0, 0, 1, 2]]);
-            assert.equal(report.tables[0].parameters.cells[0][0], 'New title');
-            assert.deepEqual(report.requirements, original.requirements);
-            assert.equal(report.fasteners.length, 1);
-
-            const plate = {
-                version: 1,
-                actions: [
-                    { op: 'rectangle', start: [0, 0], end: [70, 50] },
-                    { op: 'circle', center: [25, 20], radius: 4 },
-                    { op: 'circle', center: [45, 30], radius: 4 },
-                ],
-            };
-            const drawing = path.join(root, 'plate.dxf');
-            await apply(plate, drawing);
-            const dimensioned = path.join(root, 'dimensioned.dxf');
-            const dimensions = await inspect([
-                'dimension',
-                '--dimension-mode',
-                'both',
-                '-o',
-                dimensioned,
-                '--json',
-                '--',
-                drawing,
-            ]);
-            assert.ok(dimensions.dimensions > 0);
-            const reopened = path.join(root, 'dimensioned-edited.dxf');
-            await apply(
-                { version: 1, actions: [{ op: 'layer', name: 'OTHER', lineweight: 25 }] },
-                reopened,
-                dimensioned,
-            );
-            const after = await inspect(['inspect', '--geometry', '--json', '--', reopened]);
-            assert.ok(after.layers.some((layer) => layer.types.DIMENSION > 0));
-        }),
-);
-
-test(
     'real MiniCAD previews ordered 3D actions and preserves STEP assembly paths on reopening',
     {
         skip: !process.env.CADCAM_MINICAD_LAUNCHER || !process.env.CADCAM_MINICAD_SOURCE,
@@ -735,6 +595,72 @@ test(
             assert.equal(importedReport.objects.length, 2);
             assert.ok(importedReport.objects.every((body) => body.assembly?.path?.length));
 
+            const group = rebaseScene(
+                {
+                    ...imported,
+                    objects: [
+                        ...imported.objects,
+                        { name: 'box', primitive: 'box', size: [10, 10, 10] },
+                        { name: 'tool', primitive: 'box', size: [2, 2, 2], transform: { translate: [104, 4, 4] } },
+                    ],
+                    actions: [
+                        { op: 'position', object: 'box', point: [100, 0, 0] },
+                        { op: 'boolean', object: 'box', tool: 'tool', operation: 'cut' },
+                    ],
+                },
+                root,
+            );
+            const before = [
+                ...importedReport.objects,
+                {
+                    name: 'box',
+                    bounds: [
+                        [100, 110],
+                        [0, 10],
+                        [0, 10],
+                    ],
+                },
+            ];
+            const center = [0, 1].map(
+                (axis) =>
+                    (Math.min(...before.map(({ bounds }) => bounds[axis][0])) +
+                        Math.max(...before.map(({ bounds }) => bounds[axis][1]))) /
+                    2,
+            );
+            const combined = await resolveGroupTransforms(
+                inspect,
+                {
+                    ...group,
+                    actions: [
+                        ...group.actions,
+                        {
+                            op: 'group_transform',
+                            selection: ['assembly', 'box', 'tool'],
+                            transform: { translate: [10, 0, 0], rotate: [['Z', 90]] },
+                            pivot: [...center, 0],
+                        },
+                    ],
+                },
+                (document) => assert.deepEqual(validateScene(document), []),
+            );
+            assert.ok(combined.actions.slice(group.actions.length).every(({ object }) => object !== 'tool'));
+            assert.deepEqual(validateScene(combined), []);
+            const moved = await validateNativeRecipe(inspect, 'scene', combined);
+            assert.equal(moved.objects.length, 3);
+            assert.ok(Math.abs(moved.objects.find(({ name }) => name === 'box').volume - 992) < 1e-6);
+            const round = (bounds) => bounds.map((span) => span.map((value) => Math.round(value * 1e5) / 1e5 + 0));
+            for (const {
+                name,
+                bounds: [[x0, x1], [y0, y1], z],
+            } of before) {
+                const actual = moved.objects.find((body) => body.name === name).bounds;
+                const [cx, cy] = center;
+                assert.deepEqual(
+                    round(actual),
+                    round([[cx + cy - y1 + 10, cx + cy - y0 + 10], [cy + x0 - cx, cy + x1 - cx], z]),
+                );
+            }
+
             const hidden = {
                 ...scene,
                 actions: [
@@ -745,6 +671,13 @@ test(
             const hiddenPreview = await nativeScenePreview(inspect, hidden);
             assert.deepEqual(hiddenPreview.meshes, []);
             assert.ok(hiddenPreview.report.objects.every(({ visible }) => !visible));
+            const directReport = await inspect(['3d', 'stats', '--source', assembly, '--json']);
+            const modelPreview = await nativeModelPreview(inspect, assembly, directReport);
+            assert.deepEqual(
+                modelPreview.meshNames,
+                directReport.objects.map(({ name }) => name),
+            );
+            assert.ok(modelPreview.meshes.every((mesh) => Buffer.from(mesh, 'base64').length > 84));
             const supported = new Set(publicCatalog().sceneActions.map(({ op }) => op));
             assert.ok(scene.actions.every(({ op }) => supported.has(op)));
 

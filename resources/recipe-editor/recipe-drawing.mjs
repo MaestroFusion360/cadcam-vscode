@@ -104,7 +104,7 @@ function bytes(encoded) {
     return Uint8Array.from(decoded, (value) => value.charCodeAt(0)).buffer;
 }
 
-export async function createRecipeDrawing(host, uri) {
+export async function createRecipeDrawing(host, uri, options = {}) {
     const assets = new URL('.', uri);
     const font = async (name) => {
         const response = await fetch(new URL(name, assets));
@@ -135,12 +135,12 @@ export async function createRecipeDrawing(host, uri) {
     let hidden = new Set(), highlighted = new Set(), cameraKey = '', opened = false;
     const redraw = () => view.activeLayoutView.render(view.cadScene);
     return {
-        async open(encoded) {
+        async open(data) {
             if (opened) await manager.closeDocument();
             opened = false;
             const color = getComputedStyle(document.body).getPropertyValue('--vscode-editor-background').trim();
-            const background = /^#[\da-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0x1e1e1e;
-            if (!await manager.openDocument('drawing.dxf', bytes(encoded), {
+            const background = options.background ?? (/^#[\da-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0x1e1e1e);
+            if (!await manager.openDocument('drawing.dxf', typeof data === 'string' ? bytes(data) : data, {
                 mode: engine.AcEdOpenMode.Read, openViewMode: engine.AcApOpenViewMode.Extents,
                 progressiveRendering: false, drawNoPlotLayers: true,
                 sysVars: {modelbkcolor: engine.layoutBackgroundColorFromRgb(background), ucsicon: 0},
@@ -167,7 +167,7 @@ export async function createRecipeDrawing(host, uri) {
                 entities.push(adapted);
             }
             hidden = new Set(); highlighted = new Set(); cameraKey = '';
-            return { entities, layers: [...layers].map(([name, value]) => ({name, ...value})) };
+            return { entities, unit, layers: [...layers].map(([name, value]) => ({name, ...value})) };
         },
         sync(result, hiddenLayers, selection, pan, scale, width, height) {
             if (!opened || !width || !height) return;

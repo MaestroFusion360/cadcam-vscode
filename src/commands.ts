@@ -10,6 +10,7 @@ import {
     writeRecipe,
 } from './minicad/interactive';
 import { RecipeCancelled, RecipePrompts } from './minicad/recipePrompts';
+import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { assertWithinRoots, repeatCliOutputs } from './destinations';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
@@ -28,6 +29,7 @@ export interface Invocation extends RunOptions {
     positionals?: string[];
     options?: Record<string, NativeValue>;
     generatedRecipe?: GeneratedRecipe;
+    generatedDrawing?: string;
 }
 
 export interface CommandPrompts extends Prompts {
@@ -517,7 +519,6 @@ export function createCommands(builtinPath: string, text: CommandText) {
             const miniCad = prompts?.miniCad;
             const inspect = miniCad?.inspect;
             const scenePanel = miniCad?.scenePanel;
-            const inspectPanel = miniCad?.inspectPanel;
             if (
                 id === 'inspect3DModel' &&
                 prompts &&
@@ -550,14 +551,13 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     ...(object ? ['--object', object] : []),
                     '--json',
                 ]);
-                await scenePanel(resolved, report);
+                await scenePanel(resolved, report, object || undefined);
                 return { status: 'ok' as const, steps: [], files: [] };
             }
             if (
                 id === 'inspectDrawing' &&
                 prompts &&
-                inspect &&
-                inspectPanel &&
+                miniCad?.recipeEditor &&
                 !request.outputs &&
                 request.outputDirectory === undefined
             ) {
@@ -565,9 +565,61 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 const source = request.inputs?.source ?? (await prompts.input(field));
                 if (!source) return cancelled();
                 const resolved = path.resolve(resolveWorkingDirectory(settings, request.cwd), source);
-                const report = await inspect(['inspect', '--geometry', '--json', '--', resolved]);
-                await inspectPanel(resolved, report);
+                await miniCad.recipeEditor({ mode: 'inspect', source: resolved });
                 return { status: 'ok' as const, steps: [], files: [] };
+            }
+            if (
+                prompts &&
+                miniCad?.recipeEditor &&
+                (id === 'createDrawing' || id === 'applyCadRecipe') &&
+                request.inputs?.recipe === undefined &&
+                request.generatedRecipe === undefined
+            ) {
+                const mode = id === 'createDrawing' ? 'create' : 'edit';
+                const applyPreset = byId.get('applyCadRecipe')!;
+                const drawingPreset = { ...preset, inputs: applyPreset.inputs, steps: applyPreset.steps };
+                const submitDrawing = (dxf: string) =>
+                    withRecipeFile(async (recipe) => {
+                        const drawing = path.join(path.dirname(recipe), 'drawing.dxf');
+                        const plan = await preparePreset(
+                            drawingPreset,
+                            settings,
+                            { ...request, inputs: { ...request.inputs, source: drawing, recipe } },
+                            prompts,
+                        );
+                        if (!plan) return cancelled();
+                        await writeFile(drawing, dxf, { flag: 'wx' });
+                        // MiniCAD uses a nonempty recipe to save the edited DXF as a native drawing or project.
+                        await writeRecipe(
+                            {
+                                kind: 'cad',
+                                field: 'recipe',
+                                value: { version: 1, actions: [{ op: 'layer', name: '0' }] },
+                            },
+                            recipe,
+                        );
+                        return run(
+                            drawingPreset.name,
+                            plan.jobs,
+                            plan.directory,
+                            {
+                                ...plan.resolved,
+                                inputs: request.inputs,
+                                generatedDrawing: dxf,
+                            },
+                            true,
+                        );
+                    });
+                if (repeating && typeof request.generatedDrawing === 'string') {
+                    return submitDrawing(request.generatedDrawing);
+                }
+                let source: string | undefined;
+                if (mode === 'edit') {
+                    const input = request.inputs?.source ?? (await prompts.input(preset.inputs!.source));
+                    if (!input) return cancelled();
+                    source = path.resolve(resolveWorkingDirectory(settings, request.cwd), input);
+                }
+                return (await miniCad.recipeEditor({ mode, source, apply: submitDrawing })) ?? cancelled();
             }
             const prepared =
                 prompts?.miniCad &&
@@ -620,12 +672,10 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 const scenePanel = prompts?.miniCad?.scenePanel;
                 if (id === 'inspect3DModel' && result.status === 'ok' && scenePanel) {
                     const report = result.steps[result.steps.length - 1]?.report;
-                    const source =
-                        file ??
-                        (typeof invocation.inputs?.source === 'string' ? invocation.inputs.source : undefined) ??
-                        (typeof invocation.inputs?.scene === 'string' ? invocation.inputs.scene : undefined) ??
-                        '3D scene';
-                    if (report !== undefined) await scenePanel(source, report);
+                    const source = file ?? plan.jobs.at(-1)?.inputs?.[0];
+                    const object =
+                        typeof invocation.parameters?.object === 'string' ? invocation.parameters.object : undefined;
+                    if (report !== undefined && source) await scenePanel(source, report, object);
                 }
                 return result;
             };

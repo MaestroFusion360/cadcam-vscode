@@ -1,6 +1,6 @@
 import * as THREE from './three-view.js';
 import { raster } from './raster.js';
-import { viewCube } from './view-cube.js';
+import { orientCadView, viewCube } from './view-cube.js';
 import { readPreviewResource, runPreviewTask } from './worker-task.js';
 
 const directions = {
@@ -101,12 +101,7 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
         draw();
     }
     function orient() {
-        // At the poles, use the same meridian for a stable screen-up direction.
-        if (direction.x === 0 && direction.y === 0) direction.y = -0.000001;
-        controls.target.set(0, 0, 0);
-        camera.position.copy(direction.normalize().multiplyScalar(radius * 3));
-        camera.zoom = 1;
-        controls.update();
+        orientCadView(controls, direction, { center: new THREE.Vector3(), distance: radius * 3, zoom: 1 });
         if (fixedPlanes) {
             inverse.copy(camera.quaternion).invert();
             halfWidth = halfHeight = radius * 0.01;

@@ -99,7 +99,7 @@ async function placement(ui: RecipePrompts) {
 }
 
 export async function buildSceneRecipe(ui: RecipePrompts, exactOnly = false, useEditor = false): Promise<SceneRecipe> {
-    const edited = useEditor ? await ui.sceneEditor?.() : undefined;
+    const edited = useEditor ? await ui.recipeEditor?.({ mode: 'scene' }) : undefined;
     if (edited !== undefined) {
         if (!edited) throw new RecipeCancelled();
         const value = record(edited) && edited.kind === 'scene' && record(edited.recipe) ? edited.recipe : edited;

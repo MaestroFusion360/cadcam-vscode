@@ -7,7 +7,7 @@ import { Job, Prompts } from '../workflow';
 import { nativeValidationArgs, withRecipeFile, writeNativeRecipe } from './nativeRecipe';
 import { buildCadRecipe, CadRecipe } from './cadRecipe';
 import { buildCamRecipe, CamRecipe } from './camRecipe';
-import { RecipeCancelled, RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
+import { RecipePrompts, choices, enter, number, pick, positive, required } from './recipePrompts';
 import {
     contourOptions,
     inspectDrawing,
@@ -79,15 +79,6 @@ async function prepareProfiles(preset: Preset, request: Invocation, cwd: string,
     inputs.source = path.resolve(cwd, inputs.source ?? required(await prompts.input(preset.inputs!.source)));
     ui = { ...ui, activeFile: inputs.source };
     const parameters = { ...request.parameters };
-    if (ui.profileEditor) {
-        const edited = await ui.profileEditor(
-            preset.id === 'extrudeProfiles' ? 'extrude' : 'revolve',
-            inputs.source,
-            parameters,
-        );
-        if (!edited) throw new RecipeCancelled();
-        return { ...request, inputs, parameters: { ...parameters, ...edited } };
-    }
     if (parameters.handles === undefined) {
         const { drawing } = await inspectDrawing(ui, inputs.source);
         const contours = contourOptions(drawing, true);
@@ -167,9 +158,7 @@ export async function prepareMiniCad(
         parameters.object ??= '';
         return { preset: withDirectModel(preset, inputs.source), request: { ...request, inputs, parameters } };
     }
-    if (!draft && inputs[field] === undefined && key === 'createDrawing' && ui.drawingEditor) {
-        draft = { kind: 'cad', field: 'recipe', value: await buildCadRecipe(ui) };
-    } else if (!draft && inputs[field] === undefined && key === 'create3DModel' && ui.sceneEditor) {
+    if (!draft && inputs[field] === undefined && key === 'create3DModel' && ui.recipeEditor) {
         draft = { kind: 'scene', field: 'scene', value: await buildSceneRecipe(ui, false, true) };
     } else if (!draft && inputs[field] === undefined) {
         const mode = await pick(
