@@ -1,0 +1,41 @@
+import { element } from '../../js/core/dom.js';
+import { createToolButton } from '../../js/ui/tool-buttons.js';
+import { ICONS } from './icons.js';
+import { snapButtons } from '../snapping/snap-index.js';
+import { L } from '../i18n.js';
+
+// Builds the drawing tool palette and exposes the active-command highlighting.
+export function createToolbar({ groups, onActivate, onSnap }) {
+    function render() {
+        const toolbox = element('drawing-tool-groups');
+        for (const [name, commands] of groups) {
+            const group = document.createElement('section');
+            const title = document.createElement('div');
+            title.className = 'toolTitle';
+            title.textContent = L(name);
+            const grid = document.createElement('div');
+            grid.className = 'toolGrid';
+            for (const [command, icon] of commands) {
+                const button = createToolButton(L(command), icon, ICONS);
+                button.dataset.mode = command;
+                button.onclick = () => onActivate(command);
+                grid.append(button);
+            }
+            group.append(title, grid);
+            toolbox.append(group);
+        }
+        for (const [kind, icon, label] of snapButtons) {
+            const button = createToolButton(L(label), icon, ICONS);
+            button.dataset.snap = kind;
+            button.onclick = () => onSnap(kind);
+            element('snap-tools').append(button);
+        }
+    }
+
+    function setActiveMode(mode) {
+        for (const button of document.querySelectorAll('[data-mode]'))
+            button.classList.toggle('active', button.dataset.mode === mode);
+    }
+
+    return { render, setActiveMode };
+}

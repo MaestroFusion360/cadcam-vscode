@@ -6,6 +6,7 @@ node_modules/**
 src/**
 vendor/**
 resources/preview/**
+resources/recipe-editor/**/*.js
 test/**
 scripts/**
 dist/**

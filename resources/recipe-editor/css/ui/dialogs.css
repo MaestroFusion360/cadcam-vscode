@@ -1,0 +1,99 @@
+#text-dialog,
+.annotation-dialog {
+    color: inherit;
+    background: var(--recipe-panel);
+    border: 1px solid #444d5b;
+    border-radius: 5px;
+    padding: 16px;
+    width: min(390px, calc(100vw - 32px));
+}
+
+#text-dialog::backdrop,
+.annotation-dialog::backdrop {
+    background: #10131880;
+}
+
+#text-dialog h2,
+.annotation-dialog h2 {
+    font-size: 15px;
+    margin: 0 0 12px;
+}
+
+#text-content {
+    display: block;
+    width: 100%;
+    margin: 5px 0 10px;
+    padding: 6px;
+    resize: vertical;
+}
+
+.text-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.dialog-error {
+    color: #ff9a94;
+}
+
+.dialog-error:empty {
+    display: none;
+}
+
+#text-insert {
+    background: var(--recipe-active);
+    border-color: var(--recipe-accent);
+}
+
+.modal {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 8vh 16px 16px;
+    background: rgb(0 0 0 / 45%);
+}
+
+.modal-card {
+    width: min(720px, 100%);
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--recipe-border);
+    border-radius: 7px;
+    background: var(--recipe-panel);
+    box-shadow: 0 16px 50px rgb(0 0 0 / 45%);
+}
+
+.modal-card > footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--recipe-border);
+}
+
+.confirm-card {
+    width: min(420px, 100%);
+    padding: 14px;
+    gap: 12px;
+}
+
+.confirm-text {
+    margin: 0;
+    line-height: 1.45;
+}
+
+.confirm-card > footer {
+    padding: 0;
+    border-top: 0;
+    justify-content: flex-end;
+}
+
+.confirm-card > footer button {
+    flex: 0 0 auto;
+}

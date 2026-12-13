@@ -1,126 +1,39 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; style-src {{cspSource}} 'unsafe-inline'; script-src {{cspSource}}; connect-src {{cspSource}} blob:; img-src {{cspSource}} blob: data:; font-src {{cspSource}} blob: data:; worker-src {{cspSource}} blob:;">
-<title>Build 3D Model</title>
-<link rel="stylesheet" href="{{style}}">
-<link rel="stylesheet" href="{{shell}}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="{{csp}}">
+    <title>{{title}}</title>
+    {{styles}}
 </head>
-<body class="recipe-shell">
-<header class="app-header recipe-header">
-    <div class="recipe-heading">
-        <span class="recipe-mark" aria-hidden="true">◈</span>
-        <span id="mode-title">Build 3D Model</span>
-        <span id="dirty" class="dirty" hidden data-i18n="modified">modified</span>
-    </div>
-    <div class="recipe-tools">
-        <div class="tool-group" id="file-tools" role="group" aria-label="Scene contents" data-i18n-aria="Scene contents" hidden>
-            <button type="button" class="tool" id="new" data-icon="file-plus" data-i18n-title="New scene" data-i18n-aria="New scene"></button>
-            <button type="button" class="tool" id="open" data-icon="folder-open" data-i18n-title="Open 3D scene or model" data-i18n-aria="Open 3D scene or model"></button>
-            <button type="button" class="tool" id="save" data-icon="save" data-i18n-title="Save recipe" data-i18n-aria="Save recipe"></button>
+<body class="recipe-shell" data-editor="{{editor}}">
+    <header class="recipe-header">
+        <div class="recipe-heading">
+            <span class="recipe-mark" aria-hidden="true">◈</span>
+            <span id="mode-title">{{title}}</span>
+            {{headingExtra}}
         </div>
-        <div class="tool-group" id="selection-tools" role="group" aria-label="Select" data-i18n-aria="Select" hidden>
-            <button type="button" class="tool active" id="select" data-icon="cursor" data-i18n-title="Select" data-i18n-aria="Select" aria-pressed="true"></button>
-            <button type="button" class="tool" id="all" data-icon="select_all" data-i18n-title="Select all" data-i18n-aria="Select all"></button>
-            <button type="button" class="tool" id="none" data-icon="deselect_all" data-i18n-title="Clear selection" data-i18n-aria="Clear selection"></button>
-            <button type="button" class="tool" id="copySel" data-icon="copy" data-i18n-title="Copy selected" data-i18n-aria="Copy selected"></button>
-            <button type="button" class="tool" id="pasteSel" data-icon="clipboard-paste" data-i18n-title="Paste" data-i18n-aria="Paste"></button>
-            <button type="button" class="tool" id="fit" data-icon="zoom_auto" data-i18n-title="Fit (F)" data-i18n-aria="Fit"></button>
+        <div id="recipe-tools" class="recipe-tools">
+            {{tools}}
         </div>
-        <div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History">
-            <button type="button" class="tool" id="undo" data-icon="undo-2" data-i18n-title="Undo (Ctrl+Z)" data-i18n-aria="Undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
-            <button type="button" class="tool" id="redo" data-icon="redo-2" data-i18n-title="Redo (Ctrl+Y)" data-i18n-aria="Redo" title="Redo (Ctrl+Y)" aria-label="Redo"></button>
-            <button type="button" class="tool" id="delete" data-icon="delete" data-i18n-title="Delete selected (Del)" data-i18n-aria="Delete" title="Delete selected (Del)" aria-label="Delete"></button>
+        <div class="header-actions">
+            {{actions}}
         </div>
-        <div class="tool-group" id="boolean-tools" role="group" aria-label="Boolean operation" data-i18n-aria="Boolean operation" hidden>
-            <button type="button" class="tool" data-boolean="union" data-i18n-title="Union" data-i18n-aria="Union"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v5h7v13H9v-5H2z" stroke="#dddddd" stroke-width="0.9"/><path d="M12 9.2v5.6M9.2 12h5.6" stroke="#3b82f6" stroke-width="0.9"/></g></svg></button>
-            <button type="button" class="tool" data-boolean="cut" data-i18n-title="Subtract" data-i18n-aria="Subtract"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M9 8h13v13H9z" stroke="#3b82f6" stroke-width="0.9" stroke-dasharray="3 2.5"/><path d="M2 3h13v5H9v8H2z" stroke="#dddddd" stroke-width="0.9"/></g></svg></button>
-            <button type="button" class="tool" data-boolean="intersection" data-i18n-title="Intersect" data-i18n-aria="Intersect"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v13H2zM9 8h13v13H9z" stroke="#dddddd" stroke-width="0.9"/><path d="M9 8h6v8H9z" fill="#3b82f6" stroke="none"/></g></svg></button>
-        </div>
-    </div>
-    <div class="header-actions">
-        <button type="button" id="save-report" data-i18n="Save report" hidden>Save report</button>
-        <button type="button" id="cancel" data-i18n="Cancel">Cancel</button>
-        <button type="button" id="apply" class="primary" data-i18n="Apply">Apply</button>
-    </div>
-</header>
-
-<main class="workspace recipe-workspace">
-    <aside class="sidebar recipe-panel recipe-panel-left" aria-label="Scene contents" data-i18n-aria="Scene contents">
-        <section class="tab-panel">
-            <div class="panel-head"><span id="list-title">Bodies</span><span id="item-count" class="count">0</span></div>
-            <select id="scene-list" aria-label="Scene contents" data-i18n-aria="Scene contents" hidden>
-                <option value="objects" data-i18n="Bodies">Bodies</option>
-                <option value="actions" data-i18n="Actions">Actions</option>
-            </select>
-            <ol id="item-list" class="item-list"></ol>
-            <p id="list-empty" class="empty">No bodies yet.</p>
-            <button type="button" id="add-item" class="wide primary">+ Add body</button>
-        </section>
-    </aside>
-    <section class="stage" id="stage" aria-label="Canvas" data-i18n-aria="Canvas">
-        <div id="viewport3d" class="viewport3d" hidden>
-            <canvas id="three-canvas" tabindex="0"></canvas>
-            <div class="viewport3d-hint" data-i18n="3D scene · drag to orbit · wheel to zoom">3D scene · drag to orbit · wheel to zoom</div>
-            <p id="three-status" class="three-status"></p>
-        </div>
-        <div class="zoom-controls">
-            <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-        </div>
-        <div id="loading" class="loading">
-            <span class="spinner" aria-hidden="true"></span>
-            <span>Loading…</span>
-        </div>
-    </section>
-
-    <aside class="sidebar recipe-panel recipe-panel-right">
-        <nav class="tabs" role="tablist">
-            <button type="button" class="active" id="tab-button-params" data-tab="params" role="tab" aria-selected="true" aria-controls="tab-params" data-i18n="Parameters">Parameters</button>
-            <button type="button" id="tab-button-json" data-tab="json" role="tab" aria-selected="false" aria-controls="tab-json" data-i18n="JSON">JSON</button>
-        </nav>
-        <section id="tab-params" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-params">
-            <div class="panel-head"><span id="editor-title">Parameters</span></div>
-            <section id="boolean-panel" class="form-section" hidden>
-                <h3 data-i18n="Boolean operation">Boolean operation</h3>
-                <div class="field-row"><label for="boolean-operation" data-i18n="Boolean operation">Boolean operation</label><select id="boolean-operation"></select></div>
-                <div class="field-row"><label for="boolean-base" data-i18n="Base body">Base body</label><select id="boolean-base"></select></div>
-                <div class="field-row"><label for="boolean-tool" data-i18n="Tool body">Tool body</label><select id="boolean-tool"></select></div>
-                <div class="boolean-actions">
-                    <button type="button" id="boolean-cancel" data-i18n="Cancel">Cancel</button>
-                    <button type="button" id="boolean-apply" class="primary" data-i18n="Apply Boolean">Apply Boolean</button>
-                </div>
-            </section>
-            <p id="inspection-source" class="hint" hidden></p>
-            <div id="form" class="form"></div>
-        </section>
-        <section id="tab-json" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-json" hidden>
-            <div class="panel-head"><span data-i18n="JSON">JSON</span><button type="button" id="copy-json" data-i18n="Copy">Copy</button></div>
-            <textarea id="json" readonly spellcheck="false" aria-label="JSON" data-i18n-aria="JSON"></textarea>
-        </section>
-        <details id="native-report" hidden><summary data-i18n="MiniCAD report">MiniCAD report</summary><pre id="native-report-json"></pre></details>
-    </aside>
-</main>
-<footer class="recipe-status"><p id="status" class="status" role="status" aria-live="polite"></p></footer>
-
-<div id="palette" class="modal" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="palette-title">
-        <header><h2 id="palette-title">Add</h2><input id="palette-search" type="search" placeholder="Search" autocomplete="off" aria-label="Search" data-i18n-aria="Search"><button type="button" id="palette-close" aria-label="Close" data-i18n-aria="Close">×</button></header>
-        <div id="palette-groups" class="palette-groups"></div>
-        <footer><span id="palette-hint"></span><button type="button" id="palette-cancel" data-i18n="Cancel">Cancel</button></footer>
-    </div>
-</div>
-<div id="confirm" class="modal" hidden>
-    <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
-        <p id="confirm-title" class="confirm-text"></p>
-        <footer>
-            <button type="button" id="confirm-cancel" data-i18n="Cancel">Cancel</button>
-            <button type="button" id="confirm-ok" class="danger" data-i18n="Discard">Discard</button>
-        </footer>
-    </div>
-</div>
-<datalist id="scene-names"></datalist>
-<script type="module" src="{{script}}"></script>
+    </header>
+    <main class="recipe-workspace">
+        <aside class="recipe-panel recipe-panel-left {{leftClass}}" {{leftAttributes}}>
+            {{left}}
+        </aside>
+        {{stage}}
+        <aside class="recipe-panel recipe-panel-right {{rightClass}}" {{rightAttributes}}>
+            {{right}}
+        </aside>
+    </main>
+    <footer class="recipe-status">
+        {{status}}
+    </footer>
+    {{dialogs}}
+    <script type="module" src="{{script}}"></script>
 </body>
 </html>

@@ -1,0 +1,52 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { rotate, toUnit, vectorAngle } from '../../js/core/math.js';
+import { L } from '../i18n.js';
+
+const { add, sub, mul, dot, dist, radians } = G;
+
+// Applies Move, Rotate, Scale and Mirror to the current selection.
+export function createTransformCommands({ store, session, inputs, entities, finish }) {
+    function transformation(points) {
+        const [a, b, c] = points;
+        if (session.mode === 'Move') return { f: (point) => add(point, sub(b, a)) };
+        if (session.mode === 'Rotate') {
+            const angle =
+                points.length >= 3 ? vectorAngle(sub(c, a)) - vectorAngle(sub(b, a)) : radians(inputs.value());
+            return { f: (point) => add(a, rotate(sub(point, a), angle)), theta: angle };
+        }
+        if (session.mode === 'Scale') {
+            const scale = points.length >= 3 ? dist(a, c) / dist(a, b) : inputs.value();
+            if (!(scale > 0 && Number.isFinite(scale))) throw Error(L('Scale factor must be positive'));
+            return { f: (point) => add(a, mul(sub(point, a), scale)), k: scale };
+        }
+        if (session.mode === 'Mirror') {
+            const direction = toUnit(sub(b, a), L('Points must be distinct'));
+            return {
+                f: (point) => add(a, sub(mul(direction, 2 * dot(sub(point, a), direction)), sub(point, a))),
+                mir: true,
+                theta: 1,
+            };
+        }
+    }
+
+    function transformed(points) {
+        const action = transformation(points);
+        return store
+            .selectedEntities()
+            .map((entity) => entities.transform(entity, action.f, action.k, action.mir, action.theta));
+    }
+
+    function applyTransform(points) {
+        const copies = transformed(points);
+        if (!copies.length) throw Error(L('Select entities first'));
+        store.change(() => {
+            if (inputs.copyOriginal()) {
+                store.clearSelection();
+                copies.forEach((entity) => store.selection.add(store.put(entity, entity.layer).id));
+            } else copies.forEach((entity) => Object.assign(store.find(entity.id), entity));
+        });
+        finish(L('Transformation complete'));
+    }
+
+    return { applyTransform, transformed };
+}

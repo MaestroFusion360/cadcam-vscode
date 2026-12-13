@@ -1,0 +1,136 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { element } from '../../js/core/dom.js';
+import { leaderPlacement } from '../geometry/leader.js';
+import { textArea } from '../geometry/text.js';
+import { ARRAY_COMMANDS, DRAW_COMMANDS, TRANSFORM_COMMANDS, TRIPLE_POINT_COMMANDS } from './catalog.js';
+
+const { add } = G;
+
+const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line', 'Perpendicular line', 'Tangent line']);
+
+// Renders the transient geometry of the active command. It is called from the
+// renderer between the document and the cursor overlay.
+export function createPreviewPainter({
+    renderer,
+    viewport,
+    store,
+    session,
+    pointer,
+    measurements,
+    inputs,
+    transforms,
+    arrays,
+    entities,
+}) {
+    const { context, screen } = renderer;
+
+    return function paintPreview() {
+        const mouse = pointer.mouse;
+        if (session.mode === 'Leader' && session.points.length && (session.textDraft || mouse)) {
+            try {
+                const end = session.points.length === 1 ? add(mouse, [measurements.mmToModel(20), 0]) : mouse;
+                const points =
+                    session.textDraft?.points ?? leaderPlacement(session.points[0], session.points[1] ?? mouse, end);
+                const leader = { ...measurements.leaderSizes(), kind: 'leader', points, text: 'A' };
+                if (session.textDraft)
+                    Object.assign(leader, {
+                        text: element('text-content').value,
+                        headStyle: element('leader-head').value,
+                        height: measurements.lengthField('text-height'),
+                        arrowLength: measurements.lengthField('leader-length'),
+                        arrowWidth: measurements.lengthField('leader-width'),
+                    });
+                if (leader.height > 0) renderer.draw(leader, false, true);
+            } catch {
+                // The pointer can temporarily coincide with the last point.
+            }
+            return;
+        }
+        if (ARRAY_COMMANDS.has(session.mode)) {
+            try {
+                const cursor = session.mode === 'Rectangular Array' ? mouse : undefined;
+                for (const entity of arrays.copies(store.selectedEntities(), cursor))
+                    renderer.draw(entity, false, true);
+            } catch {
+                // Partial or invalid input has no preview.
+            }
+            return;
+        }
+        if (session.mode === 'Text' && session.points.length && (session.textDraft || mouse)) {
+            const { p, width, boxHeight } = session.textDraft ?? textArea(session.points[0], mouse);
+            context.save();
+            context.strokeStyle = '#4ed9fe';
+            context.setLineDash([6, 4]);
+            context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
+            context.restore();
+            return;
+        }
+        if (!mouse) return;
+        try {
+            if (
+                TRANSFORM_COMMANDS.has(session.mode) &&
+                session.points.length &&
+                store.selectedEntities().length &&
+                !session.mode.includes('Array')
+            ) {
+                if (
+                    session.mode === 'Move' ||
+                    session.mode === 'Mirror' ||
+                    ((session.mode === 'Rotate' || session.mode === 'Scale') && session.points.length === 2)
+                )
+                    transforms
+                        .transformed([...session.points, mouse])
+                        .forEach((entity) => renderer.draw(entity, false, true));
+                else if (session.mode === 'Rotate' || session.mode === 'Scale')
+                    transforms.transformed(session.points).forEach((entity) => renderer.draw(entity, false, true));
+                return;
+            }
+            if (
+                DRAW_COMMANDS.has(session.mode) &&
+                session.points.length &&
+                !DRAW_PREVIEW_EXCLUSIONS.has(session.mode)
+            ) {
+                if (
+                    (session.mode === 'Spline' && session.points.length < 3) ||
+                    (TRIPLE_POINT_COMMANDS.has(session.mode) && session.points.length < 2)
+                ) {
+                    context.strokeStyle = '#58b6df';
+                    for (let index = 1; index < session.points.length; index += 1)
+                        renderer.strokeLine(session.points[index - 1], session.points[index]);
+                    renderer.strokeLine(session.points.at(-1), mouse);
+                } else renderer.draw(inputs.construct([...session.points, mouse]), false, true);
+            }
+            if (session.mode === 'Dimension' || session.mode.includes('dimension')) {
+                if (session.points.length === 2)
+                    renderer.draw(
+                        {
+                            ...inputs.dimensionFields(),
+                            kind: 'dimension',
+                            a: session.points[0],
+                            b: session.points[1],
+                            p: mouse,
+                            dim:
+                                session.mode === 'Horizontal dimension'
+                                    ? 'horizontal'
+                                    : session.mode === 'Vertical dimension'
+                                      ? 'vertical'
+                                      : 'aligned',
+                        },
+                        false,
+                        true,
+                    );
+                else if (session.points.length === 1) {
+                    context.strokeStyle = '#58b6df';
+                    renderer.strokeLine(session.points[0], mouse);
+                }
+            }
+            if (session.picks.length) {
+                context.strokeStyle = '#ffd064';
+                context.lineWidth = 3;
+                renderer.draw(entities.segmentEntity(session.picks[0].segment), true, true);
+            }
+        } catch {
+            // Invalid intermediate input simply has no preview.
+        }
+    };
+}

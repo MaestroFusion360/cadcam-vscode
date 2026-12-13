@@ -1,0 +1,279 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { drawingLabelKeys } = require('../out/recipeEditor/drawingLabels');
+const ru = require('../l10n/bundle.l10n.ru.json');
+
+class Element {
+    constructor(tag = 'div') {
+        this.tagName = tag.toUpperCase();
+        this.children = [];
+        this.dataset = {};
+        this.events = {};
+        this.attributes = {};
+        this.value = '';
+        this.checked = false;
+        this.open = false;
+        this.hidden = false;
+        this.disabled = false;
+        this.textContent = '';
+        this.classes = new Set();
+        this.classList = {
+            add: (name) => this.classes.add(name),
+            remove: (name) => this.classes.delete(name),
+            contains: (name) => this.classes.has(name),
+            toggle: (name, force) => {
+                const enabled = force === undefined ? !this.classes.has(name) : force;
+                if (enabled) this.classes.add(name);
+                else this.classes.delete(name);
+            },
+        };
+    }
+
+    addEventListener(name, callback) {
+        (this.events[name] ??= []).push(callback);
+    }
+
+    setAttribute(name, value) {
+        this.attributes[name] = value;
+    }
+
+    append(...children) {
+        this.children.push(...children);
+    }
+
+    prepend(...children) {
+        this.children.unshift(...children);
+    }
+
+    replaceChildren(...children) {
+        this.children = children;
+    }
+
+    add(child) {
+        this.children.push(child);
+    }
+
+    focus() {
+        globalThis.document.activeElement = this;
+    }
+
+    select() {}
+
+    showModal() {
+        this.open = true;
+    }
+
+    close() {
+        this.open = false;
+    }
+
+    setCustomValidity() {}
+
+    getContext() {
+        return {
+            save() {},
+            restore() {},
+            beginPath() {},
+            moveTo() {},
+            lineTo() {},
+            arc() {},
+            closePath() {},
+            stroke() {},
+            fill() {},
+            fillRect() {},
+            strokeRect() {},
+            clearRect() {},
+            setTransform() {},
+            setLineDash() {},
+            translate() {},
+            rotate() {},
+            clip() {},
+            fillText() {},
+            measureText: (text) => ({ width: text.length }),
+        };
+    }
+
+    getBoundingClientRect() {
+        return { left: 0, top: 0, width: 800, height: 600 };
+    }
+}
+
+const MINIMAL_DXF = [
+    '0',
+    'SECTION',
+    '2',
+    'ENTITIES',
+    '0',
+    'LINE',
+    '8',
+    '0',
+    '10',
+    '0',
+    '20',
+    '0',
+    '11',
+    '10',
+    '21',
+    '0',
+    '0',
+    'ENDSEC',
+    '0',
+    'EOF',
+    '',
+].join('\n');
+
+async function startEditor() {
+    const elements = new Map();
+    const find = (node, id) => {
+        if (node.id === id) return node;
+        for (const child of node.children ?? []) {
+            const found = find(child, id);
+            if (found) return found;
+        }
+        return null;
+    };
+    const element = (id) => {
+        if (elements.has(id)) return elements.get(id);
+        for (const root of elements.values()) {
+            const found = find(root, id);
+            if (found) {
+                elements.set(id, found);
+                return found;
+            }
+        }
+        const node = new Element();
+        elements.set(id, node);
+        return node;
+    };
+    globalThis.document = {
+        getElementById: element,
+        createElement: () => new Element(),
+        querySelectorAll: () => [],
+        activeElement: undefined,
+        documentElement: { lang: 'en' },
+        title: '',
+    };
+    globalThis.Option = Element;
+    globalThis.ResizeObserver = class {
+        observe() {}
+    };
+    globalThis.window = { addEventListener() {}, devicePixelRatio: 1 };
+    globalThis.devicePixelRatio = 1;
+
+    for (const [id, value] of Object.entries({
+        value: 5,
+        value2: 0,
+        sweep: 90,
+        count: 6,
+        rows: 3,
+        'arc-side': 1,
+        'spacing-x': 10,
+        'spacing-y': 10,
+        'center-x': 0,
+        'center-y': 0,
+        text: '',
+        gridStep: 10,
+        'measure-kind': 'distance',
+        'offset-corner': 'round',
+    }))
+        element(id).value = String(value);
+    element('grid').checked = true;
+
+    const posted = [];
+    let receive;
+    const { startDrawingEditor } = await import('../resources/recipe-editor/drawing-editor/vscode/editor-adapter.js');
+    startDrawingEditor({
+        post: (value) => posted.push(value),
+        onMessage: (callback) => {
+            receive = callback;
+        },
+    });
+    const labels = Object.fromEntries(drawingLabelKeys.map((key) => [key, ru[key] ?? key]));
+    return { element, posted, receive, labels };
+}
+
+test('drawing VS Code adapter loads, saves, applies and reopens the drawing', async () => {
+    const { element, posted, receive, labels } = await startEditor();
+    receive({ type: 'init', mode: 'scene', title: 'Unexpected mode' });
+    receive({ type: 'saved', path: '/tmp/stale.json' });
+    assert.equal(element('status').textContent, '');
+    receive({ type: 'init', mode: 'create', title: 'Drawing', labels, native: undefined });
+    assert.equal(element('mode-title').textContent, 'Drawing');
+    assert.equal(element('apply-drawing').hidden, false);
+    assert.equal(element('save').disabled, false);
+    assert.equal(element('save').title, 'Сохранить редактируемый JSON');
+    const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
+    assert.equal(tools.find((button) => button.dataset.mode === 'Line').title, 'Отрезок');
+    assert.equal(element('status').textContent, '');
+    assert.equal(element('unit-status').textContent, 'Локальная геометрия · mm');
+    assert.equal(element('mode').textContent, 'Выбрать');
+    assert.equal(element('count-label').textContent, 'Количество');
+    const layerRow = element('layers').children[0];
+    assert.deepEqual(
+        layerRow.children.slice(0, 3).map((field) => field.title),
+        ['Видимость', 'Блокировка', 'Цвет'],
+    );
+
+    receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
+    assert.equal(element('status').textContent, 'drawing.dxf');
+    assert.equal(element('save').disabled, false);
+
+    element('all').onclick();
+    assert.equal(element('selection').textContent, 'Выбрано: 1 / объектов: 1');
+    assert.equal(element('properties').children[0].textContent, 'ЛИНИЯ #1');
+    assert.equal(element('properties').children[1].textContent, 'Длина 10 mm');
+
+    tools.find((button) => button.dataset.mode === 'Rectangular Array').onclick();
+    assert.equal(element('count-label').textContent, 'Столбцы');
+    assert.equal(element('valueLabel').textContent, 'Длина');
+    assert.equal(element('status').textContent, 'Задайте шаг или укажите две точки, затем завершите массив.');
+
+    element('save').onclick();
+    const saved = posted.at(-1);
+    assert.equal(saved.type, 'save');
+    assert.equal(saved.document.format, 'MiniCAD-JS');
+    assert.match(saved.document.dxf, /LINE/);
+
+    element('apply-drawing').onclick();
+    const applied = posted.at(-1);
+    assert.equal(applied.type, 'apply');
+    assert.match(applied.dxf, /SECTION/);
+    assert.equal(element('apply-drawing').disabled, true);
+    receive({ type: 'apply-finished' });
+    assert.equal(element('apply-drawing').disabled, false);
+    receive({ type: 'apply-finished', error: 'apply failed' });
+    assert.equal(element('status').textContent, 'apply failed');
+
+    element('open').onclick();
+    const opened = posted.at(-1);
+    assert.equal(opened.type, 'open');
+    assert.equal(opened.dirty, false);
+    receive({ type: 'open-finished' });
+    assert.equal(element('open').disabled, false);
+
+    receive({ type: 'saved', path: '/tmp/drawing.json' });
+    assert.equal(element('status').textContent, 'JSON сохранён в /tmp/drawing.json');
+});
+
+test('drawing inspection keeps visibility interactive after a redraw and disables editing controls', async () => {
+    const { element, posted, receive, labels } = await startEditor();
+    receive({ type: 'init', mode: 'inspect', title: 'Inspection', labels, locale: 'ru' });
+    receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
+
+    element('all').onclick();
+    const [visibility, lock, color] = element('layers').children[0].children;
+    assert.equal(visibility.disabled, false);
+    assert.equal(lock.disabled, true);
+    assert.equal(color.disabled, true);
+    const vertexRow = element('properties').children[2];
+    assert.ok(vertexRow.children.slice(1).every((field) => field.disabled));
+
+    visibility.checked = false;
+    visibility.onchange();
+    const redrawn = element('layers').children[0].children[0];
+    assert.equal(redrawn.disabled, false);
+    assert.equal(redrawn.checked, false);
+    element('save').onclick();
+    assert.equal(posted.at(-1).document.entity_count, 1);
+    assert.equal(posted.at(-1).document.layers[0].visible, false);
+});

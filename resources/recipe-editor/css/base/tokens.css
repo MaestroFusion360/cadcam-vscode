@@ -1,0 +1,14 @@
+:root {
+    --recipe-surface: #21252c;
+    --recipe-panel: #252a32;
+    --recipe-header: #282d36;
+    --recipe-input: #2c323b;
+    --recipe-hover: #3c4756;
+    --recipe-border: #414a57;
+    --recipe-foreground: #d9dde5;
+    --recipe-muted: #aab8ca;
+    --recipe-accent: #76bce9;
+    --recipe-active: #24597e;
+    --recipe-status-bg: #1f242b;
+    --recipe-error: #ff8585;
+}

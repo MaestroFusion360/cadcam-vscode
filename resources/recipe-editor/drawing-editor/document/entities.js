@@ -1,0 +1,330 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { dimensionParts } from '../geometry/dimension.js';
+import { wrapText } from '../geometry/text.js';
+import { clone, clamp, rotate, to3d, vectorAngle } from '../../js/core/math.js';
+import { L, template } from '../i18n.js';
+import { leaderDrawing } from './leader-shape.js';
+
+const { add, sub, mul, mod, radians, dist, TAU } = G;
+
+// Text metrics belong to the drawing surface, so the surface supplies the
+// measurement primitive instead of the entity model reaching for a canvas.
+export function createEntityGeometry({ measureLine }) {
+    function contour(entity) {
+        return new G.Contour(entity.vertices, entity.closed);
+    }
+
+    function contourEntity(contourValue, kind = 'polyline') {
+        return { kind, vertices: clone(contourValue.vertices), closed: contourValue.closed };
+    }
+
+    function segmentEntity(segment) {
+        return {
+            kind: Math.abs(segment.bulge) > 1e-12 ? 'arc' : 'line',
+            vertices: [
+                [...segment.start, segment.bulge],
+                [...segment.end, 0],
+            ],
+            closed: false,
+        };
+    }
+
+    function makeArc(center, radius, startAngle, sweep) {
+        if (!(radius > 1e-6 && Math.abs(sweep) > 1e-8 && Math.abs(sweep) < TAU - 1e-8)) throw Error(L('Invalid arc'));
+        return {
+            kind: 'arc',
+            vertices: [
+                [...add(center, rotate([radius, 0], startAngle)), Math.tan(sweep / 4)],
+                [...add(center, rotate([radius, 0], startAngle + sweep)), 0],
+            ],
+            closed: false,
+        };
+    }
+
+    function makeCircle(center, radius) {
+        return contourEntity(G.circle_contour(center, radius), 'circle');
+    }
+
+    function fromSpec([type, args]) {
+        if (type === 'LINE') return segmentEntity(new G.Segment(...args));
+        if (type === 'CIRCLE') return makeCircle(...args);
+        if (type === 'ARC') return makeArc(args[0], args[1], radians(args[2]), radians(mod(args[3] - args[2], 360)));
+        if (type === 'LWPOLYLINE')
+            return contourEntity(
+                new G.Contour(
+                    args[0].map((vertex) => (vertex.length === 2 ? to3d(vertex) : vertex)),
+                    args[1],
+                ),
+            );
+        if (type === 'ELLIPSE') return { kind: 'ellipse', center: args[0], major: args[1], ratio: args[2] };
+        if (type === 'SPLINE') return { kind: 'spline', points: args[0] };
+        throw Error(template('Unsupported entity {0}', type));
+    }
+
+    const segments = (entity) => (entity.vertices ? [...contour(entity).segments()] : []);
+
+    function curvePoints(entity) {
+        if (entity.vertices) {
+            const points = [];
+            for (const segment of segments(entity)) {
+                const count =
+                    Math.abs(segment.bulge) > 1e-12
+                        ? Math.max(4, Math.ceil(Math.abs(4 * Math.atan(segment.bulge)) * 24))
+                        : 1;
+                for (let index = 0; index < count; index += 1) points.push(G.segment_point(segment, index / count));
+                points.push(segment.end);
+            }
+            return points;
+        }
+        if (entity.kind === 'ellipse')
+            return Array.from({ length: 129 }, (_, index) =>
+                add(
+                    entity.center,
+                    add(
+                        mul(entity.major, Math.cos((index * TAU) / 128)),
+                        mul(rotate(entity.major, Math.PI / 2), entity.ratio * Math.sin((index * TAU) / 128)),
+                    ),
+                ),
+            );
+        return [];
+    }
+
+    // Clamped cubic B-spline, matching the control-point construction in MiniCAD.
+    function splineEvaluator(points) {
+        const n = points.length - 1;
+        const k = 3;
+        const knots = Array.from({ length: n + k + 2 }, (_, index) =>
+            index <= k ? 0 : index >= n + 1 ? 1 : (index - k) / (n + 1 - k),
+        );
+        return (t) => {
+            if (t === 1) return points[n];
+            let j = k;
+            while (j < n && t >= knots[j + 1]) j += 1;
+            const values = Array.from({ length: k + 1 }, (_, r) => points[j - k + r].slice());
+            for (let r = 1; r <= k; r += 1)
+                for (let q = k; q >= r; q -= 1) {
+                    const weight = (t - knots[j - k + q]) / (knots[j + 1 + q - r] - knots[j - k + q]);
+                    values[q] = add(mul(values[q - 1], 1 - weight), mul(values[q], weight));
+                }
+            return values[k];
+        };
+    }
+
+    function splinePoints(points) {
+        const evaluate = splineEvaluator(points);
+        const count = Math.max(80, (points.length - 1) * 16);
+        return Array.from({ length: count + 1 }, (_, index) => evaluate(index / count));
+    }
+
+    function textLines(entity) {
+        return wrapText(entity.text, entity.width, (line) => measureLine(line, entity.height));
+    }
+
+    function textBox(entity) {
+        const height = entity.height || 3;
+        const lines = textLines(entity);
+        const width = entity.width || Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
+        const boxHeight = lines.length * height * 1.25;
+        const dx = entity.width ? 0 : entity.align === 'center' ? -width / 2 : entity.align === 'right' ? -width : 0;
+        const top = entity.top ? 0 : height;
+        return [
+            [dx, top],
+            [dx + width, top],
+            [dx + width, top - boxHeight],
+            [dx, top - boxHeight],
+        ].map((point) => add(entity.p, rotate(point, entity.angle || 0)));
+    }
+
+    function outlines(entity) {
+        if (entity.kind === 'reference') return entity.paths;
+        if (entity.kind === 'spline') return [splinePoints(entity.points)];
+        if (entity.vertices || entity.kind === 'ellipse') return [curvePoints(entity)];
+        if (entity.kind === 'point') return [[entity.p]];
+        if (entity.kind === 'text') return [textBox(entity)];
+        if (entity.kind === 'dimension') {
+            const parts = dimensionParts(entity);
+            return [...parts.lines, ...parts.arrows, textBox(parts.text)];
+        }
+        if (entity.kind === 'hatch') return entity.loops.map((loop) => curvePoints(loop));
+        if (entity.kind === 'leader') {
+            const { lines, head, text } = leaderDrawing(entity);
+            return [...lines, head, textBox(text)];
+        }
+        return [];
+    }
+
+    function bounds(entity) {
+        if (entity.vertices) return contour(entity).bounds();
+        if (entity.kind === 'ellipse') {
+            const normal = rotate(entity.major, Math.PI / 2);
+            const x = Math.hypot(entity.major[0], normal[0] * entity.ratio);
+            const y = Math.hypot(entity.major[1], normal[1] * entity.ratio);
+            return [entity.center[0] - x, entity.center[1] - y, entity.center[0] + x, entity.center[1] + y];
+        }
+        const points = outlines(entity).flat();
+        return points.length
+            ? [
+                  Math.min(...points.map((point) => point[0])),
+                  Math.min(...points.map((point) => point[1])),
+                  Math.max(...points.map((point) => point[0])),
+                  Math.max(...points.map((point) => point[1])),
+              ]
+            : [0, 0, 0, 0];
+    }
+
+    function unionBounds(entities) {
+        const boxes = entities.map(bounds);
+        return [
+            Math.min(...boxes.map((box) => box[0])),
+            Math.min(...boxes.map((box) => box[1])),
+            Math.max(...boxes.map((box) => box[2])),
+            Math.max(...boxes.map((box) => box[3])),
+        ];
+    }
+
+    function nearestSegment(segment, point) {
+        return G.segment_point(segment, clamp(G.segment_parameter(segment, point), 0, 1));
+    }
+
+    function pointIn(points, point) {
+        let inside = false;
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+            const a = points[i];
+            const b = points[j];
+            if (
+                a[1] > point[1] !== b[1] > point[1] &&
+                point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0]
+            )
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    function hit(point, { entities, visible, zoom, onlySegments = false }) {
+        let best = null;
+        let distance = 9 / zoom;
+        for (const entity of entities.slice().reverse()) {
+            if (!visible(entity)) continue;
+            let shapeSegments = segments(entity);
+            if (!shapeSegments.length && !onlySegments) {
+                shapeSegments = outlines(entity)
+                    .flatMap((points) => points.slice(1).map((end, index) => new G.Segment(points[index], end)))
+                    .filter((segment) => dist(segment.start, segment.end) > 1e-8);
+                if (
+                    entity.kind === 'hatch' &&
+                    entity.loops.filter((loop) => pointIn(curvePoints(loop), point)).length % 2 === 1 &&
+                    best === null
+                ) {
+                    best = { entity, point, index: 0 };
+                    distance = 9 / zoom;
+                }
+                if (entity.kind === 'text' && pointIn(textBox(entity), point) && best === null) {
+                    best = { entity, point, index: 0 };
+                    distance = 9 / zoom;
+                }
+                if (entity.kind === 'point' && dist(point, entity.p) < distance) {
+                    distance = dist(point, entity.p);
+                    best = { entity, point: entity.p, index: 0 };
+                }
+            }
+            for (const [index, segment] of shapeSegments.entries()) {
+                if (dist(segment.start, segment.end) < 1e-8) continue;
+                const nearest = nearestSegment(segment, point);
+                const candidate = dist(nearest, point);
+                if (candidate < distance) {
+                    distance = candidate;
+                    best = { entity, segment, index, point: nearest };
+                }
+            }
+        }
+        return best;
+    }
+
+    function rectIntersects(entity, box) {
+        const extent = bounds(entity);
+        if (extent[2] < box[0] || extent[0] > box[2] || extent[3] < box[1] || extent[1] > box[3]) return false;
+        const inside = (point) => point[0] >= box[0] && point[0] <= box[2] && point[1] >= box[1] && point[1] <= box[3];
+        const corners = [
+            [box[0], box[1]],
+            [box[2], box[1]],
+            [box[2], box[3]],
+            [box[0], box[3]],
+        ];
+        const edges = corners.map((corner, index) => new G.Segment(corner, corners[(index + 1) % 4]));
+        if (entity.vertices)
+            return (
+                entity.vertices.some((vertex) => inside(vertex)) ||
+                segments(entity).some((segment) => edges.some((edge) => G.segment_intersections(segment, edge).length))
+            );
+        return outlines(entity).some(
+            (points) =>
+                points.some(inside) ||
+                points
+                    .slice(1)
+                    .some((point, index) =>
+                        edges.some((edge) =>
+                            G.line_intersection(points[index], point, edge.start, edge.end, { finite: true }),
+                        ),
+                    ),
+        );
+    }
+
+    function transform(entity, map, scale = 1, mirrored = false, theta = 0) {
+        const result = clone(entity);
+        if (result.vertices)
+            result.vertices = result.vertices.map((vertex) => [
+                ...map(vertex.slice(0, 2)),
+                vertex[2] * (mirrored ? -1 : 1),
+            ]);
+        if (result.kind === 'ellipse') {
+            result.center = map(entity.center);
+            result.major = sub(map(add(entity.center, entity.major)), result.center);
+        }
+        if (result.points) result.points = result.points.map(map);
+        if (result.p) result.p = map(result.p);
+        if (result.a) result.a = map(result.a);
+        if (result.b) result.b = map(result.b);
+        if (result.textPosition) {
+            const position = result.textPosition;
+            result.textPosition = map(position);
+            const direction = sub(map(add(position, rotate([1, 0], result.textAngle || 0))), result.textPosition);
+            result.textAngle = vectorAngle(direction);
+        }
+        if (result.loops) result.loops = result.loops.map((loop) => transform(loop, map, scale, mirrored, theta));
+        if (result.height) result.height *= scale;
+        if (result.spacing) result.spacing *= scale;
+        if (result.arrowLength) result.arrowLength *= scale;
+        if (result.arrowSize) result.arrowSize *= scale;
+        if (result.arrowWidth) result.arrowWidth *= scale;
+        if (result.width) result.width *= scale;
+        if (result.kind === 'text' || result.kind === 'hatch' || result.kind === 'leader') {
+            const direction = rotate([1, 0], entity.angle || 0);
+            result.angle = vectorAngle(sub(map(add([0, 0], direction)), map([0, 0])));
+        }
+        if (result.kind === 'dimension' && theta !== 0) result.dim = 'aligned';
+        return result;
+    }
+
+    return {
+        bounds,
+        contour,
+        contourEntity,
+        curvePoints,
+        fromSpec,
+        hit,
+        makeArc,
+        makeCircle,
+        nearestSegment,
+        outlines,
+        pointIn,
+        rectIntersects,
+        segmentEntity,
+        segments,
+        splineEvaluator,
+        splinePoints,
+        textBox,
+        textLines,
+        transform,
+        unionBounds,
+    };
+}

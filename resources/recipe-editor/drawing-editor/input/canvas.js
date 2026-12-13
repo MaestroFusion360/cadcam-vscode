@@ -1,0 +1,127 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { TRANSFORM_COMMANDS, VARIABLE_POINT_COMMANDS } from '../commands/catalog.js';
+
+const { dist } = G;
+
+// Binds pointer, wheel and double-click interaction on the drawing canvas.
+export function bindCanvas({
+    canvas,
+    viewport,
+    store,
+    session,
+    pointer,
+    snap,
+    commands,
+    hit,
+    entities,
+    measurements,
+    render,
+    refresh,
+    tell,
+}) {
+    canvas.addEventListener('pointerdown', (event) => {
+        canvas.focus();
+        const position = viewport.canvasPoint(event);
+        if (event.button === 1 || event.button === 2) {
+            pointer.setDrag({ type: 'pan', start: position, origin: [viewport.ox, viewport.oy] });
+            canvas.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            return;
+        }
+        if (event.button !== 0) return;
+        if (
+            session.mode === 'Select' ||
+            (TRANSFORM_COMMANDS.has(session.mode) && !store.selectedEntities().length) ||
+            session.mode === 'Join'
+        ) {
+            pointer.setDrag({
+                type: 'window',
+                start: position,
+                end: position,
+                add: event.shiftKey || event.ctrlKey,
+                subtract: event.altKey,
+            });
+            canvas.setPointerCapture(event.pointerId);
+            return;
+        }
+        const raw = viewport.world(position);
+        commands.pick(snap.snap(raw), raw);
+    });
+
+    canvas.addEventListener('pointermove', (event) => {
+        const position = viewport.canvasPoint(event);
+        const drag = pointer.drag;
+        if (drag?.type === 'pan')
+            viewport.setOffset(
+                drag.origin[0] + position[0] - drag.start[0],
+                drag.origin[1] + position[1] - drag.start[1],
+            );
+        if (drag?.type === 'window') drag.end = position;
+        const raw = viewport.world(position);
+        pointer.setRawMouse(raw);
+        pointer.setMouse(snap.snap(raw));
+        measurements.updateCoordinates(pointer.mouse);
+        render();
+    });
+
+    canvas.addEventListener('pointerup', (event) => {
+        const drag = pointer.drag;
+        if (!drag) return;
+        const position = viewport.canvasPoint(event);
+        pointer.setDrag(null);
+        if (drag.type === 'window') {
+            if (!drag.add && !drag.subtract && session.mode !== 'Join') store.clearSelection();
+            if (dist(drag.start, position) < 4) {
+                const found = hit(viewport.world(position));
+                if (found) {
+                    if (drag.subtract || (drag.add && store.selection.has(found.entity.id)))
+                        store.selection.delete(found.entity.id);
+                    else store.selection.add(found.entity.id);
+                }
+            } else {
+                const first = viewport.world(drag.start);
+                const second = viewport.world(position);
+                const box = [
+                    Math.min(first[0], second[0]),
+                    Math.min(first[1], second[1]),
+                    Math.max(first[0], second[0]),
+                    Math.max(first[1], second[1]),
+                ];
+                for (const entity of store.entities().filter(store.visible)) {
+                    const bounds = entities.bounds(entity);
+                    const inside =
+                        position[0] >= drag.start[0]
+                            ? bounds[0] >= box[0] && bounds[1] >= box[1] && bounds[2] <= box[2] && bounds[3] <= box[3]
+                            : entities.rectIntersects(entity, box);
+                    if (inside) drag.subtract ? store.selection.delete(entity.id) : store.selection.add(entity.id);
+                }
+            }
+            refresh();
+            tell(commands.promptFor());
+        }
+        render();
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+        pointer.setDrag(null);
+        render();
+    });
+
+    canvas.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+    });
+
+    canvas.addEventListener(
+        'wheel',
+        (event) => {
+            event.preventDefault();
+            viewport.zoomAt(viewport.canvasPoint(event), event.deltaY);
+            render();
+        },
+        { passive: false },
+    );
+
+    canvas.addEventListener('dblclick', () => {
+        if (VARIABLE_POINT_COMMANDS.has(session.mode)) commands.complete();
+    });
+}

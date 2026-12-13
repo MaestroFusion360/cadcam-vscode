@@ -1,0 +1,66 @@
+import { element } from '../../js/core/dom.js';
+import { booleanLabels } from '../document/scene-model.js';
+
+// Boolean operation panel: body discovery, selection and preview request.
+export function createBooleanOperation({ state, L, model, history, nativePreview, status, renderAll }) {
+    function setSelectOptions(id, choices, value) {
+        const select = element(id);
+        select.replaceChildren(...choices.map(([key, text]) => new Option(text, key)));
+        select.value = value;
+    }
+
+    function renderBooleanPanel() {
+        const edit = state.booleanEdit;
+        element('boolean-panel').hidden = !edit;
+        for (const button of document.querySelectorAll('[data-boolean]')) {
+            const active = edit?.operation === button.dataset.boolean;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        }
+        if (!edit) return;
+        const bodies = model.booleanBodies();
+        if (!bodies.includes(edit.base)) edit.base = bodies[0] ?? '';
+        const tools = bodies.filter((name) => name !== edit.base);
+        if (!tools.includes(edit.tool)) edit.tool = tools[0] ?? '';
+        setSelectOptions(
+            'boolean-operation',
+            Object.entries(booleanLabels).map(([key, label]) => [key, L(label)]),
+            edit.operation,
+        );
+        setSelectOptions(
+            'boolean-base',
+            bodies.map((name) => [name, name]),
+            edit.base,
+        );
+        setSelectOptions(
+            'boolean-tool',
+            tools.map((name) => [name, name]),
+            edit.tool,
+        );
+    }
+
+    function openBoolean(operation = 'union') {
+        if (state.nativePreviewRequest || state.applyRequest) return;
+        history.flushEdit();
+        state.operation = 'boolean';
+        const selected = model.currentList()[state.selected];
+        state.booleanEdit = {
+            ...state.booleanEdit,
+            operation,
+            base: state.booleanEdit?.base ?? (model.isBodyList() ? model.bodyName(selected) : selected?.object),
+        };
+        state.tab = 'params';
+        renderAll();
+        if (model.booleanBodies().length < 2) status(L('Add at least two STEP or primitive solids.'), 'error');
+        element('boolean-tool').focus();
+    }
+
+    function closeBoolean() {
+        if (!state.booleanEdit || state.nativePreviewRequest) return;
+        state.booleanEdit = null;
+        state.operation = 'primitives';
+        renderAll();
+    }
+
+    return { closeBoolean, openBoolean, renderBooleanPanel };
+}

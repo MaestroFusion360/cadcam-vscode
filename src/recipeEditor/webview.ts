@@ -1,31 +1,106 @@
 import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
 
+type EditorLayout =
+    { editor: 'scene'; mode: 'scene' | 'inspect' } | { editor: 'drawing'; mode: 'create' | 'edit' | 'inspect' };
+
+type Slots = Record<string, string>;
+
+function render(template: string, slots: Slots) {
+    return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+        if (!Object.hasOwn(slots, name)) throw new Error(`Missing recipe editor layout slot: ${name}`);
+        return slots[name];
+    });
+}
+
+function readSlots(layout: string): Slots {
+    const slots: Slots = {};
+    for (const match of layout.matchAll(/<!-- slot:(\w+) -->\s*([\s\S]*?)(?=<!-- slot:|$)/g)) {
+        const [, name, content] = match;
+        if (Object.hasOwn(slots, name)) throw new Error(`Duplicate recipe editor layout slot: ${name}`);
+        slots[name] = content.trim();
+    }
+    return slots;
+}
+
 export async function createRecipeWebview(
     extension: vscode.Uri,
     title: string,
-    options: { folder?: string; resources?: vscode.Uri[] } = {},
+    options: EditorLayout & { resources?: vscode.Uri[] },
 ) {
     const root = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor');
-    const directory = options.folder ? vscode.Uri.joinPath(root, options.folder) : root;
-    const template = await readFile(vscode.Uri.joinPath(directory, 'index.html').fsPath, 'utf8');
+    const bundle = vscode.Uri.joinPath(extension, 'out', 'recipe-editor');
+    const [template, layout] = await Promise.all([
+        readFile(vscode.Uri.joinPath(root, 'index.html').fsPath, 'utf8'),
+        readFile(vscode.Uri.joinPath(root, 'partials', `${options.editor}.html`).fsPath, 'utf8'),
+    ]);
+    const slots = readSlots(layout);
+    const inspect = options.mode === 'inspect';
+    if (options.editor === 'drawing') {
+        slots.actions = render(slots.actions, { headerGrid: inspect ? slots.grid : '' });
+        slots.left = render(slots.left, { panelGrid: inspect ? '' : slots.grid });
+        slots.right = render(slots.right, {
+            panelCoordinate: inspect ? '' : slots.coordinate,
+            panelFeedback: inspect ? '' : slots.feedback,
+        });
+        slots.status = render(slots.status, { commandBar: inspect ? render(slots.commandBar, slots) : '' });
+    } else {
+        const inspection = {
+            inspectionTabs: inspect ? slots.inspectionTabs : '',
+            parameterAttributes: inspect
+                ? 'role="tabpanel" aria-labelledby="tab-button-params"'
+                : 'aria-labelledby="scene-parameters-title"',
+            parameterHeading: inspect ? '' : slots.parameterHeading,
+            jsonPanel: inspect ? slots.jsonPanel : '',
+            orbitHint: inspect ? slots.orbitHint : '',
+            zoomControls: inspect ? slots.zoomControls : '',
+        };
+        slots.stage = render(slots.stage, inspection);
+        slots.right = render(slots.right, inspection);
+    }
     const panel = vscode.window.createWebviewPanel('cadcam.recipeEditor', title, vscode.ViewColumn.Active, {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [root, ...(options.resources ?? [])],
+        localResourceRoots: [root, bundle, ...(options.resources ?? [])],
     });
     const version = Date.now().toString(36);
     const resource = (uri: vscode.Uri) => `${panel.webview.asWebviewUri(uri)}?v=${version}`;
-    const asset = (filename: string) => resource(vscode.Uri.joinPath(directory, filename));
-    const shell = resource(vscode.Uri.joinPath(root, 'shell.css'));
-    const html = template
-        .replaceAll('{{cspSource}}', panel.webview.cspSource)
-        .replaceAll('{{shell}}', shell)
-        .replaceAll('{{style}}', asset('style.css'))
-        .replaceAll('{{script}}', asset('app.js'))
-        .replace('href="../shell.css"', `href="${shell}"`)
-        .replace('href="style.css"', `href="${asset('style.css')}"`)
-        .replace('src="editor-vscode.js"', `src="${asset('editor-vscode.js')}"`);
+    const source = panel.webview.cspSource;
+    const self = options.editor === 'drawing' ? " 'self'" : '';
+    const wasm = options.editor === 'drawing' ? " 'wasm-unsafe-eval'" : '';
+    const object = options.editor === 'scene' ? " object-src 'none';" : '';
+    const csp = [
+        `default-src 'none'; base-uri 'none'; form-action 'none';${object}`,
+        `style-src ${source}${self} 'unsafe-inline'; script-src ${source}${self}${wasm};`,
+        `connect-src ${source}${self} blob:; img-src ${source} blob: data:;`,
+        `font-src ${source} blob: data:; worker-src ${source} blob:;`,
+    ].join(' ');
+    const stylesheets = [
+        'base/tokens.css',
+        'base/reset.css',
+        'ui/fields.css',
+        'ui/lists.css',
+        'ui/toolbars.css',
+        'ui/dialogs.css',
+        'ui/status.css',
+        'ui/panels.css',
+        `editors/${options.editor}.css`,
+        'ui/layout.css',
+        'ui/buttons.css',
+    ];
+    const html = render(template, {
+        ...slots,
+        title: options.editor === 'drawing' ? 'MiniCAD JS' : 'Build 3D Model',
+        editor: options.editor,
+        csp,
+        styles: stylesheets
+            .map(
+                (file) =>
+                    `<link rel="stylesheet" href="${resource(vscode.Uri.joinPath(root, 'css', ...file.split('/')))}">`,
+            )
+            .join('\n    '),
+        script: resource(vscode.Uri.joinPath(bundle, 'app.js')),
+    });
     const post = (value: unknown) => void Promise.resolve(panel.webview.postMessage(value)).catch(() => undefined);
     return { panel, html, resource, post };
 }

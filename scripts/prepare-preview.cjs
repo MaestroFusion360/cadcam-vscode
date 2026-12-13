@@ -8,6 +8,7 @@ const {
     readdirSync,
     rmSync,
     statSync,
+    unlinkSync,
     writeFileSync,
 } = require('node:fs');
 const path = require('node:path');
@@ -76,6 +77,28 @@ async function browserAssets() {
         }
     }
     return assets;
+}
+
+async function prepareRecipeEditor() {
+    const outdir = path.join(root, 'out', 'recipe-editor');
+    const { metafile } = await build({
+        entryPoints: { app: path.join(root, 'resources', 'recipe-editor', 'js', 'app', 'bootstrap.js') },
+        absWorkingDir: root,
+        outdir,
+        bundle: true,
+        splitting: true,
+        format: 'esm',
+        platform: 'browser',
+        target: 'chrome132',
+        chunkNames: 'chunks/[name]-[hash]',
+        metafile: true,
+    });
+    const chunks = path.join(outdir, 'chunks');
+    const outputs = new Set(Object.keys(metafile.outputs).map((file) => path.resolve(root, file)));
+    for (const file of readdirSync(chunks, { withFileTypes: true })) {
+        const chunk = path.join(chunks, file.name);
+        if (file.isFile() && /-[A-Z0-9]{8}\.js$/.test(file.name) && !outputs.has(chunk)) unlinkSync(chunk);
+    }
 }
 
 async function prepare() {
@@ -151,7 +174,7 @@ async function prepare() {
     }
 }
 
-prepare().catch((error) => {
+Promise.all([prepare(), prepareRecipeEditor()]).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

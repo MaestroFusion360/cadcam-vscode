@@ -1,0 +1,347 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { dimensionParts } from '../geometry/dimension.js';
+import { leaderDrawing } from '../document/leader-shape.js';
+import { rotate } from '../../js/core/math.js';
+
+const { add, mul, mod, TAU } = G;
+
+// Draws the document, native references, command previews and canvas overlays.
+// It never mutates editor state: every input arrives through the render call.
+export function createRenderer({
+    context,
+    viewport,
+    store,
+    nativeView,
+    entities,
+    getMode,
+    getGridStep,
+    getDefaultGridStep,
+    getGridVisible,
+}) {
+    let previewPainter;
+
+    const screen = (point) => viewport.screen(point);
+
+    function path(entity) {
+        if (!entity.vertices) return;
+        const segments = entities.segments(entity);
+        if (!segments.length) return;
+        context.moveTo(...screen(segments[0].start));
+        for (const segment of segments) {
+            if (Math.abs(segment.bulge) < 1e-12) context.lineTo(...screen(segment.end));
+            else {
+                const arc = G.arc_from_bulge(segment.start, segment.end, segment.bulge);
+                context.arc(
+                    ...screen(arc.center),
+                    arc.radius * viewport.zoom,
+                    -arc.start_angle,
+                    -(arc.start_angle + arc.sweep),
+                    arc.sweep > 0,
+                );
+            }
+        }
+        if (entity.closed) context.closePath();
+    }
+
+    function strokeLine(start, end) {
+        context.beginPath();
+        context.moveTo(...screen(start));
+        context.lineTo(...screen(end));
+        context.stroke();
+    }
+
+    function fillTriangle([a, b, c]) {
+        context.beginPath();
+        context.moveTo(...screen(a));
+        context.lineTo(...screen(b));
+        context.lineTo(...screen(c));
+        context.closePath();
+        context.fill();
+    }
+
+    function textDraw(entity) {
+        const lines = entities.textLines(entity);
+        const offset = (entity.width || 0) * (entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0);
+        context.save();
+        context.translate(...screen(entity.p));
+        context.rotate(-(entity.angle || 0));
+        context.font = `${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
+        context.fillStyle = context.strokeStyle;
+        context.textAlign = entity.align || 'left';
+        context.textBaseline = entity.top ? 'top' : entity.attachment === 5 ? 'middle' : 'alphabetic';
+        const stack = entity.stack;
+        if (stack) {
+            const base = context.font;
+            const side = context.measureText(stack.end).width;
+            const body = context.measureText(lines[0]).width;
+            const height = Math.max(0.5, entity.height * stack.scale * viewport.zoom);
+            context.font = height + 'px Arial';
+            const column = Math.max(context.measureText(stack.top).width, context.measureText(stack.bottom).width);
+            const x = -(body + column + side) / 2;
+            context.textAlign = 'left';
+            context.textBaseline = 'middle';
+            const dy = entity.attachment === 5 ? 0 : (-entity.height * viewport.zoom) / 2;
+            context.fillText(stack.top, x + body, dy - height * 0.53);
+            context.fillText(stack.bottom, x + body, dy + height * 0.53);
+            context.font = base;
+            context.fillText(lines[0], x, dy);
+            context.fillText(stack.end, x + body + column, dy);
+            context.textAlign = 'center';
+            lines
+                .slice(1)
+                .forEach((line, index) =>
+                    context.fillText(line, 0, dy + (index + 1) * entity.height * 1.25 * viewport.zoom),
+                );
+        } else
+            lines.forEach((line, index) =>
+                context.fillText(line, offset * viewport.zoom, index * entity.height * 1.25 * viewport.zoom),
+            );
+        context.restore();
+    }
+
+    function draw(entity, highlight = false, ghost = false) {
+        context.save();
+        context.strokeStyle = ghost
+            ? '#4ed9fe'
+            : highlight
+              ? '#64b5ff'
+              : store.document.layers[entity.layer]?.color || '#ddd';
+        context.fillStyle = context.strokeStyle;
+        context.lineWidth = highlight ? 2 : 1.15;
+        if (ghost) context.setLineDash([6, 4]);
+        if (entity.vertices) {
+            context.beginPath();
+            path(entity);
+            context.stroke();
+        } else if (entity.kind === 'ellipse' || entity.kind === 'spline') {
+            context.beginPath();
+            const points =
+                entity.kind === 'ellipse' ? entities.curvePoints(entity) : entities.splinePoints(entity.points);
+            context.moveTo(...screen(points[0]));
+            points.slice(1).forEach((point) => context.lineTo(...screen(point)));
+            context.stroke();
+        } else if (entity.kind === 'point') {
+            const [x, y] = screen(entity.p);
+            context.beginPath();
+            context.moveTo(x - 4, y);
+            context.lineTo(x + 4, y);
+            context.moveTo(x, y - 4);
+            context.lineTo(x, y + 4);
+            context.stroke();
+        } else if (entity.kind === 'text') textDraw(entity);
+        else if (entity.kind === 'dimension') {
+            const parts = dimensionParts(entity);
+            parts.lines.forEach((line) => strokeLine(...line));
+            parts.arrows.forEach(fillTriangle);
+            textDraw(parts.text);
+        } else if (entity.kind === 'leader') {
+            const { lines, head, headStyle, text } = leaderDrawing(entity);
+            for (const [start, end] of lines) strokeLine(start, end);
+            if (head.length) {
+                const [tip, left, right] = head;
+                if (headStyle === 'filled') fillTriangle(head);
+                else if (headStyle === 'dot') {
+                    context.beginPath();
+                    context.arc(...screen(tip), (entity.arrowWidth * viewport.zoom) / 2, 0, TAU);
+                    context.fill();
+                } else if (headStyle !== 'none') {
+                    strokeLine(tip, left);
+                    strokeLine(tip, right);
+                    if (headStyle === 'closed') strokeLine(left, right);
+                }
+            }
+            textDraw(text);
+        } else if (entity.kind === 'hatch') {
+            context.beginPath();
+            entity.loops.forEach(path);
+            if (entity.solid) {
+                context.globalAlpha = 0.35;
+                context.fill('evenodd');
+                context.globalAlpha = 1;
+            } else {
+                context.save();
+                context.clip('evenodd');
+                const [x0, y0, x1, y1] = entities.bounds(entity);
+                const center = [(x0 + x1) / 2, (y0 + y1) / 2];
+                const radius = Math.hypot(x1 - x0, y1 - y0) / 2;
+                const step = Math.max(entity.spacing, 3 / viewport.zoom);
+                const direction = rotate([1, 0], entity.angle || 0);
+                const normal = rotate(direction, Math.PI / 2);
+                for (let offset = -radius; offset <= radius; offset += step) {
+                    const point = add(center, mul(normal, offset));
+                    strokeLine(add(point, mul(direction, -radius)), add(point, mul(direction, radius)));
+                }
+                context.restore();
+            }
+            if (highlight) {
+                context.beginPath();
+                entity.loops.forEach(path);
+                context.stroke();
+            }
+        }
+        if (highlight && getMode() === 'Select') {
+            const points = entity.vertices
+                ? entity.vertices.map((vertex) => vertex.slice(0, 2))
+                : entity.p
+                  ? [entity.p]
+                  : entity.points || [];
+            context.fillStyle = '#64b5ff';
+            for (const point of points) {
+                const [x, y] = screen(point);
+                context.fillRect(x - 3, y - 3, 6, 6);
+            }
+        }
+        context.restore();
+    }
+
+    function grid() {
+        let step = getGridStep();
+        if (!(step > 0 && Number.isFinite(step))) step = getDefaultGridStep();
+        let display = step;
+        while (display * viewport.zoom < 14) display *= 2;
+        while (display * viewport.zoom > 100) display /= 2;
+        context.strokeStyle = '#282d35';
+        context.lineWidth = 1;
+        context.beginPath();
+        for (let x = mod(viewport.ox, display * viewport.zoom); x < viewport.width; x += display * viewport.zoom) {
+            context.moveTo(x, 0);
+            context.lineTo(x, viewport.height);
+        }
+        for (let y = mod(viewport.oy, display * viewport.zoom); y < viewport.height; y += display * viewport.zoom) {
+            context.moveTo(0, y);
+            context.lineTo(viewport.width, y);
+        }
+        context.stroke();
+    }
+
+    function drawAxes() {
+        const [x, y] = screen([0, 0]);
+        context.save();
+        context.strokeStyle = '#523d3d';
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(0, y);
+        context.lineTo(viewport.width, y);
+        context.stroke();
+        context.strokeStyle = '#365443';
+        context.beginPath();
+        context.moveTo(x, 0);
+        context.lineTo(x, viewport.height);
+        context.stroke();
+
+        const length = 36;
+        const head = 6;
+        const tipX = x + length;
+        const tipY = y - length;
+        context.strokeStyle = context.fillStyle = '#a0a4ab';
+        context.beginPath();
+        context.moveTo(tipX, y);
+        context.lineTo(x, y);
+        context.lineTo(x, tipY);
+        context.moveTo(tipX - head, y - 2);
+        context.lineTo(tipX, y);
+        context.lineTo(tipX - head, y + 2);
+        context.moveTo(x - 2, tipY + head);
+        context.lineTo(x, tipY);
+        context.lineTo(x + 2, tipY + head);
+        context.stroke();
+        context.font = '11px Arial';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('X', tipX + 7, y);
+        context.fillText('Y', x, tipY - 7);
+        context.restore();
+    }
+
+    function drawReferences() {
+        for (const reference of store.references()) {
+            if (!store.visible(reference)) continue;
+            context.strokeStyle = context.fillStyle = store.document.layers[reference.layer]?.color ?? '#e4e6eb';
+            context.lineWidth = 1;
+            context.beginPath();
+            for (const points of reference.paths) {
+                if (!points.length) continue;
+                context.moveTo(...screen(points[0]));
+                for (let index = 1; index < points.length; index += 1) context.lineTo(...screen(points[index]));
+            }
+            context.stroke();
+            for (const text of reference.texts) textDraw(text);
+        }
+    }
+
+    function drawWindow(drag) {
+        if (drag?.type !== 'window') return;
+        const [x, y] = drag.start;
+        const [a, b] = drag.end;
+        context.fillStyle = a >= x ? '#408ad32a' : '#48bc642a';
+        context.strokeStyle = a >= x ? '#489eea' : '#6add87';
+        context.setLineDash(a >= x ? [] : [5, 3]);
+        context.fillRect(x, y, a - x, b - y);
+        context.strokeRect(x, y, a - x, b - y);
+        context.setLineDash([]);
+    }
+
+    function drawCursor(mouse, snapPoint) {
+        if (!mouse) return;
+        const [x, y] = screen(mouse);
+        context.strokeStyle = '#7d8897';
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(x - 12, y);
+        context.lineTo(x + 12, y);
+        context.moveTo(x, y - 12);
+        context.lineTo(x, y + 12);
+        context.stroke();
+        if (snapPoint) {
+            context.strokeStyle = '#ffce55';
+            context.strokeRect(x - 5, y - 5, 10, 10);
+            context.font = '11px Arial';
+            context.fillStyle = '#ffce55';
+            context.fillText(snapPoint.kind, x + 10, y - 9);
+        }
+    }
+
+    function render({ drag, mouse, snapPoint } = {}) {
+        if (!viewport.width) return;
+        const drawn = nativeView.sync(store.document, store.selection, {
+            width: viewport.width,
+            height: viewport.height,
+            ox: viewport.ox,
+            oy: viewport.oy,
+            zoom: viewport.zoom,
+        });
+        context.clearRect(0, 0, viewport.width, viewport.height);
+        if (!drawn) {
+            context.fillStyle = '#171b22';
+            context.fillRect(0, 0, viewport.width, viewport.height);
+        }
+        if (getGridVisible()) {
+            context.save();
+            if (drawn) context.globalAlpha = 0.35;
+            grid();
+            context.restore();
+        }
+        if (!drawn) drawReferences();
+        for (const entity of store.entities())
+            if (store.visible(entity) && !drawn?.has(entity.id)) draw(entity, store.selection.has(entity.id));
+        drawAxes();
+        previewPainter?.(renderer);
+        drawWindow(drag);
+        drawCursor(mouse, snapPoint);
+    }
+
+    const renderer = {
+        context,
+        draw,
+        fillTriangle,
+        path,
+        render,
+        screen,
+        setPreviewPainter: (painter) => {
+            previewPainter = painter;
+        },
+        strokeLine,
+        textDraw,
+    };
+    return renderer;
+}

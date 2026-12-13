@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { t } from '../localization';
 import { message, record, RunResult } from '../model';
 import { readDrawingSource } from './drawingSource';
+import { drawingLabelKeys } from './drawingLabels';
 import { createRecipeWebview } from './webview';
 
 export interface InspectDrawingOptions {
@@ -25,7 +26,14 @@ async function nativeDrawingResources(extension: vscode.Uri) {
         const root = vscode.Uri.joinPath(preview, 'webview', revision);
         const engine = vscode.Uri.joinPath(root, 'cad', 'cad.js');
         await stat(engine.fsPath);
-        const adapter = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor', 'recipe-drawing.mjs');
+        const adapter = vscode.Uri.joinPath(
+            extension,
+            'resources',
+            'recipe-editor',
+            'drawing-editor',
+            'native',
+            'recipe-drawing.mjs',
+        );
         return { root, engine, adapter };
     } catch {
         return undefined;
@@ -51,7 +59,8 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
     );
     const native = await nativeDrawingResources(extension);
     const { panel, html, post, resource } = await createRecipeWebview(extension, title, {
-        folder: 'drawing-editor',
+        editor: 'drawing',
+        mode: options.mode,
         resources: native ? [native.root] : [],
     });
 
@@ -69,19 +78,9 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                         type: 'init',
                         mode: options.mode,
                         title,
+                        locale: vscode.env.language,
                         native: native && { engine: resource(native.engine), adapter: resource(native.adapter) },
-                        labels: {
-                            apply: t('Apply'),
-                            cancel: t('Cancel'),
-                            close: t('Close'),
-                            report: t('Save JSON…'),
-                            properties: t('Drawing properties'),
-                            entities: t('entities'),
-                            layers: t('Layers'),
-                            contours: t('Contours'),
-                            retained: t('Native entities kept in the drawing'),
-                            saved: t('Saved JSON to {0}', '{path}'),
-                        },
+                        labels: Object.fromEntries(drawingLabelKeys.map((key) => [key, t(key)])),
                     });
                     if (options.source) {
                         busy = true;

@@ -1,0 +1,248 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { annotationData } from '../document/annotation-data.js';
+import { leaderDefaults, leaderParts } from '../geometry/leader.js';
+import { decodeMText } from '../geometry/text.js';
+import { tagValue } from '../document/dxf-document.js';
+import { linearDimensionFromDxf } from '../geometry/dimension.js';
+import { magnitude, rotate, vectorAngle } from '../../js/core/math.js';
+
+const { add, mod, radians, sub, mul, dot, cross, dist, TAU } = G;
+
+// Converts DXF records into editable entities and read-only reference paths.
+export function createDxfReader({ entities }) {
+    const { contour, contourEntity, makeArc, makeCircle, outlines, segmentEntity, segments, transform } = entities;
+
+    function dxfShape(record) {
+        const type = record.type;
+        const tags = record.tags;
+        const get = (code, fallback) => tagValue(tags, code) ?? fallback;
+        const num = (code, fallback = 0) => Number(get(code, fallback));
+        const point = (code) => [num(code), num(code + 10)];
+        let entity;
+        if (type === 'LINE') entity = segmentEntity(new G.Segment(point(10), point(11)));
+        else if (type === 'DIMENSION') entity = linearDimensionFromDxf(tags, get);
+        else if (type === 'INSERT') {
+            const data = annotationData(tags);
+            const native = data?.parameters;
+            if (
+                data?.kind !== 'macro' ||
+                native.tool !== 'leader' ||
+                num(41, 1) !== num(42, 1) ||
+                num(41, 1) <= 0 ||
+                num(70, 1) !== 1 ||
+                num(71, 1) !== 1 ||
+                num(210) ||
+                num(220) ||
+                num(230, 1) !== 1
+            )
+                return;
+            const origin = [Number(native.x ?? 0), Number(native.y ?? 0)];
+            const scale = num(41, 1);
+            const project = (value) => add(point(10), rotate(mul(add(origin, value), scale), radians(num(50))));
+            const points = [native.anchor, native.elbow, native.shelf_end].map(project);
+            const arrowLength = Number(native.arrow_length ?? leaderDefaults.arrowLength) * scale;
+            const arrowWidth = Number(native.arrow_width ?? leaderDefaults.arrowWidth) * scale;
+            if (!points.flat().every(Number.isFinite)) return;
+            leaderParts(points, arrowLength, arrowWidth);
+            entity = {
+                kind: 'leader',
+                points,
+                arrowLength,
+                arrowWidth,
+                headStyle: native.head ?? 'filled',
+                height: Number(native.height ?? leaderDefaults.height) * scale,
+                text: String(native.label ?? 'A'),
+                angle: radians(num(50)),
+            };
+        } else if (type === 'CIRCLE') entity = makeCircle(point(10), num(40));
+        else if (type === 'ARC')
+            entity = makeArc(point(10), num(40), radians(num(50)), radians(mod(num(51) - num(50), 360)));
+        else if (type === 'LWPOLYLINE') {
+            const vertices = [];
+            for (const [code, value] of tags) {
+                if (code === 10) vertices.push([Number(value), 0, 0]);
+                if (code === 20 && vertices.length) vertices.at(-1)[1] = Number(value);
+                if (code === 42 && vertices.length) vertices.at(-1)[2] = Number(value);
+            }
+            entity = contourEntity(new G.Contour(vertices, !!(num(70) & 1)));
+        } else if (type === 'POINT') entity = { kind: 'point', p: point(10) };
+        else if (type === 'ELLIPSE' && Math.abs(num(42) - num(41) - TAU) < 1e-5)
+            entity = { kind: 'ellipse', center: point(10), major: point(11), ratio: num(40) };
+        else if (type === 'SPLINE' && num(71) === 3 && !(num(70) & 7)) {
+            const points = [];
+            for (const [code, value] of tags) {
+                if (code === 10) points.push([Number(value), 0]);
+                if (code === 20 && points.length) points.at(-1)[1] = Number(value);
+            }
+            const knots = tags.filter((tag) => tag[0] === 40).map((tag) => Number(tag[1]));
+            const n = points.length - 1;
+            const k = 3;
+            const expected = Array.from({ length: n + k + 2 }, (_, index) =>
+                index <= k ? 0 : index >= n + 1 ? 1 : (index - k) / (n + 1 - k),
+            );
+            if (
+                knots.length === expected.length &&
+                knots.every((value, index) => Math.abs(value - expected[index]) < 1e-8)
+            )
+                entity = { kind: 'spline', points };
+        } else if (type === 'TEXT' || type === 'MTEXT') {
+            const rawText = tags
+                .filter(([code]) => code === 3 || code === 1)
+                .map(([, value]) => value)
+                .join('');
+            const attachment = type === 'MTEXT' ? num(71, 1) : 7;
+            const alignment = mod(attachment - 1, 3);
+            const width = attachment <= 3 ? num(41) : 0;
+            const rotation = radians(num(50));
+            entity = {
+                kind: 'text',
+                p: sub(point(10), rotate([(width * alignment) / 2, 0], rotation)),
+                width,
+                height: num(40, 3),
+                angle: rotation,
+                text: type === 'MTEXT' ? decodeMText(rawText) : rawText,
+                ...(type === 'MTEXT' ? { rawText } : {}),
+                align: ['left', 'center', 'right'][alignment],
+                top: attachment <= 3,
+            };
+        } else if (type === 'HATCH') {
+            const loops = [];
+            let valid = true;
+            for (let index = 0; index < tags.length; index += 1) {
+                if (tags[index][0] !== 92) continue;
+                if (!(Number(tags[index][1]) & 2)) {
+                    valid = false;
+                    break;
+                }
+                while (index < tags.length && tags[index][0] !== 93) index += 1;
+                const count = Number(tags[index]?.[1]);
+                const vertices = [];
+                for (
+                    let position = index + 1;
+                    position < tags.length && tags[position][0] !== 97 && tags[position][0] !== 92;
+                    position += 1
+                ) {
+                    const [code, value] = tags[position];
+                    if (code === 10) vertices.push([Number(value), 0, 0]);
+                    if (code === 20 && vertices.length) vertices.at(-1)[1] = Number(value);
+                    if (code === 42 && vertices.length) vertices.at(-1)[2] = Number(value);
+                }
+                if (vertices.length !== count) {
+                    valid = false;
+                    break;
+                }
+                loops.push(contourEntity(new G.Contour(vertices, true)));
+            }
+            if (valid && loops.length)
+                entity = {
+                    kind: 'hatch',
+                    loops,
+                    spacing: Math.hypot(num(45), num(46)) || 3,
+                    angle: radians(num(53, num(52, 45))),
+                    solid: !!num(70),
+                };
+        }
+        if (entity?.vertices && [...contour(entity).segments()].some((segment) => G.segment_length(segment) < 1e-8))
+            return undefined;
+        return entity;
+    }
+
+    function readShape(record) {
+        try {
+            return dxfShape(record);
+        } catch {
+            // Keep malformed or unsupported geometry in the source DXF.
+            return undefined;
+        }
+    }
+
+    function referenceDrawing(source, record) {
+        const paths = [];
+        const texts = [];
+        const snapShapes = [];
+        const noTransform = (point) => point;
+        function trace(item, project, inheritedLayer, ancestors = new Set()) {
+            const { type, tags } = item;
+            const layerTag = tagValue(tags, 8)?.trim();
+            const layer = layerTag && layerTag !== '0' ? layerTag : inheritedLayer;
+            const num = (code, fallback = 0) => Number(tagValue(tags, code) ?? fallback);
+            const point = (code) => [num(code), num(code + 10)];
+            if (type === 'INSERT' || type === 'DIMENSION') {
+                const name = tagValue(tags, 2)?.trim().toUpperCase();
+                const block = source.blocks.get(name);
+                if (!block || ancestors.has(name) || ancestors.size >= 24) return;
+                const visited = new Set([...ancestors, name]);
+                const insertion = type === 'INSERT' ? point(10) : [0, 0];
+                const sx = type === 'INSERT' ? num(41, 1) : 1;
+                const sy = type === 'INSERT' ? num(42, 1) : 1;
+                const rotation = type === 'INSERT' ? radians(num(50)) : 0;
+                const columns = type === 'INSERT' ? Math.max(1, num(70, 1)) : 1;
+                const rows = type === 'INSERT' ? Math.max(1, num(71, 1)) : 1;
+                for (let row = 0; row < rows; row += 1) {
+                    for (let column = 0; column < columns; column += 1) {
+                        const offset = [column * num(44), row * num(45)];
+                        const position = ([x, y]) =>
+                            project(
+                                add(
+                                    insertion,
+                                    rotate(add([(x - block.base[0]) * sx, (y - block.base[1]) * sy], offset), rotation),
+                                ),
+                            );
+                        for (const child of block.entities) trace(child, position, layer, visited);
+                    }
+                }
+                return;
+            }
+            if (['SOLID', 'TRACE', '3DFACE'].includes(type)) {
+                paths.push([10, 11, 13, 12, 10].map((code) => project(point(code))));
+                return;
+            }
+            const shape = readShape(type === 'ATTRIB' || type === 'ATTDEF' ? { ...item, type: 'TEXT' } : item);
+            if (!shape) return;
+            if (shape.kind === 'text') {
+                const origin = project(shape.p);
+                const direction = sub(project(add(shape.p, rotate([1, 0], shape.angle))), origin);
+                texts.push({
+                    ...shape,
+                    p: origin,
+                    height: shape.height * magnitude(direction),
+                    angle: vectorAngle(direction),
+                });
+                return;
+            }
+            if (num(210) === 0 && num(220) === 0 && num(230, 1) === 1) {
+                const origin = project([0, 0]);
+                const x = sub(project([1, 0]), origin);
+                const y = sub(project([0, 1]), origin);
+                const scale = magnitude(x);
+                const similarity =
+                    scale > G.TOL &&
+                    Math.abs(scale - magnitude(y)) <= scale * 1e-8 &&
+                    Math.abs(dot(x, y)) <= scale ** 2 * 1e-8;
+                const mirrored = cross(x, y) < 0;
+                if (shape.kind === 'point' || shape.kind === 'spline' || (shape.kind === 'ellipse' && similarity)) {
+                    snapShapes.push({ ...transform(shape, project, scale, mirrored), layer });
+                } else if (shape.vertices) {
+                    if (similarity) snapShapes.push({ ...transform(shape, project, scale, mirrored), layer });
+                    else {
+                        for (const segment of segments(shape)) {
+                            if (!segment.bulge) {
+                                const start = project(segment.start);
+                                const end = project(segment.end);
+                                if (dist(start, end) > G.TOL)
+                                    snapShapes.push({ ...segmentEntity(new G.Segment(start, end)), layer });
+                            }
+                        }
+                    }
+                }
+            }
+            for (const points of outlines(shape)) paths.push(points.map(project));
+        }
+        const layer = tagValue(record.tags, 8)?.trim() || '0';
+        trace(record, noTransform, layer);
+        if (!paths.length && !texts.length) return undefined;
+        return { kind: 'reference', layer, paths, texts, snapShapes };
+    }
+
+    return { readShape, referenceDrawing };
+}

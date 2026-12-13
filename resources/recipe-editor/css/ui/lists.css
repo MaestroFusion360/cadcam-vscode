@@ -1,0 +1,107 @@
+.layer {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin: 3px 0;
+}
+
+.layer input[type='color'] {
+    width: 24px;
+    height: 22px;
+    padding: 1px;
+}
+
+.layer button {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+}
+
+.layerActive {
+    color: #8ed6ff;
+    background: #344b61;
+}
+
+.item-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    overflow: auto;
+    flex: 1 1 auto;
+}
+
+.item {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 6px;
+    padding: 7px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.item + .item {
+    margin-top: 2px;
+}
+
+.item:hover {
+    background: var(--recipe-hover);
+}
+
+.item.selected {
+    background: var(--recipe-active);
+    color: #fff;
+    border-color: var(--recipe-accent);
+}
+
+.item-number {
+    color: var(--recipe-muted);
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    text-align: right;
+    padding-top: 2px;
+}
+
+.item.selected .item-number {
+    color: inherit;
+}
+
+.item-main {
+    min-width: 0;
+}
+
+.item-title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.item-summary {
+    color: var(--recipe-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.item.selected .item-summary {
+    color: inherit;
+    opacity: 0.82;
+}
+
+.empty {
+    color: var(--recipe-muted);
+    line-height: 1.4;
+    padding: 8px 2px;
+    margin: 0;
+}
+
+.count {
+    color: var(--recipe-muted);
+    font-weight: 400;
+    font-size: 11px;
+    border: 1px solid var(--recipe-border);
+    border-radius: 999px;
+    padding: 0 6px;
+}

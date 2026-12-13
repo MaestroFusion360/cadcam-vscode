@@ -78,9 +78,26 @@ let browserPortInstance;
 async function browserPort() {
     if (browserPortInstance) return browserPortInstance;
     const elements = new Map();
+    const find = (node, id) => {
+        if (node.id === id) return node;
+        for (const child of node.children ?? []) {
+            const found = find(child, id);
+            if (found) return found;
+        }
+        return null;
+    };
     const element = (id) => {
-        if (!elements.has(id)) elements.set(id, new Element());
-        return elements.get(id);
+        if (elements.has(id)) return elements.get(id);
+        for (const root of elements.values()) {
+            const found = find(root, id);
+            if (found) {
+                elements.set(id, found);
+                return found;
+            }
+        }
+        const node = new Element();
+        elements.set(id, node);
+        return node;
     };
     globalThis.document = {
         getElementById: element,
@@ -92,7 +109,8 @@ async function browserPort() {
         observe() {}
     };
     globalThis.window = { addEventListener() {} };
-    const { MiniCAD } = await import(port + 'app.js');
+    const { initializeDrawing } = await import(port + 'app.js');
+    const MiniCAD = initializeDrawing();
     const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
     browserPortInstance = {
         tools,
@@ -627,7 +645,7 @@ test('all 40 drawing toolbar tools execute through their normal controls', async
 
 test('drawing snap buttons and point priorities match MiniCAD', async () => {
     const ui = await browserPort();
-    const { createSnapIndex, snapAt, snapButtons } = await import(port + 'snap-index.js');
+    const { createSnapIndex, snapAt, snapButtons } = await import(port + 'snapping/snap-index.js');
     const buttons = ui.element('snap-tools').children;
     assert.deepEqual(
         buttons.map(({ dataset }) => dataset.snap),
@@ -665,7 +683,7 @@ test('drawing snap buttons and point priorities match MiniCAD', async () => {
 
 test('drawing units convert input and dimensions without changing the saved DXF units', async () => {
     const ui = await browserPort();
-    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
+    const { readDxfDocument, tagValue } = await import(port + 'document/dxf-document.js');
     const units = ui.element('drawing-units');
     const choose = (value) => units.onchange({ target: { value } });
     ui.load();
@@ -712,7 +730,7 @@ test('drawing units convert input and dimensions without changing the saved DXF 
 
 test('linear dimensions retain their native DXF entities, style and distinct graphics blocks when extended', async () => {
     const ui = await browserPort();
-    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
+    const { readDxfDocument, tagValue } = await import(port + 'document/dxf-document.js');
     ui.load();
     ui.tool('Horizontal dimension');
     ui.points([
@@ -751,8 +769,8 @@ test('linear dimensions retain their native DXF entities, style and distinct gra
 
 test('dimension tolerances can be set, edited after reopening and saved as a native DXF inscription', async () => {
     const ui = await browserPort();
-    const { readDxfDocument, tagValue } = await import(port + 'dxf-document.js');
-    const { annotationData } = await import(port + 'annotation-data.js');
+    const { readDxfDocument, tagValue } = await import(port + 'document/dxf-document.js');
+    const { annotationData } = await import(port + 'document/annotation-data.js');
     const setTolerance = (format, upper, lower) => {
         ui.element('tolerance-format').value = format;
         ui.element('tolerance-upper').value = String(upper);
@@ -793,7 +811,7 @@ test(
         skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON,
     },
     async () => {
-        const { Construction } = await import(port + 'construction.js');
+        const { Construction } = await import(port + 'geometry/construction.js');
         const cases = construction
             .filter(([command]) => command !== 'Point')
             .map(([command, points]) => [
@@ -843,7 +861,9 @@ test(
     async () => {
         const [{ Geometry: G }, { hatchRegion }, { leaderParts }, { circularArrayAngles, rectangularArrayOffsets }] =
             await Promise.all(
-                ['geometry.js', 'hatch-region.js', 'leader.js', 'array.js'].map((file) => import(port + file)),
+                ['geometry/geometry.js', 'geometry/hatch-region.js', 'geometry/leader.js', 'geometry/array.js'].map(
+                    (file) => import(port + file),
+                ),
             );
         const script = [
             'import json',
@@ -929,3 +949,37 @@ test(
         }
     },
 );
+
+test('a failed drawing transaction restores the document, selection and next entity ID', async () => {
+    const { createDrawingStore } = await import(port + 'document/document-store.js');
+    const store = createDrawingStore();
+    store.change(() => store.put(line([0, 0], [1, 0]), '0'));
+    store.setSelection([1]);
+    assert.throws(
+        () =>
+            store.change(() => {
+                store.put(line([0, 0], [0, 1]), '0');
+                store.clearSelection();
+                throw new Error('Rejected edit');
+            }),
+        /Rejected edit/,
+    );
+    assert.deepEqual(
+        store.entities().map(({ id }) => id),
+        [1],
+    );
+    assert.deepEqual([...store.selection], [1]);
+    assert.equal(store.canUndo(), true);
+    store.change(() => store.put(line([0, 0], [0, 1]), '0'));
+    assert.deepEqual(
+        store.entities().map(({ id }) => id),
+        [1, 2],
+    );
+    store.travel(true);
+    assert.deepEqual(
+        store.entities().map(({ id }) => id),
+        [1],
+    );
+    store.travel(true);
+    assert.equal(store.entities().length, 0);
+});

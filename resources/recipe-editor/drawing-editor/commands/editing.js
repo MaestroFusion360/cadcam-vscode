@@ -1,0 +1,285 @@
+import { Geometry as G } from '../geometry/geometry.js';
+import { element } from '../../js/core/dom.js';
+import { magnitude, vectorAngle } from '../../js/core/math.js';
+import { hatchRegion } from '../geometry/hatch-region.js';
+import { Construction } from '../geometry/construction.js';
+import { formatNumber } from '../document/units.js';
+import { L, template } from '../i18n.js';
+
+const { sub, cross, dist, degrees, radians } = G;
+
+const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Tangent line']);
+
+// Curve and annotation editing that does not depend on the interactive pick
+// loop. Every operation mutates the document through the store.
+export function createEditingCommands({ store, session, inputs, measurements, entities, getActiveLayer, finish }) {
+    const { contour, contourEntity, makeCircle, nearestSegment, segmentEntity, segments } = entities;
+
+    function join() {
+        const selection = store.selectedEntities();
+        if (selection.length < 2 || selection.some((entity) => !entity.vertices || entity.closed))
+            throw Error(L('Select at least two open curves'));
+        if (new Set(selection.map((entity) => entity.layer.toLowerCase())).size !== 1)
+            throw Error(L('Join requires objects on the same layer'));
+        const { contours, junctions, dropped } = G.build_chains(selection.flatMap(segments));
+        if (junctions.length || dropped) throw Error(L('Select one chain without branches or zero-length segments'));
+        const joined =
+            contours.length === 2 && contours.every((item) => !item.closed)
+                ? G.join_open_corner(...contours)
+                : contours.length === 1
+                  ? contours[0]
+                  : undefined;
+        if (!joined) throw Error(L('Select one connected chain or two open chains meeting at a corner'));
+        store.change(() => {
+            store.remove(selection.map((entity) => entity.id));
+            store.put(contourEntity(joined), selection[0].layer);
+        });
+        finish(L('Joined'));
+    }
+
+    function splitReplace(hit, parts, replacements = new Map([[hit.index, parts]])) {
+        const contours = G.replace_contour_segments(contour(hit.entity), replacements);
+        store.remove([hit.entity.id]);
+        contours.forEach((item) =>
+            store.put(
+                contourEntity(
+                    item,
+                    item.segment_count === 1 ? (Math.abs(item.vertices[0][2]) > 1e-12 ? 'arc' : 'line') : 'polyline',
+                ),
+                hit.entity.layer,
+            ),
+        );
+    }
+
+    function retained(segment, start, end) {
+        const t0 = G.segment_parameter(segment, start);
+        const t1 = G.segment_parameter(segment, end);
+        if (Math.abs(t0 - t1) < 1e-8) throw Error(L('Zero-length result'));
+        if (!segment.bulge) return t0 < t1 ? new G.Segment(start, end) : new G.Segment(end, start);
+        return G.segment_slice(segment, Math.min(t0, t1), Math.max(t0, t1));
+    }
+
+    function corner(first, second) {
+        if (first.entity.id === second.entity.id && first.index === second.index)
+            throw Error(L('Pick two different segments'));
+        const shape = G.corner_between_lines(first.segment, second.segment, first.point, second.point, inputs.value(), {
+            fillet: session.mode === 'Fillet',
+        });
+        let firstSegment = retained(first.segment, ...shape.first);
+        let secondSegment = retained(second.segment, ...shape.second);
+        let connector = G.corner_connector(shape);
+        store.change(() => {
+            if (first.entity.id === second.entity.id) {
+                const shapeSegments = [...contour(first.entity).segments()];
+                const count = shapeSegments.length;
+                let index = first.index;
+                let last = second.index;
+                const next = (position) => (first.entity.closed ? (position + 1) % count : position + 1);
+                if (next(index) !== last && next(last) !== index) throw Error(L('Select adjacent contour segments'));
+                if (next(last) === index) {
+                    [index, last] = [last, index];
+                    [firstSegment, secondSegment] = [secondSegment, firstSegment];
+                    connector = connector.flipped();
+                }
+                if (dist(firstSegment.end, connector.start) > dist(firstSegment.end, connector.end))
+                    connector = connector.flipped();
+                if (dist(firstSegment.end, connector.start) > 1e-5 || dist(connector.end, secondSegment.start) > 1e-5)
+                    throw Error(L('Pick the sides away from the corner'));
+                shapeSegments[index] = firstSegment;
+                shapeSegments[last] = secondSegment;
+                shapeSegments.splice(index + 1, 0, connector);
+                const updated = new G.Contour(
+                    [
+                        ...shapeSegments.map((segment) => [...segment.start, segment.bulge]),
+                        ...(!first.entity.closed ? [[...shapeSegments.at(-1).end, 0]] : []),
+                    ],
+                    first.entity.closed,
+                );
+                Object.assign(first.entity, contourEntity(updated));
+            } else {
+                splitReplace(first, [firstSegment]);
+                splitReplace(second, [secondSegment]);
+                store.put(segmentEntity(connector), first.entity.layer);
+            }
+        });
+    }
+
+    function hatchAt(point) {
+        const loops = hatchRegion(store.entities().filter(store.visible).flatMap(segments), point);
+        const spacing = inputs.value();
+        if (!(spacing > 0)) throw Error(L('Spacing must be positive'));
+        store.change(() =>
+            store.put(
+                {
+                    kind: 'hatch',
+                    loops: loops.map((loop) => contourEntity(loop)),
+                    spacing,
+                    angle: radians(inputs.value2()),
+                    solid: element('solid').checked,
+                },
+                getActiveLayer(),
+            ),
+        );
+        finish(L('Hatch created'));
+    }
+
+    function measure(entity, kind) {
+        if (!entity) throw Error(L('Pick an object to measure'));
+        const shape = entity.vertices ? contour(entity) : undefined;
+        if (kind === 'area') {
+            const area =
+                entity.kind === 'ellipse'
+                    ? Math.PI * magnitude(entity.major) ** 2 * entity.ratio
+                    : shape?.closed
+                      ? Math.abs(shape.signed_area())
+                      : undefined;
+            if (area === undefined) throw Error(L('Area requires a closed contour'));
+            return template('Area {0} {1}²', measurements.lengthText(area, 2), measurements.displayUnit);
+        }
+        if (entity.kind === 'circle' || entity.kind === 'arc') {
+            const [edge] = shape.segments();
+            const radius = G.arc_from_bulge(edge.start, edge.end, edge.bulge).radius;
+            const diameter = template(
+                'Diameter {0} {1}',
+                measurements.lengthText(radius * 2),
+                measurements.displayUnit,
+            );
+            return kind === 'diameter'
+                ? diameter
+                : `${template('Radius {0} {1}', measurements.lengthText(radius), measurements.displayUnit)} | ${diameter} | ${template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit)}`;
+        }
+        if (kind === 'diameter') throw Error(L('Diameter requires a circle or arc'));
+        if (entity.kind === 'line') {
+            const [edge] = shape.segments();
+            return `${template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit)} | ${template('Angle {0} deg', formatNumber(degrees(vectorAngle(sub(edge.end, edge.start)))))}`;
+        }
+        if (shape)
+            return `${template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit)} | ${L(shape.closed ? 'Closed' : 'Open')}`;
+        if (entity.kind === 'point')
+            return template(
+                'X {0} | Y {1} {2}',
+                measurements.lengthText(entity.p[0]),
+                measurements.lengthText(entity.p[1]),
+                measurements.displayUnit,
+            );
+        throw Error(L('This object has no supported measurement'));
+    }
+
+    function offset(hit, point) {
+        const shape = contour(hit.entity);
+        const tangent = G.segment_tangent(hit.segment);
+        const side = cross(tangent, sub(point, hit.point)) >= 0 ? 'left' : 'right';
+        const distance = G.signed_distance(shape, inputs.value(), side);
+        const circle = G.circle_geometry(shape);
+        let created;
+        if (circle) {
+            const radius = circle[1] - distance * (shape.orientation === 'ccw' ? 1 : -1);
+            if (radius <= 1e-6) throw Error(L('Offset radius collapses'));
+            created = makeCircle(circle[0], radius);
+        } else {
+            for (const segment of shape.segments())
+                if (
+                    Math.abs(segment.bulge) > 1e-12 &&
+                    G.arc_from_bulge(segment.start, segment.end, segment.bulge).radius <=
+                        Math.sign(segment.bulge) * distance
+                )
+                    throw Error(L('Offset collapses an arc'));
+            const offsetShape = G.raw_cut_offset(shape, distance, element('offset-corner').value);
+            if (shape.closed && offsetShape.orientation !== shape.orientation)
+                throw Error(L('Offset collapses the contour'));
+            created = contourEntity(offsetShape);
+        }
+        store.change(() => {
+            if (!inputs.copyOriginal()) store.remove([hit.entity.id]);
+            store.put(created, hit.entity.layer);
+        });
+        finish(L('Offset created'));
+    }
+
+    function referenceLine(hit, point) {
+        if (session.mode === 'Tangent line' && Math.abs(hit.segment.bulge) < 1e-12)
+            throw Error(L('Select a circle or circular arc'));
+        if (session.mode !== 'Tangent line' && Math.abs(hit.segment.bulge) > 1e-12)
+            throw Error(L('Select a straight segment'));
+        const arc =
+            Math.abs(hit.segment.bulge) > 1e-12
+                ? G.arc_from_bulge(hit.segment.start, hit.segment.end, hit.segment.bulge)
+                : undefined;
+        const points = Construction.reference_line_points(session.mode, point, inputs.value(), {
+            direction: sub(hit.segment.end, hit.segment.start),
+            center: arc?.center,
+            radius: arc?.radius,
+        });
+        if (!points) throw Error(L('Invalid reference'));
+        store.change(() => store.put(segmentEntity(new G.Segment(...points)), getActiveLayer()));
+        finish(L('Line created'));
+    }
+
+    function applyCurveCommand(hit, point) {
+        if (session.mode === 'Break element') {
+            const breakPoint = nearestSegment(hit.segment, point);
+            store.change(() => {
+                const contours = G.break_contour(contour(hit.entity), hit.index, breakPoint);
+                store.remove([hit.entity.id]);
+                contours.forEach((item) => store.put(contourEntity(item), hit.entity.layer));
+            });
+            finish(L('Broken'));
+            return true;
+        }
+        if (session.mode === 'Trim segment') {
+            const cutters = store
+                .entities()
+                .filter(store.visible)
+                .flatMap((entity) =>
+                    segments(entity).filter((_, index) => entity.id !== hit.entity.id || index !== hit.index),
+                );
+            const parts = G.remove_segment_interval(hit.segment, cutters, hit.point);
+            store.change(() => splitReplace(hit, parts));
+            finish(L('Trimmed'));
+            return true;
+        }
+        if (!session.picks.length) {
+            session.setPicks([hit]);
+            return false;
+        }
+        const first = session.picks[0];
+        if (session.mode === 'Trim') {
+            if (first.entity.id === hit.entity.id && first.index === hit.index)
+                throw Error(L('Pick a different cutting segment'));
+            const firstPart = G.trim_segment_to_segment(first.segment, hit.segment, first.point);
+            const secondPart = element('trim-both').checked
+                ? G.trim_segment_to_segment(hit.segment, first.segment, hit.point)
+                : undefined;
+            store.change(() => {
+                if (secondPart && first.entity.id === hit.entity.id)
+                    splitReplace(
+                        first,
+                        [],
+                        new Map([
+                            [first.index, [firstPart]],
+                            [hit.index, [secondPart]],
+                        ]),
+                    );
+                else {
+                    splitReplace(first, [firstPart]);
+                    if (secondPart) splitReplace(hit, [secondPart]);
+                }
+            });
+            finish(L('Trimmed'));
+            return true;
+        }
+        corner(first, hit);
+        finish(template('{0} complete', L(session.mode)));
+        return true;
+    }
+
+    return {
+        applyCurveCommand,
+        hatchAt,
+        join,
+        measure,
+        offset,
+        referenceCommands: REFERENCE_LINE_MODES,
+        referenceLine,
+    };
+}

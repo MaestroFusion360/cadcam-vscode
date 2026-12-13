@@ -1,0 +1,384 @@
+import { L } from '../i18n.js';
+import { annotationApp } from './annotation-data.js';
+
+export function dxfTags(text) {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+    if (lines.at(-1) === '') lines.pop();
+    if (lines.length % 2) throw Error(L('Incomplete DXF group.'));
+    const tags = [];
+    for (let i = 0; i < lines.length; i += 2) {
+        const code = lines[i].trim();
+        if (!/^\d+$/.test(code)) throw Error(L('Invalid DXF group code.'));
+        tags.push([Number(code), lines[i + 1]]);
+    }
+    return tags;
+}
+
+export const tagValue = (tags, code) => tags.find(([key]) => key === code)?.[1];
+const isTag = ([key, value], code, word) => key === code && value.trim() === word;
+
+function section(tags, name) {
+    const marker = tags.findIndex(
+        (tag, index) => isTag(tag, 0, 'SECTION') && tags[index + 1] && isTag(tags[index + 1], 2, name),
+    );
+    if (marker < 0) return undefined;
+    const start = marker + 2;
+    const end = tags.findIndex((tag, index) => index >= start && isTag(tag, 0, 'ENDSEC'));
+    if (end < 0) throw Error(`Incomplete DXF section: ${name}.`);
+    return { start, end };
+}
+
+function records(tags, { start, end }) {
+    const list = [];
+    for (let index = start; index < end;) {
+        if (tags[index][0] !== 0) {
+            index += 1;
+            continue;
+        }
+        let next = index + 1;
+        while (next < end && tags[next][0] !== 0) next += 1;
+        list.push({ start: index, end: next, type: tags[index][1].trim(), tags: tags.slice(index, next) });
+        index = next;
+    }
+    return list;
+}
+
+export function readDxfDocument(text) {
+    const tags = dxfTags(text);
+    const header = section(tags, 'HEADER');
+    const variables = header ? tags.slice(header.start, header.end) : [];
+    const unitIndex = variables.findIndex((tag) => isTag(tag, 9, '$INSUNITS'));
+    const units = unitIndex >= 0 && variables[unitIndex + 1]?.[0] === 70 ? Number(variables[unitIndex + 1][1]) : 4;
+    const entitiesSection = section(tags, 'ENTITIES');
+    if (!entitiesSection) throw Error(L('No DXF entities section.'));
+    const entities = records(tags, entitiesSection).map((record, index) => ({ ...record, id: index + 1 }));
+    const tablesSection = section(tags, 'TABLES');
+    const tables = tablesSection ? records(tags, tablesSection) : [];
+    const table = (name) => {
+        const start = tables.findIndex((item) => item.type === 'TABLE' && tagValue(item.tags, 2)?.trim() === name);
+        const end = tables.findIndex((item, index) => index > start && item.type === 'ENDTAB');
+        if (start >= 0 && end >= 0)
+            return { header: tables[start], entries: tables.slice(start + 1, end), end: tables[end].start };
+    };
+    const blocksSection = section(tags, 'BLOCKS');
+    const blocks = new Map();
+    let active;
+    for (const item of blocksSection ? records(tags, blocksSection) : []) {
+        if (item.type === 'BLOCK') {
+            const name = tagValue(item.tags, 2)?.trim().toUpperCase();
+            active = {
+                base: [Number(tagValue(item.tags, 10) ?? 0), Number(tagValue(item.tags, 20) ?? 0)],
+                entities: [],
+            };
+            if (name) blocks.set(name, active);
+        } else if (item.type === 'ENDBLK') active = undefined;
+        else active?.entities.push(item);
+    }
+    return {
+        tags,
+        units: Number.isSafeInteger(units) && units >= 0 ? units : 4,
+        entities,
+        entitiesSection,
+        tablesSection,
+        layerTable: table('LAYER'),
+        blockTable: table('BLOCK_RECORD'),
+        appidTable: table('APPID'),
+        blocksSection,
+        blocks,
+    };
+}
+
+export const isModelEntity = ({ tags }) =>
+    Number(tagValue(tags, 67) ?? 0) === 0 && (tagValue(tags, 410)?.trim().toUpperCase() ?? 'MODEL') === 'MODEL';
+
+function setTag(tags, code, value, after) {
+    const index = tags.findIndex(([key]) => key === code);
+    if (index >= 0) tags[index] = [code, String(value)];
+    else {
+        const position = tags.findIndex(([key]) => key === after);
+        tags.splice(position < 0 ? 1 : position + 1, 0, [code, String(value)]);
+    }
+}
+
+function sameGeometry(before, after) {
+    const { layer: _beforeLayer, ...original } = before;
+    const { layer: _afterLayer, ...edited } = after;
+    return JSON.stringify(original) === JSON.stringify(edited);
+}
+
+function dimensionLabelOnly(before, after) {
+    if (before?.kind !== 'dimension' || !before.annotation) return false;
+    const { tolerance: _beforeTolerance, override: _beforeLabel, ...original } = before;
+    const { tolerance: _afterTolerance, override: _afterLabel, ...edited } = after;
+    return sameGeometry(original, edited);
+}
+
+function replaceDimensionLabel(original, generated) {
+    const tags = original.map((tag) => [...tag]);
+    setTag(tags, 1, tagValue(generated, 1), 71);
+    const app = ([code, name]) => code === 1001 && name.trim() === annotationApp;
+    const from = tags.findIndex(app);
+    const end = tags.findIndex(([code], index) => index > from && code === 1001);
+    const start = generated.findIndex(app);
+    if (from >= 0 && start >= 0) tags.splice(from, (end < 0 ? tags.length : end) - from, ...generated.slice(start));
+    const styleStart = tags.findIndex(([code, value]) => code === 1000 && value.trim() === 'DSTYLE');
+    let styleEnd = tags.findIndex(
+        ([code, value], index) => index > styleStart && code === 1002 && value.trim() === '}',
+    );
+    if (styleStart >= 0 && styleEnd > styleStart) {
+        const generatedStyle = generated.findIndex(([code, value]) => code === 1000 && value === 'DSTYLE');
+        for (const option of [47, 48, 71, 72, 146]) {
+            const key = ([code, value]) => code === 1070 && Number(value) === option;
+            const replacement = generated.findIndex((tag, index) => index > generatedStyle && key(tag));
+            const existing = tags.findIndex((tag, index) => index > styleStart && index < styleEnd && key(tag));
+            if (existing >= 0) tags[existing + 1] = generated[replacement + 1];
+            else {
+                tags.splice(styleEnd, 0, ...generated.slice(replacement, replacement + 2));
+                styleEnd += 2;
+            }
+        }
+    }
+    return tags;
+}
+
+function serialize(tags) {
+    let text = tags.map(([code, value]) => `${code}\n${value}\n`).join('');
+    const version = tags.findIndex((tag) => isTag(tag, 9, '$ACADVER'));
+    // The extension stages UTF-8. Legacy DXF stores Unicode through DXF escapes.
+    if (version < 0 || tags[version + 1][1].trim() < 'AC1021') {
+        text = text.replace(
+            /[^\x00-\x7f]/g,
+            (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`,
+        );
+    }
+    return text;
+}
+
+export const originalDxfText = ({ tags }) => serialize(tags);
+
+export function mergeDxfDrawing(source, initial, current, encode) {
+    const { tags, entities, entitiesSection, layerTable, tablesSection, blockTable, appidTable, blocksSection } =
+        source;
+    const replacements = new Map();
+    const insert = (index, extra) => {
+        const change = replacements.get(index);
+        replacements.set(index, { end: change?.end ?? index, tags: [...(change?.tags ?? []), ...extra] });
+    };
+    const before = new Map(initial.entities.map((entity) => [entity.id, entity]));
+    const after = new Map(current.entities.map((entity) => [entity.id, entity]));
+    const owner = entities.find((record) => isModelEntity(record) && tagValue(record.tags, 330));
+    const modelOwner = owner && tagValue(owner.tags, 330);
+    let handle = 0x100n;
+    for (const [code, value] of tags) {
+        if ((code !== 5 && code !== 105) || !/^[\da-f]+$/i.test(value.trim())) continue;
+        const parsed = BigInt(`0x${value.trim()}`);
+        if (parsed >= handle) handle = parsed + 1n;
+    }
+    const nextHandle = () => (handle++).toString(16).toUpperCase();
+    const blockNames = new Set(source.blocks.keys());
+    for (const record of blockTable?.entries ?? []) blockNames.add(tagValue(record.tags, 2)?.trim().toUpperCase());
+    const newBlockRecords = [];
+    const newBlocks = [];
+    const newTables = [];
+    let blockIndex = 0;
+    let addedAppId;
+    const entityTags = (entity, record) => {
+        const generated = readDxfDocument(encode([entity], {}));
+        if (
+            generated.appidTable &&
+            !appidTable?.entries.some(({ tags }) => tagValue(tags, 2)?.trim() === annotationApp)
+        )
+            addedAppId ??= generated.appidTable;
+        if (generated.blockTable) {
+            const original = record && before.get(record.id);
+            const sameDimension = dimensionLabelOnly(original, entity);
+            const candidate = generated.entities[0];
+            const originalBlock = sameDimension && source.blocks.get(tagValue(record.tags, 2)?.trim().toUpperCase());
+            const prefix = candidate.type === 'DIMENSION' ? '*D' : 'MC_MACRO_LEADER_';
+            let name;
+            do name = prefix + ++blockIndex;
+            while (blockNames.has(name));
+            blockNames.add(name);
+            const [blockRecord] = generated.blockTable.entries;
+            const owner = nextHandle();
+            setTag(blockRecord.tags, 5, owner, 0);
+            setTag(blockRecord.tags, 2, name, 100);
+            newBlockRecords.push(blockRecord.tags);
+            let members = records(generated.tags, generated.blocksSection);
+            if (originalBlock) {
+                const label = members.find(({ type }) => type === 'MTEXT');
+                const originalStyle = originalBlock.entities.find(({ type }) => type === 'MTEXT' || type === 'TEXT');
+                if (originalStyle && tagValue(originalStyle.tags, 7))
+                    setTag(label.tags, 7, tagValue(originalStyle.tags, 7), 8);
+                const content = originalBlock.entities
+                    .filter(
+                        ({ type, tags }) =>
+                            type !== 'TEXT' &&
+                            type !== 'MTEXT' &&
+                            (type !== 'INSERT' || !tagValue(tags, 2)?.trim().startsWith('MC_SYMBOL_INLINE_')),
+                    )
+                    .map((item) => ({ ...item, tags: [...item.tags] }));
+                members = [members[0], ...content, label, members.at(-1)];
+                candidate.tags = replaceDimensionLabel(record.tags, candidate.tags);
+            }
+            for (const block of members) {
+                setTag(block.tags, 5, nextHandle(), 0);
+                setTag(block.tags, 330, owner, 5);
+                if (block.type === 'BLOCK') {
+                    setTag(block.tags, 2, name, 100);
+                    setTag(block.tags, 3, name, 30);
+                }
+                newBlocks.push(...block.tags);
+            }
+            setTag(candidate.tags, 2, name, candidate.type === 'DIMENSION' ? 280 : 100);
+        }
+        return generated.entities.flatMap(({ tags }, index) => {
+            const oldHandle = index === 0 && record ? tagValue(record.tags, 5) : undefined;
+            setTag(tags, 5, oldHandle ?? nextHandle(), 0);
+            if (modelOwner) setTag(tags, 330, modelOwner, 5);
+            if (record && index === 0) {
+                for (const code of [6, 48, 60, 62, 370, 420, 430, 440]) {
+                    const value = tagValue(record.tags, code);
+                    if (value !== undefined) setTag(tags, code, value, 8);
+                }
+            }
+            return tags;
+        });
+    };
+    for (const record of entities) {
+        const old = before.get(record.id);
+        if (!old) continue;
+        const edited = after.get(record.id);
+        if (!edited) replacements.set(record.start, { end: record.end, tags: [] });
+        else if (sameGeometry(old, edited)) {
+            if (old.layer === edited.layer) continue;
+            const tags = [...record.tags];
+            setTag(tags, 8, edited.layer, 100);
+            replacements.set(record.start, { end: record.end, tags });
+        } else replacements.set(record.start, { end: record.end, tags: entityTags(edited, record) });
+    }
+    const fresh = current.entities.filter(({ id }) => !before.has(id)).flatMap((entity) => entityTags(entity));
+    if (fresh.length) insert(entitiesSection.end, fresh);
+
+    const knownLayers = new Set();
+    for (const record of layerTable?.entries ?? []) {
+        const name = tagValue(record.tags, 2)?.trim();
+        if (!name) continue;
+        knownLayers.add(name);
+        const old = initial.layers[name];
+        const edited = current.layers[name];
+        if (!old || !edited || JSON.stringify(old) === JSON.stringify(edited)) continue;
+        const tags = [...record.tags];
+        if (old.locked !== edited.locked) {
+            const flags = Number(tagValue(tags, 70) ?? 0);
+            setTag(tags, 70, edited.locked ? flags | 4 : flags & ~4, 2);
+        }
+        if (old.visible !== edited.visible) {
+            const color = Math.abs(Number(tagValue(tags, 62) || 7));
+            const flags = Number(tagValue(tags, 70) ?? 0);
+            setTag(tags, 62, edited.visible ? color : -color, 70);
+            if (edited.visible) setTag(tags, 70, flags & ~1, 2);
+        }
+        if (old.color !== edited.color) setTag(tags, 420, parseInt(edited.color.slice(1), 16), 6);
+        replacements.set(record.start, { end: record.end, tags });
+    }
+    const addedLayers = Object.fromEntries(
+        Object.entries(current.layers).filter(
+            ([name]) =>
+                !knownLayers.has(name) &&
+                (!Object.hasOwn(initial.layers, name) ||
+                    JSON.stringify(initial.layers[name]) !== JSON.stringify(current.layers[name])),
+        ),
+    );
+    if (Object.keys(addedLayers).length) {
+        const added = readDxfDocument(encode([], addedLayers)).layerTable;
+        const tableOwner = layerTable && tagValue(layerTable.header.tags, 5);
+        if (layerTable) {
+            const header = [...layerTable.header.tags];
+            setTag(header, 70, layerTable.entries.length + added.entries.length, 2);
+            replacements.set(layerTable.header.start, { end: layerTable.header.end, tags: header });
+        }
+        const layerTags = added.entries.flatMap((record) => {
+            setTag(record.tags, 5, nextHandle(), 0);
+            if (tableOwner) setTag(record.tags, 330, tableOwner, 5);
+            return record.tags;
+        });
+        if (layerTable) insert(layerTable.end, layerTags);
+        else {
+            const header = [...added.header.tags];
+            const owner = nextHandle();
+            setTag(header, 5, owner, 2);
+            for (const record of added.entries) setTag(record.tags, 330, owner, 5);
+            newTables.push(...header, ...added.entries.flatMap((record) => record.tags), [0, 'ENDTAB']);
+        }
+    }
+    if (newBlockRecords.length) {
+        const owner = tagValue(blockTable?.header.tags ?? [], 5) ?? nextHandle();
+        const added = newBlockRecords.flatMap((record) => {
+            setTag(record, 330, owner, 5);
+            return record;
+        });
+        if (blockTable) {
+            const header = [...blockTable.header.tags];
+            setTag(header, 70, blockTable.entries.length + newBlockRecords.length, 2);
+            replacements.set(blockTable.header.start, { end: blockTable.header.end, tags: header });
+            insert(blockTable.end, added);
+        } else {
+            newTables.push(
+                [0, 'TABLE'],
+                [2, 'BLOCK_RECORD'],
+                [5, owner],
+                [330, '0'],
+                [100, 'AcDbSymbolTable'],
+                [70, newBlockRecords.length],
+                ...added,
+                [0, 'ENDTAB'],
+            );
+        }
+    }
+    if (addedAppId) {
+        const owner = tagValue(appidTable?.header.tags ?? [], 5) ?? nextHandle();
+        const [entry] = addedAppId.entries;
+        setTag(entry.tags, 5, nextHandle(), 0);
+        setTag(entry.tags, 330, owner, 5);
+        if (appidTable) {
+            const header = [...appidTable.header.tags];
+            setTag(header, 70, appidTable.entries.length + 1, 2);
+            replacements.set(appidTable.header.start, { end: appidTable.header.end, tags: header });
+            insert(appidTable.end, entry.tags);
+        } else {
+            const header = [...addedAppId.header.tags];
+            setTag(header, 5, owner, 2);
+            newTables.push(...header, ...entry.tags, [0, 'ENDTAB']);
+        }
+    }
+    if (newTables.length) {
+        insert(
+            tablesSection?.end ?? (blocksSection ?? entitiesSection).start - 2,
+            tablesSection ? newTables : [[0, 'SECTION'], [2, 'TABLES'], ...newTables, [0, 'ENDSEC']],
+        );
+    }
+    if (newBlocks.length) {
+        insert(
+            blocksSection?.end ?? entitiesSection.start - 2,
+            blocksSection ? newBlocks : [[0, 'SECTION'], [2, 'BLOCKS'], ...newBlocks, [0, 'ENDSEC']],
+        );
+    }
+    const seed = tags.findIndex((tag) => isTag(tag, 9, '$HANDSEED'));
+    if (seed >= 0 && tags[seed + 1][0] === 5 && replacements.size) {
+        replacements.set(seed + 1, { end: seed + 2, tags: [[5, handle.toString(16).toUpperCase()]] });
+    }
+    const output = [];
+    for (let index = 0; index < tags.length; index += 1) {
+        const change = replacements.get(index);
+        if (change) {
+            for (const tag of change.tags) output.push(tag);
+            if (change.end > index) {
+                index = change.end - 1;
+                continue;
+            }
+        }
+        output.push(tags[index]);
+    }
+    return serialize(output);
+}

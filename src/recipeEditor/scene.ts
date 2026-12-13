@@ -31,43 +31,51 @@ export interface SceneEditorResult {
 const labelKeys = [
     '3D preview is unavailable. Build the extension to enable it.',
     '3D scene · drag to orbit · wheel to zoom',
-    'Actions',
     'Add',
-    'Add a body to the scene.',
-    'Add action',
-    'Add at least two bodies before creating a boolean body.',
-    'Add body',
+    'Add at least one body.',
     'Add visibility action',
     'Apply',
     'Applying…',
     'Bodies',
     'Body',
+    'Boolean',
+    'Bottom radius',
     'Bounds',
     'Build 3D Model',
     'Cancel',
     'Canvas',
+    'Chamfer',
     'Choose a body to inspect.',
     'Clear material',
+    'Clear display section',
     'Close',
     'Copy',
     'Copy failed.',
+    'Construction plane',
+    'Create',
     'Cut',
     'Default',
     'Delete',
     'Delete selected (Del)',
     'Discard',
     'Discard unsaved changes?',
+    'Dimensions',
     'Down',
-    'Duplicate',
+    'Enter valid primitive dimensions.',
     'Fit',
     'Fit (F)',
+    'Fillet',
+    'Fillet / Chamfer',
     'History',
-    'Insert after the selected operation.',
+    'Height',
+    'Holes',
+    'Import STEP or STL',
     'Inspect',
     'Inspect 3D Model',
     'Inspect input topology',
     'Intersection',
     'JSON',
+    'Length',
     'List',
     'MiniCAD report',
     'Name',
@@ -82,8 +90,12 @@ const labelKeys = [
     'The selected bodies are not available in the 3D view.',
     'Recipe dimensions must be finite.',
     'Transform',
+    'Translation (X, Y, Z)',
+    'Move',
+    'Rotate',
+    'Scale',
+    'Mirror',
     'Add at least two STEP or primitive solids.',
-    'The scene changed during the Boolean operation. Apply again.',
     'Boolean applied: {0}',
     'Subtract',
     'Intersect',
@@ -94,19 +106,24 @@ const labelKeys = [
     'Save report',
     'No',
     'No bodies yet.',
-    'No matching bodies.',
-    'No operations match the search.',
-    'No operations yet.',
     'No visible bodies in the MiniCAD result.',
     'New scene',
     'Open 3D scene or model',
+    'Offsets',
+    'Operation',
     'Operation added.',
     'Parameter name',
     'Parameters',
     'Primitive',
+    'Primitives',
+    'Position',
+    'Properties',
+    'Radius',
     'Reading topology from MiniCAD…',
     'Recipe JSON copied.',
     'Recipe loaded.',
+    'Rectangular array',
+    'Circular array',
     'Redo',
     'Redo (Ctrl+Y)',
     'Restored unsaved changes.',
@@ -114,7 +131,7 @@ const labelKeys = [
     'Save recipe',
     'Saved JSON to {0}',
     'Scene contents',
-    'Search',
+    'Section',
     'Select',
     'Select all',
     'Clear selection',
@@ -125,6 +142,8 @@ const labelKeys = [
     'Selector nesting limit exceeded',
     'Set empty list',
     'Set value',
+    'Show planes',
+    'Sides',
     'Steps',
     'The editor did not receive the scene in time.',
     'The recipe changed during validation. Apply again.',
@@ -136,13 +155,14 @@ const labelKeys = [
     'Up',
     'View cube',
     'Visible',
+    'Width',
     'Yes',
     'invalid object',
     'modified',
     'Base body',
+    'Base plane',
+    'Base point',
     'Boolean operation',
-    'Boolean result',
-    'Imported STEP or STL',
     'Preserve STEP assembly',
     'Text',
     'Number',
@@ -154,6 +174,7 @@ const labelKeys = [
     'edge',
     'face',
     'vertex',
+    'mm',
 ];
 
 function localizedField(field: FieldDef): FieldDef {
@@ -230,6 +251,8 @@ export async function openSceneInspector(
     const resources = await sceneResources(extension);
     const title = t('Inspect 3D Model');
     const { panel, html, resource, post } = await createRecipeWebview(extension, title, {
+        editor: 'scene',
+        mode: 'inspect',
         resources: resources ? [resources.root] : [],
     });
     let ready = false;
@@ -278,6 +301,8 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
     const resources = await sceneResources(extension);
     const title = t('Build 3D Model');
     const { panel, html, resource, post } = await createRecipeWebview(extension, title, {
+        editor: 'scene',
+        mode: 'scene',
         resources: resources ? [resources.root] : [],
     });
     const initialBase = host.workingDirectory ?? host.workspaceFolder ?? os.homedir();
@@ -409,15 +434,24 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         post({ type: 'saved', path: target.fsPath, snapshot: JSON.stringify(document) });
                         break;
                     }
-                    case 'open': {
+                    case 'open':
+                    case 'import-model': {
+                        const importing = payload.type === 'import-model';
                         const picked = await vscode.window.showOpenDialog({
                             canSelectMany: false,
                             defaultUri: host.workspaceFolder ? vscode.Uri.file(host.workspaceFolder) : undefined,
-                            filters: { [t('3D scenes and models')]: ['json', 'step', 'stp', 'stl'] },
-                            openLabel: t('Open'),
+                            filters: importing
+                                ? { [t('STEP or STL source')]: ['step', 'stp', 'stl'] }
+                                : { [t('3D scenes and models')]: ['json', 'step', 'stp', 'stl'] },
+                            openLabel: t(importing ? 'Import' : 'Open'),
                         });
                         if (!picked?.[0]) return;
                         const file = picked[0].fsPath;
+                        if (importing) {
+                            if (/\.(step|stp|stl)$/i.test(file)) post({ type: 'model-imported', source: file });
+                            else post({ type: 'invalid', message: t('STEP or STL source required') });
+                            return;
+                        }
                         if (/\.(step|stp|stl)$/i.test(file)) {
                             const document = { version: 1, objects: [{ name: path.parse(file).name, source: file }] };
                             post({

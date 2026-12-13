@@ -1,0 +1,218 @@
+import { element } from '../../js/core/dom.js';
+import { documentSnapshot, setDocument } from '../document/scene-document.js';
+
+// Webview protocol: initial scene, recipe loads, native previews, topology
+// requests, saves and apply validation.
+export function createSceneBridge({
+    state,
+    post,
+    onMessage,
+    L,
+    template,
+    model,
+    history,
+    nativePreview,
+    threeView,
+    view,
+    draftStore,
+    applyLabels,
+    initOperationPanel,
+    importModel,
+    bindEvents,
+    status,
+}) {
+    const loadingTimer = setTimeout(() => {
+        element('loading').hidden = true;
+        status(L('The editor did not receive the scene in time.'), 'error');
+    }, 15000);
+
+    function initScene(data) {
+        state.loading = false;
+        state.inspecting = data.mode === 'inspect';
+        state.labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
+        state.primitives = data.catalog?.primitives ?? [];
+        state.sceneActions = (data.catalog?.sceneActions ?? []).filter(({ op }) => op !== 'measure');
+        state.topologySelectors = data.catalog?.topologySelectors ?? {};
+        state.transform = data.catalog?.transform;
+        state.recipeBase = data.recipeBase ?? '';
+        state.threeUri = typeof data.three === 'string' ? data.three : '';
+        state.cubeUri = typeof data.cube === 'string' ? data.cube : '';
+
+        document.documentElement.lang = data.locale || 'en';
+        document.title = data.title;
+        document.body.dataset.viewCube = L('View cube');
+        applyLabels();
+        element('mode-title').textContent = data.title;
+        element('viewport3d').hidden = false;
+        let restored = false;
+        if (state.inspecting) {
+            state.inspectionReport = data.report;
+            element('json').value = JSON.stringify(data.report, null, 2);
+            state.objects = Array.isArray(data.report?.objects) ? data.report.objects : [];
+            model.setSelection(state.objects.length ? 0 : -1);
+            for (const id of ['history-tools', 'apply']) element(id).hidden = true;
+            element('inspection-source').textContent = data.source;
+            element('inspection-source').hidden = false;
+            element('save-report').hidden = false;
+            element('cancel').textContent = L('Close');
+        } else {
+            initOperationPanel();
+            for (const id of ['file-tools', 'selection-tools', 'transform-tools', 'boolean-tools']) element(id).hidden = false;
+            state.savedSnapshot = documentSnapshot(state);
+            restored = draftStore.restoreDraft();
+        }
+        bindEvents();
+        view.renderAll();
+        view.refreshDirty();
+        threeView.update3dNotice();
+        if (restored) status(L('Restored unsaved changes.'), 'ok');
+        void threeView.setup3d();
+    }
+
+    function receiveRecipe(data) {
+        if (data.kind !== 'scene') return;
+        history.flushEdit();
+        setDocument(state, data.document);
+        state.booleanEdit = null;
+        state.operation = 'primitives';
+        state.primitivePlane = '';
+        state.showPrimitivePlanes = false;
+        if (data.base && data.base !== state.recipeBase) state.clipboard = null;
+        state.recipeBase = data.base ?? state.recipeBase;
+        model.setSelection(-1);
+        nativePreview.clearSceneResult();
+        state.history.length = 0;
+        state.future.length = 0;
+        state.savedSnapshot = documentSnapshot(state);
+        state.tab = 'params';
+        view.renderAll();
+        view.refreshDirty();
+        threeView.sync3d(true);
+        draftStore.persistDraft();
+        const errors = Array.isArray(data.errors) ? data.errors : [];
+        status(errors.length ? errors.join('\n') : L('Recipe loaded.'), errors.length ? 'error' : 'ok');
+        if (!errors.length && (state.actions.length || state.objects.some((body) => body?.source || body?.boolean)))
+            nativePreview.requestNativePreview();
+    }
+
+    function matchesDocument(request) {
+        return request.snapshot === documentSnapshot(state) && request.base === state.recipeBase;
+    }
+
+    function handleMessage(data) {
+        if (data.type === 'init') {
+            if (!state.loading || (data.mode !== 'scene' && data.mode !== 'inspect')) return;
+            clearTimeout(loadingTimer);
+            element('loading').hidden = true;
+            initScene(data);
+            return;
+        }
+        if (state.loading) return;
+        switch (data.type) {
+            case 'inspection-preview':
+                if (!state.inspecting) break;
+                if (data.error) status(String(data.error), 'error');
+                else {
+                    state.nativePreview = data;
+                    threeView.sync3d(true);
+                    if (!data.meshes?.length) status(L('No visible bodies in the MiniCAD result.'));
+                }
+                break;
+            case 'report-saved':
+                if (state.inspecting) status(template('Saved JSON to {0}', data.path), 'ok');
+                break;
+            case 'native-preview': {
+                const request = state.nativePreviewRequest;
+                if (!request || request.id !== data.id) break;
+                state.nativePreviewRequest = null;
+                view.updateButtons();
+                if (!matchesDocument(request)) {
+                    status(
+                        L(
+                            request.action
+                                ? 'The recipe changed during validation. Apply again.'
+                                : 'The recipe changed; the preview was discarded.',
+                        ),
+                    );
+                } else if (data.error) {
+                    status(String(data.error), 'error');
+                } else if (request.action) {
+                    history.commit(
+                        () => state.actions.push(request.action),
+                        state.selected,
+                        data,
+                        model.selectedIndices(),
+                    );
+                    status(
+                        request.action.op === 'boolean'
+                            ? template('Boolean applied: {0}', request.action.object)
+                            : L('Operation added.'),
+                        'ok',
+                    );
+                } else {
+                    state.nativePreview = nativePreview.cacheNativePreview(data);
+                    view.renderAll();
+                    if (!request.history) threeView.sync3d(true);
+                    status(request.history ? '' : L('Recipe loaded.'), request.history ? '' : 'ok');
+                }
+                break;
+            }
+            case 'topology': {
+                const request = state.topologyRequest;
+                if (!request || request.id !== data.id) break;
+                state.topologyRequest = null;
+                if (
+                    !matchesDocument(request) ||
+                    request.index !== state.selected ||
+                    request.list !== state.sceneList ||
+                    request.operation !== state.operation
+                ) {
+                    status(L('The recipe changed; the preview was discarded.'));
+                } else if (data.error) {
+                    status(data.error, 'error');
+                } else {
+                    state.topologyReport = data.report;
+                    view.updateButtons();
+                    element('native-report').open = true;
+                    status('');
+                }
+                break;
+            }
+            case 'loaded':
+                receiveRecipe(data);
+                break;
+            case 'model-imported':
+                if (!state.inspecting && typeof data.source === 'string') importModel(data.source);
+                break;
+            case 'invalid':
+            case 'error':
+                status(String(data.message ?? ''), 'error');
+                break;
+            case 'apply-checked': {
+                const request = state.applyRequest;
+                if (!request || request.id !== data.id) break;
+                state.applyRequest = null;
+                view.updateButtons();
+                if (!matchesDocument(request)) {
+                    status(L('The recipe changed during validation. Apply again.'));
+                } else if (data.error) {
+                    status(String(data.error), 'error');
+                } else {
+                    post({ type: 'confirm-apply', id: data.id });
+                }
+                break;
+            }
+            case 'saved':
+                state.savedSnapshot = data.snapshot;
+                view.refreshDirty();
+                draftStore.persistDraft();
+                status(template('Saved JSON to {0}', data.path), 'ok');
+                break;
+        }
+    }
+
+    return {
+        receiveRecipe,
+        start: () => onMessage(handleMessage),
+    };
+}

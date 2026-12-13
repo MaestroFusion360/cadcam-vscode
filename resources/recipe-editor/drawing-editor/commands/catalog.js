@@ -1,0 +1,74 @@
+export const TOOL_GROUPS = [
+    [
+        'Draw',
+        [
+            ['Line', 'line_2p'],
+            ['Horizontal', 'line_horizontal'],
+            ['Vertical', 'line_vertical'],
+            ['Polyline', 'polylines_polyline'],
+            ['Rectangle', 'line_rectangle'],
+            ['Rectangle from center', 'line_rectangle_cen'],
+            ['Regular polygon', 'line_polygon_cen_cor'],
+            ['Circle', 'circle_center_radius'],
+            ['Circle 2 points', 'circle_2_points'],
+            ['Circle 3 points', 'circle_3_points'],
+            ['Arc 3 points', 'arc_3_points'],
+            ['Arc 2 points + R', 'arc_3_points'],
+            ['Arc angles', 'arc_center_point_angle'],
+            ['Ellipse', 'ellipse_center_3_points'],
+            ['Spline', 'spline_points'],
+            ['Point', 'points'],
+            ['Tangent line', 'line_tangent_pc'],
+            ['Parallel line', 'line_parallel_p'],
+            ['Perpendicular line', 'line_perpendicular'],
+        ],
+    ],
+    [
+        'Modify',
+        [
+            ['Move', 'move_copy'],
+            ['Rotate', 'rotate'],
+            ['Scale', 'scale'],
+            ['Mirror', 'mirror'],
+            ['Offset', 'offset'],
+            ['Trim', 'trim'],
+            ['Trim segment', 'break_out_trim'],
+            ['Break element', 'split'],
+            ['Join', 'merge'],
+            ['Fillet', 'fillet'],
+            ['Chamfer', 'bevel'],
+            ['Rectangular Array', 'array-rectangular'],
+            ['Circular Array', 'array-circular'],
+            ['Delete', 'delete'],
+        ],
+    ],
+    [
+        'Annotations',
+        [
+            ['Text', 'text'],
+            ['Hatch', 'hatch'],
+            ['Dimension', 'dim_aligned'],
+            ['Horizontal dimension', 'dim_horizontal'],
+            ['Vertical dimension', 'dim_horizontal'],
+            ['Leader', 'arrow'],
+            ['Measure', 'distance_point_to_point'],
+        ],
+    ],
+];
+
+export const DRAW_COMMANDS = new Set(TOOL_GROUPS[0][1].map(([name]) => name));
+
+export const TRANSFORM_COMMANDS = new Set(['Move', 'Rotate', 'Scale', 'Mirror', 'Rectangular Array', 'Circular Array']);
+
+export const TRIPLE_POINT_COMMANDS = new Set([
+    'Circle 3 points',
+    'Arc 3 points',
+    'Ellipse',
+    'Dimension',
+    'Horizontal dimension',
+    'Vertical dimension',
+]);
+
+export const VARIABLE_POINT_COMMANDS = new Set(['Polyline', 'Spline']);
+
+export const ARRAY_COMMANDS = new Set(['Rectangular Array', 'Circular Array']);

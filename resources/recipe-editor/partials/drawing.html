@@ -1,0 +1,222 @@
+<!-- slot:headingExtra -->
+<!-- slot:tools -->
+
+<!-- slot:actions -->
+{{headerGrid}}
+<button type="button" id="close-drawing" hidden></button>
+<button type="button" id="apply-drawing" class="primary" data-i18n="Apply" hidden></button>
+
+<!-- slot:leftAttributes -->
+id="toolbox"
+
+<!-- slot:left -->
+<div id="drawing-tool-groups"></div>
+<section id="object-snaps">
+    <div class="toolTitle" data-i18n="Snap">Snap</div>
+    <div id="snap-tools" class="toolGrid" role="group" aria-label="Snap" data-i18n-aria="Snap"></div>
+    {{panelGrid}}
+    <div id="grid-step-field" class="field">
+        <label for="gridStep" data-length-label="Grid step">Grid step (mm)</label>
+        <input id="gridStep" type="number" min="0.0001" step="any" value="10" />
+    </div>
+    <div class="field">
+        <label for="drawing-units" data-i18n="Units">Units</label>
+        <select id="drawing-units">
+            <option value="mm">mm</option>
+            <option value="in" data-i18n="inches">inches</option>
+        </select>
+    </div>
+</section>
+<section id="inspection-summary" hidden></section>
+
+<!-- slot:stage -->
+<section id="drawing-stage" class="recipe-stage">
+    <div id="native-drawing" aria-hidden="true"></div>
+    <canvas id="canvas" tabindex="0" aria-label="CAD drawing canvas" data-i18n-aria="CAD drawing canvas"></canvas>
+</section>
+
+<!-- slot:rightAttributes -->
+<!-- slot:right -->
+<section id="command-parameters">
+    <div class="toolTitle" data-i18n="Parameters">Parameters</div>
+    <div class="field" id="coordinate-field" hidden><label for="coordinate" data-i18n="Coordinates">Coordinates</label>{{panelCoordinate}}</div>
+    <div id="parameter-status" class="hint">{{panelFeedback}}</div>
+    <div class="field" id="value-field">
+        <label id="valueLabel">Value</label><input id="value" type="number" step="any" value="5" />
+    </div>
+    <div class="field" id="angle-field">
+        <label data-i18n="Angle / start">Angle / start</label><input id="value2" type="number" step="any" value="0" />
+    </div>
+    <div class="field" id="sweep-field">
+        <label data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" />
+    </div>
+    <div class="field" id="count-field">
+        <label id="count-label" for="count">Count</label
+        ><input id="count" type="number" min="1" max="10000" value="6" />
+    </div>
+    <div class="field" id="rows-field">
+        <label for="rows" data-i18n="Rows">Rows</label><input id="rows" type="number" min="1" value="3" />
+    </div>
+    <div class="field" id="spacing-x-field">
+        <label for="spacing-x" data-i18n="X spacing">X spacing</label
+        ><input id="spacing-x" type="number" step="any" value="10" />
+    </div>
+    <div class="field" id="spacing-y-field">
+        <label for="spacing-y" data-i18n="Y spacing">Y spacing</label
+        ><input id="spacing-y" type="number" step="any" value="10" />
+    </div>
+    <div class="field" id="center-x-field">
+        <label for="center-x" data-i18n="Center X">Center X</label><input id="center-x" type="number" step="any" value="0" />
+    </div>
+    <div class="field" id="center-y-field">
+        <label for="center-y" data-i18n="Center Y">Center Y</label><input id="center-y" type="number" step="any" value="0" />
+    </div>
+    <div class="field" id="measure-kind-field">
+        <label for="measure-kind" data-i18n="Measurement">Measurement</label>
+        <select id="measure-kind">
+            <option value="distance" data-i18n="Two-point distance">Two-point distance</option>
+            <option value="object" data-i18n="Object">Object</option>
+            <option value="diameter" data-i18n="Diameter">Diameter</option>
+            <option value="area" data-i18n="Area">Area</option>
+        </select>
+    </div>
+    <div class="field" id="arc-side-field">
+        <label for="arc-side" data-i18n="Arc center side">Arc center side</label>
+        <select id="arc-side">
+            <option value="1" data-i18n="Left">Left</option>
+            <option value="-1" data-i18n="Right">Right</option>
+        </select>
+    </div>
+    <div class="field" id="offset-corner-field">
+        <label for="offset-corner" data-i18n="Offset corners">Offset corners</label>
+        <select id="offset-corner">
+            <option value="round" data-i18n="Round">Round</option>
+            <option value="cut" data-i18n="Cut">Cut</option>
+        </select>
+    </div>
+    <div class="row">
+        <label id="copy-field"><input id="copy" type="checkbox" /> <span data-i18n="Keep original">Keep original</span></label>
+        <label id="solid-field"><input id="solid" type="checkbox" /> <span data-i18n="Solid hatch">Solid hatch</span></label>
+        <label id="trim-both-field"><input id="trim-both" type="checkbox" /> <span data-i18n="Trim both segments">Trim both segments</span></label>
+        <label id="rotate-items-field"
+            ><input id="rotate-items" type="checkbox" checked /> <span data-i18n="Rotate items">Rotate items</span></label
+        >
+    </div>
+    <div class="row">
+        <button id="apply" data-i18n="Finish">Finish</button><button id="closePoly" data-i18n="Close polyline">Close polyline</button>
+        <button id="tolerance-setup" type="button" data-i18n="Tolerance" hidden>Tolerance</button>
+    </div>
+</section>
+<div class="toolTitle" data-i18n="Layers">Layers</div>
+<div id="layers"></div>
+<div class="row"><input id="layerName" placeholder="Layer name" data-i18n-placeholder="Layer name" /><button id="addLayer">+</button></div>
+<div class="field">
+    <label data-i18n="Active">Active</label
+    ><select id="layerSelect"></select>
+</div>
+<button id="assignLayer" data-i18n="Assign selected">Assign selected</button>
+<hr />
+<div class="toolTitle" data-i18n="Properties">Properties</div>
+<div id="properties"></div>
+
+<!-- slot:status -->
+{{commandBar}}
+<div class="foot">
+    <span id="coords">X 0 Y 0 mm</span><span id="selection"></span
+    ><span id="unit-status">Local geometry · mm</span>
+</div>
+
+<!-- slot:dialogs -->
+<dialog id="text-dialog" aria-labelledby="text-title">
+    <form id="text-form">
+        <h2 id="text-title" data-i18n="Text">Text</h2>
+        <label for="text-content" data-i18n="Contents">Contents</label>
+        <textarea id="text-content" rows="5" required autofocus></textarea>
+        <div class="field">
+            <label for="text-height" data-length-label="Height">Height (mm)</label
+            ><input id="text-height" type="number" min="0.1" step="any" required />
+        </div>
+        <div id="text-rotation-field" class="field">
+            <label for="text-angle" data-i18n="Rotation (°)">Rotation (°)</label
+            ><input id="text-angle" type="number" step="any" required />
+        </div>
+        <div id="text-alignment-field" class="field">
+            <label for="text-alignment" data-i18n="Alignment">Alignment</label>
+            <select id="text-alignment">
+                <option value="left" data-i18n="Left">Left</option>
+                <option value="center" data-i18n="Center">Center</option>
+                <option value="right" data-i18n="Right">Right</option>
+            </select>
+        </div>
+        <div id="leader-fields" hidden>
+            <div class="field">
+                <label for="leader-head" data-i18n="Arrowhead">Arrowhead</label>
+                <select id="leader-head">
+                    <option value="filled" data-i18n="Filled">Filled</option>
+                    <option value="open" data-i18n="Open">Open</option>
+                    <option value="closed" data-i18n="Closed">Closed</option>
+                    <option value="dot" data-i18n="Dot">Dot</option>
+                    <option value="none" data-i18n="None">None</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="leader-length" data-length-label="Arrow length">Arrow length (mm)</label
+                ><input id="leader-length" type="number" min="0.001" step="any" />
+            </div>
+            <div class="field">
+                <label for="leader-width" data-length-label="Arrow width">Arrow width (mm)</label
+                ><input id="leader-width" type="number" min="0.001" step="any" />
+            </div>
+        </div>
+        <div class="text-actions">
+            <button id="text-cancel" type="button" data-i18n="Cancel">Cancel</button>
+            <button id="text-insert" type="submit" data-i18n="Insert">Insert</button>
+        </div>
+        <p id="text-dialog-error" class="dialog-error" role="alert"></p>
+    </form>
+</dialog>
+<dialog id="tolerance-dialog" class="annotation-dialog" aria-labelledby="tolerance-title">
+    <form id="tolerance-form">
+        <h2 id="tolerance-title" data-i18n="Dimension tolerance">Dimension tolerance</h2>
+        <div class="field">
+            <label for="tolerance-format" data-i18n="Format">Format</label>
+            <select id="tolerance-format">
+                <option value="none" data-i18n="None">None</option>
+                <option value="deviations" data-i18n="Deviations">Deviations</option>
+                <option value="limits" data-i18n="Limits">Limits</option>
+                <option value="symmetric" data-i18n="Symmetric (±)">Symmetric (±)</option>
+            </select>
+        </div>
+        <div id="tolerance-upper-field" class="field">
+            <label id="tolerance-upper-label" for="tolerance-upper">Upper deviation (mm)</label>
+            <input id="tolerance-upper" type="number" step="any" />
+        </div>
+        <div id="tolerance-lower-field" class="field">
+            <label for="tolerance-lower" data-length-label="Lower deviation">Lower deviation (mm)</label>
+            <input id="tolerance-lower" type="number" step="any" />
+        </div>
+        <p id="tolerance-error" class="dialog-error" role="alert"></p>
+        <div class="text-actions">
+            <button id="tolerance-cancel" type="button" data-i18n="Cancel">Cancel</button>
+            <button type="submit" data-i18n="Apply">Apply</button>
+        </div>
+    </form>
+</dialog>
+
+<!-- slot:leftClass -->
+<!-- slot:rightClass -->
+right
+
+<!-- slot:grid -->
+<label id="grid-toggle"><input id="grid" type="checkbox" checked /> <span data-i18n="Grid">Grid</span></label>
+
+<!-- slot:coordinate -->
+<input id="coordinate" aria-label="Coordinates" data-i18n-aria="Coordinates" placeholder="X,Y or @dX,dY" data-i18n-placeholder="X,Y or @dX,dY" />
+
+<!-- slot:feedback -->
+<span id="status" role="status"></span>
+
+<!-- slot:commandBar -->
+<div class="command" id="command-bar">
+    <strong id="mode" data-i18n="Select">Select</strong>{{coordinate}}{{feedback}}
+</div>

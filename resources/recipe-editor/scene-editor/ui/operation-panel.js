@@ -1,0 +1,316 @@
+import { element } from '../../js/core/dom.js';
+import { clone } from '../../js/core/math.js';
+import { primitivePlacement } from '../scene/primitive-planes.js';
+
+const boxDimensions = ['Width', 'Length', 'Height'];
+const lengthLabels = { height: 'Height', radius: 'Bottom radius', top_radius: 'Top radius' };
+const operations = [
+    ['pivot', 'Base point'],
+    ['position', 'Position'],
+    ['transform', 'Transform'],
+    ['primitives', 'Primitives'],
+    ['boolean', 'Boolean'],
+    ['feature', 'Fillet / Chamfer'],
+    ['circular_array', 'Circular array'],
+    ['rectangular_array', 'Rectangular array'],
+    ['section', 'Section'],
+    ['hole', 'Holes'],
+];
+const operationTools = {
+    transform: [
+        ['rotate', 'Rotate'],
+        ['mirror', 'Mirror'],
+        ['scale', 'Scale'],
+    ],
+    feature: [
+        ['fillet', 'Fillet'],
+        ['chamfer', 'Chamfer'],
+    ],
+};
+const groupTransforms = {
+    position: ({ point }) => ({ translate: point?.map((coordinate) => coordinate ?? 0) }),
+    rotate: ({ axis, angle }) => ({ rotate: [[axis, angle]] }),
+    mirror: ({ axis }) => ({ mirror: axis }),
+    scale: ({ factor }) => ({ scale: factor }),
+};
+
+export function createOperationPanel({
+    state,
+    L,
+    model,
+    fields,
+    commands,
+    booleanPanel,
+    formPanel,
+    applyGroupTransform,
+    view,
+    status,
+}) {
+    let primitiveId = 'box';
+    const dimensions = new Map();
+    const offsets = [0, 0, 0];
+    let draft = {};
+
+    function selectOperation(operation, tool = operationTools[operation]?.[0][0] ?? operation) {
+        if (operation === 'boolean') return booleanPanel.openBoolean();
+        if (state.operation !== operation || draft.op !== tool) draft = actionDraft(tool);
+        state.booleanEdit = null;
+        state.operation = operation;
+        state.tab = 'params';
+        view.renderAll();
+    }
+
+    function actionDraft(op, object) {
+        const definition = model.opDef(op);
+        const action = Object.fromEntries(
+            (definition?.fields ?? [])
+                .filter((field) => field.default !== undefined)
+                .map((field) => [field.key, clone(field.default)]),
+        );
+        return { ...action, op, ...(object && { object }) };
+    }
+
+    function initOperationPanel() {
+        const select = element('operation-kind');
+        select.replaceChildren(...operations.map(([key, label]) => new Option(L(label), key)));
+        select.addEventListener('change', () => selectOperation(select.value));
+        for (const button of element('transform-tools').children) {
+            const tool = button.dataset.bodyTransform;
+            button.addEventListener('click', () =>
+                selectOperation(tool === 'position' ? 'position' : 'transform', tool),
+            );
+        }
+        element('operation-picker').hidden = false;
+    }
+
+    function render() {
+        if (state.inspecting) return;
+        element('operation-kind').value = state.operation;
+        const activeTool = state.operation === 'position' || state.operation === 'transform' ? draft.op : '';
+        for (const button of element('transform-tools').children) {
+            const active = button.dataset.bodyTransform === activeTool;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        }
+        const form = element('operation-form');
+        form.replaceChildren();
+        if (state.operation === 'primitives') renderPrimitive(form);
+        else if (state.operation !== 'boolean') renderAction(form);
+    }
+
+    function renderAction(form) {
+        const tools = operationTools[state.operation];
+        if (tools) {
+            const tool = fields.choiceInput(
+                tools.map(([op, label]) => [op, L(label)]),
+                draft.op,
+                (op) => {
+                    draft = actionDraft(op, draft.object);
+                    render();
+                    view.updateButtons();
+                    element('operation-tool').focus();
+                },
+            );
+            tool.id = 'operation-tool';
+            tool.setAttribute('aria-label', L(operations.find(([key]) => key === state.operation)[1]));
+            form.append(tool);
+        }
+        const selected = model.currentList()[state.selected];
+        const object = model.isBodyList() ? model.bodyName(selected) : selected?.object;
+        const action = Object.fromEntries(
+            Object.entries({ ...(object && { object }), ...draft }).filter(([, value]) => value !== undefined),
+        );
+        const toGroupTransform = groupTransforms[action.op];
+        const group = Boolean(toGroupTransform && model.isBodyList() && state.selection.size > 1);
+        formPanel.renderActionForm(
+            form,
+            action,
+            (key, value) => {
+                draft[key] = value;
+                if (value === undefined) delete action[key];
+                else action[key] = value;
+            },
+            { group },
+        );
+        if (draft.op === 'section') {
+            form.append(
+                fields.editorButton('Clear display section', () => {
+                    commands.applyOperation({ op: 'clear_section', object: action.object });
+                }),
+            );
+        }
+        form.append(
+            operationButton('Apply', () => {
+                if (group) applyGroupTransform(toGroupTransform(action));
+                else commands.applyOperation(action);
+            }),
+        );
+    }
+
+    function operationButton(label, action) {
+        const button = fields.editorButton(label, action);
+        button.id = 'run-operation';
+        button.className = 'wide primary';
+        if (label === 'Create') button.dataset.create = '';
+        return button;
+    }
+
+    function numericRow(label, value, change, spec = {}) {
+        const row = fields.renderField(
+            { key: label, label, kind: 'number', ...spec, required: false, step: 1 },
+            value,
+            change,
+        );
+        const unit = document.createElement('span');
+        unit.textContent = spec.kind === 'integer' ? '' : L('mm');
+        row.classList.add('scene-length');
+        row.append(unit);
+        return row;
+    }
+
+    function group(title) {
+        const section = document.createElement('section');
+        const heading = document.createElement('h3');
+        heading.textContent = L(title);
+        section.append(heading);
+        return section;
+    }
+
+    function renderPrimitive(form) {
+        const primitive = model.primitiveDef(primitiveId) ?? state.primitives[0];
+        if (!primitive) return;
+        const choice = fields.choiceInput(
+            state.primitives.map(({ id, label }) => [id, L(label)]),
+            primitive.id,
+            (value) => {
+                primitiveId = value;
+                render();
+                element('primitive-kind').focus();
+                view.updateButtons();
+            },
+        );
+        choice.id = 'primitive-kind';
+        choice.setAttribute('aria-label', L('Primitive'));
+        const parameters = dimensions.get(primitive.id) ?? {};
+        dimensions.set(primitive.id, parameters);
+        const size = group('Dimensions');
+        for (const field of primitive.fields) {
+            if (field.key === 'size') {
+                parameters.size ??= [0, 0, 0];
+                boxDimensions.forEach((label, index) => {
+                    size.append(
+                        numericRow(
+                            label,
+                            parameters.size[index],
+                            (value) => {
+                                parameters.size[index] = value;
+                            },
+                            index === 2 ? {} : { min: 0 },
+                        ),
+                    );
+                });
+            } else {
+                const label =
+                    field.key === 'sides'
+                        ? 'Sides'
+                        : field.key === 'radius' && primitive.id !== 'cone'
+                          ? 'Radius'
+                          : (lengthLabels[field.key] ?? field.label);
+                const spec = { ...field, label, min: field.min ?? field.exclusiveMin };
+                size.append(
+                    numericRow(
+                        label,
+                        parameters[field.key] ?? (Object.hasOwn(parameters, field.key) ? '' : 0),
+                        (value) => {
+                            parameters[field.key] = value;
+                        },
+                        spec,
+                    ),
+                );
+            }
+        }
+        const position = group('Offsets');
+        ['X', 'Y', 'Z'].forEach((axis, index) => {
+            position.append(
+                numericRow(axis, offsets[index], (value) => {
+                    offsets[index] = value;
+                }),
+            );
+        });
+        const planeRow = document.createElement('div');
+        planeRow.className = 'scene-plane-row';
+        const label = document.createElement('label');
+        const show = document.createElement('input');
+        show.type = 'checkbox';
+        show.checked = state.showPrimitivePlanes;
+        show.addEventListener('change', () => {
+            state.showPrimitivePlanes = show.checked;
+            plane.hidden = !show.checked;
+            support.hidden = show.checked;
+            view.sync3d();
+        });
+        label.append(show);
+        const showText = document.createElement('span');
+        showText.textContent = L('Show planes');
+        label.append(showText);
+        const support = document.createElement('span');
+        support.textContent = state.primitivePlane || L('Base plane');
+        support.hidden = show.checked;
+        const plane = fields.choiceInput(
+            [['', L('Base plane')], ...['XY', 'XZ', 'YZ'].map((name) => [name, name])],
+            state.primitivePlane,
+            (value) => {
+                state.primitivePlane = value;
+                support.textContent = value || L('Base plane');
+                view.sync3d();
+            },
+        );
+        plane.id = 'primitive-plane';
+        plane.setAttribute('aria-label', L('Construction plane'));
+        plane.hidden = !show.checked;
+        planeRow.append(label, support, plane);
+        form.append(
+            choice,
+            size,
+            position,
+            planeRow,
+            operationButton('Create', () => createPrimitive(primitive, parameters)),
+        );
+    }
+
+    function createPrimitive(primitive, parameters) {
+        const values = {};
+        for (const field of primitive.fields) {
+            const value = parameters[field.key] ?? (Object.hasOwn(parameters, field.key) ? undefined : 0);
+            if (field.key === 'size') {
+                const [width, length, height] = value;
+                if (!(width > 0 && length > 0 && Number.isFinite(height) && height !== 0))
+                    return status(L('Enter valid primitive dimensions.'), 'error');
+            } else if (
+                !Number.isFinite(value) ||
+                (field.key === 'height' && value === 0) ||
+                (field.kind === 'integer' && !Number.isInteger(value)) ||
+                value < (field.min ?? -Infinity) ||
+                value > (field.max ?? Infinity) ||
+                value <= (field.exclusiveMin ?? -Infinity)
+            ) {
+                return status(L('Enter valid primitive dimensions.'), 'error');
+            }
+            values[field.key] = clone(value);
+        }
+        if (
+            (primitive.id === 'cone' && !values.radius && !values.top_radius) ||
+            (primitive.id === 'torus' && values.minor_radius >= values.major_radius)
+        )
+            return status(L('Enter valid primitive dimensions.'), 'error');
+        if (!offsets.every(Number.isFinite)) return status(L('Recipe dimensions must be finite.'), 'error');
+        const transform = primitivePlacement(state.primitivePlane, offsets);
+        commands.addSceneItem({
+            primitive: primitive.id,
+            ...values,
+            ...(Object.keys(transform).length && { transform }),
+        });
+    }
+
+    return { initOperationPanel, render };
+}

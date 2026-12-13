@@ -1,0 +1,124 @@
+.sidebar {
+    display: flex;
+    flex-direction: column;
+}
+
+.tabs {
+    display: flex;
+    border-bottom: 1px solid var(--recipe-border);
+}
+
+.tabs button {
+    flex: 1;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--recipe-muted);
+    padding: 8px 6px;
+}
+
+.tabs button.active {
+    color: var(--vscode-foreground);
+    border-bottom-color: var(--recipe-accent);
+}
+
+.tab-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    padding: 8px;
+}
+
+.panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 8px;
+    font-weight: 600;
+}
+
+.form {
+    overflow: auto;
+    flex: 1 1 auto;
+    padding-right: 2px;
+}
+
+.form-section {
+    border: 1px solid var(--recipe-border);
+    border-radius: 5px;
+    padding: 9px;
+    margin-bottom: 9px;
+}
+
+.form-section > h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--recipe-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.boolean-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+#inspection-source {
+    margin: 0 2px 8px;
+    overflow-wrap: anywhere;
+}
+
+.body-stats {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 8px;
+    margin: 0;
+}
+
+.body-stats dt {
+    color: var(--recipe-muted);
+}
+
+.body-stats dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+#native-report {
+    padding: 0 10px 6px;
+}
+
+#native-report pre {
+    max-height: 200px;
+    overflow: auto;
+    margin: 6px 0 0;
+}
+
+#json {
+    flex: 1 1 auto;
+    min-height: 150px;
+    width: 100%;
+    resize: none;
+    background: var(--vscode-textCodeBlock-background, var(--recipe-input));
+    border: 1px solid var(--recipe-border);
+    border-radius: 3px;
+    padding: 7px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    white-space: pre;
+    overflow: auto;
+}
+
+[data-editor='scene'] #apply {
+    flex-grow: 1.6;
+}
+
+#copy-json {
+    padding: 3px 7px;
+    font-size: 11px;
+}

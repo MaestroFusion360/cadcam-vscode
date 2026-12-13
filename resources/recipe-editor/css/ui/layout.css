@@ -1,0 +1,115 @@
+body.recipe-shell {
+    display: grid;
+    grid-template-rows: 44px minmax(0, 1fr) auto;
+    color: var(--recipe-foreground);
+    background: var(--recipe-surface);
+    font: 13px Arial, sans-serif;
+}
+
+.recipe-shell [hidden] {
+    display: none !important;
+}
+
+.recipe-shell .recipe-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    min-height: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    background: var(--recipe-header);
+    border-bottom: 1px solid var(--recipe-border);
+}
+
+.recipe-heading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    margin-right: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
+.recipe-heading b {
+    font: inherit;
+}
+
+.recipe-tools {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: auto hidden;
+    scrollbar-width: none;
+}
+
+.recipe-tools .tool-group {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: inherit;
+}
+
+.recipe-mark {
+    color: var(--recipe-accent);
+}
+
+.header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.recipe-shell select {
+    background: var(--recipe-input);
+    color: var(--recipe-foreground);
+    border: 1px solid var(--recipe-border);
+    border-radius: 3px;
+}
+
+.recipe-shell .recipe-workspace {
+    display: grid;
+    grid-template-columns: clamp(150px, 17vw, 220px) minmax(0, 1fr) clamp(220px, 27vw, 360px);
+    min-width: 0;
+    min-height: 0;
+}
+
+.recipe-shell .recipe-panel {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    background: var(--recipe-panel);
+    border: 0;
+}
+
+.recipe-shell .recipe-panel-left {
+    border-right: 1px solid var(--recipe-border);
+}
+
+.recipe-shell .recipe-panel-right {
+    border-left: 1px solid var(--recipe-border);
+}
+
+.recipe-shell .recipe-status {
+    min-height: 25px;
+    color: var(--recipe-muted);
+    background: var(--recipe-status-bg);
+    border-top: 1px solid var(--recipe-border);
+}
+
+@media (max-width: 800px) {
+    .recipe-shell .recipe-workspace {
+        grid-template-columns: clamp(105px, 18vw, 150px) minmax(0, 1fr) clamp(155px, 29vw, 220px);
+    }
+
+    .recipe-shell .recipe-heading {
+        display: flex;
+        font-size: 13px;
+    }
+}

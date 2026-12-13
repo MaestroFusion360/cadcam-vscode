@@ -5,30 +5,67 @@ const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const ts = require('typescript');
 const { publicCatalog, validateScene } = require('../out/opCatalog');
 const { migrateScene, rebaseScene } = require('../out/minicad/nativeRecipe');
 const { runProcess } = require('../out/processRunner');
 const { decodeDxf } = require('../out/recipeEditor/drawingSource');
 
-// Exercise scene recipe functions from the webview IIFE.
-const filename = path.join(__dirname, '../resources/recipe-editor/app.js');
-const source = ts.createSourceFile(
-    filename,
-    readFileSync(filename, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-);
-const call = source.statements.find(ts.isExpressionStatement)?.expression;
-assert.ok(call && ts.isCallExpression(call) && ts.isParenthesizedExpression(call.expression));
-const iife = call.expression.expression;
-assert.ok(ts.isArrowFunction(iife) && ts.isBlock(iife.body));
-const declarations = iife.body.statements.filter(ts.isFunctionDeclaration).map((node) => node.getText(source));
+test('recipe WebViews share one entry and render mode-specific controls in their initial positions', async () => {
+    const uri = (fsPath) => ({ fsPath });
+    const vscode = {
+        Uri: { joinPath: (base, ...names) => uri(path.join(base.fsPath, ...names)) },
+        ViewColumn: { Active: 1 },
+        window: {
+            createWebviewPanel: () => ({
+                webview: { cspSource: 'https://webview.example', asWebviewUri: ({ fsPath }) => fsPath },
+            }),
+        },
+    };
+    const compiled = require.resolve('../out/recipeEditor/webview');
+    const exports = {};
+    vm.compileFunction(readFileSync(compiled, 'utf8'), ['exports', 'require'])(exports, (name) =>
+        name === 'vscode' ? vscode : require(name),
+    );
+    const extension = uri(path.resolve(__dirname, '..'));
+    const layout = async (options) => {
+        const { html } = await exports.createRecipeWebview(extension, 'Test', options);
+        assert.doesNotMatch(html, /\{\{\w+\}\}/);
+        const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+        assert.equal(new Set(ids).size, ids.length);
+        const script = html.match(/<script type="module" src="([^"?]+)\?[^"]+"><\/script>/);
+        assert.ok(script);
+        assert.equal(script[1], path.join(extension.fsPath, 'out', 'recipe-editor', 'app.js'));
+        assert.ok((await readFile(script[1], 'utf8')).includes('ready'));
+        const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)\?[^"]*">/g)].map((match) => match[1]);
+        assert.ok(styles.length >= 10);
+        assert.ok(styles.some((file) => file.endsWith(path.join('css', 'editors', `${options.editor}.css`))));
+        for (const file of styles) await readFile(file, 'utf8');
+        return html;
+    };
+
+    for (const mode of ['create', 'edit']) {
+        const html = await layout({ editor: 'drawing', mode });
+        assert.match(html, /id="object-snaps"[\s\S]*id="grid-toggle"[\s\S]*id="grid-step-field"/);
+        assert.match(html, /id="coordinate-field"[^>]*>[^\n]*id="coordinate"/);
+        assert.match(html, /id="parameter-status"[^>]*>[^\n]*id="status"/);
+        assert.doesNotMatch(html, /id="command-bar"/);
+    }
+    const drawingInspection = await layout({ editor: 'drawing', mode: 'inspect' });
+    assert.match(drawingInspection, /id="grid-toggle"[\s\S]*<\/header>/);
+    assert.match(drawingInspection, /id="command-bar"[\s\S]*id="coordinate"[\s\S]*id="status"/);
+    const sceneEditor = await layout({ editor: 'scene', mode: 'scene' });
+    assert.match(sceneEditor, /class="toolTitle" id="scene-parameters-title" data-i18n="Parameters">Parameters</);
+    assert.match(sceneEditor, /id="transform-tools"[^>]*><\/div>\s*<div[^>]*id="boolean-tools"/);
+    assert.doesNotMatch(sceneEditor, /id="body-transforms"/);
+    assert.doesNotMatch(sceneEditor, /role="tablist"|id="tab-json"|id="zoom-fit"/);
+    const sceneInspection = await layout({ editor: 'scene', mode: 'inspect' });
+    assert.match(sceneInspection, /id="tab-json"/);
+    assert.match(sceneInspection, /id="zoom-fit"/);
+});
 
 test('drawing edits preserve native blocks and dimensions, and keep the edited entity handle', async () => {
     const { readDxfDocument, mergeDxfDrawing, tagValue } =
-        await import('../resources/recipe-editor/drawing-editor/dxf-document.js');
+        await import('../resources/recipe-editor/drawing-editor/document/dxf-document.js');
     const text = (tags) => tags.flat().join('\n') + '\n';
     const drawing = (...records) =>
         text([[0, 'SECTION'], [2, 'ENTITIES'], ...records.flat(), [0, 'ENDSEC'], [0, 'EOF']]);
@@ -149,7 +186,9 @@ test(
     },
 );
 
-test('editor documents preserve native ordered actions, optional fields and unknown data', () => {
+test('editor documents preserve native ordered actions, optional fields and unknown data', async () => {
+    const { setDocument, documentValue, setActionField, setObjectField } =
+        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
     const scene = {
         version: 1,
         objects: [
@@ -180,27 +219,26 @@ test('editor documents preserve native ordered actions, optional fields and unkn
     assert.deepEqual(validateScene(scene), []);
     assert.equal(publicCatalog().sceneActions.length, 27);
 
-    const sceneEditor = vm.createContext({ state: { selected: 0 } });
-    vm.runInContext(declarations.join('\n'), sceneEditor);
-    sceneEditor.edit = (mutate) => mutate();
-    sceneEditor.setDocument(structuredClone(scene));
-    assert.deepEqual(JSON.parse(JSON.stringify(sceneEditor.documentValue())), scene);
-    sceneEditor.setActionField('size', 2);
-    sceneEditor.state.selected = 1;
-    sceneEditor.setObjectField('name', 'original assembly');
-    assert.deepEqual(JSON.parse(JSON.stringify(sceneEditor.documentValue())), {
+    const state = { selected: 0 };
+    const edit = (mutate) => mutate();
+    setDocument(state, structuredClone(scene));
+    assert.deepEqual(JSON.parse(JSON.stringify(documentValue(state))), scene);
+    setActionField(state, 'size', 2, edit);
+    state.selected = 1;
+    setObjectField(state, 'name', 'original assembly', edit);
+    assert.deepEqual(JSON.parse(JSON.stringify(documentValue(state))), {
         ...scene,
         actions: [{ ...scene.actions[0], size: 2 }, ...scene.actions.slice(1)],
         objects: [scene.objects[0], { ...scene.objects[1], name: 'original assembly' }],
     });
     const future = { ...scene, metadata: { kept: false }, actions: [{ op: 'future', data: [1, null] }] };
-    sceneEditor.setDocument(structuredClone(future));
-    assert.deepEqual(JSON.parse(JSON.stringify(sceneEditor.documentValue())), future);
+    setDocument(state, structuredClone(future));
+    assert.deepEqual(JSON.parse(JSON.stringify(documentValue(state))), future);
     assert.match(validateScene(future).join(' '), /Unsupported fields: metadata.*Unknown operation future/);
     const absent = { version: scene.version, objects: scene.objects };
     for (const value of [absent, { ...absent, actions: [] }]) {
-        sceneEditor.setDocument(structuredClone(value));
-        assert.deepEqual(JSON.parse(JSON.stringify(sceneEditor.documentValue())), value);
+        setDocument(state, structuredClone(value));
+        assert.deepEqual(JSON.parse(JSON.stringify(documentValue(state))), value);
     }
 });
 

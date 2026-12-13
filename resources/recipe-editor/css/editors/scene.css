@@ -1,0 +1,241 @@
+.viewport3d {
+    position: absolute;
+    inset: 0;
+}
+
+.viewport3d-hint {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    color: var(--recipe-muted);
+    font-size: 11px;
+    pointer-events: none;
+}
+
+.world-axis-labels {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    font: bold 12px 'Segoe UI', sans-serif;
+}
+
+.world-axis-labels > span {
+    position: absolute;
+    left: 0;
+    top: 0;
+}
+
+.zoom-controls {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    display: flex;
+    gap: 3px;
+}
+
+.zoom-controls button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    font-size: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.zoom-controls button svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.view-cube {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 140px;
+    height: 140px;
+    z-index: 2;
+    pointer-events: none;
+}
+
+.view-cube canvas {
+    display: block;
+    cursor: pointer;
+    touch-action: none;
+    pointer-events: auto;
+}
+
+.view-cube > div {
+    width: 100%;
+    height: 100%;
+}
+
+.table-grid {
+    max-height: 270px;
+    overflow: auto;
+}
+
+.table-grid textarea {
+    width: 120px;
+    min-width: 100px;
+}
+
+.vertex-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.vertex-table th {
+    text-align: left;
+    color: var(--recipe-muted);
+    font-weight: 400;
+    font-size: 11px;
+    padding: 2px;
+}
+
+.vertex-table td {
+    padding: 2px;
+}
+
+.vertex-table input {
+    width: 100%;
+    background: var(--recipe-input);
+    border: 1px solid var(--recipe-border);
+    border-radius: 3px;
+    padding: 3px 4px;
+}
+
+.pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.three-status {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 40px;
+    margin: 0;
+    padding: 6px 9px;
+    border: 1px solid var(--recipe-border);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--recipe-panel) 92%, transparent);
+    color: var(--vscode-editorWarning-foreground, #cca700);
+    font-size: 11px;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.three-status:empty {
+    display: none;
+}
+
+.viewport3d:not(:has(.viewport3d-hint)) .three-status {
+    bottom: 12px;
+}
+
+[data-editor='scene'] .scene-properties {
+    padding: 8px 10px 0;
+    font-size: 12px;
+}
+
+#scene-parameters-title + .scene-properties {
+    padding-top: 0;
+}
+
+.scene-operation {
+    display: grid;
+    gap: 9px;
+}
+
+.scene-operation:empty {
+    display: none;
+}
+
+#operation-picker {
+    margin-bottom: 9px;
+    gap: 7px;
+    font-weight: 600;
+}
+
+.recipe-shell .scene-operation select,
+.recipe-shell #run-operation {
+    min-width: 0;
+    min-height: 26px;
+    padding: 3px 6px;
+    font-weight: 400;
+}
+
+[data-editor='scene'] #run-operation[data-create]::before {
+    content: '+';
+    font-weight: 700;
+    margin-right: 5px;
+}
+
+.scene-operation section {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    gap: 9px 8px;
+}
+
+.scene-operation h3 {
+    grid-column: 1 / -1;
+    margin: 1px 0 0;
+    font-size: inherit;
+}
+
+.scene-operation .scene-length {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    margin: 0;
+}
+
+.scene-length input[type='number'] {
+    min-width: 0;
+    height: 26px;
+    padding: 2px 4px;
+}
+
+.scene-plane-row,
+.scene-plane-row label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.scene-plane-row {
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.scene-plane-row input {
+    margin: 0;
+}
+
+#tab-params > .scene-properties #form:not(:empty) {
+    margin-top: 12px;
+}
+
+[data-editor='scene'] .recipe-panel-left > .tab-panel {
+    overflow: auto;
+}
+
+[data-editor='scene'] .recipe-panel-left .item-list {
+    flex: none;
+}
+
+#recipe-steps > summary {
+    cursor: pointer;
+    margin: 4px 0;
+}

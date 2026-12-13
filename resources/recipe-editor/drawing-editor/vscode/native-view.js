@@ -1,0 +1,96 @@
+import { isModelEntity, originalDxfText, tagValue } from '../document/dxf-document.js';
+
+export function createNativeDrawingView(host, onReady) {
+    let resources;
+    let renderer;
+    let current;
+    let loaded;
+    let queue = Promise.resolve();
+
+    function open(drawing) {
+        current = drawing;
+        loaded = undefined;
+        host.classList.remove('ready');
+        if (!drawing || !resources) return;
+        queue = queue
+            .then(async () => {
+                if (current !== drawing) return;
+                const { adapter, engine } = resources;
+                if (!renderer) {
+                    const { createRecipeDrawing } = await import(adapter);
+                    renderer = await createRecipeDrawing(host, engine, { background: 0x171b22 });
+                }
+                const bytes = new TextEncoder().encode(originalDxfText(drawing.source)).buffer;
+                const view = await renderer.open(bytes);
+                if (current !== drawing) return;
+                const handles = new Map(
+                    drawing.source.entities.filter(isModelEntity).flatMap((record) => {
+                        const handle = tagValue(record.tags, 5)?.trim().toUpperCase();
+                        return handle ? [[record.id, handle]] : [];
+                    }),
+                );
+                loaded = {
+                    handles,
+                    rendered: new Set(view.entities.map(({ handle }) => handle)),
+                    originals: new Map(drawing.initial.entities.map((entity) => [entity.id, JSON.stringify(entity)])),
+                    units: view.unit,
+                };
+                host.classList.add('ready');
+                onReady(drawing);
+            })
+            .catch((error) => {
+                console.error('Could not render the imported drawing:', error);
+                if (current === drawing) {
+                    loaded = undefined;
+                    host.classList.remove('ready');
+                }
+            });
+    }
+
+    function sync(document, selected, viewport) {
+        if (!loaded || !viewport.width || !viewport.height) return undefined;
+        const { handles, rendered, originals, units } = loaded;
+        const hiddenLayers = new Set(
+            Object.entries(document.layers)
+                .filter(([, layer]) => layer.visible === false)
+                .map(([name]) => name),
+        );
+        const native = new Set();
+        const drawn = new Set();
+        const selection = new Set();
+        for (const [id, handle] of handles) {
+            if (!originals.has(id)) native.add(handle);
+        }
+        for (const entity of document.entities) {
+            const handle = handles.get(entity.id);
+            if (
+                !rendered.has(handle) ||
+                JSON.stringify(entity) !== originals.get(entity.id) ||
+                document.layers[entity.layer]?.color !== current.initial.layers[entity.layer]?.color
+            )
+                continue;
+            native.add(handle);
+            drawn.add(entity.id);
+            if (selected.has(entity.id)) selection.add(handle);
+        }
+        const { width, height, ox, oy, zoom } = viewport;
+        renderer.sync(
+            { entities: [...native].map((handle) => ({ handle, native: true })) },
+            hiddenLayers,
+            selection,
+            { x: ((width / 2 - ox) * units) / zoom, y: ((oy - height / 2) * units) / zoom },
+            zoom / units,
+            width,
+            height,
+        );
+        return drawn;
+    }
+
+    return {
+        configure: (value) => {
+            resources = value;
+        },
+        open,
+        sync,
+    };
+}

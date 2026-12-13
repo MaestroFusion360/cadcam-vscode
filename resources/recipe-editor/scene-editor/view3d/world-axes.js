@@ -1,0 +1,70 @@
+const AXIS_LENGTH = 48;
+const AXES = [
+    ['X', '#e02020', [1, 0, 0]],
+    ['Y', '#159447', [0, 1, 0]],
+    ['Z', '#1769d2', [0, 0, 1]],
+];
+
+export function createWorldAxes(THREE, viewport) {
+    const group = new THREE.Group();
+    const axisLabels = document.createElement('div');
+    axisLabels.className = 'world-axis-labels';
+    axisLabels.setAttribute('aria-hidden', 'true');
+    viewport.append(axisLabels);
+
+    function mesh(geometry, color, order) {
+        const object = new THREE.Mesh(
+            geometry,
+            new THREE.MeshBasicMaterial({
+                color,
+                transparent: true,
+                depthTest: false,
+                depthWrite: false,
+                toneMapped: false,
+            }),
+        );
+        object.renderOrder = order;
+        return object;
+    }
+
+    const shaftGeometry = new THREE.CylinderGeometry(0.022, 0.022, 0.72, 18);
+    const headGeometry = new THREE.ConeGeometry(0.075, 0.28, 18);
+    const up = new THREE.Vector3(0, 1, 0);
+    const labels = AXES.map(([axis, color, coordinates]) => {
+        const direction = new THREE.Vector3(...coordinates);
+        const arrow = new THREE.Group();
+        const shaft = mesh(shaftGeometry, color, 1);
+        shaft.position.y = 0.36;
+        const head = mesh(headGeometry, color, 1);
+        head.position.y = 0.86;
+        arrow.add(shaft, head);
+        arrow.quaternion.setFromUnitVectors(up, direction);
+        group.add(arrow);
+
+        const label = document.createElement('span');
+        label.textContent = axis;
+        label.style.color = color;
+        axisLabels.append(label);
+        return { label, direction };
+    });
+    group.add(mesh(new THREE.SphereGeometry(0.055, 18, 12), '#ffd400', 2));
+    const screen = new THREE.Vector3();
+
+    function update(camera, width, height) {
+        if (!width || !height) return;
+        const scale = (AXIS_LENGTH * (camera.top - camera.bottom)) / (height * camera.zoom);
+        group.scale.setScalar(scale);
+        camera.updateMatrixWorld();
+        for (const { label, direction } of labels) {
+            screen
+                .copy(direction)
+                .multiplyScalar(scale * 1.12)
+                .project(camera);
+            const x = ((screen.x + 1) * width) / 2;
+            const y = ((1 - screen.y) * height) / 2;
+            label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+        }
+    }
+
+    return { group, update };
+}

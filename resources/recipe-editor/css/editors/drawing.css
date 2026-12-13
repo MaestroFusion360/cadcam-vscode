@@ -1,0 +1,80 @@
+.recipe-panel {
+    padding: 8px;
+}
+
+section {
+    margin-bottom: 13px;
+}
+
+canvas {
+    outline: none;
+    cursor: crosshair;
+    min-height: 0;
+    min-width: 0;
+}
+
+#parameter-status #status:not(:empty) {
+    display: block;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+}
+
+hr {
+    border: 0;
+    border-top: 1px solid #424b57;
+    margin: 12px 0;
+}
+
+#properties {
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.hint {
+    font-size: 11px;
+    color: #9daaba;
+    line-height: 1.5;
+    margin: 0;
+}
+
+#object-snaps .field {
+    flex-wrap: wrap;
+}
+
+#object-snaps #grid-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 4px 0;
+}
+
+#object-snaps #gridStep {
+    width: 100%;
+}
+
+@media (max-width: 850px) {
+    .field input:not([type='checkbox']),
+    .field select {
+        width: 70px;
+    }
+}
+
+#drawing-stage {
+    margin: 0;
+    background: #171b22;
+}
+
+#native-drawing,
+#drawing-stage > canvas {
+    position: absolute;
+    inset: 0;
+}
+
+#native-drawing {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+#native-drawing.ready {
+    visibility: visible;
+}

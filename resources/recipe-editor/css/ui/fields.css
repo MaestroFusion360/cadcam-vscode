@@ -1,0 +1,169 @@
+.field {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 6px 0;
+}
+
+.field label {
+    flex: 1;
+}
+
+.field input:not([type='checkbox']),
+.field select {
+    width: 105px;
+    min-width: 0;
+    padding: 4px;
+}
+
+[data-editor='drawing'] input[type='checkbox'] {
+    accent-color: #5ba6de;
+}
+
+[data-editor='drawing'] textarea {
+    width: 100%;
+    min-height: 52px;
+    padding: 5px;
+    resize: vertical;
+}
+
+.row {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.row input {
+    min-width: 0;
+    flex: 1;
+    width: 90px;
+    padding: 4px;
+}
+
+.propRow {
+    display: flex;
+    gap: 3px;
+    align-items: center;
+    margin-top: 3px;
+}
+
+.propRow input {
+    width: 0;
+    flex: 1;
+    min-width: 0;
+    padding: 3px;
+}
+
+.propRow span {
+    width: 22px;
+}
+
+#coordinate-field input {
+    min-width: 0;
+    width: 100%;
+}
+
+.field-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+
+.field-row:last-child {
+    margin-bottom: 0;
+}
+
+.field-row > label {
+    color: var(--recipe-muted);
+    font-size: 12px;
+}
+
+.field-row input[type='text'],
+.field-row input[type='number'],
+.field-row select,
+.field-row textarea {
+    width: 100%;
+    background: var(--recipe-input);
+    border: 1px solid var(--recipe-border);
+    border-radius: 3px;
+    padding: 5px 7px;
+}
+
+.field-row.inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+}
+
+.field-row.inline > label {
+    flex: 1;
+}
+
+.field-row.inline input[type='checkbox'] {
+    width: auto;
+}
+
+.hint {
+    color: var(--recipe-muted);
+    font-size: 11px;
+    line-height: 1.4;
+    margin: 7px 0 0;
+}
+
+.number-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.number-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--recipe-muted);
+    font-size: 11px;
+}
+
+.number-grid input {
+    background: var(--recipe-input);
+    border: 1px solid var(--recipe-border);
+    border-radius: 3px;
+    padding: 4px 6px;
+    width: 100%;
+}
+
+.selection-box {
+    border: 1px dashed var(--recipe-border);
+    border-radius: 4px;
+    padding: 7px;
+}
+
+.structured-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.structured-field > button {
+    justify-self: start;
+}
+
+.array-entry {
+    display: grid;
+    gap: 5px;
+    border-bottom: 1px solid var(--recipe-border);
+    padding-block: 4px;
+}
+
+.inline-actions {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.inline-actions button {
+    flex: 1 1 auto;
+}

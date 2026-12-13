@@ -1,0 +1,117 @@
+<!-- slot:headingExtra -->
+<span id="dirty" class="dirty" hidden data-i18n="modified">modified</span>
+
+<!-- slot:tools -->
+<div class="tool-group" id="file-tools" role="group" aria-label="Scene contents" data-i18n-aria="Scene contents" hidden></div>
+<div class="tool-group" id="selection-tools" role="group" aria-label="Select" data-i18n-aria="Select" hidden></div>
+<div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History"></div>
+<div class="tool-group" id="transform-tools" role="group" aria-label="Transform" data-i18n-aria="Transform" hidden></div>
+<div class="tool-group" id="boolean-tools" role="group" aria-label="Boolean operation" data-i18n-aria="Boolean operation" hidden>
+    <button type="button" class="tool" data-boolean="union" data-i18n-title="Union" data-i18n-aria="Union"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v5h7v13H9v-5H2z" stroke="#dddddd" stroke-width="0.9"/><path d="M12 9.2v5.6M9.2 12h5.6" stroke="#3b82f6" stroke-width="0.9"/></g></svg></button>
+    <button type="button" class="tool" data-boolean="cut" data-i18n-title="Subtract" data-i18n-aria="Subtract"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M9 8h13v13H9z" stroke="#3b82f6" stroke-width="0.9" stroke-dasharray="3 2.5"/><path d="M2 3h13v5H9v8H2z" stroke="#dddddd" stroke-width="0.9"/></g></svg></button>
+    <button type="button" class="tool" data-boolean="intersection" data-i18n-title="Intersect" data-i18n-aria="Intersect"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v13H2zM9 8h13v13H9z" stroke="#dddddd" stroke-width="0.9"/><path d="M9 8h6v8H9z" fill="#3b82f6" stroke="none"/></g></svg></button>
+</div>
+
+<!-- slot:actions -->
+<button type="button" id="save-report" data-i18n="Save report" hidden>Save report</button>
+<button type="button" id="cancel" data-i18n="Cancel">Cancel</button>
+<button type="button" id="apply" class="primary" data-i18n="Apply">Apply</button>
+
+<!-- slot:leftAttributes -->
+aria-label="Scene contents" data-i18n-aria="Scene contents"
+
+<!-- slot:left -->
+<section class="tab-panel">
+    <div class="panel-head"><span data-i18n="Bodies">Bodies</span><span id="item-count" class="count">0</span></div>
+    <ol id="item-list" class="item-list"></ol>
+    <p id="list-empty" class="empty" data-i18n="No bodies yet.">No bodies yet.</p>
+    <details id="recipe-steps" hidden>
+        <summary data-i18n="Steps">Steps</summary>
+        <ol id="step-list" class="item-list"></ol>
+    </details>
+</section>
+
+<!-- slot:stage -->
+<section class="recipe-stage" id="stage" aria-label="Canvas" data-i18n-aria="Canvas">
+    <div id="viewport3d" class="viewport3d" hidden>
+        <canvas id="three-canvas" tabindex="0"></canvas>
+        {{orbitHint}}
+        <p id="three-status" class="three-status"></p>
+    </div>
+    {{zoomControls}}
+    <div id="loading" class="loading">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Loading…</span>
+    </div>
+</section>
+
+<!-- slot:rightAttributes -->
+<!-- slot:right -->
+{{inspectionTabs}}
+<section id="tab-params" class="tab-panel" {{parameterAttributes}}>
+    {{parameterHeading}}
+    <div class="form scene-properties">
+        <div id="operation-picker" class="scene-operation" hidden>
+            <label for="operation-kind" data-i18n="Operation">Operation</label>
+            <select id="operation-kind"></select>
+        </div>
+        <div id="operation-form" class="scene-operation"></div>
+        <section id="boolean-panel" class="scene-operation" hidden>
+            <div class="field-row"><label for="boolean-operation" data-i18n="Boolean operation">Boolean operation</label><select id="boolean-operation"></select></div>
+            <div class="field-row"><label for="boolean-base" data-i18n="Base body">Base body</label><select id="boolean-base"></select></div>
+            <div class="field-row"><label for="boolean-tool" data-i18n="Tool body">Tool body</label><select id="boolean-tool"></select></div>
+            <div class="boolean-actions">
+                <button type="button" id="boolean-cancel" data-i18n="Cancel">Cancel</button>
+                <button type="button" id="boolean-apply" class="primary" data-i18n="Apply Boolean">Apply Boolean</button>
+            </div>
+        </section>
+        <p id="inspection-source" class="hint" hidden></p>
+        <div id="form"></div>
+    </div>
+</section>
+{{jsonPanel}}
+<details id="native-report" hidden><summary data-i18n="MiniCAD report">MiniCAD report</summary><pre id="native-report-json"></pre></details>
+
+<!-- slot:status -->
+<p id="status" class="status" role="status" aria-live="polite"></p>
+
+<!-- slot:dialogs -->
+<div id="confirm" class="modal" hidden>
+    <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <p id="confirm-title" class="confirm-text"></p>
+        <footer>
+            <button type="button" id="confirm-cancel" data-i18n="Cancel">Cancel</button>
+            <button type="button" id="confirm-ok" class="danger" data-i18n="Discard">Discard</button>
+        </footer>
+    </div>
+</div>
+<datalist id="scene-names"></datalist>
+
+<!-- slot:leftClass -->
+sidebar
+
+<!-- slot:rightClass -->
+sidebar
+
+<!-- slot:parameterHeading -->
+<h2 class="toolTitle" id="scene-parameters-title" data-i18n="Parameters">Parameters</h2>
+
+<!-- slot:inspectionTabs -->
+<nav class="tabs" role="tablist">
+    <button type="button" class="active" id="tab-button-params" data-tab="params" role="tab" aria-selected="true" aria-controls="tab-params" data-i18n="Properties">Properties</button>
+    <button type="button" id="tab-button-json" data-tab="json" role="tab" aria-selected="false" aria-controls="tab-json" data-i18n="JSON">JSON</button>
+</nav>
+
+<!-- slot:jsonPanel -->
+<section id="tab-json" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-json" hidden>
+    <div class="panel-head"><span data-i18n="JSON">JSON</span><button type="button" id="copy-json" data-i18n="Copy">Copy</button></div>
+    <textarea id="json" readonly spellcheck="false" aria-label="JSON" data-i18n-aria="JSON"></textarea>
+</section>
+
+<!-- slot:orbitHint -->
+<div class="viewport3d-hint" data-i18n="3D scene · drag to orbit · wheel to zoom">3D scene · drag to orbit · wheel to zoom</div>
+
+<!-- slot:zoomControls -->
+<div class="zoom-controls">
+    <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
