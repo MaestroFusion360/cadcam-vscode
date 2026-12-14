@@ -33,10 +33,35 @@ export function createSceneCommands({
     renderAll,
     updateButtons,
 }) {
-    function applyOperation(action) {
+    /**
+     * @param {import("../types.js").SceneAction} action
+     * @param {import("../types.js").CanvasTopologySelection & {object: string}} [selection]
+     * @param {boolean} [worldPivot]
+     */
+    function applyOperation(action, selection, worldPivot) {
         if (!model.opDef(action.op)) return;
         if (!state.objects.length) return status(L('Add at least one body.'), 'error');
-        nativePreview.requestNativePreview({ action });
+        if (['pivot', 'position'].includes(action.op) && !action.object?.trim())
+            return status(L('Choose a body'), 'error');
+        if (action.op === 'chamfer' || action.op === 'fillet') {
+            if (!selection?.points.length && !action.select?.indices?.length)
+                return status(L('Select faces or edges on the canvas.'), 'error');
+            if (typeof action.size !== 'number' || !Number.isFinite(action.size) || action.size <= 0)
+                return status(L('Enter a positive size.'), 'error');
+            if (selection) {
+                const { object, kind, points } = selection;
+                nativePreview.requestNativePreview({ action: { ...action, object }, selection: { kind, points } });
+                return;
+            }
+            if (!action.object?.trim()) return status(L('Choose a body'), 'error');
+        }
+        if (
+            action.op === 'pivot' &&
+            action.mode === 'custom' &&
+            (!Array.isArray(action.point) || action.point.length !== 3 || !action.point.every(Number.isFinite))
+        )
+            return status(L('Enter all three base point coordinates.'), 'error');
+        nativePreview.requestNativePreview({ action, ...(worldPivot && { worldPivot }) });
     }
 
     function selectAll() {

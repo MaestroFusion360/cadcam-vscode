@@ -16,6 +16,7 @@ import { message, record } from '../model';
 import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../opCatalog';
 import { resolveGroupTransforms, validateEditorScene } from './sceneTransform';
 import { createRecipeWebview } from './webview';
+import { resolveSceneFeatureSelection, scenePickFrame, scenePoint } from './scenePicking';
 
 export interface SceneEditorHost {
     inspect(args: string[], signal?: AbortSignal): Promise<unknown>;
@@ -44,6 +45,30 @@ export interface SceneEditorResult {
 }
 
 const labelKeys = [
+    'Choose a body',
+    'Select operation',
+    'Expand operations',
+    'Collapse operations',
+    'Scene operations',
+    'Faces',
+    'Edges',
+    'Pick on canvas',
+    'Click an edge on the canvas.',
+    'Click inside one face or along one edge.',
+    'Resolving selection in MiniCAD…',
+    'Could not resolve the body coordinate system.',
+    'Center',
+    'Origin',
+    'Minimum corner',
+    'Custom coordinates',
+    'Local base point (X, Y, Z)',
+    'World position (X, Y, Z)',
+    'Pick the base point on the body.',
+    'Pick the destination on the model.',
+    'Set base point',
+    'Select faces or edges on the canvas.',
+    'Enter all three base point coordinates.',
+    'Enter a positive size.',
     'The operation is still pending. Cancel it in VS Code or close the editor.',
     'Approximate primitive preview',
     'Action',
@@ -446,7 +471,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         break;
                     }
                     case 'native-preview': {
-                        const { id, document } = payload;
+                        const { id, document, selection, worldPivot } = payload;
                         if (typeof id !== 'number' || !Number.isSafeInteger(id) || !record(document)) return;
                         if (previewing || applying || fileBusy) {
                             post({ type: 'native-preview', id, error: t('Building MiniCAD preview…') });
@@ -455,10 +480,44 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         previewing = true;
                         approved = undefined;
                         try {
-                            const recipe = await resolveDocument(document, baseDirectory(payload));
+                            const inputActions = Array.isArray(document.actions) ? document.actions : [];
+                            const hasPick = selection !== undefined || worldPivot === true;
+                            const input = hasPick ? { ...document, actions: inputActions.slice(0, -1) } : document;
+                            let recipe = await resolveDocument(input, baseDirectory(payload));
+                            let resolvedSelection;
+                            let resolvedPoint;
+                            if (hasPick) {
+                                const candidate: unknown = inputActions.at(-1);
+                                if (!record(candidate)) throw new Error(t('Select faces or edges on the canvas.'));
+                                check(recipe);
+                                let action = candidate;
+                                if (selection !== undefined) {
+                                    resolvedSelection = await resolveSceneFeatureSelection(
+                                        inspect,
+                                        recipe,
+                                        candidate,
+                                        selection,
+                                    );
+                                    action = { ...candidate, select: resolvedSelection };
+                                } else {
+                                    if (
+                                        candidate.op !== 'pivot' ||
+                                        candidate.mode !== 'custom' ||
+                                        typeof candidate.object !== 'string' ||
+                                        !candidate.object.trim() ||
+                                        !scenePoint(candidate.point)
+                                    )
+                                        throw new Error(t('Could not resolve the body coordinate system.'));
+                                    const toLocal = await scenePickFrame(inspect, recipe, candidate.object);
+                                    resolvedPoint = toLocal(candidate.point);
+                                    action = { ...candidate, point: resolvedPoint };
+                                }
+                                const actions = Array.isArray(recipe.actions) ? recipe.actions : [];
+                                recipe = { ...recipe, actions: [...actions, action] };
+                            }
                             check(recipe);
                             const result = await nativeScenePreview(inspect, recipe, { separate: true });
-                            post({ type: 'native-preview', id, ...result });
+                            post({ type: 'native-preview', id, ...result, resolvedSelection, resolvedPoint });
                         } catch (error) {
                             post({ type: 'native-preview', id, error: message(error) });
                         } finally {

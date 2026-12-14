@@ -10,6 +10,11 @@ export const booleanLabels = { union: 'Union', cut: 'Subtract', intersection: 'I
  */
 const bodyName = (body) => (typeof body?.name === 'string' ? body.name.trim() : '');
 
+/** @param {import("../types.js").SceneAction | undefined} action */
+export function producesBody(action) {
+    return ['copy', 'create'].includes(action?.op) && Boolean(bodyName(action));
+}
+
 // Derived scene data and selection rules shared by the UI and the commands.
 /**
  * @param {object} deps
@@ -56,6 +61,30 @@ export function createSceneModel({ state, L }) {
         if (object.source !== undefined) return object.source || L('STEP or STL source');
         const operation = booleanLabels[object.boolean] ?? object.boolean ?? '';
         return `${L(operation, operation)} · ${object.base ?? ''} + ${object.tool ?? ''}`;
+    }
+
+    /** @param {number} [stepIndex] */
+    function referenceNames(stepIndex) {
+        const names = new Set(state.objects.map(bodyName).filter(Boolean));
+        for (const action of state.actions.slice(0, stepIndex)) {
+            if (action?.op === 'boolean') names.delete(action.tool);
+            if (action?.op === 'delete') names.delete(action.object);
+            if (producesBody(action)) names.add(bodyName(action));
+        }
+        if (stepIndex === undefined) {
+            for (const object of state.nativePreview?.report?.objects ?? []) {
+                const name = bodyName(object);
+                if (name) names.add(name);
+            }
+        }
+        return [...names];
+    }
+
+    /** @param {number} index */
+    function itemTarget(index) {
+        if (isBodyList()) return bodyName(state.objects[index]);
+        const action = state.actions[index];
+        return producesBody(action) ? bodyName(action) : (action?.object ?? action?.selection?.[0] ?? '');
     }
 
     function uniqueName(names = new Set(state.objects.map(bodyName))) {
@@ -135,9 +164,11 @@ export function createSceneModel({ state, L }) {
         currentList,
         groupBodyNames,
         isBodyList,
+        itemTarget,
         opDef,
         pastedBodies,
         primitiveDef,
+        referenceNames,
         sceneSummary,
         selectedIndices,
         setSelection,

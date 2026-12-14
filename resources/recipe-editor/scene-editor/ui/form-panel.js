@@ -40,6 +40,7 @@ export function createFormPanel({
         setTab(state, state.tab);
         const form = element('form');
         form.replaceChildren();
+        if (!state.inspecting && !state.showProperties) return;
         const item = model.isBodyList() ? state.objects[state.selected] : state.actions[state.selected];
         if (!item) return;
         if (state.inspecting) renderInspectionForm(form, item);
@@ -71,22 +72,27 @@ export function createFormPanel({
      * @param {HTMLElement} form
      * @param {import("../types.js").SceneAction} action
      * @param {(key: string, value: unknown) => void} change
-     * @param {{ stepIndex?: number, group?: boolean }} options
+     * @param {{ stepIndex?: number, group?: boolean, worldPivot?: boolean }} options
      */
-    function renderActionForm(form, action, change, { stepIndex, group = false } = {}) {
+    function renderActionForm(form, action, change, { stepIndex, group = false, worldPivot = false } = {}) {
         const definition = model.opDef(action.op);
         if (!definition) return;
         const section = document.createElement('div');
-        section.className = 'form-section';
+        section.className = 'scene-fields';
         const heading = document.createElement('h3');
         heading.textContent = L(group ? 'Transform' : definition.label);
-        section.append(heading);
+        if (stepIndex !== undefined) section.append(heading);
+        const feature = action.op === 'fillet' || action.op === 'chamfer';
         for (const field of definition.fields) {
             if (group && field.key === 'object') continue;
+            if (feature && (field.key === 'object' || field.key === 'select')) continue;
+            if (action.op === 'pivot' && (field.key === 'mode' || field.key === 'point')) continue;
             /** @type {import("../../../../src/opCatalogTypes.js").FieldDef & { primitive?: string }} */
             let spec = field;
             if (field.kind === 'primitiveParameters') spec = { ...field, primitive: action.primitive };
-            else if (group && field.key === 'point') spec = { ...field, label: L('Translation (X, Y, Z)') };
+            else if (group && field.key === 'point') spec = { ...field, label: 'Translation (X, Y, Z)' };
+            else if (action.op === 'position' && field.key === 'point')
+                spec = { ...field, label: 'World position (X, Y, Z)' };
             if (stepIndex !== undefined && field.key === 'name' && ['copy', 'create'].includes(action.op)) {
                 const row = fieldRow(L('Name'), Boolean(field.required));
                 const input = document.createElement('input');
@@ -99,18 +105,19 @@ export function createFormPanel({
                 section.append(row.row);
             } else section.append(renderField(spec, action[field.key], (value) => change(field.key, value)));
         }
-        if (definition.fields.some((field) => ['select', 'face', 'reference_face', 'indices'].includes(field.key))) {
+        if (action.op === 'pivot') renderPivotFields(section, action, change, worldPivot);
+        if (
+            !feature &&
+            definition.fields.some((field) => ['select', 'face', 'reference_face', 'indices'].includes(field.key))
+        ) {
             const row = fieldRow(L('Inspect input topology'));
             const kind = choiceInput(
                 ['face', 'edge', 'vertex'].map((value) => [value, L(value)]),
                 action.select?.kind ?? (['fillet', 'chamfer'].includes(action.op) ? 'edge' : 'face'),
                 () => {},
             );
-            const body = document.createElement('input');
-            body.setAttribute('list', 'scene-names');
+            const body = fields.bodyInput(action.object ?? '', () => {}, stepIndex);
             body.setAttribute('aria-label', L('Body'));
-            body.placeholder = L('Body');
-            body.value = action.object ?? '';
             row.row.append(
                 row.label,
                 body,
@@ -152,10 +159,60 @@ export function createFormPanel({
         if (help) form.append(help);
     }
 
+    /**
+     * @param {HTMLElement} section
+     * @param {import('../types.js').SceneAction} action
+     * @param {(key: string, value: unknown) => void} change
+     * @param {boolean} worldPivot
+     */
+    function renderPivotFields(section, action, change, worldPivot) {
+        const row = fieldRow(L('Pivot mode'), true);
+        const point = document.createElement('div');
+        const mode = choiceInput(
+            [
+                ['center', L('Center')],
+                ['min', L('Minimum corner')],
+                ['origin', L('Origin')],
+                ['custom', L('Custom coordinates')],
+            ],
+            action.mode ?? 'center',
+            (value) => {
+                change('mode', value);
+                if (value !== 'custom') {
+                    worldPivot = false;
+                    change('point', undefined);
+                }
+                drawPoint();
+            },
+        );
+        mode.id = nextId('pivot-mode');
+        row.label.htmlFor = mode.id;
+        row.row.append(row.label, mode);
+        section.append(row.row, point);
+        function drawPoint() {
+            point.hidden = mode.value !== 'custom';
+            point.replaceChildren();
+            if (!point.hidden)
+                point.append(
+                    renderField(
+                        {
+                            key: 'point',
+                            label: worldPivot ? 'World position (X, Y, Z)' : 'Local base point (X, Y, Z)',
+                            kind: 'vector',
+                            required: true,
+                        },
+                        action.point,
+                        (value) => change('point', value),
+                    ),
+                );
+        }
+        drawPoint();
+    }
+
     function renderSceneForm(form, object) {
         const kind = object.primitive !== undefined ? 'primitive' : object.source !== undefined ? 'source' : 'boolean';
         const section = document.createElement('div');
-        section.className = 'form-section';
+        section.className = 'scene-fields';
         const heading = document.createElement('h3');
         heading.textContent = L('Body');
         section.append(heading);
@@ -285,7 +342,7 @@ export function createFormPanel({
 
     function renderInspectionForm(form, body) {
         const section = document.createElement('div');
-        section.className = 'form-section';
+        section.className = 'scene-fields';
         const stats = document.createElement('dl');
         stats.className = 'body-stats';
         const format = (value) =>

@@ -53,6 +53,19 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return select;
     }
 
+    /**
+     * @param {string} current
+     * @param {(name: string) => void} change
+     * @param {number} [stepIndex]
+     */
+    function bodyInput(current, change, stepIndex) {
+        return choiceInput(
+            [['', L('Choose a body')], ...model.referenceNames(stepIndex).map((name) => [name, name])],
+            current,
+            change,
+        );
+    }
+
     function fieldDefault(field) {
         if (field.default !== undefined) return clone(field.default);
         if (field.nullable) return null;
@@ -373,12 +386,21 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                 row.append(label, input);
                 break;
             }
-            case 'text':
             case 'reference': {
+                const select = bodyInput(
+                    typeof value === 'string' ? value : '',
+                    (name) => change(name || undefined),
+                    field.stepIndex,
+                );
+                select.id = nextId(field.key);
+                label.htmlFor = select.id;
+                row.append(label, select);
+                break;
+            }
+            case 'text': {
                 const input = document.createElement('input');
                 input.type = 'text';
                 input.value = typeof value === 'string' ? value : '';
-                if (field.kind === 'reference') input.setAttribute('list', 'scene-names');
                 input.addEventListener('input', () => change(input.value || (field.nullable ? null : undefined)));
                 row.append(label, input);
                 if (field.nullable)
@@ -487,6 +509,7 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
     }
 
     return {
+        bodyInput,
         choiceInput,
         editorButton,
         fieldRow,

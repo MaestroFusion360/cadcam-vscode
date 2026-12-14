@@ -1,5 +1,14 @@
+import type { Point3 } from '../../types.js';
 import type { DrawingDocument, EditableDrawingFile, NativeDrawingResources } from '../../drawing-editor/types.js';
-import type { NativePreview, SceneCatalog, SceneDocument, SceneDraft, SceneReport } from '../../scene-editor/types.js';
+import type {
+    CanvasTopologySelection,
+    NativePreview,
+    SceneAction,
+    SceneCatalog,
+    SceneDocument,
+    SceneDraft,
+    SceneReport,
+} from '../../scene-editor/types.js';
 import type { createInspector } from '../../drawing-editor/document/inspect.js';
 
 export interface WebviewBridge<Inbound extends { type: string }, Outbound extends { type: string }, State = unknown> {
@@ -38,7 +47,13 @@ export type SceneHostMessage =
           ))
     | ({ type: 'loaded' } & LoadedScene)
     | ({ type: 'inspection-preview'; error?: string } & NativePreview)
-    | ({ type: 'native-preview'; id: number; error?: string } & NativePreview)
+    | ({
+          type: 'native-preview';
+          id: number;
+          error?: string;
+          resolvedSelection?: SceneAction['select'];
+          resolvedPoint?: Point3;
+      } & NativePreview)
     | { type: 'topology'; id: number; error?: string; report?: unknown }
     | { type: 'model-imported'; source: string }
     | { type: 'invalid' | 'error'; message: string }
@@ -50,7 +65,8 @@ export type SceneHostMessage =
 type DocumentRequest = { id: number; base: string; document: SceneDocument };
 export type SceneWebviewMessage =
     | ReadyOrCancel
-    | ({ type: 'apply' | 'native-preview' } & DocumentRequest)
+    | ({ type: 'apply' } & DocumentRequest)
+    | ({ type: 'native-preview'; selection?: CanvasTopologySelection; worldPivot?: boolean } & DocumentRequest)
     | ({ type: 'topology'; object: string; kind: string } & DocumentRequest)
     | { type: 'confirm-apply' | 'reject-apply' | 'open' | 'import-model'; id: number }
     | ({ type: 'save' } & Partial<DocumentRequest>);

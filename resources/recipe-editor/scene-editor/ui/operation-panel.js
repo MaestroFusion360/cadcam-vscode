@@ -47,6 +47,7 @@ const groupTransforms = {
  * @param {BooleanPanel} deps.booleanPanel
  * @param {FormPanel} deps.formPanel
  * @param {ApplyGroupTransform} deps.applyGroupTransform
+ * @param {ReturnType<typeof import("./canvas-picking.js").createCanvasPicking>} deps.canvasPicking
  * @param {SceneView} deps.view
  * @param {Status} deps.status
  */
@@ -59,6 +60,7 @@ export function createOperationPanel({
     booleanPanel,
     formPanel,
     applyGroupTransform,
+    canvasPicking,
     view,
     status,
 }) {
@@ -68,10 +70,21 @@ export function createOperationPanel({
     const offsets = [0, 0, 0];
     /** @type {import('../types.js').SceneAction} */
     let draft = { op: '' };
+    let selectedBody = '';
+    let worldPivot = false;
 
     function selectOperation(operation, tool = operationTools[operation]?.[0][0] ?? operation) {
+        state.showProperties = false;
+        if (!operation) {
+            state.showProperties = state.selected >= 0;
+            view.renderAll();
+            return;
+        }
         if (operation === 'boolean') return booleanPanel.openBoolean();
-        if (state.operation !== operation || draft.op !== tool) draft = actionDraft(tool);
+        if (state.operation !== operation || draft.op !== tool) {
+            draft = actionDraft(tool);
+            worldPivot = false;
+        }
         state.booleanEdit = null;
         state.operation = operation;
         state.tab = 'params';
@@ -85,12 +98,15 @@ export function createOperationPanel({
                 .filter((field) => field.default !== undefined)
                 .map((field) => [field.key, clone(field.default)]),
         );
-        return { ...action, op, ...(object && { object }) };
+        return { ...action, op, ...(op === 'pivot' && { mode: 'center' }), ...(object && { object }) };
     }
 
     function initOperationPanel() {
         const select = element('operation-kind');
-        select.replaceChildren(...operations.map(([key, label]) => new Option(L(label), key)));
+        select.replaceChildren(
+            new Option(L('Select operation'), ''),
+            ...operations.map(([key, label]) => new Option(L(label), key)),
+        );
         select.addEventListener('change', () => selectOperation(select.value));
         for (const button of element('transform-tools').children) {
             const tool = 'dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform;
@@ -103,7 +119,7 @@ export function createOperationPanel({
 
     function render() {
         if (state.inspecting) return;
-        element('operation-kind').value = state.operation;
+        element('operation-kind').value = state.showProperties ? '' : state.operation;
         const activeTool = state.operation === 'position' || state.operation === 'transform' ? draft.op : '';
         for (const button of element('transform-tools').children) {
             const active =
@@ -113,6 +129,8 @@ export function createOperationPanel({
         }
         const form = element('operation-form');
         form.replaceChildren();
+        if (state.operation !== 'feature' || state.showProperties) canvasPicking.clear();
+        if (state.showProperties) return;
         if (state.operation === 'primitives') renderPrimitive(form);
         else if (state.operation !== 'boolean') renderAction(form);
     }
@@ -125,6 +143,7 @@ export function createOperationPanel({
                 draft.op,
                 (op) => {
                     draft = actionDraft(op, draft.object);
+                    worldPivot = false;
                     render();
                     view.updateButtons();
                     element('operation-tool').focus();
@@ -134,8 +153,15 @@ export function createOperationPanel({
             tool.setAttribute('aria-label', L(operations.find(([key]) => key === state.operation)[1]));
             form.append(tool);
         }
-        const selected = model.currentList()[state.selected];
-        const object = model.isBodyList() ? model.bodyName(selected) : state.actions[state.selected]?.object;
+        const feature = state.operation === 'feature';
+        const object = feature ? undefined : model.itemTarget(state.selected);
+        if (selectedBody !== object) {
+            selectedBody = object;
+            delete draft.object;
+            delete draft.select;
+            if (worldPivot) delete draft.point;
+            worldPivot = false;
+        }
         /** @type {import('../types.js').SceneAction} */
         const action = { ...(object && { object }), ...draft };
         for (const key of Object.keys(action)) {
@@ -143,16 +169,41 @@ export function createOperationPanel({
         }
         const toGroupTransform = groupTransforms[action.op];
         const group = Boolean(toGroupTransform && model.isBodyList() && state.selection.size > 1);
-        formPanel.renderActionForm(
-            form,
-            action,
-            (key, value) => {
-                draft[key] = value;
-                if (value === undefined) delete action[key];
-                else action[key] = value;
-            },
-            { group },
-        );
+        /** @param {string} key @param {unknown} value */
+        const change = (key, value) => {
+            const moved = key === 'object' && action.object !== value;
+            draft[key] = value;
+            if (action.op === 'pivot' && key === 'mode' && value !== 'custom') worldPivot = false;
+            if (moved && action.op === 'pivot') {
+                worldPivot = false;
+                delete draft.point;
+                delete action.point;
+            }
+            if (value === undefined) delete action[key];
+            else action[key] = value;
+            if (moved && action.op === 'pivot') render();
+        };
+        formPanel.renderActionForm(form, action, change, { group, worldPivot });
+        if (feature) canvasPicking.activateTopology();
+        if (action.op === 'pivot' || (action.op === 'position' && !group)) {
+            form.append(
+                fields.editorButton('Pick on canvas', () => {
+                    canvasPicking.activatePoint(
+                        action.op === 'pivot' ? 'pivot' : 'position',
+                        action.object,
+                        (point) => {
+                            if (action.op === 'pivot') {
+                                worldPivot = true;
+                                change('mode', 'custom');
+                            }
+                            change('point', point);
+                            render();
+                            view.updateButtons();
+                        },
+                    );
+                }),
+            );
+        }
         if (draft.op === 'section') {
             form.append(
                 fields.editorButton('Clear display section', () => {
@@ -161,9 +212,16 @@ export function createOperationPanel({
             );
         }
         form.append(
-            operationButton('Apply', () => {
+            operationButton(action.op === 'pivot' ? 'Set base point' : 'Apply', () => {
                 if (group) applyGroupTransform(toGroupTransform(action));
-                else commands.applyOperation(action);
+                else {
+                    const tool = state.canvasPick;
+                    commands.applyOperation(
+                        action,
+                        feature && tool && 'selection' in tool ? tool.selection() : undefined,
+                        action.op === 'pivot' && action.mode === 'custom' && worldPivot,
+                    );
+                }
             }),
         );
     }

@@ -39,7 +39,8 @@ export interface SceneAction extends Record<string, unknown> {
     tool?: string;
     selection?: string[];
     transform?: SolidTransform;
-    select?: { kind?: string };
+    select?: { kind?: string; indices?: number[]; selector?: unknown };
+    mode?: string;
     first?: Record<string, unknown>;
     second?: Record<string, unknown>;
     value?: unknown;
@@ -54,6 +55,26 @@ export interface SceneDocument extends Record<string, unknown> {
 export interface SceneReport extends Record<string, unknown> {
     objects?: SceneBody[];
 }
+
+export interface CanvasTopologySelection {
+    kind: 'face' | 'edge';
+    points: Point3[];
+}
+
+export type CanvasPick =
+    | {
+          kind: CanvasTopologySelection['kind'];
+          object: string;
+          regions: Float32Array[];
+          pick(object: string, point: Point3, region: Float32Array): void;
+          reset(): void;
+          selection(): (CanvasTopologySelection & { object: string }) | undefined;
+      }
+    | {
+          kind: 'pivot' | 'position';
+          object: string;
+          pick(point: Point3): void;
+      };
 
 export type SceneList = 'objects' | 'actions';
 export interface SceneClipboard {
@@ -90,12 +111,20 @@ export interface SceneRequest {
     base: string;
 }
 export type FileOperation = 'save' | 'open' | 'import-model';
-export type PreviewRequestOptions = { action?: SceneAction; history?: boolean };
+export type PreviewRequestOptions = {
+    action?: SceneAction;
+    history?: boolean;
+    selection?: CanvasTopologySelection;
+    worldPivot?: boolean;
+};
 export type SelectionModifiers = Pick<MouseEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 
 export type ThreeModule = typeof import('three') & {
     OrbitControls: typeof import('three/addons/controls/OrbitControls.js').OrbitControls;
     STLLoader: typeof import('three/addons/loaders/STLLoader.js').STLLoader;
+    LineMaterial: typeof import('three/addons/lines/LineMaterial.js').LineMaterial;
+    LineSegments2: typeof import('three/addons/lines/LineSegments2.js').LineSegments2;
+    LineSegmentsGeometry: typeof import('three/addons/lines/LineSegmentsGeometry.js').LineSegmentsGeometry;
 };
 export type ThreeObject = import('three').Object3D;
 export type Geometry = import('three').BufferGeometry;
@@ -122,6 +151,10 @@ export interface SceneView3D {
     controls: import('three/addons/controls/OrbitControls.js').OrbitControls;
     group: import('three').Group;
     planes: import('three').Group;
+    selectedFaces: import('three').Mesh<Geometry, import('three').MeshBasicMaterial>;
+    selectedEdges: import('three/addons/lines/LineSegments2.js').LineSegments2;
+    displayedRegions?: Float32Array[];
+    displayedKind?: CanvasPick['kind'];
     halfSpan: number;
     lastCount: number;
     cube: ViewCube | null;
@@ -157,6 +190,8 @@ export interface SceneState {
     fileRequest: (SceneRequest & { type: FileOperation; refreshAfter: boolean }) | null;
     topologyRequest: (SceneRequest & { index: number; list: SceneList; operation: string }) | null;
     topologyReport: unknown;
+    canvasPick: CanvasPick | null;
+    showProperties: boolean;
     threeUri: string;
     cubeUri: string;
     view3d: SceneView3D | null;

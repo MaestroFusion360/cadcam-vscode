@@ -3,6 +3,7 @@
 /** @import { Label, Status } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { errorMessage } from '../../js/core/errors.js';
+import { clone } from '../../js/core/math.js';
 // Native MiniCAD preview bookkeeping shared by history and the bridge.
 /**
  * @param {object} deps
@@ -62,13 +63,22 @@ export function createNativePreview({
     /**
      * @param {import("../types.js").PreviewRequestOptions} [options]
      */
-    function requestNativePreview({ action, history } = {}) {
+    function requestNativePreview({ action, history, selection, worldPivot } = {}) {
         if (state.nativePreviewRequest || state.applyRequest || state.fileRequest || !state.objects.length) return;
         flushEdit(false);
         const id = ++state.requestId;
         const snapshot = documentSnapshot();
         const document = documentValue();
-        state.nativePreviewRequest = { id, snapshot, base: state.recipeBase, action, history };
+        const candidate = action && clone(action);
+        state.nativePreviewRequest = {
+            id,
+            snapshot,
+            base: state.recipeBase,
+            action: candidate,
+            history,
+            selection,
+            worldPivot,
+        };
         updateButtons();
         status(L('Building MiniCAD preview…'));
         try {
@@ -76,7 +86,9 @@ export function createNativePreview({
                 type: 'native-preview',
                 id,
                 base: state.recipeBase,
-                document: action ? { ...document, actions: [...state.actions, action] } : document,
+                document: candidate ? { ...document, actions: [...state.actions, candidate] } : document,
+                ...(selection && { selection }),
+                ...(worldPivot && { worldPivot }),
             });
         } catch (error) {
             state.nativePreviewRequest = null;

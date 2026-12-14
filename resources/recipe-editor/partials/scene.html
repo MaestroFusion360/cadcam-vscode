@@ -23,12 +23,8 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
 <!-- slot:left -->
 <section class="tab-panel">
     <div class="panel-head"><span data-i18n="Bodies">Bodies</span><span id="item-count" class="count">0</span></div>
-    <ol id="item-list" class="item-list"></ol>
+    <ul id="item-list" class="scene-tree"></ul>
     <p id="list-empty" class="empty" data-i18n="No bodies yet.">No bodies yet.</p>
-    <details id="recipe-steps" hidden>
-        <summary data-i18n="Steps">Steps</summary>
-        <ol id="step-list" class="item-list"></ol>
-    </details>
 </section>
 
 <!-- slot:stage -->
@@ -39,6 +35,10 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
         <p id="three-status" class="three-status"></p>
     </div>
     {{zoomControls}}
+    <div id="canvas-pick-tools" class="canvas-pick-tools" hidden role="group" aria-label="Topology selection" data-i18n-aria="Topology selection">
+        <button type="button" id="pick-faces" data-i18n="Faces">Faces</button>
+        <button type="button" id="pick-edges" data-i18n="Edges">Edges</button>
+    </div>
     <div id="loading" class="loading">
         <span class="spinner" aria-hidden="true"></span>
         <span>Loading…</span>
@@ -85,7 +85,6 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
         </footer>
     </div>
 </div>
-<datalist id="scene-names"></datalist>
 
 <!-- slot:leftClass -->
 sidebar

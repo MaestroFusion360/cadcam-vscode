@@ -33,6 +33,8 @@ export function createEditorState() {
         fileRequest: null,
         topologyRequest: null,
         topologyReport: null,
+        canvasPick: null,
+        showProperties: false,
         threeUri: '',
         cubeUri: '',
         view3d: null,

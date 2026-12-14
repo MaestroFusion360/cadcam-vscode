@@ -4,8 +4,11 @@
 import { element } from '../../js/core/dom.js';
 import { planeRotations } from '../scene/primitive-planes.js';
 import { createWorldAxes } from './world-axes.js';
+import { createMeshPicking } from './mesh-picking.js';
 
 const RAD = Math.PI / 180;
+const selectionColor = 0xe8a33d;
+const topologyColor = 0xffa500;
 
 // Owns the Three.js scene, camera controls and native MiniCAD meshes.
 /**
@@ -19,6 +22,8 @@ const RAD = Math.PI / 180;
  */
 export function createThreeView({ state, L, model, status, select, selectPlane }) {
     const { bodyName, isBodyList, setSelection } = model;
+    /** @type {WeakMap<import('three').Mesh, ReturnType<typeof createMeshPicking>>} */
+    const meshPicking = new WeakMap();
     let cleanup = () => {};
     let stopped = false;
     window.addEventListener('pagehide', () => {
@@ -254,7 +259,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         for (const plane of planes.children) {
             if (!(plane instanceof THREE.Mesh) || !(plane.material instanceof THREE.MeshBasicMaterial)) continue;
             const selected = plane.name === state.primitivePlane;
-            plane.material.color.setHex(selected ? 0xe8a33d : 0xaebfd1);
+            plane.material.color.setHex(selected ? selectionColor : 0xaebfd1);
             plane.material.opacity = selected ? 0.34 : 0.14;
         }
         const revision = state.inspecting
@@ -265,6 +270,9 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
               });
         const rebuild = view.geometryRevision !== revision || view.geometryPreview !== state.nativePreview;
         if (rebuild) {
+            // Regions are tied to a specific tessellation, not just a body name.
+            const tool = state.canvasPick;
+            if (tool && 'regions' in tool && tool.regions.length) tool.reset();
             view.geometryRevision = revision;
             view.geometryPreview = state.nativePreview;
             disposeGroup(group);
@@ -304,28 +312,113 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 }
             }
         }
-        const items = model.currentList();
+        syncPicking();
+        if (group.children.length && (forceFit || view.lastCount !== state.objects.length)) fit3d();
+        view.lastCount = state.objects.length;
+        update3dNotice();
+    }
+
+    function syncPicking() {
+        const view = state.view3d;
+        if (!view) return;
+        const { THREE, group, selectedFaces, selectedEdges } = view;
+        const tool = state.canvasPick;
+        const topology = tool && 'regions' in tool;
         const picked = state.booleanEdit
             ? new Set([state.booleanEdit.base])
-            : new Set(
-                  model
-                      .selectedIndices()
-                      .map((index) => (isBodyList() ? bodyName(items[index]) : items[index]?.object)),
-              );
+            : new Set(topology ? [] : model.selectedIndices().map(model.itemTarget));
         for (const mesh of group.children) {
             if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)) continue;
             const color =
                 mesh.name && mesh.name === state.booleanEdit?.tool
                     ? 0xa8cde8
                     : mesh.name && picked.has(mesh.name)
-                      ? 0xe8a33d
+                      ? selectionColor
                       : 0xaebfd1;
             mesh.material.color.setHex(color);
         }
-        if (group.children.length && (forceFit || view.lastCount !== state.objects.length)) fit3d();
-        view.lastCount = state.objects.length;
+        if (!topology) {
+            selectedFaces.visible = selectedEdges.visible = false;
+            view.invalidate?.();
+            return;
+        }
+        const target = group.children.some((child) => child.name === tool.object);
+        selectedFaces.visible = Boolean(target && tool.kind === 'face' && tool.regions.length);
+        selectedEdges.visible = Boolean(target && tool.kind === 'edge' && tool.regions.length);
+        if (
+            (selectedFaces.visible || selectedEdges.visible) &&
+            (view.displayedRegions !== tool.regions || view.displayedKind !== tool.kind)
+        ) {
+            view.displayedRegions = tool.regions;
+            view.displayedKind = tool.kind;
+            const positions = new Float32Array(tool.regions.reduce((length, region) => length + region.length, 0));
+            let offset = 0;
+            for (const region of tool.regions) {
+                positions.set(region, offset);
+                offset += region.length;
+            }
+            if (selectedFaces.visible) {
+                selectedFaces.geometry.dispose();
+                selectedFaces.geometry = new THREE.BufferGeometry();
+                selectedFaces.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            } else {
+                selectedEdges.geometry.dispose();
+                selectedEdges.geometry = new THREE.LineSegmentsGeometry().setPositions(positions);
+            }
+        }
         view.invalidate?.();
-        update3dNotice();
+    }
+
+    /** @param {import('../types.js').ThreeModule} THREE @param {import('three').Mesh} mesh */
+    function pickingFor(THREE, mesh) {
+        let picking = meshPicking.get(mesh);
+        if (!picking) {
+            picking = createMeshPicking(THREE, mesh);
+            meshPicking.set(mesh, picking);
+        }
+        return picking;
+    }
+
+    /**
+     * @param {import('../types.js').SceneView3D} view
+     * @param {import('three').Ray} ray
+     * @param {number} tolerance
+     * @param {number} surfaceDepth
+     */
+    function pickEdge({ THREE, group }, ray, tolerance, surfaceDepth) {
+        const bounds = new THREE.Box3();
+        const start = new THREE.Vector3();
+        const end = new THREE.Vector3();
+        const onRay = new THREE.Vector3();
+        let nearest = tolerance ** 2;
+        let depth = surfaceDepth + tolerance;
+        let edge;
+        for (const mesh of group.children) {
+            if (!(mesh instanceof THREE.Mesh) || !mesh.name) continue;
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            bounds.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).expandByScalar(tolerance);
+            if (!ray.intersectsBox(bounds)) continue;
+            const picking = pickingFor(THREE, mesh);
+            for (let i = 0; i < picking.segments.length; i += 6) {
+                start.fromArray(picking.segments, i);
+                end.fromArray(picking.segments, i + 3);
+                const distance = ray.distanceSqToSegment(start, end, onRay);
+                if (distance > nearest) continue;
+                const candidateDepth = onRay.distanceTo(ray.origin);
+                if (candidateDepth > surfaceDepth + tolerance || (distance === nearest && candidateDepth >= depth))
+                    continue;
+                nearest = distance;
+                depth = candidateDepth;
+                // Resolve along the segment interior so a click near a vertex is not ambiguous in MiniCAD.
+                edge = {
+                    object: mesh.name,
+                    point: start.add(end).multiplyScalar(0.5).toArray(),
+                    picking,
+                    index: i / 6,
+                };
+            }
+        }
+        return edge;
     }
 
     async function setup3d() {
@@ -404,6 +497,25 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 planes.add(plane);
             }
             scene.add(planes);
+            const highlightOffset = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+            const selectedFaces = new THREE.Mesh(
+                new THREE.BufferGeometry(),
+                new THREE.MeshBasicMaterial({
+                    ...highlightOffset,
+                    color: topologyColor,
+                    opacity: 0.8,
+                    transparent: true,
+                    depthWrite: false,
+                    side: THREE.DoubleSide,
+                }),
+            );
+            const selectedEdges = new THREE.LineSegments2(
+                new THREE.LineSegmentsGeometry(),
+                new THREE.LineMaterial({ ...highlightOffset, color: topologyColor, linewidth: 3 }),
+            );
+            selectedFaces.visible = selectedEdges.visible = false;
+            selectedEdges.renderOrder = 2;
+            scene.add(selectedFaces, selectedEdges);
             /** @type {import("../types.js").SceneView3D} */
             const view = {
                 THREE,
@@ -413,6 +525,8 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 controls,
                 group,
                 planes,
+                selectedFaces,
+                selectedEdges,
                 halfSpan: 150,
                 lastCount: -1,
                 cube: null,
@@ -430,6 +544,17 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 listenerOptions,
             );
             canvas.addEventListener(
+                'pointermove',
+                (event) => {
+                    if (
+                        pressed?.[0] === event.pointerId &&
+                        Math.hypot(event.clientX - pressed[1], event.clientY - pressed[2]) > 4
+                    )
+                        pressed = undefined;
+                },
+                listenerOptions,
+            );
+            canvas.addEventListener(
                 'pointercancel',
                 () => {
                     pressed = undefined;
@@ -443,11 +568,14 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                     pressed = undefined;
                     if (
                         !start ||
+                        event.button !== 0 ||
                         event.pointerId !== start[0] ||
                         Math.hypot(event.clientX - start[1], event.clientY - start[2]) > 4
                     )
                         return;
                     const rect = canvas.getBoundingClientRect();
+                    camera.updateMatrixWorld();
+                    group.updateMatrixWorld();
                     ray.setFromCamera(
                         new THREE.Vector2(
                             ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -455,7 +583,35 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                         ),
                         camera,
                     );
-                    const hit = ray.intersectObjects(group.children, false)[0]?.object;
+                    const surface = ray.intersectObjects(group.children, false)[0];
+                    const hit = surface?.object;
+                    const tool = state.canvasPick;
+                    if (tool && 'regions' in tool) {
+                        if (tool.kind === 'edge') {
+                            const tolerance =
+                                ((camera.top - camera.bottom) / camera.zoom / Math.max(rect.height, 1)) * 7;
+                            const edge = pickEdge(view, ray.ray, tolerance, surface?.distance ?? Infinity);
+                            if (edge) tool.pick(edge.object, edge.point, edge.picking.edge(edge.index));
+                            else status(L('Click an edge on the canvas.'));
+                        } else if (
+                            surface &&
+                            hit instanceof THREE.Mesh &&
+                            hit.name &&
+                            Number.isInteger(surface.faceIndex)
+                        ) {
+                            const picking = pickingFor(THREE, hit);
+                            tool.pick(hit.name, picking.facePoint(surface.faceIndex), picking.face(surface.faceIndex));
+                        }
+                        return;
+                    }
+                    if (tool) {
+                        if (
+                            surface &&
+                            (tool.kind === 'position' || (tool.kind === 'pivot' && hit.name === tool.object))
+                        )
+                            tool.pick(surface.point.toArray());
+                        return;
+                    }
                     if (!hit && planes.visible) {
                         const plane = ray.intersectObjects(planes.children, false)[0]?.object;
                         if (plane) {
@@ -548,5 +704,5 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         }
     }
 
-    return { fit3d, setup3d, sync3d, update3dNotice };
+    return { fit3d, setup3d, sync3d, syncPicking, update3dNotice };
 }

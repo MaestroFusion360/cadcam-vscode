@@ -212,6 +212,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.deepEqual(
         $('operation-kind').children.map(({ textContent }) => textContent),
         [
+            'Select operation',
             'Base point',
             'Position',
             'Transform',
@@ -238,7 +239,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.equal($('item-count').textContent, '1');
     assert.equal(editor.saved().document.objects.length, 1);
 
-    const clickItem = (index) => $('item-list').children[index].events.click[0]({});
+    const clickItem = (index) => $('item-list').children[index].children[0].children.at(-1).events.click[0]({});
     clickItem(0);
     assert.ok($('form').children.length > 0);
     assert.deepEqual(
@@ -247,6 +248,8 @@ test('scene editor initializes, edits the scene, records history and posts file 
     );
 
     const click = (id) => $(id).events.click[0]();
+    $('operation-kind').value = 'primitives';
+    $('operation-kind').events.change[0]();
     const [primitive, dimensions, offsets, planes, create] = $('operation-form').children;
     assert.equal(primitive.value, 'box');
     create.events.click[0]();
@@ -292,7 +295,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.equal($('body-move')['aria-pressed'], 'true');
     click('all');
     const [groupForm, groupApply] = $('operation-form').children;
-    assert.match(groupForm.children[1].children[0].textContent, /Translation/);
+    assert.match(groupForm.children[0].children[0].textContent, /Translation/);
     groupApply.events.click[0]();
     assert.equal($('status').textContent, 'Enter a group transformation.');
     clickItem(0);
@@ -320,7 +323,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.deepEqual(actionPreview.document.actions, [{ op: 'scale', object: 'Body 1', factor: 2 }]);
     editor.receive({ type: 'native-preview', id: actionPreview.id, meshes: [], report: { objects: [] } });
     assert.equal($('item-list').children.length, 2);
-    assert.equal($('step-list').children.length, 1);
+    assert.equal($('item-list').children[0].children[1].children.length, 1);
     assert.equal(editor.saved().document.actions.length, 1);
 
     click('save');
@@ -397,7 +400,7 @@ test('native preview is rebuilt after an existing body is renamed and after hist
     const initial = editor.posted.at(-1);
     assert.equal(initial.type, 'native-preview');
     editor.receive({ type: 'native-preview', id: initial.id, meshes: [] });
-    $('item-list').children[0].events.click[0]({});
+    $('item-list').children[0].children[0].children.at(-1).events.click[0]({});
     const name = $('form').children[0].children[1].querySelector('input');
     name.value = 'Renamed';
     name.events.change[0]();
@@ -554,4 +557,150 @@ test('scene inspection fit shortcut accepts a key event dispatched on window', a
     } finally {
         Object.assign(globalThis, original);
     }
+});
+
+test('canvas selection infers the body and makes no MiniCAD request on a face or edge click', async () => {
+    const { createCanvasPicking } = await import('../resources/recipe-editor/scene-editor/ui/canvas-picking.js');
+    const editor = await sceneEditor();
+    const state = {
+        nativePreview: null,
+        view3d: {},
+        recipeBase: '/models',
+        documentFields: { version: 1 },
+        objects: [
+            { name: 'A', primitive: 'cylinder' },
+            { name: 'B', source: 'body.step' },
+        ],
+        actions: [],
+        requestId: 0,
+    };
+    const picking = createCanvasPicking({
+        state,
+        L: (key) => key,
+        status() {},
+        redraw() {},
+    });
+    picking.activateTopology();
+    assert.equal(editor.element('canvas-pick-tools').hidden, false);
+    assert.equal(state.canvasPick.selection(), undefined);
+    editor.element('pick-faces').onclick();
+    const top = new Float32Array([0, 0, 5, 5, 0, 5, 5, 5, 5]);
+    const front = new Float32Array([0, 0, 0, 5, 0, 0, 5, 0, 5]);
+    state.canvasPick.pick('A', [2, 3, 5], top);
+    state.canvasPick.pick('A', [2, 0, 3], front);
+    assert.deepEqual(state.canvasPick.regions, [top, front]);
+    assert.deepEqual(state.canvasPick.selection(), {
+        object: 'A',
+        kind: 'face',
+        points: [
+            [2, 3, 5],
+            [2, 0, 3],
+        ],
+    });
+    state.canvasPick.pick('A', [2, 3, 5], top);
+    assert.deepEqual(state.canvasPick.regions, [front]);
+    state.canvasPick.pick('B', [22, 3, 5], top);
+    assert.deepEqual(state.canvasPick.selection(), { object: 'B', kind: 'face', points: [[22, 3, 5]] });
+    assert.deepEqual(state.canvasPick.regions, [top]);
+    editor.element('pick-edges').onclick();
+    const line = new Float32Array([0, 0, 5, 0, 5, 5]);
+    state.canvasPick.pick('A', [0, 3, 5], line);
+    assert.deepEqual(state.canvasPick.regions, [line]);
+    assert.deepEqual(state.canvasPick.selection(), { object: 'A', kind: 'edge', points: [[0, 3, 5]] });
+    assert.equal(state.requestId, 0);
+    let pivot;
+    picking.activatePoint('pivot', 'A', (point) => {
+        pivot = point;
+    });
+    state.canvasPick.pick([77, 21, 5]);
+    assert.deepEqual(pivot, [77, 21, 5]);
+    assert.equal(state.requestId, 0);
+});
+
+test('feature Apply posts exactly one request with the picked body and points', async () => {
+    const { createSceneCommands } = await import('../resources/recipe-editor/scene-editor/scene/commands.js');
+    const { createNativePreview } = await import('../resources/recipe-editor/scene-editor/vscode/native-preview.js');
+    const state = {
+        objects: [{ name: 'A' }, { name: 'B' }],
+        actions: [],
+        recipeBase: '/models',
+        requestId: 0,
+    };
+    const posted = [];
+    const documentValue = () => ({ version: 1, objects: state.objects, actions: state.actions });
+    const nativePreview = createNativePreview({
+        state,
+        post: (request) => posted.push(structuredClone(request)),
+        L: (key) => key,
+        documentValue,
+        documentSnapshot: () => JSON.stringify(documentValue()),
+        status() {},
+        flushEdit() {},
+        updateButtons() {},
+    });
+    const commands = createSceneCommands({
+        state,
+        model: { opDef: () => true },
+        L: (key) => key,
+        nativePreview,
+        status: (text) => assert.fail(text),
+    });
+    const action = { op: 'chamfer', object: 'A', size: 1 };
+    const selection = {
+        object: 'B',
+        kind: 'edge',
+        points: [
+            [0, 3, 0],
+            [4, 0, 0],
+        ],
+    };
+    commands.applyOperation(action, selection);
+    commands.applyOperation(action, selection);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].document.actions, [{ ...action, object: 'B' }]);
+    assert.deepEqual(posted[0].selection, { kind: 'edge', points: selection.points });
+    assert.deepEqual(state.actions, []);
+});
+
+test('feature selection uses the native selector without an extra stats request', async () => {
+    const { resolveSceneFeatureSelection } = require('../out/recipeEditor/scenePicking');
+    const { validateScene } = require('../out/opCatalog');
+    const recipe = { version: 1, objects: [{ name: 'A', primitive: 'box', size: [10, 10, 10] }] };
+    const points = [
+        [0, 3, 0],
+        [0, 3, 0],
+        [4, 0, 0],
+    ];
+    const inspect = async () => assert.fail('An untransformed box needs no coordinate query');
+    for (const op of ['fillet', 'chamfer']) {
+        const feature = { op, object: 'A', size: 1 };
+        for (const kind of ['edge', 'face']) {
+            const select = await resolveSceneFeatureSelection(inspect, recipe, feature, { kind, points });
+            assert.deepEqual(select, {
+                kind,
+                selector: {
+                    kind: 'union',
+                    left: { kind: 'nearest', value: points[0] },
+                    right: { kind: 'nearest', value: points[2] },
+                },
+            });
+            assert.deepEqual(validateScene({ ...recipe, actions: [{ ...feature, select }] }), []);
+        }
+    }
+});
+
+test('mesh picking joins the triangles of each box face and excludes tessellation diagonals', async () => {
+    const THREE = await import('three');
+    const { createMeshPicking } = await import('../resources/recipe-editor/scene-editor/view3d/mesh-picking.js');
+    const geometry = new THREE.BoxGeometry(5, 5, 5).toNonIndexed();
+    const mesh = new THREE.Mesh(geometry);
+    mesh.position.set(10, 20, 30);
+    const picking = createMeshPicking(THREE, mesh);
+    assert.equal(picking.face(0), picking.face(1));
+    assert.notEqual(picking.face(0), picking.face(2));
+    const face = picking.face(0);
+    assert.equal(face.length, 18);
+    assert(face.every((value, offset) => offset % 3 !== 0 || value === 12.5));
+    assert.equal(picking.segments.length, 12 * 6);
+    for (let i = 0; i < 12; i++) assert.equal(picking.edge(i).length, 6);
 });

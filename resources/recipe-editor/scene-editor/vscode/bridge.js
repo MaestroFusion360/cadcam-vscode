@@ -111,6 +111,8 @@ export function createSceneBridge({
         setDocument(state, data.document);
         state.booleanEdit = null;
         state.operation = 'primitives';
+        state.showProperties = false;
+        state.canvasPick = null;
         state.primitivePlane = '';
         state.showPrimitivePlanes = false;
         if (data.base && data.base !== state.recipeBase) state.clipboard = null;
@@ -181,12 +183,29 @@ export function createSceneBridge({
                 } else if (data.error) {
                     status(String(data.error), 'error');
                 } else if (request.action) {
-                    history.commit(
-                        () => state.actions.push(request.action),
-                        state.selected,
-                        data,
-                        model.selectedIndices(),
-                    );
+                    const action = request.action;
+                    if (request.selection) {
+                        if (
+                            !data.resolvedSelection?.kind ||
+                            (!data.resolvedSelection.indices?.length && !data.resolvedSelection.selector)
+                        ) {
+                            status(L('Click inside one face or along one edge.'), 'error');
+                            break;
+                        }
+                        action.select = data.resolvedSelection;
+                    }
+                    if (request.worldPivot) {
+                        if (
+                            !data.resolvedPoint ||
+                            data.resolvedPoint.length !== 3 ||
+                            !data.resolvedPoint.every(Number.isFinite)
+                        ) {
+                            status(L('Could not resolve the body coordinate system.'), 'error');
+                            break;
+                        }
+                        action.point = data.resolvedPoint;
+                    }
+                    history.commit(() => state.actions.push(action), state.selected, data, model.selectedIndices());
                     status(
                         request.action.op === 'boolean'
                             ? template('Boolean applied: {0}', request.action.object)

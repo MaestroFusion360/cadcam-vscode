@@ -17,7 +17,9 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    font: bold 12px 'Segoe UI', sans-serif;
+    font:
+        bold 12px 'Segoe UI',
+        sans-serif;
 }
 
 .world-axis-labels > span {
@@ -238,4 +240,98 @@
 #recipe-steps > summary {
     cursor: pointer;
     margin: 4px 0;
+}
+
+[data-editor='scene'] .scene-properties :is(select, option) {
+    color-scheme: dark;
+    color: var(--recipe-foreground);
+    background-color: var(--recipe-input);
+    border-color: var(--recipe-border);
+}
+
+.scene-fields {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.scene-fields > h3,
+.scene-fields > .field-row {
+    margin: 0;
+}
+
+.scene-tree,
+.scene-tree-children {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.scene-tree-children {
+    margin-inline-start: 9px;
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--recipe-border);
+}
+
+.scene-tree-branch {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.scene-tree-leaf {
+    padding-inline-start: 20px;
+}
+
+.scene-tree .scene-tree-toggle {
+    display: grid;
+    place-items: center;
+    flex: 0 0 18px;
+    align-self: stretch;
+    border: 0;
+    padding: 0;
+    background: transparent;
+}
+
+.scene-tree-toggle::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-right: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    transform: rotate(-45deg);
+}
+
+.scene-tree-toggle[aria-expanded='true']::before {
+    transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.scene-tree .scene-tree-row {
+    display: grid;
+    width: 100%;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 7px;
+    text-align: left;
+    border-color: transparent;
+    background: transparent;
+}
+
+.scene-tree .scene-tree-row.selected,
+.scene-tree .scene-tree-row.selected:hover:not(:disabled) {
+    color: #fff;
+    background: var(--recipe-active);
+    border-color: var(--recipe-accent);
+}
+
+.canvas-pick-tools {
+    position: absolute;
+    display: flex;
+    gap: 4px;
+    top: 12px;
+    left: 12px;
+}
+
+.viewport3d canvas.picking-geometry {
+    cursor: crosshair;
 }

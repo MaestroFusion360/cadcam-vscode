@@ -27,6 +27,7 @@ import { createSceneActions } from './vscode/actions.js';
 import { bindSceneEvents } from './ui/scene-events.js';
 import { createNativePreview } from './vscode/native-preview.js';
 import { createSceneBridge } from './vscode/bridge.js';
+import { createCanvasPicking } from './ui/canvas-picking.js';
 import { renderSceneHeaderTools } from '../js/ui/header-toolbar.js';
 
 // Composition root: creates the scene editor services, wires them together
@@ -141,6 +142,12 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         renderAll: () => view.renderAll(),
         updateButtons: () => view.updateButtons(),
     });
+    const canvasPicking = createCanvasPicking({
+        state,
+        L,
+        status,
+        redraw: threeView.syncPicking,
+    });
     const operations = createOperationPanel({
         state,
         L,
@@ -150,6 +157,7 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         booleanPanel,
         formPanel,
         applyGroupTransform,
+        canvasPicking,
         view,
         status,
     });
@@ -179,6 +187,7 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
             actions,
             jsonPanel,
             persistDraft: draftStore.persistDraft,
+            clearCanvasPicking: canvasPicking.clear,
         });
     bridge = createSceneBridge({
         state,

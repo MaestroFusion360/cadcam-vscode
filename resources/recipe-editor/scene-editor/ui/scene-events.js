@@ -21,6 +21,7 @@ import { setTab } from './tabs.js';
  * @param {SceneActions} deps.actions
  * @param {JsonPanel} deps.jsonPanel
  * @param {() => void} deps.persistDraft
+ * @param {() => void} deps.clearCanvasPicking
  */
 export function bindSceneEvents({
     state,
@@ -36,6 +37,7 @@ export function bindSceneEvents({
     actions,
     jsonPanel,
     persistDraft,
+    clearCanvasPicking,
 }) {
     for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-tab]'))) {
         button.addEventListener('click', () => setTab(state, button.dataset.tab));
@@ -64,10 +66,16 @@ export function bindSceneEvents({
     element('save').addEventListener('click', actions.save);
     element('select').addEventListener('click', () => {
         if (state.booleanEdit) booleanPanel.closeBoolean();
+        clearCanvasPicking();
+        state.showProperties = state.selected >= 0;
+        view.renderAll();
         element('three-canvas').focus();
     });
     element('all').addEventListener('click', commands.selectAll);
-    element('none').addEventListener('click', () => view.select(-1));
+    element('none').addEventListener('click', () => {
+        clearCanvasPicking();
+        view.select(-1);
+    });
     element('copySel').addEventListener('click', commands.copySelected);
     element('pasteSel').addEventListener('click', commands.pasteSelected);
     element('fit').addEventListener('click', threeView.fit3d);
@@ -117,6 +125,7 @@ export function bindSceneEvents({
         }
         if (event.key === 'Escape') {
             if (!element('confirm').hidden) dialogs.closeConfirm(false);
+            else if (state.canvasPick) clearCanvasPicking();
             else if (state.booleanEdit) booleanPanel.closeBoolean();
             else view.select(-1);
             return;
@@ -135,7 +144,9 @@ export function bindSceneEvents({
             (target instanceof HTMLElement && target.isContentEditable);
         if (typing || event.defaultPrevented) return;
         if (
-            ['BUTTON', 'A'].includes(target instanceof HTMLElement ? target.tagName : '') &&
+            target instanceof HTMLElement &&
+            ['BUTTON', 'A'].includes(target.tagName) &&
+            !target.classList.contains('scene-tree-row') &&
             ['Delete', 'Backspace'].includes(event.key)
         )
             return;

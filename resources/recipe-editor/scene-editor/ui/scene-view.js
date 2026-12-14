@@ -74,20 +74,19 @@ export function createSceneView({
         listPanel.renderList();
         renderOperation();
         formPanel.renderForm();
-        listPanel.renderSceneNames();
         updateButtons();
         threeView.sync3d();
     }
 
     function renderEditViews() {
         listPanel.renderList();
-        listPanel.renderSceneNames();
         updateButtons();
         threeView.sync3d();
     }
 
     function select(index, modifiers) {
         history.flushEdit();
+        state.showProperties = index >= 0 && (state.sceneList === 'actions' || state.operation === 'primitives');
         const extend =
             !state.inspecting && (modifiers?.altKey || modifiers?.shiftKey || modifiers?.ctrlKey || modifiers?.metaKey);
         if (extend) {
@@ -108,5 +107,12 @@ export function createSceneView({
         renderAll();
     }
 
-    return { refreshDirty, renderAll, renderEditViews, select, sync3d: threeView.sync3d, updateButtons };
+    return {
+        refreshDirty,
+        renderAll,
+        renderEditViews,
+        select,
+        sync3d: threeView.sync3d,
+        updateButtons,
+    };
 }

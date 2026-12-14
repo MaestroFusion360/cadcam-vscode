@@ -1,9 +1,9 @@
-// @ts-check
-/** @import { SceneModel, SceneState, SelectionModifiers } from '../types.js' */
+﻿// @ts-check
+/** @import { SceneList, SceneModel, SceneState, SelectionModifiers } from '../types.js' */
 /** @import { Label } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
+import { producesBody } from '../document/scene-model.js';
 
-// Renders the ordered body/operation list and the scene-name autocomplete list.
 /**
  * @param {object} deps
  * @param {SceneState} deps.state
@@ -12,83 +12,149 @@ import { element } from '../../js/core/dom.js';
  * @param {(index: number, modifiers?: SelectionModifiers) => void} deps.onSelect
  */
 export function createListPanel({ state, L, model, onSelect }) {
+    const collapsed = new Set();
+
+    /** @param {import("../types.js").SceneAction} action */
+    function actionTitle(action) {
+        if (action?.op === 'pivot') return L('Base point');
+        if (action?.op === 'group_transform') return L('Transform');
+        return L(model.opDef(action?.op)?.label ?? action?.op ?? 'invalid object');
+    }
+
     function renderList() {
-        element('item-count').textContent = String(state.objects.length);
-        element('list-empty').hidden = state.objects.length > 0;
-        element('recipe-steps').hidden = state.inspecting || !state.actions.some((action) => action?.op !== 'measure');
-        renderItems(element('item-list'), state.objects, 'objects');
-        renderItems(element('step-list'), state.actions, 'actions');
-    }
-
-    function renderItems(list, items, kind) {
-        const bodies = kind === 'objects';
-        list.replaceChildren();
-        items.forEach((raw, index) => {
-            const item = raw && typeof raw === 'object' ? raw : {};
-            if (!bodies && item.op === 'measure') return;
-            const li = document.createElement('li');
-            li.className = `item${state.sceneList === kind && state.selection.has(index) ? ' selected' : ''}`;
-            li.tabIndex = 0;
-            const number = document.createElement('span');
-            number.className = 'item-number';
-            number.textContent = String(index + 1);
-            const main = document.createElement('div');
-            main.className = 'item-main';
-            const title = document.createElement('div');
-            title.className = 'item-title';
-            const summary = document.createElement('div');
-            summary.className = 'item-summary';
-            if (bodies) {
-                title.textContent = item.name || L('Body');
-                summary.textContent = model.sceneSummary(item);
-            } else {
-                const definition = model.opDef(item.op);
-                title.textContent =
-                    item.op === 'group_transform'
-                        ? L('Transform')
-                        : definition
-                          ? L(definition.label)
-                          : item.op || L('invalid object');
-                summary.textContent =
-                    item.op === 'group_transform'
-                        ? Array.isArray(item.selection)
-                            ? item.selection.join(', ')
-                            : ''
-                        : item.object || '';
-            }
-            main.append(title, summary);
-            li.append(number, main);
-            const select = (event) => {
-                if (state.sceneList === kind) onSelect(index, event);
-                else {
-                    state.sceneList = kind;
-                    onSelect(index);
+        const list = element('item-list');
+        const focus = document.activeElement;
+        const focusedId = focus && list.contains(focus) ? focus.id : '';
+        /** @type {{name: string, title: string, summary: string, index: number, kind: SceneList, steps: number[]}[]} */
+        const bodies = state.objects.map((body, index) => ({
+            name: model.bodyName(body),
+            title: model.bodyName(body) || L('Body'),
+            summary: model.sceneSummary(body ?? {}),
+            index,
+            kind: 'objects',
+            steps: [],
+        }));
+        /** @type {number[]} */
+        const unassigned = [];
+        if (!state.inspecting) {
+            const byName = new Map(bodies.filter(({ name }) => name).map((item) => [item.name, item]));
+            state.actions.forEach((step, index) => {
+                if (step?.op === 'measure') return;
+                const name = model.bodyName(step);
+                if (producesBody(step) && !byName.has(name)) {
+                    const item = {
+                        name,
+                        title: name,
+                        summary: actionTitle(step),
+                        index,
+                        kind: /** @type {const} */ ('actions'),
+                        steps: [],
+                    };
+                    bodies.push(item);
+                    byName.set(name, item);
+                    return;
                 }
-            };
-            li.addEventListener('click', select);
-            li.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    select(event);
-                }
+                const owner =
+                    byName.get(step?.object) ??
+                    (Array.isArray(step?.selection)
+                        ? step.selection.map((body) => byName.get(body)).find(Boolean)
+                        : undefined);
+                (owner?.steps ?? unassigned).push(index);
             });
-            list.append(li);
-        });
-    }
-
-    function renderSceneNames() {
-        const references = new Set(state.objects.map((object) => object?.name).filter(Boolean));
-        for (const action of state.actions) {
-            if (['create', 'copy'].includes(action?.op) && action.name) references.add(action.name);
         }
-        element('scene-names').replaceChildren(
-            ...Array.from(references, (name) => {
-                const option = document.createElement('option');
-                option.value = name;
-                return option;
-            }),
+        element('item-count').textContent = String(bodies.length);
+        element('list-empty').hidden = bodies.length > 0;
+        list.replaceChildren(
+            ...bodies.map((body) =>
+                branch(
+                    body.name || body.kind + body.index,
+                    row(body.title, body.summary, body.index, body.kind),
+                    body.steps,
+                ),
+            ),
         );
+        if (unassigned.length) {
+            const label = document.createElement('span');
+            label.textContent = L('Scene operations');
+            list.append(branch('', label, unassigned));
+        }
+        if (focusedId) element(focusedId)?.focus();
     }
 
-    return { renderList, renderSceneNames };
+    /**
+     * @param {string} title
+     * @param {string} summary
+     * @param {number} index
+     * @param {SceneList} kind
+     */
+    function row(title, summary, index, kind) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = `scene-tree-${kind}-${index}`;
+        button.className = 'scene-tree-row';
+        const selected = state.sceneList === kind && state.selection.has(index);
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+        const name = document.createElement('span');
+        name.className = 'item-title';
+        name.textContent = title;
+        button.append(name);
+        if (summary) {
+            const detail = document.createElement('span');
+            detail.className = 'item-summary';
+            detail.textContent = summary;
+            button.append(detail);
+        }
+        button.addEventListener('click', (event) => {
+            if (state.sceneList === kind) onSelect(index, event);
+            else {
+                state.sceneList = kind;
+                onSelect(index);
+            }
+        });
+        return button;
+    }
+
+    /**
+     * @param {string} name
+     * @param {HTMLElement} heading
+     * @param {number[]} steps
+     */
+    function branch(name, heading, steps) {
+        const item = document.createElement('li');
+        const header = document.createElement('div');
+        header.className = 'scene-tree-branch';
+        item.append(header);
+        if (!steps.length) {
+            header.classList.add('scene-tree-leaf');
+            header.append(heading);
+            return item;
+        }
+        const children = document.createElement('ul');
+        children.className = 'scene-tree-children';
+        for (const index of steps) {
+            const action = state.actions[index];
+            const child = document.createElement('li');
+            child.append(row(actionTitle(action), action?.selection?.join(', ') ?? '', index, 'actions'));
+            children.append(child);
+        }
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'scene-tree-toggle';
+        const refresh = () => {
+            children.hidden = collapsed.has(name);
+            toggle.setAttribute('aria-expanded', String(!children.hidden));
+            toggle.setAttribute('aria-label', L(children.hidden ? 'Expand operations' : 'Collapse operations'));
+        };
+        toggle.addEventListener('click', () => {
+            if (!collapsed.delete(name)) collapsed.add(name);
+            refresh();
+        });
+        refresh();
+        header.append(toggle, heading);
+        item.append(children);
+        return item;
+    }
+
+    return { renderList };
 }
