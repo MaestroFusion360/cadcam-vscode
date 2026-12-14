@@ -1,3 +1,4 @@
+// @ts-check
 import { addControlIcon } from './control-icons.js';
 
 export function createToolButton(label, icon, icons) {

@@ -1,15 +1,55 @@
+// @ts-check
+/** @import { Dialogs, SceneHistory, SceneState } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
+/** @import { LoadedScene, SceneBridge } from '../../js/core/messages.js' */
+import { errorMessage } from '../../js/core/errors.js';
 import { documentSnapshot, documentValue } from '../document/scene-document.js';
 
 // Webview file operations: validate/apply, save, open and reset the scene.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneBridge["post"]} deps.post
+ * @param {Label} deps.L
+ * @param {SceneHistory} deps.history
+ * @param {Dialogs} deps.dialogs
+ * @param {(data: LoadedScene) => void} deps.receiveRecipe
+ * @param {Status} deps.status
+ * @param {() => void} deps.updateButtons
+ */
 export function createSceneActions({ state, post, L, history, dialogs, receiveRecipe, status, updateButtons }) {
+    const busy = () => state.loading || state.applyRequest || state.nativePreviewRequest || state.fileRequest;
+
+    function requestFile(type, fields = {}) {
+        if (busy()) return;
+        const refreshAfter = Boolean(state.editSnapshot);
+        history.flushEdit(false);
+        const id = ++state.requestId;
+        state.fileRequest = { type, id, refreshAfter, snapshot: documentSnapshot(state), base: state.recipeBase };
+        updateButtons();
+        try {
+            post({ type, id, ...fields });
+        } catch (error) {
+            state.fileRequest = null;
+            updateButtons();
+            status(errorMessage(error), 'error');
+        }
+    }
+
     function apply() {
-        if (state.loading || state.applyRequest || state.nativePreviewRequest) return;
-        history.flushEdit();
+        if (busy()) return;
+        history.flushEdit(false);
         const id = ++state.requestId;
         state.applyRequest = { id, snapshot: documentSnapshot(state), base: state.recipeBase };
         updateButtons();
         status(L('Applying…'));
-        post({ type: 'apply', id, document: documentValue(state), base: state.recipeBase });
+        try {
+            post({ type: 'apply', id, document: documentValue(state), base: state.recipeBase });
+        } catch (error) {
+            state.applyRequest = null;
+            updateButtons();
+            status(errorMessage(error), 'error');
+        }
     }
 
     function save() {
@@ -17,19 +57,19 @@ export function createSceneActions({ state, post, L, history, dialogs, receiveRe
             post({ type: 'save' });
             return;
         }
-        history.flushEdit();
-        post({ type: 'save', document: documentValue(state), base: state.recipeBase });
+        if (busy()) return;
+        requestFile('save', { document: documentValue(state), base: state.recipeBase });
     }
 
     function openRecipe() {
-        if (state.applyRequest || state.nativePreviewRequest) return;
-        const open = () => post({ type: 'open' });
+        if (busy()) return;
+        const open = () => requestFile('open');
         if (state.dirty) dialogs.confirmDialog(L('Discard unsaved changes?'), open);
         else open();
     }
 
     function newScene() {
-        if (state.applyRequest || state.nativePreviewRequest) return;
+        if (busy()) return;
         const reset = () => {
             receiveRecipe({ kind: 'scene', document: { version: 1, objects: [] } });
             status('');
@@ -38,5 +78,5 @@ export function createSceneActions({ state, post, L, history, dialogs, receiveRe
         else reset();
     }
 
-    return { apply, newScene, openRecipe, save };
+    return { apply, newScene, openRecipe, save, importModel: () => requestFile('import-model') };
 }

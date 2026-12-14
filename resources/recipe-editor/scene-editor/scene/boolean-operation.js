@@ -1,8 +1,20 @@
+// @ts-check
+/** @import { SceneHistory, SceneModel, SceneState } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { booleanLabels } from '../document/scene-model.js';
 
 // Boolean operation panel: body discovery, selection and preview request.
-export function createBooleanOperation({ state, L, model, history, nativePreview, status, renderAll }) {
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {SceneHistory} deps.history
+ * @param {Status} deps.status
+ * @param {() => void} deps.renderAll
+ */
+export function createBooleanOperation({ state, L, model, history, status, renderAll }) {
     function setSelectOptions(id, choices, value) {
         const select = element(id);
         select.replaceChildren(...choices.map(([key, text]) => new Option(text, key)));
@@ -12,7 +24,9 @@ export function createBooleanOperation({ state, L, model, history, nativePreview
     function renderBooleanPanel() {
         const edit = state.booleanEdit;
         element('boolean-panel').hidden = !edit;
-        for (const button of document.querySelectorAll('[data-boolean]')) {
+        for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (
+            document.querySelectorAll('[data-boolean]')
+        )) {
             const active = edit?.operation === button.dataset.boolean;
             button.classList.toggle('active', active);
             button.setAttribute('aria-pressed', String(active));
@@ -47,7 +61,9 @@ export function createBooleanOperation({ state, L, model, history, nativePreview
         state.booleanEdit = {
             ...state.booleanEdit,
             operation,
-            base: state.booleanEdit?.base ?? (model.isBodyList() ? model.bodyName(selected) : selected?.object),
+            base:
+                state.booleanEdit?.base ??
+                (model.isBodyList() ? model.bodyName(selected) : state.actions[state.selected]?.object),
         };
         state.tab = 'params';
         renderAll();

@@ -1,8 +1,10 @@
+// @ts-check
 import { leaderDefaults } from '../geometry/leader.js';
 
 export const DISPLAY_MILLIMETERS = { mm: 1, in: 25.4 };
 
 // DXF $INSUNITS codes mapped to millimetres, as used by MiniCAD.
+/** @type {Readonly<Record<number, number>>} */
 const DXF_MILLIMETERS = {
     1: 25.4,
     2: 304.8,
@@ -20,25 +22,60 @@ const DXF_MILLIMETERS = {
     16: 100000,
 };
 
+/**
+ * @param {number} value
+ */
 export const formatNumber = (value) => Number(value.toFixed(5)).toString();
 
+/**
+ * @param {number} value
+ */
 export const fieldValue = (value) => Number(value.toPrecision(14));
 
+/**
+ * @param {number} dxfUnits
+ */
 const modelMillimeters = (dxfUnits) => DXF_MILLIMETERS[dxfUnits] ?? 1;
 
+/**
+ * @param {number} dxfUnits
+ * @param {keyof typeof DISPLAY_MILLIMETERS} displayUnit
+ */
 export const displayFactor = (dxfUnits, displayUnit) => modelMillimeters(dxfUnits) / DISPLAY_MILLIMETERS[displayUnit];
 
+/**
+ * @param {number} value
+ * @param {number} dxfUnits
+ */
 export const mmToModel = (value, dxfUnits) => value / modelMillimeters(dxfUnits);
 
+/**
+ * @param {number} value
+ * @param {number} dxfUnits
+ * @param {keyof typeof DISPLAY_MILLIMETERS} displayUnit
+ */
 export const lengthText = (value, dxfUnits, displayUnit, power = 1) =>
     formatNumber(value * displayFactor(dxfUnits, displayUnit) ** power);
 
+/**
+ * @param {string} unit
+ * @returns {unit is keyof typeof DISPLAY_MILLIMETERS}
+ */
 export const isDisplayUnit = (unit) => Object.hasOwn(DISPLAY_MILLIMETERS, unit);
 
+/**
+ * @param {string} mode
+ */
 export const isDimensionless = (mode) => ['Rotate', 'Scale'].includes(mode);
 
+/**
+ * @param {{annotation?: import("../types.js").Annotation}} [entity]
+ */
 export const dimensionFactor = (entity) => Number(entity?.annotation?.dimlfac) || 1;
 
+/**
+ * @param {number} dxfUnits
+ */
 export function leaderSizes(dxfUnits) {
     return {
         ...leaderDefaults,

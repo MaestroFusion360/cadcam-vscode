@@ -1,12 +1,23 @@
+// @ts-check
 import { isModelEntity, originalDxfText, tagValue } from '../document/dxf-document.js';
 
+/**
+ * @param {HTMLElement} host
+ * @param {(drawing: import("../types.js").ImportedDrawing) => void} onReady
+ */
 export function createNativeDrawingView(host, onReady) {
+    /** @type {import("../types.js").NativeDrawingResources | undefined} */
     let resources;
+    /** @type {Awaited<ReturnType<typeof import("../native/recipe-drawing.mjs").createRecipeDrawing>> | undefined} */
     let renderer;
+    /** @type {import("../types.js").ImportedDrawing | undefined} */
     let current;
     let loaded;
     let queue = Promise.resolve();
 
+    /**
+     * @param {import("../types.js").ImportedDrawing} [drawing]
+     */
     function open(drawing) {
         current = drawing;
         loaded = undefined;
@@ -17,6 +28,7 @@ export function createNativeDrawingView(host, onReady) {
                 if (current !== drawing) return;
                 const { adapter, engine } = resources;
                 if (!renderer) {
+                    /** @type {typeof import("../native/recipe-drawing.mjs")} */
                     const { createRecipeDrawing } = await import(adapter);
                     renderer = await createRecipeDrawing(host, engine, { background: 0x171b22 });
                 }
@@ -47,6 +59,11 @@ export function createNativeDrawingView(host, onReady) {
             });
     }
 
+    /**
+     * @param {import("../types.js").DrawingDocument} document
+     * @param {ReadonlySet<number>} selected
+     * @param {Pick<import("../types.js").Viewport, "width" | "height" | "ox" | "oy" | "zoom">} viewport
+     */
     function sync(document, selected, viewport) {
         if (!loaded || !viewport.width || !viewport.height) return undefined;
         const { handles, rendered, originals, units } = loaded;

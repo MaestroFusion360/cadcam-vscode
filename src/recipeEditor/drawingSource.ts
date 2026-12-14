@@ -93,26 +93,44 @@ export function decodeDxf(bytes: Buffer) {
     return new TextDecoder(drawingEncoding(codepage, version)).decode(bytes);
 }
 
-async function convertDwg(extensionRoot: string, bytes: Buffer) {
+async function convertDwg(extensionRoot: string, bytes: Buffer, signal?: AbortSignal) {
     const preview = path.join(extensionRoot, 'out', 'preview');
     const revision = (await readFile(path.join(preview, 'webview-revision'), 'utf8')).trim();
     if (!/^[\da-f]{16}$/.test(revision)) throw new Error(t('The DWG decoder is unavailable.'));
     const filename = path.join(preview, 'webview', revision, 'cad', 'dwg-to-dxf.mjs');
+    signal?.throwIfAborted();
     return new Promise<Buffer>((resolve, reject) => {
         const worker = new Worker(filename, { workerData: Uint8Array.from(bytes).buffer });
-        worker.once('message', (result: Uint8Array) => resolve(Buffer.from(result)));
-        worker.once('error', reject);
-        worker.once('exit', () => reject(new Error(t('The DWG decoder stopped before returning a drawing.'))));
+        let settled = false;
+        const finish = (error?: unknown, result?: Buffer) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abort);
+            // Wait for worker termination before releasing the file transaction.
+            void worker.terminate().then(() => {
+                if (error) reject(error);
+                else resolve(result!);
+            }, reject);
+        };
+        const abort = () =>
+            finish(signal?.reason ?? new Error(t('The DWG decoder stopped before returning a drawing.')));
+        const timer = setTimeout(() => finish(new Error(t('DWG decoding timed out.'))), 5 * 60 * 1000);
+        worker.once('message', (result: Uint8Array) => finish(undefined, Buffer.from(result)));
+        worker.once('error', finish);
+        worker.once('exit', () => finish(new Error(t('The DWG decoder stopped before returning a drawing.'))));
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) abort();
     });
 }
 
-export async function readDrawingSource(extensionRoot: string, source: string) {
-    const bytes = await readFile(source);
+export async function readDrawingSource(extensionRoot: string, source: string, signal?: AbortSignal) {
+    const bytes = await readFile(source, { signal });
     switch (path.extname(source).toLowerCase()) {
         case '.dxf':
             return decodeDxf(bytes);
         case '.dwg':
-            return decodeDxf(await convertDwg(extensionRoot, bytes));
+            return decodeDxf(await convertDwg(extensionRoot, bytes, signal));
         case '.cnc':
             return decodeDxf(readCncDrawing(bytes));
         default:

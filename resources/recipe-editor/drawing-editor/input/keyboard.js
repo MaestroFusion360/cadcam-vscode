@@ -1,5 +1,7 @@
+// @ts-check
+/** @import { CommandSession, DrawingCommands, DrawingStore } from '../types.js' */
 import { element } from '../../js/core/dom.js';
-import { runSafely } from '../../js/core/errors.js';
+import { errorMessage, runSafely } from '../../js/core/errors.js';
 
 const SHORTCUTS = {
     l: 'Line',
@@ -13,10 +15,22 @@ const SHORTCUTS = {
 };
 
 // Global keyboard shortcuts for the drawing editor.
+/**
+ * @param {object} deps
+ * @param {CommandSession} deps.session
+ * @param {DrawingStore} deps.store
+ * @param {DrawingCommands} deps.commands
+ * @param {(kind: string) => void} deps.setSnap
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ */
 export function bindKeyboard({ session, store, commands, setSnap, tell }) {
     window.addEventListener('keydown', (event) => {
         if (event.defaultPrevented || element('text-dialog').open || element('tolerance-dialog').open) return;
-        const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+        const typing =
+            ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) ||
+            (document.activeElement &&
+                'isContentEditable' in document.activeElement &&
+                document.activeElement.isContentEditable);
         if (event.key === 'F9') {
             event.preventDefault();
             setSnap('Grid');
@@ -27,6 +41,11 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
             return;
         }
         if (typing) return;
+        if (
+            ['BUTTON', 'A'].includes(document.activeElement?.tagName) &&
+            ['Enter', 'Delete', 'Backspace'].includes(event.key)
+        )
+            return;
         if (event.ctrlKey || event.metaKey) {
             const key = event.key.toLowerCase();
             if (['z', 'y', 'a', 'o', 'c', 'v'].includes(key)) event.preventDefault();
@@ -53,7 +72,7 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
         if (SHORTCUTS[event.key.toLowerCase()])
             runSafely(
                 () => commands.activate(SHORTCUTS[event.key.toLowerCase()]),
-                (error) => tell(error.message, true),
+                (error) => tell(errorMessage(error), true),
             );
     });
 }

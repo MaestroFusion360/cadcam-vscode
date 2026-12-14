@@ -1,13 +1,30 @@
+// @ts-check
+/** @import { SceneModel, SceneState, SelectionModifiers } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { planeRotations } from '../scene/primitive-planes.js';
 import { createWorldAxes } from './world-axes.js';
 
 const RAD = Math.PI / 180;
 
-// Owns the Three.js scene, its camera controls and the ordered recipe actions
-// that are applied on top of the native MiniCAD meshes.
+// Owns the Three.js scene, camera controls and native MiniCAD meshes.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {Status} deps.status
+ * @param {(index: number, modifiers?: SelectionModifiers) => void} deps.select
+ * @param {(plane: string) => void} deps.selectPlane
+ */
 export function createThreeView({ state, L, model, status, select, selectPlane }) {
-    const { bodyName, groupBodyNames, isBodyList, setSelection } = model;
+    const { bodyName, isBodyList, setSelection } = model;
+    let cleanup = () => {};
+    let stopped = false;
+    window.addEventListener('pagehide', () => {
+        stopped = true;
+        cleanup();
+    });
 
     function update3dNotice() {
         const target = element('three-status');
@@ -16,23 +33,43 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
             target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
         } else if (state.nativePreview) {
             target.textContent = L('Native MiniCAD result');
+        } else if (state.actions.length > 0 || state.objects.some((body) => body?.source || body?.boolean)) {
+            target.textContent = L('Native preview is unavailable or outdated.');
         } else {
-            target.textContent = '';
+            target.textContent = state.objects.length && !state.inspecting ? L('Approximate primitive preview') : '';
         }
         target.hidden = !target.textContent;
     }
 
+    /**
+     * @param {import("../types.js").ThreeObject} group
+     */
     function disposeGroup(group) {
         for (const child of [...group.children]) {
             group.remove(child);
             child.traverse?.((item) => {
-                item.geometry?.dispose?.();
-                if (Array.isArray(item.material)) item.material.forEach((material) => material.dispose?.());
-                else item.material?.dispose?.();
+                // Meshes and helpers can own geometry and one or more materials.
+                if (
+                    'geometry' in item &&
+                    item.geometry &&
+                    typeof item.geometry === 'object' &&
+                    'dispose' in item.geometry &&
+                    typeof item.geometry.dispose === 'function'
+                )
+                    item.geometry.dispose();
+                if ('material' in item) {
+                    for (const material of Array.isArray(item.material) ? item.material : [item.material]) {
+                        material?.dispose?.();
+                    }
+                }
             });
         }
     }
 
+    /**
+     * @param {import("../types.js").ThreeModule} THREE
+     * @param {import("../types.js").SceneBody} object
+     */
     function primitiveMesh(THREE, object) {
         let geometry;
         let z = 0;
@@ -41,31 +78,42 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
             if (object.axis === 'X') geometry.rotateY(Math.PI / 2);
             else if (object.axis === 'Y') geometry.rotateX(-Math.PI / 2);
         };
-        const value = (key, fallback = 0) => {
-            const number = Number(object[key]);
-            return Number.isFinite(number) ? number : fallback;
-        };
+        /** @param {'radius' | 'height' | 'top_radius' | 'sides' | 'major_radius' | 'minor_radius'} key */
+        const value = (key, fallback = 0) => (object[key] === undefined ? fallback : object[key]);
+        if (
+            ['radius', 'height', 'top_radius', 'sides', 'major_radius', 'minor_radius'].some(
+                (key) => object[key] !== undefined && !Number.isFinite(object[key]),
+            )
+        )
+            return;
         switch (object.primitive) {
             case 'box': {
-                const size = Array.isArray(object.size) ? object.size.map(Number) : [70, 50, 10];
-                geometry = new THREE.BoxGeometry(
-                    Math.abs(size[0]) || 1,
-                    Math.abs(size[1]) || 1,
-                    Math.abs(size[2]) || 1,
-                );
-                z = (Number(size[2]) || 1) / 2;
+                const size = object.size === undefined ? [70, 50, 10] : object.size;
+                if (
+                    !Array.isArray(size) ||
+                    size.length !== 3 ||
+                    !size.every(Number.isFinite) ||
+                    size[0] <= 0 ||
+                    size[1] <= 0 ||
+                    size[2] === 0
+                )
+                    return;
+                geometry = new THREE.BoxGeometry(size[0], size[1], Math.abs(size[2]));
+                z = size[2] / 2;
                 geometry.translate(Math.abs(size[0]) / 2, Math.abs(size[1]) / 2, z);
                 break;
             }
             case 'cylinder': {
                 const radius = value('radius', 20);
                 const height = value('height', 40);
-                geometry = new THREE.CylinderGeometry(radius, radius, Math.abs(height) || 1, 32);
+                if (radius <= 0 || height === 0) return;
+                geometry = new THREE.CylinderGeometry(radius, radius, Math.abs(height), 32);
                 geometry.rotateX(Math.PI / 2);
                 z = height / 2;
                 break;
             }
             case 'sphere':
+                if (value('radius', 20) <= 0) return;
                 geometry = new THREE.SphereGeometry(value('radius', 20), 32, 16);
                 break;
             case 'cone':
@@ -73,27 +121,33 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 const radius = value('radius', 20);
                 const top = value('top_radius', 0);
                 const height = value('height', 40);
-                const sides = object.primitive === 'pyramid' ? Math.max(3, value('sides', 4)) : 32;
-                geometry = new THREE.CylinderGeometry(
-                    Math.max(0, top),
-                    Math.max(0, radius),
-                    Math.abs(height) || 1,
-                    sides,
-                );
+                const sides = object.primitive === 'pyramid' ? value('sides', 4) : 32;
+                if (radius <= 0 || top < 0 || height === 0 || !Number.isInteger(sides) || sides < 3 || sides > 4096)
+                    return;
+                geometry = new THREE.CylinderGeometry(top, Math.max(0, radius), Math.abs(height), sides);
                 geometry.rotateX(height < 0 ? -Math.PI / 2 : Math.PI / 2);
                 z = height / 2;
                 break;
             }
             case 'torus':
+                if (value('major_radius', 25) <= 0 || value('minor_radius', 5) <= 0) return;
                 geometry = new THREE.TorusGeometry(value('major_radius', 25), value('minor_radius', 5), 16, 48);
                 break;
             case 'prism': {
                 const height = value('height', 40);
+                if (
+                    height === 0 ||
+                    value('radius', 20) <= 0 ||
+                    !Number.isInteger(value('sides', 6)) ||
+                    value('sides', 6) < 3 ||
+                    value('sides', 6) > 4096
+                )
+                    return;
                 geometry = new THREE.CylinderGeometry(
                     value('radius', 20),
                     value('radius', 20),
-                    Math.abs(height) || 1,
-                    Math.max(3, value('sides', 6)),
+                    Math.abs(height),
+                    value('sides', 6),
                 );
                 geometry.rotateX(Math.PI / 2);
                 z = height / 2;
@@ -113,6 +167,11 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         return mesh;
     }
 
+    /**
+     * @param {import("../types.js").ThreeModule} THREE
+     * @param {import("../types.js").ThreeObject} target
+     * @param {import("../types.js").SolidTransform} [transform]
+     */
     function applyTransform3d(THREE, target, transform) {
         if (!transform || typeof transform !== 'object') return;
         if (Array.isArray(transform.translate) && transform.translate.length === 3) {
@@ -144,28 +203,9 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         if (Number.isFinite(scale) && scale > 0) target.scale.multiplyScalar(scale);
     }
 
-    function applyGroupTransforms3d(THREE, group, start) {
-        for (const mesh of group.children) {
-            mesh.userData.recipePlacement.decompose(mesh.position, mesh.quaternion, mesh.scale);
-            mesh.updateMatrix();
-        }
-        for (const action of state.actions.slice(start)) {
-            if (action?.op !== 'group_transform') continue;
-            const names = groupBodyNames(action.selection);
-            const placement = new THREE.Object3D();
-            applyTransform3d(THREE, placement, action.transform);
-            placement.updateMatrix();
-            const [x, y, z] = action.pivot;
-            const matrix = new THREE.Matrix4()
-                .makeTranslation(x, y, z)
-                .multiply(placement.matrix)
-                .multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z));
-            for (const mesh of group.children) {
-                if (names.has(mesh.name)) mesh.applyMatrix4(matrix);
-            }
-        }
-    }
-
+    /**
+     * @param {import("../types.js").SceneView3D} view
+     */
     function set3dFrustum(view) {
         const { camera, renderer, halfSpan } = view;
         const { clientWidth, clientHeight } = renderer.domElement;
@@ -175,6 +215,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         camera.right = camera.top * aspect;
         camera.left = -camera.right;
         camera.updateProjectionMatrix();
+        view.invalidate?.();
     }
 
     function fit3d() {
@@ -211,6 +252,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         const { THREE, group, planes } = view;
         planes.visible = state.operation === 'primitives' && state.showPrimitivePlanes;
         for (const plane of planes.children) {
+            if (!(plane instanceof THREE.Mesh) || !(plane.material instanceof THREE.MeshBasicMaterial)) continue;
             const selected = plane.name === state.primitivePlane;
             plane.material.color.setHex(selected ? 0xe8a33d : 0xaebfd1);
             plane.material.opacity = selected ? 0.34 : 0.14;
@@ -219,7 +261,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
             ? null
             : JSON.stringify({
                   objects: state.objects,
-                  actions: state.actions.filter((action) => action?.op !== 'group_transform'),
+                  actions: state.actions,
               });
         const rebuild = view.geometryRevision !== revision || view.geometryPreview !== state.nativePreview;
         if (rebuild) {
@@ -260,20 +302,6 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                     applyTransform3d(THREE, mesh, object.transform);
                     group.add(mesh);
                 }
-                for (const mesh of group.children) {
-                    mesh.updateMatrix();
-                    mesh.userData.recipePlacement = mesh.matrix.clone();
-                }
-            }
-        }
-        if (!state.inspecting) {
-            const start = state.nativePreview?.scene?.actions.length ?? 0;
-            const placement = JSON.stringify(
-                state.actions.slice(start).filter((action) => action?.op === 'group_transform'),
-            );
-            if (rebuild || view.groupPlacement !== placement) {
-                applyGroupTransforms3d(THREE, group, start);
-                view.groupPlacement = placement;
             }
         }
         const items = model.currentList();
@@ -285,6 +313,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                       .map((index) => (isBodyList() ? bodyName(items[index]) : items[index]?.object)),
               );
         for (const mesh of group.children) {
+            if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)) continue;
             const color =
                 mesh.name && mesh.name === state.booleanEdit?.tool
                     ? 0xa8cde8
@@ -295,6 +324,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         }
         if (group.children.length && (forceFit || view.lastCount !== state.objects.length)) fit3d();
         view.lastCount = state.objects.length;
+        view.invalidate?.();
         update3dNotice();
     }
 
@@ -306,15 +336,23 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
         }
         state.threeLoading = true;
         try {
+            /** @type {import("../types.js").ThreeModule} */
             const THREE = await import(state.threeUri);
+            if (stopped) return;
             const canvas = element('three-canvas');
             const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
             renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
             renderer.setClearColor(0x000000, 0);
+            cleanup = () => renderer.dispose();
             const scene = new THREE.Scene();
             const camera = new THREE.OrthographicCamera(-150, 150, 150, -150, 0.1, 100000);
             camera.up.set(0, 0, 1);
             const controls = new THREE.OrbitControls(camera, canvas);
+            cleanup = () => {
+                controls.dispose();
+                disposeGroup(scene);
+                renderer.dispose();
+            };
             controls.enableDamping = true;
             controls.dampingFactor = 0.08;
             controls.minZoom = 0.05;
@@ -336,6 +374,12 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
             scene.add(group);
             const axes = createWorldAxes(THREE, element('viewport3d'));
             scene.add(axes.group);
+            cleanup = () => {
+                axes.dispose();
+                controls.dispose();
+                disposeGroup(scene);
+                renderer.dispose();
+            };
             const planes = new THREE.Group();
             planes.visible = false;
             for (const [name, rotate] of Object.entries(planeRotations)) {
@@ -360,6 +404,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 planes.add(plane);
             }
             scene.add(planes);
+            /** @type {import("../types.js").SceneView3D} */
             const view = {
                 THREE,
                 renderer,
@@ -373,61 +418,84 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 cube: null,
             };
             state.view3d = view;
+            const listeners = new AbortController();
+            const listenerOptions = { signal: listeners.signal };
             let pressed;
             const ray = new THREE.Raycaster();
-            canvas.addEventListener('pointerdown', (event) => {
-                if (event.button === 0) pressed = [event.pointerId, event.clientX, event.clientY];
-            });
-            canvas.addEventListener('pointercancel', () => {
-                pressed = undefined;
-            });
-            canvas.addEventListener('pointerup', (event) => {
-                const start = pressed;
-                pressed = undefined;
-                if (
-                    !start ||
-                    event.pointerId !== start[0] ||
-                    Math.hypot(event.clientX - start[1], event.clientY - start[2]) > 4
-                )
-                    return;
-                const rect = canvas.getBoundingClientRect();
-                ray.setFromCamera(
-                    new THREE.Vector2(
-                        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-                        1 - ((event.clientY - rect.top) / rect.height) * 2,
-                    ),
-                    camera,
-                );
-                const hit = ray.intersectObjects(group.children, false)[0]?.object;
-                if (!hit && planes.visible) {
-                    const plane = ray.intersectObjects(planes.children, false)[0]?.object;
-                    if (plane) {
-                        selectPlane(plane.name);
+            canvas.addEventListener(
+                'pointerdown',
+                (event) => {
+                    if (event.button === 0) pressed = [event.pointerId, event.clientX, event.clientY];
+                },
+                listenerOptions,
+            );
+            canvas.addEventListener(
+                'pointercancel',
+                () => {
+                    pressed = undefined;
+                },
+                listenerOptions,
+            );
+            canvas.addEventListener(
+                'pointerup',
+                (event) => {
+                    const start = pressed;
+                    pressed = undefined;
+                    if (
+                        !start ||
+                        event.pointerId !== start[0] ||
+                        Math.hypot(event.clientX - start[1], event.clientY - start[2]) > 4
+                    )
                         return;
+                    const rect = canvas.getBoundingClientRect();
+                    ray.setFromCamera(
+                        new THREE.Vector2(
+                            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+                            1 - ((event.clientY - rect.top) / rect.height) * 2,
+                        ),
+                        camera,
+                    );
+                    const hit = ray.intersectObjects(group.children, false)[0]?.object;
+                    if (!hit && planes.visible) {
+                        const plane = ray.intersectObjects(planes.children, false)[0]?.object;
+                        if (plane) {
+                            selectPlane(plane.name);
+                            return;
+                        }
                     }
-                }
-                const index = hit?.name ? state.objects.findIndex((object) => bodyName(object) === hit.name) : -1;
-                if (index >= 0 || !state.inspecting) {
-                    if (!isBodyList()) setSelection(-1);
-                    state.sceneList = 'objects';
-                    select(index, event);
-                }
-            });
+                    const index = hit?.name ? state.objects.findIndex((object) => bodyName(object) === hit.name) : -1;
+                    if (index >= 0 || !state.inspecting) {
+                        if (!isBodyList()) setSelection(-1);
+                        state.sceneList = 'objects';
+                        select(index, event);
+                    }
+                },
+                listenerOptions,
+            );
             let cube = null;
+            const releaseScene = cleanup;
+            cleanup = () => {
+                listeners.abort();
+                cube?.dispose?.();
+                releaseScene();
+                state.view3d = null;
+            };
             if (state.cubeUri) {
                 try {
+                    /** @type {import("../types.js").ViewCubeModule} */
                     const module = await import(state.cubeUri);
+                    if (stopped) return;
                     cube = module.viewCube(
                         element('viewport3d'),
                         (position) => {
                             module.orientCadView(controls, position);
-                            cube?.draw(camera);
+                            view.invalidate?.();
                         },
                         (x, y) => {
                             controls.rotateLeft(x * 0.012);
                             controls.rotateUp(y * 0.012);
                             controls.update();
-                            cube?.draw(camera);
+                            view.invalidate?.();
                         },
                     );
                     state.view3d.cube = cube;
@@ -442,22 +510,36 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                 renderer.setSize(width, height, false);
                 set3dFrustum(view);
             };
-            new ResizeObserver(resize).observe(canvas);
-            resize();
-            const animate = () => {
-                if (!state.view3d) return;
-                if (!document.hidden) {
-                    state.view3d.controls.update();
+            const observer = new ResizeObserver(resize);
+            let frame = null;
+            const invalidate = () => {
+                if (frame !== null || stopped || document.hidden) return;
+                frame = requestAnimationFrame(() => {
+                    frame = null;
+                    if (stopped || document.hidden) return;
+                    controls.update();
                     axes.update(camera, canvas.clientWidth, canvas.clientHeight);
-                    state.view3d.renderer.render(state.view3d.scene, state.view3d.camera);
-                    state.view3d.cube?.draw(state.view3d.camera);
-                }
-                requestAnimationFrame(animate);
+                    renderer.render(scene, camera);
+                    cube?.draw(camera);
+                });
             };
-            animate();
+            view.invalidate = invalidate;
+            controls.addEventListener('change', invalidate);
+            document.addEventListener('visibilitychange', invalidate, listenerOptions);
+            const releaseView = cleanup;
+            cleanup = () => {
+                if (frame !== null) cancelAnimationFrame(frame);
+                observer.disconnect();
+                controls.removeEventListener('change', invalidate);
+                releaseView();
+            };
+            observer.observe(canvas);
+            resize();
+            invalidate();
             sync3d(true);
         } catch (error) {
-            state.view3d?.cube?.dispose?.();
+            cleanup();
+            cleanup = () => {};
             state.view3d = null;
             status(`3D: ${error instanceof Error ? error.message : String(error)}`, 'error');
             update3dNotice();

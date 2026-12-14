@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { Toolbar } from '../types.js' */
 import { element } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 
@@ -39,6 +41,10 @@ const PARAMETER_MODES = {
 };
 
 // Keeps the command parameter panel in sync with the active command.
+/**
+ * @param {object} deps
+ * @param {Toolbar} deps.toolbar
+ */
 export function createToolPanel({ toolbar }) {
     function sync(mode) {
         toolbar.setActiveMode(mode);

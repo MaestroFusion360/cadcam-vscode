@@ -1,17 +1,38 @@
+// @ts-check
+/** @import { SceneState } from '../types.js' */
+/** @import { Label } from '../../types.js' */
 import { clone } from '../../js/core/math.js';
 
 export const booleanLabels = { union: 'Union', cut: 'Subtract', intersection: 'Intersect' };
 
+/**
+ * @param {{name?: string} | null | undefined} body
+ */
 const bodyName = (body) => (typeof body?.name === 'string' ? body.name.trim() : '');
 
 // Derived scene data and selection rules shared by the UI and the commands.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ */
 export function createSceneModel({ state, L }) {
+    /**
+     * @param {string} op
+     */
     const opDef = (op) => state.sceneActions.find((item) => item.op === op);
+    /**
+     * @param {string} id
+     */
     const primitiveDef = (id) => state.primitives.find((item) => item.id === id);
     const isBodyList = () => state.sceneList === 'objects';
     const currentList = () => (isBodyList() ? state.objects : state.actions);
     const selectedIndices = () => [...state.selection].sort((a, b) => a - b);
 
+    /**
+     * @param {number} primary
+     * @param {number[]} [indices]
+     */
     function setSelection(primary, indices = [primary]) {
         const items = currentList();
         state.selection = new Set(
@@ -22,6 +43,9 @@ export function createSceneModel({ state, L }) {
         state.selected = state.selection.has(primary) ? primary : (selectedIndices()[0] ?? -1);
     }
 
+    /**
+     * @param {import("../types.js").SceneBody} object
+     */
     function sceneSummary(object) {
         if (state.inspecting)
             return L(primitiveDef(object.kind)?.label ?? booleanLabels[object.kind] ?? object.kind ?? '');
@@ -41,8 +65,12 @@ export function createSceneModel({ state, L }) {
     }
 
     function pastedBodies(clipboard) {
-        const names = new Set(state.objects.map(bodyName));
-        const existing = new Set(names);
+        const names = new Set(
+            [...state.objects, ...state.actions.filter((action) => ['copy', 'create'].includes(action?.op))].map(
+                bodyName,
+            ),
+        );
+        const existing = new Set(state.objects.map(bodyName));
         const source = new Map(clipboard.bodies.map((body) => [bodyName(body), body]));
         const originals = clipboard.items.map((item) => (bodyName(item) ? (source.get(bodyName(item)) ?? item) : item));
         const planned = new Set(originals);
@@ -90,6 +118,9 @@ export function createSceneModel({ state, L }) {
         return [...names];
     }
 
+    /**
+     * @param {Iterable<string>} selection
+     */
     function groupBodyNames(selection) {
         const names = new Set(selection);
         for (const body of state.nativePreview?.report?.objects ?? []) {

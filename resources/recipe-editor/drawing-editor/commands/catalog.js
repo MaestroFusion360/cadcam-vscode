@@ -1,3 +1,5 @@
+// @ts-check
+/** @type {[string, [string, string][]][]} */
 export const TOOL_GROUPS = [
     [
         'Draw',

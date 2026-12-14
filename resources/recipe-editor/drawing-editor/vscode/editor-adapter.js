@@ -1,41 +1,74 @@
+// @ts-check
+import { errorMessage } from '../../js/core/errors.js';
 import { initializeDrawing } from '../app.js';
+import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
 
 import { element, setStatus } from '../../js/core/dom.js';
 import { applyStaticLabels, L, setLabels, template } from '../i18n.js';
 
+/**
+ * @param {import("../../js/core/messages.js").DrawingBridge} bridge
+ */
 export function startDrawingEditor({ post: send, onMessage }) {
     let drawing;
     let mode;
     let applying = false;
     let loaded = false;
     let opening = false;
+    let saving = false;
+    const busy = () => opening || applying || saving;
     let applyButton;
 
     const status = (text, error = false) => setStatus(text, error ? 'error' : '');
+    const watch = createRequestWatchdog(() =>
+        status(L('The operation is still pending. Cancel it in VS Code or close the editor.'), true),
+    );
 
     function save() {
-        if (!drawing || !loaded) return;
-        const payload = mode === 'inspect' ? drawing.inspect() : drawing.getEditableFile();
-        send({ type: 'save', document: payload });
+        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (!drawing || !loaded || busy()) return;
+        try {
+            const payload = mode === 'inspect' ? drawing.inspect() : drawing.getEditableFile();
+            saving = true;
+            updateButtons();
+            send({ type: 'save', document: payload });
+        } catch (error) {
+            saving = false;
+            updateButtons();
+            status(errorMessage(error), true);
+        }
     }
 
     function apply() {
-        if (!drawing || !loaded || applying || opening) return;
+        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (!drawing || !loaded || busy()) return;
         try {
             const dxf = drawing.exportDXF();
             applying = true;
             updateButtons();
             send({ type: 'apply', dxf });
         } catch (error) {
-            status(error.message, true);
+            applying = false;
+            updateButtons();
+            status(errorMessage(error), true);
         }
     }
 
-    function open() {
-        if (!drawing || opening || applying) return;
+    /**
+     * @param {"open" | "new"} type
+     */
+    function requestDocument(type) {
+        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (!drawing || busy()) return;
         opening = true;
         updateButtons();
-        send({ type: 'open', dirty: drawing.isDirty() });
+        try {
+            send({ type, dirty: drawing.isDirty() });
+        } catch (error) {
+            opening = false;
+            updateButtons();
+            status(errorMessage(error), true);
+        }
     }
 
     function setInspectionMode() {
@@ -49,18 +82,21 @@ export function startDrawingEditor({ post: send, onMessage }) {
         element('object-snaps').hidden = true;
     }
 
+    /**
+     * @param {Extract<import("../../js/core/messages.js").DrawingHostMessage, { type: "init" }>} data
+     */
     function init(data) {
         mode = data.mode;
         setLabels(data.labels);
         document.documentElement.lang = data.locale || 'en';
         applyStaticLabels();
-        drawing = initializeDrawing({ inspecting: mode === 'inspect' });
+        drawing = initializeDrawing({ inspecting: mode === 'inspect', onNew: () => requestDocument('new') });
         drawing.setNativeDrawing(data.native);
         document.title = data.title;
         element('mode-title').textContent = data.title;
         if (mode === 'inspect') element('save').title = L('Save JSON…');
         element('save').onclick = save;
-        element('open').onclick = open;
+        element('open').onclick = () => requestDocument('open');
         const closeButton = element('close-drawing');
         closeButton.textContent = mode === 'inspect' ? L('Close') : L('Cancel');
         closeButton.onclick = () => send({ type: 'cancel' });
@@ -78,11 +114,17 @@ export function startDrawingEditor({ post: send, onMessage }) {
     }
 
     function updateButtons() {
-        element('save').disabled = !loaded || opening || applying;
-        element('open').disabled = opening || applying;
-        if (applyButton) applyButton.disabled = !loaded || opening || applying;
+        watch(busy());
+        element('recipe-header').inert = busy();
+        element('recipe-workspace').inert = busy() || !loaded;
+        element('save').disabled = !loaded || busy();
+        element('open').disabled = busy();
+        if (applyButton) applyButton.disabled = !loaded || busy();
     }
 
+    /**
+     * @param {Extract<import("../../js/core/messages.js").DrawingHostMessage, { type: "loaded" }>} data
+     */
     function receiveDrawing(data) {
         try {
             if (typeof data.drawing === 'string') drawing.openDXF(data.drawing);
@@ -92,7 +134,10 @@ export function startDrawingEditor({ post: send, onMessage }) {
             const report = drawing.inspect();
             const retained = report.retained_entities?.join(', ');
             const preserved = retained ? `${L('Native entities kept in the drawing')} · ${retained}` : '';
-            status(mode === 'inspect' || !preserved ? data.source : `${data.source} · ${preserved}`);
+            const warning = report.incomplete_references
+                ? L('Some block references are only partially displayed.')
+                : '';
+            status([data.source, preserved, warning].filter(Boolean).join(' · '), Boolean(warning));
             if (mode !== 'inspect') return;
             const summary = element('inspection-summary');
             const heading = document.createElement('div');
@@ -112,13 +157,18 @@ export function startDrawingEditor({ post: send, onMessage }) {
                 summary.append(row);
             }
         } catch (error) {
-            status(error.message, true);
+            status(errorMessage(error), true);
         }
     }
 
     window.addEventListener(
         'keydown',
         (event) => {
+            if (busy() || (mode && !loaded)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
             const key = event.key.toLowerCase();
             const modified = event.ctrlKey || event.metaKey;
             if ((element('text-dialog').open || element('tolerance-dialog').open) && modified && key === 's') {
@@ -147,9 +197,20 @@ export function startDrawingEditor({ post: send, onMessage }) {
             case 'loaded':
                 receiveDrawing(data);
                 break;
+            case 'new-approved':
+                drawing.newDrawing();
+                loaded = true;
+                status('');
+                break;
             case 'open-finished':
                 opening = false;
                 updateButtons();
+                if (data.error) status(data.error, true);
+                break;
+            case 'save-finished':
+                saving = false;
+                updateButtons();
+                if (data.error) status(data.error, true);
                 break;
             case 'apply-finished':
                 applying = false;
@@ -157,6 +218,8 @@ export function startDrawingEditor({ post: send, onMessage }) {
                 if (data.error) status(data.error, true);
                 break;
             case 'saved':
+                if (!saving) break;
+                if (mode !== 'inspect') drawing.markSaved();
                 status(template('Saved JSON to {0}', data.path));
                 break;
         }

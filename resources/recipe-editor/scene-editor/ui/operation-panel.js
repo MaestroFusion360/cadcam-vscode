@@ -1,3 +1,6 @@
+// @ts-check
+/** @import { ApplyGroupTransform, BooleanPanel, FieldRenderer, FormPanel, SceneCommands, SceneModel, SceneState, SceneView } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { clone } from '../../js/core/math.js';
 import { primitivePlacement } from '../scene/primitive-planes.js';
@@ -34,6 +37,19 @@ const groupTransforms = {
     scale: ({ factor }) => ({ scale: factor }),
 };
 
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {FieldRenderer} deps.fields
+ * @param {SceneCommands} deps.commands
+ * @param {BooleanPanel} deps.booleanPanel
+ * @param {FormPanel} deps.formPanel
+ * @param {ApplyGroupTransform} deps.applyGroupTransform
+ * @param {SceneView} deps.view
+ * @param {Status} deps.status
+ */
 export function createOperationPanel({
     state,
     L,
@@ -48,8 +64,10 @@ export function createOperationPanel({
 }) {
     let primitiveId = 'box';
     const dimensions = new Map();
+    /** @type {import("../../types.js").Point3} */
     const offsets = [0, 0, 0];
-    let draft = {};
+    /** @type {import('../types.js').SceneAction} */
+    let draft = { op: '' };
 
     function selectOperation(operation, tool = operationTools[operation]?.[0][0] ?? operation) {
         if (operation === 'boolean') return booleanPanel.openBoolean();
@@ -75,7 +93,7 @@ export function createOperationPanel({
         select.replaceChildren(...operations.map(([key, label]) => new Option(L(label), key)));
         select.addEventListener('change', () => selectOperation(select.value));
         for (const button of element('transform-tools').children) {
-            const tool = button.dataset.bodyTransform;
+            const tool = 'dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform;
             button.addEventListener('click', () =>
                 selectOperation(tool === 'position' ? 'position' : 'transform', tool),
             );
@@ -88,7 +106,8 @@ export function createOperationPanel({
         element('operation-kind').value = state.operation;
         const activeTool = state.operation === 'position' || state.operation === 'transform' ? draft.op : '';
         for (const button of element('transform-tools').children) {
-            const active = button.dataset.bodyTransform === activeTool;
+            const active =
+                ('dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform) === activeTool;
             button.classList.toggle('active', active);
             button.setAttribute('aria-pressed', String(active));
         }
@@ -116,10 +135,12 @@ export function createOperationPanel({
             form.append(tool);
         }
         const selected = model.currentList()[state.selected];
-        const object = model.isBodyList() ? model.bodyName(selected) : selected?.object;
-        const action = Object.fromEntries(
-            Object.entries({ ...(object && { object }), ...draft }).filter(([, value]) => value !== undefined),
-        );
+        const object = model.isBodyList() ? model.bodyName(selected) : state.actions[state.selected]?.object;
+        /** @type {import('../types.js').SceneAction} */
+        const action = { ...(object && { object }), ...draft };
+        for (const key of Object.keys(action)) {
+            if (action[key] === undefined) delete action[key];
+        }
         const toGroupTransform = groupTransforms[action.op];
         const group = Boolean(toGroupTransform && model.isBodyList() && state.selection.size > 1);
         formPanel.renderActionForm(

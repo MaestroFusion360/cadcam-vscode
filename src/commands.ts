@@ -46,6 +46,7 @@ type Run = (
     directory?: string,
     resolved?: Invocation,
     preset?: boolean,
+    signal?: AbortSignal,
 ) => Promise<RunResult>;
 type CommandText = (id: string) => { title: string; description: string };
 
@@ -578,7 +579,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 const mode = id === 'createDrawing' ? 'create' : 'edit';
                 const applyPreset = byId.get('applyCadRecipe')!;
                 const drawingPreset = { ...preset, inputs: applyPreset.inputs, steps: applyPreset.steps };
-                const submitDrawing = (dxf: string) =>
+                const submitDrawing = (dxf: string, editorSignal?: AbortSignal) =>
                     withRecipeFile(async (recipe) => {
                         const drawing = path.join(path.dirname(recipe), 'drawing.dxf');
                         const plan = await preparePreset(
@@ -587,7 +588,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                             { ...request, inputs: { ...request.inputs, source: drawing, recipe } },
                             prompts,
                         );
-                        if (!plan) return cancelled();
+                        if (!plan || editorSignal?.aborted) return cancelled();
                         await writeFile(drawing, dxf, { flag: 'wx' });
                         // MiniCAD uses a nonempty recipe to save the edited DXF as a native drawing or project.
                         await writeRecipe(
@@ -608,6 +609,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                                 generatedDrawing: dxf,
                             },
                             true,
+                            editorSignal,
                         );
                     });
                 if (repeating && typeof request.generatedDrawing === 'string') {

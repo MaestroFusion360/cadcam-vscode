@@ -1,3 +1,4 @@
+// @ts-check
 import { element } from '../../js/core/dom.js';
 
 // Confirmation modal used by destructive actions and a shared focus trap.

@@ -1,3 +1,4 @@
+// @ts-check
 import { localizeElements, setStatus } from '../js/core/dom.js';
 import { optionalNumber } from '../js/core/math.js';
 import { createEditorState, createDomIdGenerator } from './state/editor-state.js';
@@ -30,10 +31,15 @@ import { renderSceneHeaderTools } from '../js/ui/header-toolbar.js';
 
 // Composition root: creates the scene editor services, wires them together
 // and starts the VS Code message bridge.
+/**
+ * @param {import("../js/core/messages.js").SceneBridge} bridge
+ */
 export function startSceneEditor({ post, onMessage, getState, setState }) {
     const state = createEditorState();
     const nextId = createDomIdGenerator();
-    const { L, template } = createTranslator((key) => (Object.hasOwn(state.labels, key) ? state.labels[key] || undefined : undefined));
+    const { L, template } = createTranslator((key) =>
+        Object.hasOwn(state.labels, key) ? state.labels[key] || undefined : undefined,
+    );
     const status = (text, kind = '') => setStatus(text || '', kind);
     const model = createSceneModel({ state, L });
     const fields = createFieldRenderer({ state, L, nextId, num: optionalNumber, model });
@@ -56,7 +62,7 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         documentValue: () => documentOf(state),
         documentSnapshot: () => snapshotDocument(state),
         status,
-        flushEdit: () => history.flushEdit(),
+        flushEdit: () => history.flushEdit(false),
         updateButtons: () => view.updateButtons(),
     });
     history = createHistory({
@@ -93,11 +99,10 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         L,
         model,
         history,
-        nativePreview,
         status,
         renderAll: () => view.renderAll(),
     });
-    const applyGroupTransform = createGroupTransform({ state, L, model, history, status });
+    const applyGroupTransform = createGroupTransform({ state, L, model, nativePreview, status });
     const formPanel = createFormPanel({
         state,
         L,
@@ -112,6 +117,8 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         documentSnapshot: () => snapshotDocument(state),
     });
     view = createSceneView({
+        L,
+        status,
         state,
         model,
         listPanel,
@@ -171,7 +178,6 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
             threeView,
             actions,
             jsonPanel,
-            status,
             persistDraft: draftStore.persistDraft,
         });
     bridge = createSceneBridge({

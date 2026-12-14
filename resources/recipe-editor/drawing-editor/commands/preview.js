@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { ArrayCommands, CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements, Pointer, Renderer, TransformCommands, Viewport } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { leaderPlacement } from '../geometry/leader.js';
@@ -10,6 +12,19 @@ const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line',
 
 // Renders the transient geometry of the active command. It is called from the
 // renderer between the document and the cursor overlay.
+/**
+ * @param {object} deps
+ * @param {Renderer} deps.renderer
+ * @param {Viewport} deps.viewport
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {Pointer} deps.pointer
+ * @param {Measurements} deps.measurements
+ * @param {CommandInputs} deps.inputs
+ * @param {TransformCommands} deps.transforms
+ * @param {ArrayCommands} deps.arrays
+ * @param {EntityGeometry} deps.entities
+ */
 export function createPreviewPainter({
     renderer,
     viewport,

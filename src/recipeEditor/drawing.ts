@@ -15,7 +15,7 @@ export interface InspectDrawingOptions {
 export interface EditDrawingOptions {
     mode: 'create' | 'edit';
     source?: string;
-    apply(dxf: string): Promise<RunResult>;
+    apply(dxf: string, signal?: AbortSignal): Promise<RunResult>;
 }
 
 async function nativeDrawingResources(extension: vscode.Uri) {
@@ -41,14 +41,19 @@ async function nativeDrawingResources(extension: vscode.Uri) {
 }
 
 export async function openDrawingEditor(extension: vscode.Uri, options: InspectDrawingOptions | EditDrawingOptions) {
+    const controller = new AbortController();
     let activeSource = options.source;
     const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
     const directory = () => (activeSource ? path.dirname(activeSource) : workspace);
     const read = async (source: string) => ({
         source: path.basename(source),
         ...(path.extname(source).toLowerCase() === '.json'
-            ? { document: JSON.parse(await readFile(source, 'utf8')) as unknown }
-            : { drawing: await readDrawingSource(extension.fsPath, source) }),
+            ? {
+                  document: JSON.parse(
+                      await readFile(source, { encoding: 'utf8', signal: controller.signal }),
+                  ) as unknown,
+              }
+            : { drawing: await readDrawingSource(extension.fsPath, source, controller.signal) }),
     });
     const title = t(
         options.mode === 'inspect'
@@ -84,11 +89,14 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                     });
                     if (options.source) {
                         busy = true;
+                        let error: string | undefined;
                         try {
                             post({ type: 'loaded', ...(await read(options.source)) });
+                        } catch (failure) {
+                            error = message(failure);
                         } finally {
                             busy = false;
-                            post({ type: 'open-finished' });
+                            post({ type: 'open-finished', error });
                         }
                     }
                     return;
@@ -99,13 +107,15 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                     return;
                 }
                 if (busy) {
-                    if (request.type === 'open') post({ type: 'open-finished' });
+                    if (request.type === 'open' || request.type === 'new') post({ type: 'open-finished' });
+                    if (request.type === 'save') post({ type: 'save-finished' });
                     if (request.type === 'apply') post({ type: 'apply-finished' });
                     return;
                 }
                 busy = true;
+                let error: string | undefined;
                 try {
-                    if (request.type === 'open' && options.mode !== 'inspect') {
+                    if ((request.type === 'open' || request.type === 'new') && options.mode !== 'inspect') {
                         if (request.dirty === true) {
                             const discard = t('Discard');
                             if (
@@ -116,6 +126,12 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                                 )) !== discard
                             )
                                 return;
+                        }
+                        if (disposed) return;
+                        if (request.type === 'new') {
+                            activeSource = undefined;
+                            post({ type: 'new-approved' });
+                            return;
                         }
                         const selected = await vscode.window.showOpenDialog({
                             defaultUri: vscode.Uri.file(directory()),
@@ -144,24 +160,31 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                         options.mode !== 'inspect' &&
                         typeof request.dxf === 'string'
                     ) {
-                        const result = await options.apply(request.dxf);
+                        const result = await options.apply(request.dxf, controller.signal);
                         if (result.status === 'ok') {
                             applied = result;
                             if (!disposed) panel.dispose();
                         } else {
-                            post({ type: 'apply-finished', error: result.error });
+                            error = result.error;
                         }
                     }
+                } catch (failure) {
+                    error = message(failure);
                 } finally {
                     busy = false;
-                    if (request.type === 'open') post({ type: 'open-finished' });
+                    if (!disposed) {
+                        if (request.type === 'open' || request.type === 'new') post({ type: 'open-finished', error });
+                        if (request.type === 'save') post({ type: 'save-finished', error });
+                        if (request.type === 'apply') post({ type: 'apply-finished', error });
+                    }
                 }
             } catch (error) {
-                post({ type: 'apply-finished', error: message(error) });
+                post({ type: 'open-finished', error: message(error) });
             }
         });
         panel.onDidDispose(() => {
             disposed = true;
+            controller.abort();
             subscription.dispose();
             resolve(applied);
         });

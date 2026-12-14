@@ -172,13 +172,13 @@ async function sceneEditor() {
     let savedState;
     let receive;
     startSceneEditor({
-        post: (value) => posted.push(value),
+        post: (value) => posted.push(structuredClone(value)),
         onMessage: (callback) => {
             receive = callback;
         },
         getState: () => savedState,
         setState: (value) => {
-            savedState = value;
+            savedState = structuredClone(value);
         },
     });
     assert.equal(typeof receive, 'function');
@@ -327,6 +327,15 @@ test('scene editor initializes, edits the scene, records history and posts file 
     const saved = editor.posted.at(-1);
     assert.equal(saved.type, 'save');
     assert.equal(saved.document.actions.length, 1);
+    assert.equal($('recipe-workspace').inert, true);
+    const beforeApply = editor.posted.length;
+    click('apply');
+    assert.equal(editor.posted.length, beforeApply);
+    editor.receive({ type: 'file-finished', id: saved.id + 1 });
+    assert.equal($('recipe-workspace').inert, true);
+    editor.receive({ type: 'saved', id: saved.id, snapshot: JSON.stringify(saved.document), path: '/tmp/saved.json' });
+    editor.receive({ type: 'file-finished', id: saved.id });
+    assert.equal($('recipe-workspace').inert, false);
 
     click('apply');
     const applied = editor.posted.at(-1);
@@ -360,8 +369,189 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.equal($('dirty').hidden, true);
 
     click('import-model');
-    assert.deepEqual(editor.posted.at(-1), { type: 'import-model' });
+    const imported = editor.posted.at(-1);
+    assert.equal(imported.type, 'import-model');
+    assert.equal($('recipe-workspace').inert, true);
     editor.receive({ type: 'model-imported', source: '/tmp/body.step' });
+    editor.receive({ type: 'file-finished', id: imported.id });
     assert.equal(editor.saved().document.objects.at(-1).source, '/tmp/body.step');
     assert.equal(editor.posted.at(-1).type, 'native-preview');
+});
+
+test('native preview is rebuilt after an existing body is renamed and after history travel', async () => {
+    const editor = await sceneEditor();
+    const $ = editor.element;
+    // Finish the preview from the previous test before opening a fresh document.
+    const previous = editor.posted.at(-1);
+    if (previous?.type === 'native-preview') editor.receive({ type: 'native-preview', id: previous.id, meshes: [] });
+    editor.receive({
+        type: 'loaded',
+        kind: 'scene',
+        document: {
+            version: 1,
+            objects: [{ name: 'Base', primitive: 'box', size: [10, 10, 10] }],
+            actions: [{ op: 'scale', object: 'Base', factor: 2 }],
+        },
+        errors: [],
+    });
+    const initial = editor.posted.at(-1);
+    assert.equal(initial.type, 'native-preview');
+    editor.receive({ type: 'native-preview', id: initial.id, meshes: [] });
+    $('item-list').children[0].events.click[0]({});
+    const name = $('form').children[0].children[1].querySelector('input');
+    name.value = 'Renamed';
+    name.events.change[0]();
+    const edited = editor.posted.at(-1);
+    assert.equal(edited.type, 'native-preview');
+    assert.equal(edited.document.actions[0].object, 'Renamed');
+    assert.equal(edited.document.objects[0].name, 'Renamed');
+    editor.receive({ type: 'native-preview', id: edited.id, meshes: [] });
+    $('delete').events.click[0]();
+    assert.equal(editor.saved().document.objects.length, 1);
+    assert.equal($('status').textContent, 'Remove dependent scene items first. Action 1: scale');
+    $('undo').events.click[0]();
+    const undone = editor.posted.at(-1);
+    assert.equal(undone.type, 'native-preview');
+    assert.equal(undone.document.objects[0].name, 'Base');
+    assert.equal(undone.document.actions[0].object, 'Base');
+    editor.receive({ type: 'native-preview', id: undone.id, meshes: [] });
+});
+
+test('group transform uses native preview even when no Three.js view exists', async () => {
+    const { createGroupTransform } = await import('../resources/recipe-editor/scene-editor/scene/group-transform.js');
+    const state = { objects: [{ name: 'A' }, { name: 'B' }], view3d: null };
+    const posted = [];
+    const transform = createGroupTransform({
+        state,
+        L: (key) => key,
+        model: { selectedIndices: () => [0, 1], bodyName: (body) => body.name },
+        nativePreview: { requestNativePreview: (value) => posted.push(value) },
+        status: (text) => assert.fail(text),
+    });
+    transform({ translate: [10, 0, 0], rotate: [['Z', 450]] });
+    assert.deepEqual(posted, [
+        {
+            action: {
+                op: 'group_transform',
+                selection: ['A', 'B'],
+                transform: { translate: [10, 0, 0], rotate: [['Z', 90]] },
+            },
+        },
+    ]);
+});
+
+test('editor validator accepts a group without pivot and rejects ambiguous history', () => {
+    const { validateEditorScene } = require('../out/recipeEditor/sceneTransform');
+    const recipe = {
+        version: 1,
+        objects: ['A', 'B'].map((name) => ({ name, primitive: 'box', size: [10, 10, 10] })),
+        actions: [{ op: 'group_transform', selection: ['A', 'B'], transform: { scale: 2 } }],
+    };
+    assert.deepEqual(validateEditorScene(recipe), []);
+    assert.ok(validateEditorScene({ ...recipe, actions: [{ ...recipe.actions[0], pivot: [1, null, 2] }] }).length);
+    assert.ok(
+        validateEditorScene({
+            ...recipe,
+            actions: [...recipe.actions, { op: 'resolve', object: 'A', from_step: 0, kind: 'face', indices: [1] }],
+        }).some((error) => error.includes('ambiguous')),
+    );
+});
+
+test('native group planning obtains an implicit pivot from real reported bounds', async () => {
+    const { resolveGroupTransforms } = require('../out/recipeEditor/sceneTransform');
+    const { validateScene } = require('../out/opCatalog');
+    const { readFile } = require('node:fs/promises');
+    const recipe = {
+        version: 1,
+        objects: ['A', 'B'].map((name) => ({ name, primitive: 'box', size: [10, 10, 10] })),
+        actions: [{ op: 'group_transform', selection: ['A', 'B'], transform: { scale: 2 } }],
+    };
+    let calls = 0;
+    const inspect = async (args) => {
+        const native = JSON.parse(await readFile(args.at(-1), 'utf8'));
+        assert.ok(!native.actions.some(({ op }) => op === 'group_transform'));
+        const positions = calls++ === 0 ? [0, 20] : [0, 0];
+        return {
+            objects: ['A', 'B'].map((name, i) => ({
+                name,
+                bounds: [
+                    [positions[i], positions[i] + 10],
+                    [0, 10],
+                    [0, 10],
+                ],
+            })),
+        };
+    };
+    const result = await resolveGroupTransforms(inspect, recipe, (document) =>
+        assert.deepEqual(validateScene(document), []),
+    );
+    assert.deepEqual(result.actions, [
+        { op: 'scale', object: 'A', factor: 2 },
+        { op: 'position', object: 'A', point: [-15, -5, -5] },
+        { op: 'scale', object: 'B', factor: 2 },
+        { op: 'position', object: 'B', point: [25, -5, -5] },
+    ]);
+    assert.equal(calls, 2);
+});
+
+test('explicit dependencies include copy results and prevent forward/history references', async () => {
+    const { renameBody, dependentItems, forwardReferences, changesHistoryIndices } =
+        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+    const state = {
+        objects: [{ name: 'A' }],
+        actions: [
+            { op: 'copy', object: 'A', name: 'B' },
+            { op: 'scale', object: 'B', factor: 2 },
+        ],
+    };
+    assert.equal(renameBody(state, state.actions[0], 'C'), true);
+    assert.equal(state.actions[1].object, 'C');
+    assert.deepEqual(dependentItems(state, [0], false), [{ kind: 'action', index: 1, name: 'scale' }]);
+    assert.deepEqual(forwardReferences(state.objects, state.actions), []);
+    assert.equal(forwardReferences(state.objects, [...state.actions].reverse()).length, 1);
+    assert.equal(renameBody(state, state.actions[0], 'A'), false);
+    const history = [...state.actions, { op: 'resolve', object: 'C', from_step: 0 }];
+    assert.equal(changesHistoryIndices(history, 0), true);
+    assert.equal(changesHistoryIndices(history, 3), false);
+});
+
+test('request watchdog warns only for an unresolved transaction', async () => {
+    const { createRequestWatchdog } = await import('../resources/recipe-editor/js/core/request-watchdog.js');
+    let warnings = 0;
+    const watch = createRequestWatchdog(() => warnings++, 5);
+    watch(true);
+    watch(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(warnings, 0);
+    watch(true);
+    watch(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(warnings, 1);
+    watch(false);
+});
+
+test('scene inspection fit shortcut accepts a key event dispatched on window', async () => {
+    const { bindSceneEvents } = await import('../resources/recipe-editor/scene-editor/ui/scene-events.js');
+    const original = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+    let keydown;
+    let fits = 0;
+    try {
+        globalThis.HTMLElement = Element;
+        globalThis.document = { getElementById: () => new Element(), querySelectorAll: () => [] };
+        globalThis.window = {
+            addEventListener: (name, listener) => {
+                if (name === 'keydown') keydown = listener;
+            },
+        };
+        bindSceneEvents({
+            state: { inspecting: true },
+            threeView: { fit3d: () => fits++ },
+            actions: { save() {} },
+            jsonPanel: { copyJson() {} },
+        });
+        keydown({ key: 'f', target: globalThis.window });
+        assert.equal(fits, 1);
+    } finally {
+        Object.assign(globalThis, original);
+    }
 });

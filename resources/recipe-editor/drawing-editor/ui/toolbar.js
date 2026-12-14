@@ -1,3 +1,4 @@
+// @ts-check
 import { element } from '../../js/core/dom.js';
 import { createToolButton } from '../../js/ui/tool-buttons.js';
 import { ICONS } from './icons.js';
@@ -5,6 +6,12 @@ import { snapButtons } from '../snapping/snap-index.js';
 import { L } from '../i18n.js';
 
 // Builds the drawing tool palette and exposes the active-command highlighting.
+/**
+ * @param {object} deps
+ * @param {typeof import("../commands/catalog.js").TOOL_GROUPS} deps.groups
+ * @param {(command: string) => void} deps.onActivate
+ * @param {(kind: string) => void} deps.onSnap
+ */
 export function createToolbar({ groups, onActivate, onSnap }) {
     function render() {
         const toolbox = element('drawing-tool-groups');
@@ -33,7 +40,7 @@ export function createToolbar({ groups, onActivate, onSnap }) {
     }
 
     function setActiveMode(mode) {
-        for (const button of document.querySelectorAll('[data-mode]'))
+        for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-mode]')))
             button.classList.toggle('active', button.dataset.mode === mode);
     }
 

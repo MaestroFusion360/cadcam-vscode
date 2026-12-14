@@ -1,3 +1,4 @@
+// @ts-check
 import { Geometry } from '../geometry/geometry.js';
 
 export const Snapping = (() => {
@@ -36,7 +37,8 @@ export const Snapping = (() => {
     class CircularArc extends Circle {
         constructor(center, radius, start_angle, end_angle) {
             super(center, radius);
-            Object.assign(this, { start_angle, end_angle });
+            this.start_angle = start_angle;
+            this.end_angle = end_angle;
         }
         point(a) {
             return [
@@ -121,7 +123,12 @@ export const Snapping = (() => {
         return points.filter((p) => [first, second].every((s) => !(s instanceof CircularArc) || s.contains(p)));
     }
     const overlaps = (a, b) => !(a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1]);
+    /** @template T */
     class SpatialIndex {
+        /**
+         * @param {Iterable<T>} values
+         * @param {(value: T) => readonly number[]} bounds
+         */
         constructor(values, bounds) {
             this.root = this.build(Array.from(values, (v, i) => [bounds(v), i, v]));
         }
@@ -151,6 +158,14 @@ export const Snapping = (() => {
             visit(this.root);
             return found.sort((a, b) => a[0] - b[0]).map((e) => e[1]);
         }
+        /**
+         * @param {readonly number[]} point
+         * @param {number} radius
+         * @param {(value: T) => readonly number[] | null} point_for
+         * @param {(value: T) => boolean} [accepts]
+         * @param {{ tie_key?: (value: T) => number }} [options]
+         * @returns {T | null}
+         */
         nearest(point, radius, point_for, accepts = () => true, { tie_key = () => 0 } = {}) {
             let best = null,
                 best_squared = radius * radius,
@@ -186,7 +201,12 @@ export const Snapping = (() => {
             return best;
         }
     }
+    /** @template T */
     class SpatialIndexGroup {
+        /**
+         * @param {Iterable<SpatialIndex<T>>} indexes
+         * @param {{ tie_key?: (value: T) => number }} [options]
+         */
         constructor(indexes, { tie_key = () => 0 } = {}) {
             this.indexes = [...indexes];
             this.tie_key = tie_key;

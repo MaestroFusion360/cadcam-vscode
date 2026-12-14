@@ -1,6 +1,16 @@
+// @ts-check
+/** @import { SceneModel, SceneState, SelectionModifiers } from '../types.js' */
+/** @import { Label } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 
 // Renders the ordered body/operation list and the scene-name autocomplete list.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {(index: number, modifiers?: SelectionModifiers) => void} deps.onSelect
+ */
 export function createListPanel({ state, L, model, onSelect }) {
     function renderList() {
         element('item-count').textContent = String(state.objects.length);
@@ -40,7 +50,11 @@ export function createListPanel({ state, L, model, onSelect }) {
                           ? L(definition.label)
                           : item.op || L('invalid object');
                 summary.textContent =
-                    item.op === 'group_transform' ? (item.selection ?? []).join(', ') : item.object || '';
+                    item.op === 'group_transform'
+                        ? Array.isArray(item.selection)
+                            ? item.selection.join(', ')
+                            : ''
+                        : item.object || '';
             }
             main.append(title, summary);
             li.append(number, main);

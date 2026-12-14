@@ -1,3 +1,10 @@
+// @ts-check
+
+/** @typedef {import('../types.js').SceneState} SceneState */
+
+/**
+ * @returns {SceneState}
+ */
 export function createEditorState() {
     return {
         labels: {},
@@ -23,6 +30,7 @@ export function createEditorState() {
         dirty: false,
         savedSnapshot: null,
         applyRequest: null,
+        fileRequest: null,
         topologyRequest: null,
         topologyReport: null,
         threeUri: '',
@@ -43,5 +51,5 @@ export function createEditorState() {
 
 export function createDomIdGenerator() {
     let uid = 0;
-    return (prefix) => `f-${prefix}-${(uid += 1)}`;
+    return (/** @type {string} */ prefix) => `f-${prefix}-${(uid += 1)}`;
 }

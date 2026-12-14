@@ -1,7 +1,27 @@
-import { element } from '../../js/core/dom.js';
+// @ts-check
+/** @import { BooleanPanel, Dialogs, JsonPanel, NativePreviewController, SceneActions, SceneCommands, SceneHistory, SceneState, SceneView, ThreeView } from '../types.js' */
+/** @import { Label } from '../../types.js' */
+/** @import { SceneBridge } from '../../js/core/messages.js' */
+import { element, inputField } from '../../js/core/dom.js';
 import { setTab } from './tabs.js';
 
 // Wires every scene-editor DOM control, including the shared keyboard map.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneBridge["post"]} deps.post
+ * @param {Label} deps.L
+ * @param {SceneHistory} deps.history
+ * @param {SceneCommands} deps.commands
+ * @param {SceneView} deps.view
+ * @param {BooleanPanel} deps.booleanPanel
+ * @param {NativePreviewController} deps.nativePreview
+ * @param {Dialogs} deps.dialogs
+ * @param {ThreeView} deps.threeView
+ * @param {SceneActions} deps.actions
+ * @param {JsonPanel} deps.jsonPanel
+ * @param {() => void} deps.persistDraft
+ */
 export function bindSceneEvents({
     state,
     post,
@@ -15,10 +35,9 @@ export function bindSceneEvents({
     threeView,
     actions,
     jsonPanel,
-    status,
     persistDraft,
 }) {
-    for (const button of document.querySelectorAll('[data-tab]')) {
+    for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-tab]'))) {
         button.addEventListener('click', () => setTab(state, button.dataset.tab));
     }
     if (state.inspecting) {
@@ -27,7 +46,11 @@ export function bindSceneEvents({
         element('copy-json').addEventListener('click', jsonPanel.copyJson);
         element('cancel').addEventListener('click', () => post({ type: 'cancel' }));
         window.addEventListener('keydown', (event) => {
-            if (event.key.toLowerCase() === 'f' && !event.target.matches('input, textarea, select')) threeView.fit3d();
+            if (
+                event.key.toLowerCase() === 'f' &&
+                !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select'))
+            )
+                threeView.fit3d();
             if (event.key.toLowerCase() === 's' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 actions.save();
@@ -37,7 +60,7 @@ export function bindSceneEvents({
     }
     element('new').addEventListener('click', actions.newScene);
     element('open').addEventListener('click', actions.openRecipe);
-    element('import-model').addEventListener('click', () => post({ type: 'import-model' }));
+    element('import-model').addEventListener('click', actions.importModel);
     element('save').addEventListener('click', actions.save);
     element('select').addEventListener('click', () => {
         if (state.booleanEdit) booleanPanel.closeBoolean();
@@ -48,16 +71,17 @@ export function bindSceneEvents({
     element('copySel').addEventListener('click', commands.copySelected);
     element('pasteSel').addEventListener('click', commands.pasteSelected);
     element('fit').addEventListener('click', threeView.fit3d);
-    for (const button of document.querySelectorAll('[data-boolean]'))
+    for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-boolean]')))
         button.addEventListener('click', () => booleanPanel.openBoolean(button.dataset.boolean));
     for (const [id, key] of [
         ['boolean-operation', 'operation'],
         ['boolean-base', 'base'],
         ['boolean-tool', 'tool'],
     ]) {
-        element(id).addEventListener('change', (event) => {
+        const field = inputField(id);
+        field.addEventListener('change', () => {
             if (!state.booleanEdit) return;
-            state.booleanEdit[key] = event.target.value;
+            state.booleanEdit[key] = String(field.value);
             booleanPanel.renderBooleanPanel();
             view.updateButtons();
             threeView.sync3d();
@@ -87,6 +111,10 @@ export function bindSceneEvents({
     window.addEventListener('beforeunload', persistDraft);
 
     function onKeyDown(event) {
+        if (state.fileRequest || state.applyRequest) {
+            event.preventDefault();
+            return;
+        }
         if (event.key === 'Escape') {
             if (!element('confirm').hidden) dialogs.closeConfirm(false);
             else if (state.booleanEdit) booleanPanel.closeBoolean();
@@ -105,11 +133,18 @@ export function bindSceneEvents({
             target instanceof HTMLTextAreaElement ||
             target instanceof HTMLSelectElement ||
             (target instanceof HTMLElement && target.isContentEditable);
-        if (typing) return;
+        if (typing || event.defaultPrevented) return;
+        if (
+            ['BUTTON', 'A'].includes(target instanceof HTMLElement ? target.tagName : '') &&
+            ['Delete', 'Backspace'].includes(event.key)
+        )
+            return;
         const key = event.key.toLowerCase();
         if (event.ctrlKey || event.metaKey) {
-            if (key === 'z') event.shiftKey ? history.redo() : history.undo();
-            else if (key === 'y') history.redo();
+            if (key === 'z') {
+                if (event.shiftKey) history.redo();
+                else history.undo();
+            } else if (key === 'y') history.redo();
             else if (key === 's') actions.save();
             else if (key === 'o') actions.openRecipe();
             else if (key === 'n') actions.newScene();

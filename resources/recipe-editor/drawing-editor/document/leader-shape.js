@@ -1,3 +1,4 @@
+// @ts-check
 import { Geometry as G } from '../geometry/geometry.js';
 import { leaderParts } from '../geometry/leader.js';
 import { toUnit } from '../../js/core/math.js';
@@ -6,6 +7,9 @@ import { L } from '../i18n.js';
 const { add, sub } = G;
 
 // Converts a stored leader into the drawable lines, arrowhead and text box.
+/**
+ * @param {import("../types.js").LeaderShape} entity
+ */
 export function leaderDrawing(entity) {
     if (entity.arrowLength === undefined) {
         return {

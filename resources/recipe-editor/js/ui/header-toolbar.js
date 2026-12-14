@@ -1,3 +1,4 @@
+// @ts-check
 import { element } from '../core/dom.js';
 import { addControlIcon } from './control-icons.js';
 import { transformIcons } from './transform-icons.js';

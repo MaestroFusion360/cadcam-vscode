@@ -1,5 +1,19 @@
+// @ts-check
+/** @import { NativePreviewController, SceneModel, SceneState } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
 // Applies a transformation about the centre of the selected bodies.
-export function createGroupTransform({ state, L, model, history, status }) {
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {NativePreviewController} deps.nativePreview
+ * @param {Status} deps.status
+ */
+export function createGroupTransform({ state, L, model, nativePreview, status }) {
+    /**
+     * @param {import("../types.js").SolidTransform} transform
+     */
     return function applyGroupTransform(transform) {
         if (state.applyRequest || state.nativePreviewRequest) return;
         const { translate = [0, 0, 0], rotate = [], scale = 1, mirror } = transform;
@@ -17,26 +31,17 @@ export function createGroupTransform({ state, L, model, history, status }) {
         }
         const indices = model.selectedIndices();
         const selection = indices.map((index) => model.bodyName(state.objects[index]));
-        const view = state.view3d;
-        const bounds = view && new view.THREE.Box3();
-        if (bounds) {
-            const names = model.groupBodyNames(selection);
-            for (const mesh of view.group.children) {
-                if (names.has(mesh.name)) bounds.expandByObject(mesh, true);
-            }
-        }
-        if (!bounds || bounds.isEmpty()) {
-            status(L('The selected bodies are not available in the 3D view.'), 'error');
+        if (selection.length < 2 || new Set(selection).size !== selection.length || selection.some((name) => !name)) {
+            status(L('Select at least two bodies to transform.'), 'error');
             return;
         }
-        const pivot = bounds.getCenter(new view.THREE.Vector3()).toArray();
-        const action = {
-            op: 'group_transform',
-            selection,
-            pivot,
-            transform: { ...transform, rotate: rotate.map(([axis, angle]) => [axis, angle % 360]) },
-        };
-        history.commit(() => state.actions.push(action), state.selected, null, indices);
-        status(L('Group transformed.'), 'ok');
+        // MiniCAD calculates the centre from actual bodies, not tessellated meshes.
+        nativePreview.requestNativePreview({
+            action: {
+                op: 'group_transform',
+                selection,
+                transform: { ...transform, rotate: rotate.map(([axis, angle]) => [axis, angle % 360]) },
+            },
+        });
     };
 }

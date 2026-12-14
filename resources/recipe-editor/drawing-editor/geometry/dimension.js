@@ -1,3 +1,4 @@
+// @ts-check
 import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
 import { annotationData } from '../document/annotation-data.js';
@@ -6,6 +7,12 @@ import { encodeMText } from './text.js';
 // MiniCAD app/ui/settings/annotation_defaults.py and app/ui/operations/dimensions.py.
 export const dimensionDefaults = { height: 5, arrowSize: 1.25, arrowWidth: 1.25 / 3, decimals: 2 };
 
+/**
+ * @param {string} format
+ * @param {number} [upper]
+ * @param {number} [lower]
+ * @returns {import("../types.js").DimensionTolerance}
+ */
 export function dimensionTolerance(format, upper, lower) {
     if (format === 'none') return { format, upper: 0, lower: 0 };
     if (format === 'symmetric') lower = -upper;
@@ -20,6 +27,11 @@ export function dimensionTolerance(format, upper, lower) {
     return { format, upper: upper || 0, lower: lower || 0 };
 }
 
+/**
+ * @param {import("../types.js").DxfTag[]} tags
+ * @param {(code: number) => string | undefined} value
+ * @returns {Extract<import("../types.js").Shape, {kind: "dimension"}> | undefined}
+ */
 export function linearDimensionFromDxf(tags, value) {
     const flag = Number(value(70)) & 127;
     const rotation = G.mod(Number(value(50) ?? 0), 180);
@@ -46,6 +58,10 @@ export function linearDimensionFromDxf(tags, value) {
             options.get(78) !== 8)
     )
         return;
+    /**
+     * @param {number} code
+     * @returns {import("../../types.js").Point2}
+     */
     const point = (code) => [Number(value(code)), Number(value(code + 10))];
     const a = point(13);
     const b = point(14);

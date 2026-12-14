@@ -1,0 +1,26 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "types": [],
+        "allowJs": true,
+        "checkJs": true,
+        "noEmit": true,
+        "useUnknownInCatchVariables": true,
+        "forceConsistentCasingInFileNames": true
+    },
+    "include": [
+        "resources/recipe-editor/**/*.js",
+        "resources/recipe-editor/**/*.mjs",
+        "resources/recipe-editor/**/*.d.ts"
+    ],
+    "exclude": [
+        "resources/recipe-editor/**/vendor/**",
+        "resources/recipe-editor/**/*.min.js",
+        "resources/recipe-editor/**/*.min.mjs",
+        "resources/recipe-editor/**/*.bundle.js",
+        "resources/recipe-editor/**/*.bundle.mjs"
+    ]
+}

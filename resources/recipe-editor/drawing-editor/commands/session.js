@@ -1,23 +1,35 @@
+// @ts-check
 // Mutable state of the currently running command. It is deliberately small:
 // the document, selection and history live in the drawing store.
 export function createCommandSession() {
     let mode = 'Select';
+    /** @type {import("../../types.js").Point2[]} */
     let points = [];
+    /** @type {import("../types.js").DrawingHit[]} */
     let picks = [];
+    /** @type {import("../types.js").TextDraft | undefined} */
     let textDraft;
+    /** @type {import("../types.js").DimensionTolerance | undefined} */
     let dimensionOptions;
+    /** @type {number | undefined} */
     let toleranceTarget;
 
     return {
         get dimensionOptions() {
             return dimensionOptions;
         },
+        /**
+         * @param {import("../types.js").DimensionTolerance | undefined} value
+         */
         set dimensionOptions(value) {
             dimensionOptions = value;
         },
         get mode() {
             return mode;
         },
+        /**
+         * @param {string} value
+         */
         set mode(value) {
             mode = value;
         },
@@ -30,12 +42,18 @@ export function createCommandSession() {
         get textDraft() {
             return textDraft;
         },
+        /**
+         * @param {import("../types.js").TextDraft | undefined} value
+         */
         set textDraft(value) {
             textDraft = value;
         },
         get toleranceTarget() {
             return toleranceTarget;
         },
+        /**
+         * @param {number | undefined} value
+         */
         set toleranceTarget(value) {
             toleranceTarget = value;
         },
@@ -48,9 +66,15 @@ export function createCommandSession() {
         resetPoints() {
             points = [];
         },
+        /**
+         * @param {import("../types.js").DrawingHit[]} value
+         */
         setPicks(value) {
             picks = value;
         },
+        /**
+         * @param {import("../../types.js").Point2[]} value
+         */
         setPoints(value) {
             points = value;
         },

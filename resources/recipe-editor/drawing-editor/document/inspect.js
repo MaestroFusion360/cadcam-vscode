@@ -1,4 +1,11 @@
+// @ts-check
+/** @import { DrawingStore, EntityGeometry } from '../types.js' */
 // Summarizes the editable document for the webview's inspection mode.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {EntityGeometry} deps.entities
+ */
 export function createInspector({ store, entities }) {
     function inspectDocument() {
         const documentEntities = store.entities();
@@ -35,6 +42,9 @@ export function createInspector({ store, entities }) {
                         bbox: shape.bounds(),
                     };
                 }),
+            ...(retained.some((item) => item.incomplete)
+                ? { incomplete_references: retained.filter((item) => item.incomplete).length }
+                : {}),
             ...(retained.length ? { retained_entities: [...new Set(retained.map(({ type }) => type))] } : {}),
         };
     }

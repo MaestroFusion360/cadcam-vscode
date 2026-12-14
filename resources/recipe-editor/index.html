@@ -8,7 +8,7 @@
     {{styles}}
 </head>
 <body class="recipe-shell" data-editor="{{editor}}">
-    <header class="recipe-header">
+    <header id="recipe-header" class="recipe-header">
         <div class="recipe-heading">
             <span class="recipe-mark" aria-hidden="true">◈</span>
             <span id="mode-title">{{title}}</span>
@@ -21,7 +21,7 @@
             {{actions}}
         </div>
     </header>
-    <main class="recipe-workspace">
+    <main id="recipe-workspace" class="recipe-workspace">
         <aside class="recipe-panel recipe-panel-left {{leftClass}}" {{leftAttributes}}>
             {{left}}
         </aside>

@@ -1,6 +1,10 @@
+// @ts-check
 import { L } from '../i18n.js';
 export const annotationApp = 'MINICAD_ANNOTATION';
 
+/**
+ * @param {import("../types.js").DxfTag[]} tags
+ */
 export function annotationData(tags) {
     const start = tags.findIndex(([code, value]) => code === 1001 && value.trim() === annotationApp);
     if (start === -1) return;
@@ -14,11 +18,19 @@ export function annotationData(tags) {
     }
 }
 
+/**
+ * @param {string} kind
+ * @param {object} parameters
+ * @returns {import("../types.js").DxfTag[]}
+ */
 export function annotationTags(kind, parameters) {
     const json = JSON.stringify({ kind, parameters, version: 1 }).replace(
-        /[^\x00-\x7f]/g,
+        /[\u0080-\uffff]/g,
         (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
     );
     if (json.length > 12000) throw Error(L('Annotation text is too long'));
-    return [[1001, annotationApp], ...json.match(/.{1,240}/g).map((chunk) => [1000, chunk])];
+    return [
+        [1001, annotationApp],
+        ...json.match(/.{1,240}/g).map((chunk) => /** @type {import('../types.js').DxfTag} */ ([1000, chunk])),
+    ];
 }

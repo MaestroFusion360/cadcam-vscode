@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { magnitude, vectorAngle } from '../../js/core/math.js';
@@ -12,6 +14,16 @@ const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Ta
 
 // Curve and annotation editing that does not depend on the interactive pick
 // loop. Every operation mutates the document through the store.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {CommandInputs} deps.inputs
+ * @param {Measurements} deps.measurements
+ * @param {EntityGeometry} deps.entities
+ * @param {() => string} deps.getActiveLayer
+ * @param {(text?: string) => void} deps.finish
+ */
 export function createEditingCommands({ store, session, inputs, measurements, entities, getActiveLayer, finish }) {
     const { contour, contourEntity, makeCircle, nearestSegment, segmentEntity, segments } = entities;
 
@@ -25,7 +37,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         if (junctions.length || dropped) throw Error(L('Select one chain without branches or zero-length segments'));
         const joined =
             contours.length === 2 && contours.every((item) => !item.closed)
-                ? G.join_open_corner(...contours)
+                ? G.join_open_corner(contours[0], contours[1])
                 : contours.length === 1
                   ? contours[0]
                   : undefined;
@@ -211,7 +223,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             radius: arc?.radius,
         });
         if (!points) throw Error(L('Invalid reference'));
-        store.change(() => store.put(segmentEntity(new G.Segment(...points)), getActiveLayer()));
+        store.change(() => store.put(segmentEntity(new G.Segment(points[0], points[1])), getActiveLayer()));
         finish(L('Line created'));
     }
 

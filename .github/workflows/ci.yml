@@ -71,7 +71,7 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
-            - name: Run static checks
+            - name: Run host and Recipe Editor static checks
               run: npm run check
 
             - name: Run unit tests
@@ -131,6 +131,9 @@ jobs:
                   vsix="$(ls dist/*.vsix)"
                   entries="$(unzip -Z1 "$vsix")"
                   grep -Fxq 'extension/out/extension.js' <<< "$entries"
+                  grep -Fxq 'extension/out/recipe-editor/app.js' <<< "$entries"
+                  grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"
+                  grep -Fxq 'extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs' <<< "$entries"
                   grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
                   grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
                   grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/viewer\.js$' <<< "$entries"
@@ -210,6 +213,9 @@ jobs:
                   vsix="dist/cadcam-vscode-${GITHUB_REF_NAME#v}.vsix"
                   entries="$(unzip -Z1 "$vsix")"
                   grep -Fxq 'extension/out/extension.js' <<< "$entries"
+                  grep -Fxq 'extension/out/recipe-editor/app.js' <<< "$entries"
+                  grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"
+                  grep -Fxq 'extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs' <<< "$entries"
                   grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
                   grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
                   grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/viewer.js' <<< "$entries"

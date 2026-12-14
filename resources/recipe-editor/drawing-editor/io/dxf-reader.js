@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { EntityGeometry } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
@@ -9,15 +11,37 @@ import { magnitude, rotate, vectorAngle } from '../../js/core/math.js';
 const { add, mod, radians, sub, mul, dot, cross, dist, TAU } = G;
 
 // Converts DXF records into editable entities and read-only reference paths.
+/**
+ * @param {object} deps
+ * @param {EntityGeometry} deps.entities
+ */
 export function createDxfReader({ entities }) {
     const { contour, contourEntity, makeArc, makeCircle, outlines, segmentEntity, segments, transform } = entities;
 
+    /**
+     * @param {import("../types.js").DxfRecord} record
+     * @returns {import("../types.js").Shape | undefined}
+     */
     function dxfShape(record) {
         const type = record.type;
         const tags = record.tags;
+        /** @type {<T>(code: number, fallback?: T) => string | T | undefined} */
         const get = (code, fallback) => tagValue(tags, code) ?? fallback;
         const num = (code, fallback = 0) => Number(get(code, fallback));
+        /** @type {(code: number) => import("../../types.js").Point2} */
         const point = (code) => [num(code), num(code + 10)];
+        // Only XY geometry can round-trip through the editor's 2D model. Keep
+        // unsupported extrusion/elevation/Z coordinates in their original records.
+        if (
+            num(210) !== 0 ||
+            num(220) !== 0 ||
+            num(230, 1) !== 1 ||
+            num(39) !== 0 ||
+            (type === 'LWPOLYLINE' && num(38) !== 0) ||
+            tags.some(([code, value]) => code >= 30 && code <= 37 && Number(value) !== 0)
+        )
+            return;
+        /** @type {import("../types.js").Shape | undefined} */
         let entity;
         if (type === 'LINE') entity = segmentEntity(new G.Segment(point(10), point(11)));
         else if (type === 'DIMENSION') entity = linearDimensionFromDxf(tags, get);
@@ -69,6 +93,7 @@ export function createDxfReader({ entities }) {
         else if (type === 'ELLIPSE' && Math.abs(num(42) - num(41) - TAU) < 1e-5)
             entity = { kind: 'ellipse', center: point(10), major: point(11), ratio: num(40) };
         else if (type === 'SPLINE' && num(71) === 3 && !(num(70) & 7)) {
+            /** @type {import("../../types.js").Point2[]} */
             const points = [];
             for (const [code, value] of tags) {
                 if (code === 10) points.push([Number(value), 0]);
@@ -142,11 +167,30 @@ export function createDxfReader({ entities }) {
                     solid: !!num(70),
                 };
         }
+        if (entity?.kind === 'point' && !entity.p.every(Number.isFinite)) return;
+        if (
+            entity?.kind === 'text' &&
+            (![...entity.p, entity.height, entity.width, entity.angle].every(Number.isFinite) || entity.height <= 0)
+        )
+            return;
+        if (
+            entity?.kind === 'ellipse' &&
+            (![...entity.center, ...entity.major, entity.ratio].every(Number.isFinite) ||
+                magnitude(entity.major) <= G.TOL ||
+                entity.ratio <= 0 ||
+                entity.ratio > 1)
+        )
+            return;
+        if (entity?.kind === 'spline' && (entity.points.length < 4 || !entity.points.flat().every(Number.isFinite)))
+            return;
         if (entity?.vertices && [...contour(entity).segments()].some((segment) => G.segment_length(segment) < 1e-8))
             return undefined;
         return entity;
     }
 
+    /**
+     * @param {import("../types.js").DxfRecord} record
+     */
     function readShape(record) {
         try {
             return dxfShape(record);
@@ -156,16 +200,30 @@ export function createDxfReader({ entities }) {
         }
     }
 
+    /**
+     * @param {ReturnType<typeof import("../document/dxf-document.js").readDxfDocument>} source
+     * @param {import("../types.js").DxfRecord} record
+     * @returns {import("../types.js").DrawingReference | undefined}
+     */
     function referenceDrawing(source, record) {
         const paths = [];
         const texts = [];
         const snapShapes = [];
         const noTransform = (point) => point;
+        const limit = 100000;
+        let remaining = limit;
+        const exhausted = Symbol('Reference expansion limit');
+        const consume = (count = 1) => {
+            remaining -= count;
+            if (remaining < 0) throw exhausted;
+        };
         function trace(item, project, inheritedLayer, ancestors = new Set()) {
+            consume();
             const { type, tags } = item;
             const layerTag = tagValue(tags, 8)?.trim();
             const layer = layerTag && layerTag !== '0' ? layerTag : inheritedLayer;
             const num = (code, fallback = 0) => Number(tagValue(tags, code) ?? fallback);
+            /** @type {(code: number) => import("../../types.js").Point2} */
             const point = (code) => [num(code), num(code + 10)];
             if (type === 'INSERT' || type === 'DIMENSION') {
                 const name = tagValue(tags, 2)?.trim().toUpperCase();
@@ -178,9 +236,12 @@ export function createDxfReader({ entities }) {
                 const rotation = type === 'INSERT' ? radians(num(50)) : 0;
                 const columns = type === 'INSERT' ? Math.max(1, num(70, 1)) : 1;
                 const rows = type === 'INSERT' ? Math.max(1, num(71, 1)) : 1;
+                if (!Number.isSafeInteger(rows) || !Number.isSafeInteger(columns)) throw exhausted;
                 for (let row = 0; row < rows; row += 1) {
                     for (let column = 0; column < columns; column += 1) {
+                        consume();
                         const offset = [column * num(44), row * num(45)];
+                        /** @type {import("../../types.js").PointMap} */
                         const position = ([x, y]) =>
                             project(
                                 add(
@@ -239,7 +300,13 @@ export function createDxfReader({ entities }) {
             for (const points of outlines(shape)) paths.push(points.map(project));
         }
         const layer = tagValue(record.tags, 8)?.trim() || '0';
-        trace(record, noTransform, layer);
+        try {
+            trace(record, noTransform, layer);
+        } catch (error) {
+            if (error === exhausted)
+                return { kind: 'reference', layer, paths, texts, snapShapes: [], incomplete: true };
+            throw error;
+        }
         if (!paths.length && !texts.length) return undefined;
         return { kind: 'reference', layer, paths, texts, snapShapes };
     }

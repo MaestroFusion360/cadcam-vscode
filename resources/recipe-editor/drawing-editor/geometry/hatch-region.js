@@ -1,3 +1,4 @@
+// @ts-check
 // Port of the line/arc face construction in MiniCAD app/core/geometry/regions.py.
 import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
@@ -110,7 +111,9 @@ function boundedFaces(segments) {
     return faces;
 }
 
-function containsPoint(contour, [x, y]) {
+/** @param {readonly number[]} point */
+function containsPoint(contour, point) {
+    const [x, y] = point;
     let winding = 0;
     for (const segment of contour.segments()) {
         if (Math.abs(segment.bulge) <= 1e-12) {
@@ -135,6 +138,10 @@ function containsPoint(contour, [x, y]) {
     return winding !== 0;
 }
 
+/**
+ * @param {InstanceType<typeof G.Segment>[]} segments
+ * @param {readonly number[]} point
+ */
 export function hatchRegion(segments, point) {
     const faces = boundedFaces(segments);
     const containing = faces

@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { DrawingStore, EntityGeometry } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionDefaults, dimensionParts, dimensionTolerance } from '../geometry/dimension.js';
@@ -12,6 +14,11 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 
 // Serializes the editable document as a DXF drawing. Geometry helpers and
 // block generation mirror the MiniCAD writer so native files round-trip.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {EntityGeometry} deps.entities
+ */
 export function createDxfWriter({ store, entities }) {
     const { contour, segmentEntity, segments } = entities;
 
@@ -22,6 +29,7 @@ export function createDxfWriter({ store, entities }) {
                 .map((entity, index) => [
                     entity,
                     {
+                        owner: undefined,
                         name: (entity.kind === 'dimension' ? '*D' : 'MC_MACRO_LEADER_') + (index + 1),
                         parts: entity.kind === 'dimension' ? dimensionParts(entity) : leaderDrawing(entity),
                     },
@@ -131,7 +139,11 @@ export function createDxfWriter({ store, entities }) {
                     [42, parts.measured],
                     [
                         1,
-                        tolerance.format !== 'none' || entity.annotation ? parts.text.rawText : entity.override || '<>',
+                        tolerance.format !== 'none' || entity.annotation
+                            ? 'rawText' in parts.text
+                                ? parts.text.rawText
+                                : undefined
+                            : entity.override || '<>',
                     ],
                     [100, 'AcDbAlignedDimension'],
                 );
@@ -342,7 +354,7 @@ export function createDxfWriter({ store, entities }) {
                 );
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
-                parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(...line)), '0', owner));
+                parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(line[0], line[1])), '0', owner));
                 if (entity.kind === 'dimension') parts.arrows.forEach((head) => emitTriangle(head, '0', owner));
                 else emitLeader(parts, entity, owner);
                 emit({ kind: 'text', ...parts.text }, '0', owner);

@@ -1,3 +1,4 @@
+// @ts-check
 import { L, template } from '../i18n.js';
 import { Geometry } from './geometry.js';
 
@@ -38,7 +39,11 @@ export const Construction = (() => {
         atan2 = Math.atan2;
     class ConstructionParameters {
         constructor({ value = 0, start_angle = 0, sweep = 0, side = 1, count = 6 } = {}) {
-            Object.assign(this, { value, start_angle, sweep, side, count });
+            this.value = value;
+            this.start_angle = start_angle;
+            this.sweep = sweep;
+            this.side = side;
+            this.count = count;
             Object.freeze(this);
         }
     }
@@ -69,7 +74,7 @@ export const Construction = (() => {
         point,
         start,
         fixed,
-        { has_origin, length = 0, value = 0, width = 0, height = 0, direction = 0, diameter = false } = {},
+        { has_origin = false, length = 0, value = 0, width = 0, height = 0, direction = 0, diameter = false } = {},
     ) {
         const has = (k) => fixed.has(k),
             [x, y] = start;
@@ -123,6 +128,12 @@ export const Construction = (() => {
         }
         return { length: hypot(dx, dy), value: degrees(atan2(dy, dx)) };
     }
+    /**
+     * @param {string} mode
+     * @param {import("../../types.js").Point2} point
+     * @param {number} length
+     * @returns {[import("../../types.js").Point2, import("../../types.js").Point2]}
+     */
     function reference_line_points(mode, point, length, { direction = null, center = null, radius = null } = {}) {
         if (
             !['Tangent line', 'Parallel line', 'Perpendicular line'].includes(mode) ||
@@ -143,6 +154,11 @@ export const Construction = (() => {
         if (!Number.isFinite(s) || s <= TOL) fail('Select a nonzero straight line');
         return [point, [point[0] + (direction[0] * length) / s, point[1] + (direction[1] * length) / s]];
     }
+    /**
+     * @param {string} mode
+     * @param {import("../../types.js").Point2[]} points
+     * @returns {import("../types.js").EntitySpec}
+     */
     function geometry_spec(mode, points, parameters = new ConstructionParameters(), closed = false) {
         if (!points.length || !points.flat().every(Number.isFinite)) fail('Coordinates must be finite');
         let a = points[0],
@@ -164,6 +180,7 @@ export const Construction = (() => {
             const perp = [-dy / r, dx / r],
                 other = Math.abs((s[0] - c[0]) * perp[0] + (s[1] - c[1]) * perp[1]);
             if (other <= TOL) fail('Ellipse axes must have nonzero length');
+            /** @type {[import("../../types.js").Point2, number]} */
             const [major, ratio] = r >= other ? [[dx, dy], other / r] : [[perp[0] * other, perp[1] * other], r / other];
             return ['ELLIPSE', [c, major, ratio]];
         }
@@ -193,10 +210,14 @@ export const Construction = (() => {
             return [
                 'LWPOLYLINE',
                 [
-                    Array.from({ length: n }, (_, i) => [
-                        a[0] + r * cos(angle + (i * TAU) / n),
-                        a[1] + r * sin(angle + (i * TAU) / n),
-                    ]),
+                    Array.from(
+                        { length: n },
+                        (_, i) =>
+                            /** @type {import("../../types.js").Point2} */ ([
+                                a[0] + r * cos(angle + (i * TAU) / n),
+                                a[1] + r * sin(angle + (i * TAU) / n),
+                            ]),
+                    ),
                     true,
                 ],
             ];
@@ -215,8 +236,8 @@ export const Construction = (() => {
         if (mode === 'Circle 3 points' || mode === 'Arc 3 points') {
             if (points.length !== 3) fail('Three points are required');
             return mode === 'Circle 3 points'
-                ? ['CIRCLE', circle_three_points(...points)]
-                : ['ARC', circular_arc_three_points(...points)];
+                ? ['CIRCLE', circle_three_points(points[0], points[1], points[2])]
+                : ['ARC', circular_arc_three_points(points[0], points[1], points[2])];
         }
         if (mode === 'Arc 2 points + R') {
             if (parameters.value <= TOL) fail('Radius must be positive');

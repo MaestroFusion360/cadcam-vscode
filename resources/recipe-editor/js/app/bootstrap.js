@@ -1,11 +1,22 @@
+// @ts-check
 import { createWebviewBridge } from '../core/webview.js';
 
 const start = {
-    drawing: async (bridge) =>
-        (await import('../../drawing-editor/vscode/editor-adapter.js')).startDrawingEditor(bridge),
-    scene: async (bridge) => (await import('../../scene-editor/app.js')).startSceneEditor(bridge),
+    drawing: async () => {
+        const { startDrawingEditor } = await import('../../drawing-editor/vscode/editor-adapter.js');
+        /** @type {import('../core/messages.js').DrawingBridge} */
+        const bridge = createWebviewBridge();
+        startDrawingEditor(bridge);
+        bridge.post({ type: 'ready' });
+    },
+    scene: async () => {
+        const { startSceneEditor } = await import('../../scene-editor/app.js');
+        /** @type {import('../core/messages.js').SceneBridge} */
+        const bridge = createWebviewBridge();
+        startSceneEditor(bridge);
+        bridge.post({ type: 'ready' });
+    },
 };
 
-const bridge = createWebviewBridge();
-await start[document.body.dataset.editor](bridge);
-bridge.post({ type: 'ready' });
+const editor = document.body.dataset.editor;
+if (editor === 'drawing' || editor === 'scene') await start[editor]();

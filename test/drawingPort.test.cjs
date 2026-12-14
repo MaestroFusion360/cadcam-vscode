@@ -983,3 +983,215 @@ test('a failed drawing transaction restores the document, selection and next ent
     store.travel(true);
     assert.equal(store.entities().length, 0);
 });
+
+test('drawing dirty tracks the saved history state and rejects nonfinite mutations', async () => {
+    const { createDrawingStore } = await import(port + 'document/document-store.js');
+    const store = createDrawingStore();
+    store.change(() => store.put(line([0, 0], [1, 0]), '0'));
+    assert.equal(store.dirty, true);
+    store.markSaved();
+    assert.equal(store.dirty, false);
+    store.travel(true);
+    assert.equal(store.dirty, true);
+    store.travel(false);
+    assert.equal(store.dirty, false);
+    assert.throws(
+        () =>
+            store.change(() => {
+                store.entities()[0].vertices[0][0] = Infinity;
+            }),
+        /Invalid document/,
+    );
+    assert.equal(store.entities()[0].vertices[0][0], 0);
+    assert.equal(store.dirty, false);
+    assert.throws(() => store.change(() => store.put({ kind: 'point', p: [NaN, 0] }, '0')), /Invalid document/);
+});
+
+test('changing a line bulge changes the exported DXF entity type', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [10, 0])]);
+    ui.click('all');
+    let input = ui.element('properties').children[2].children[3];
+    input.value = '0.5';
+    input.onchange();
+    assert.equal(ui.document().entities[0].kind, 'arc');
+    const arc = ui.exportDXF();
+    ui.openDXF(arc);
+    assert.equal(ui.document().entities[0].kind, 'arc');
+    assert.ok(Math.abs(ui.document().entities[0].vertices[0][2] - 0.5) < 1e-8);
+    ui.click('all');
+    input = ui.element('properties').children[2].children[3];
+    input.value = '0';
+    input.onchange();
+    assert.equal(ui.document().entities[0].kind, 'line');
+    assert.doesNotThrow(ui.exportDXF);
+});
+
+test('non-planar DXF entities are preserved instead of flattened', async () => {
+    const ui = await browserPort();
+    const source = [
+        '0',
+        'SECTION',
+        '2',
+        'ENTITIES',
+        '0',
+        'LINE',
+        '8',
+        '0',
+        '10',
+        '0',
+        '20',
+        '0',
+        '30',
+        '10',
+        '11',
+        '10',
+        '21',
+        '0',
+        '31',
+        '20',
+        '0',
+        'ENDSEC',
+        '0',
+        'EOF',
+        '',
+    ].join('\n');
+    ui.openDXF(source);
+    assert.equal(ui.document().entities.length, 0);
+    assert.equal(ui.exportDXF(), source);
+});
+
+test('shallow bulge preserves analytical area and midpoint', async () => {
+    const { Geometry: G } = await import(port + 'geometry/geometry.js');
+    const chord = 1e6;
+    const bulge = 1e-8;
+    const arc = new G.Segment([0, 0], [chord, 0], bulge);
+    const midpoint = G.segment_point(arc, 0.5);
+    assert.ok(Math.abs(midpoint[0] - chord / 2) < 1e-8);
+    assert.ok(Math.abs(midpoint[1] + (chord * bulge) / 2) < 1e-10);
+    const contour = new G.Contour(
+        [
+            [0, 0, bulge],
+            [chord, 0, 0],
+        ],
+        true,
+    );
+    const expected = (chord * chord * bulge) / 3;
+    assert.ok(Math.abs(contour.signed_area() - expected) < expected * 1e-9);
+    assert.deepEqual(G.segment_point(arc, 0), [0, 0]);
+    assert.deepEqual(G.segment_point(arc, 1), [chord, 0]);
+});
+
+test('drawing rejects duplicate entity IDs and invalid points before replacing the document', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [1, 0])]);
+    const before = ui.document();
+    assert.throws(() => ui.load([line([0, 0], [1, 0]), { ...line([0, 0], [0, 1]), id: 1 }]), /Invalid document/);
+    assert.deepEqual(ui.document(), before);
+    assert.throws(() => ui.load([{ kind: 'point', p: [null, 0], layer: '0' }]), /Invalid document/);
+    assert.deepEqual(ui.document(), before);
+});
+
+test('oversized INSERT retains a bounded partial reference and original DXF', async () => {
+    const { createEntityGeometry } = await import(port + 'document/entities.js');
+    const { createDxfReader } = await import(port + 'io/dxf-reader.js');
+    const { readDxfDocument } = await import(port + 'document/dxf-document.js');
+    const dxf = [
+        '0',
+        'SECTION',
+        '2',
+        'BLOCKS',
+        '0',
+        'BLOCK',
+        '2',
+        'B',
+        '10',
+        '0',
+        '20',
+        '0',
+        '30',
+        '0',
+        '0',
+        'LINE',
+        '8',
+        '0',
+        '10',
+        '0',
+        '20',
+        '0',
+        '11',
+        '1',
+        '21',
+        '0',
+        '0',
+        'ENDBLK',
+        '0',
+        'ENDSEC',
+        '0',
+        'SECTION',
+        '2',
+        'ENTITIES',
+        '0',
+        'INSERT',
+        '2',
+        'B',
+        '8',
+        '0',
+        '10',
+        '0',
+        '20',
+        '0',
+        '70',
+        '100001',
+        '71',
+        '1',
+        '44',
+        '2',
+        '0',
+        'ENDSEC',
+        '0',
+        'EOF',
+        '',
+    ].join('\n');
+    const source = readDxfDocument(dxf);
+    const reader = createDxfReader({ entities: createEntityGeometry({ measureLine: () => 1 }) });
+    const record = source.entities.find((item) => item.type === 'INSERT');
+    const reference = reader.referenceDrawing(source, record);
+    assert.equal(reference.incomplete, true);
+    assert.ok(reference.paths.length > 0 && reference.paths.length < 100001);
+    assert.deepEqual(reference.snapShapes, []);
+    const ui = await browserPort();
+    ui.openDXF(dxf);
+    assert.equal(ui.exportDXF(), dxf);
+});
+
+test('focused button does not delete drawing geometry or complete the drawing command', async () => {
+    const { bindKeyboard } = await import(port + 'input/keyboard.js');
+    const oldWindow = globalThis.window;
+    const oldDocument = globalThis.document;
+    let listener;
+    const calls = [];
+    globalThis.window = {
+        addEventListener: (_, callback) => {
+            listener = callback;
+        },
+    };
+    globalThis.document = { activeElement: { tagName: 'BUTTON' }, getElementById: () => ({ open: false }) };
+    try {
+        bindKeyboard({
+            session: {},
+            store: {},
+            commands: { activate: (mode) => calls.push(mode), complete: () => calls.push('complete') },
+        });
+        listener({ key: 'Delete' });
+        listener({ key: 'Enter' });
+        assert.deepEqual(calls, []);
+        globalThis.document.activeElement.tagName = 'CANVAS';
+        listener({ key: 'Delete' });
+        listener({ key: 'Enter' });
+        assert.deepEqual(calls, ['Delete', 'complete']);
+    } finally {
+        globalThis.window = oldWindow;
+        globalThis.document = oldDocument;
+    }
+});

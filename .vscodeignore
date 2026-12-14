@@ -7,10 +7,11 @@ src/**
 vendor/**
 resources/preview/**
 resources/recipe-editor/**/*.js
+resources/recipe-editor/**/*.d.ts
 test/**
 scripts/**
 dist/**
-tsconfig.json
+tsconfig*.json
 package-lock.json
 .gitignore
 **/*.vsix
@@ -24,3 +25,4 @@ eslint.config.mjs
 *.patch
 STABILIZATION-*.md
 tmp/**
+cadcam-recipe-editor-review-v2.md

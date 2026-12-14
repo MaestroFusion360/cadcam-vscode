@@ -1,10 +1,23 @@
+// @ts-check
+
+/** @typedef {import('../types.js').DxfTag} DxfTag */
+/** @typedef {import('../types.js').DxfRecord} DxfRecord */
+/** @typedef {import('../types.js').DxfBlock} DxfBlock */
+/** @typedef {import('../types.js').OutputDxfTag} OutputDxfTag */
+/** @typedef {import('../types.js').DrawingDocument} DrawingDocument */
+
 import { L } from '../i18n.js';
 import { annotationApp } from './annotation-data.js';
 
+/**
+ * @param {string} text
+ * @returns {DxfTag[]}
+ */
 export function dxfTags(text) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
     if (lines.at(-1) === '') lines.pop();
     if (lines.length % 2) throw Error(L('Incomplete DXF group.'));
+    /** @type {DxfTag[]} */
     const tags = [];
     for (let i = 0; i < lines.length; i += 2) {
         const code = lines[i].trim();
@@ -14,9 +27,22 @@ export function dxfTags(text) {
     return tags;
 }
 
+/**
+ * @param {readonly DxfTag[]} tags
+ * @param {number} code
+ */
 export const tagValue = (tags, code) => tags.find(([key]) => key === code)?.[1];
-const isTag = ([key, value], code, word) => key === code && value.trim() === word;
+/**
+ * @param {OutputDxfTag} tag
+ * @param {number} code
+ * @param {string} word
+ */
+const isTag = ([key, value], code, word) => key === code && String(value).trim() === word;
 
+/**
+ * @param {DxfTag[]} tags
+ * @param {string} name
+ */
 function section(tags, name) {
     const marker = tags.findIndex(
         (tag, index) => isTag(tag, 0, 'SECTION') && tags[index + 1] && isTag(tags[index + 1], 2, name),
@@ -28,6 +54,11 @@ function section(tags, name) {
     return { start, end };
 }
 
+/**
+ * @param {DxfTag[]} tags
+ * @param {{ start: number, end: number }} range
+ * @returns {DxfRecord[]}
+ */
 function records(tags, { start, end }) {
     const list = [];
     for (let index = start; index < end;) {
@@ -43,6 +74,9 @@ function records(tags, { start, end }) {
     return list;
 }
 
+/**
+ * @param {string} text
+ */
 export function readDxfDocument(text) {
     const tags = dxfTags(text);
     const header = section(tags, 'HEADER');
@@ -54,6 +88,9 @@ export function readDxfDocument(text) {
     const entities = records(tags, entitiesSection).map((record, index) => ({ ...record, id: index + 1 }));
     const tablesSection = section(tags, 'TABLES');
     const tables = tablesSection ? records(tags, tablesSection) : [];
+    /**
+     * @param {string} name
+     */
     const table = (name) => {
         const start = tables.findIndex((item) => item.type === 'TABLE' && tagValue(item.tags, 2)?.trim() === name);
         const end = tables.findIndex((item, index) => index > start && item.type === 'ENDTAB');
@@ -61,7 +98,9 @@ export function readDxfDocument(text) {
             return { header: tables[start], entries: tables.slice(start + 1, end), end: tables[end].start };
     };
     const blocksSection = section(tags, 'BLOCKS');
+    /** @type {Map<string, DxfBlock>} */
     const blocks = new Map();
+    /** @type {DxfBlock | undefined} */
     let active;
     for (const item of blocksSection ? records(tags, blocksSection) : []) {
         if (item.type === 'BLOCK') {
@@ -88,9 +127,18 @@ export function readDxfDocument(text) {
     };
 }
 
+/**
+ * @param {{ tags: DxfTag[] }} record
+ */
 export const isModelEntity = ({ tags }) =>
     Number(tagValue(tags, 67) ?? 0) === 0 && (tagValue(tags, 410)?.trim().toUpperCase() ?? 'MODEL') === 'MODEL';
 
+/**
+ * @param {OutputDxfTag[]} tags
+ * @param {number} code
+ * @param {string | number | undefined} value
+ * @param {number} after
+ */
 function setTag(tags, code, value, after) {
     const index = tags.findIndex(([key]) => key === code);
     if (index >= 0) tags[index] = [code, String(value)];
@@ -101,15 +149,21 @@ function setTag(tags, code, value, after) {
 }
 
 function sameGeometry(before, after) {
-    const { layer: _beforeLayer, ...original } = before;
-    const { layer: _afterLayer, ...edited } = after;
+    const original = { ...before };
+    const edited = { ...after };
+    delete original.layer;
+    delete edited.layer;
     return JSON.stringify(original) === JSON.stringify(edited);
 }
 
 function dimensionLabelOnly(before, after) {
     if (before?.kind !== 'dimension' || !before.annotation) return false;
-    const { tolerance: _beforeTolerance, override: _beforeLabel, ...original } = before;
-    const { tolerance: _afterTolerance, override: _afterLabel, ...edited } = after;
+    const original = { ...before };
+    const edited = { ...after };
+    delete original.tolerance;
+    delete original.override;
+    delete edited.tolerance;
+    delete edited.override;
     return sameGeometry(original, edited);
 }
 
@@ -141,21 +195,32 @@ function replaceDimensionLabel(original, generated) {
     return tags;
 }
 
+/**
+ * @param {OutputDxfTag[]} tags
+ */
 function serialize(tags) {
     let text = tags.map(([code, value]) => `${code}\n${value}\n`).join('');
     const version = tags.findIndex((tag) => isTag(tag, 9, '$ACADVER'));
     // The extension stages UTF-8. Legacy DXF stores Unicode through DXF escapes.
-    if (version < 0 || tags[version + 1][1].trim() < 'AC1021') {
+    if (version < 0 || String(tags[version + 1][1]).trim() < 'AC1021') {
         text = text.replace(
-            /[^\x00-\x7f]/g,
+            /[\u0080-\uffff]/g,
             (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`,
         );
     }
     return text;
 }
 
+/**
+ * @param {{ tags: DxfTag[] }} document
+ */
 export const originalDxfText = ({ tags }) => serialize(tags);
 
+/**
+ * @param {ReturnType<typeof readDxfDocument>} source
+ * @param {DrawingDocument} initial
+ * @param {DrawingDocument} current
+ */
 export function mergeDxfDrawing(source, initial, current, encode) {
     const { tags, entities, entitiesSection, layerTable, tablesSection, blockTable, appidTable, blocksSection } =
         source;
@@ -179,8 +244,10 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     for (const record of blockTable?.entries ?? []) blockNames.add(tagValue(record.tags, 2)?.trim().toUpperCase());
     const newBlockRecords = [];
     const newBlocks = [];
+    /** @type {OutputDxfTag[]} */
     const newTables = [];
     let blockIndex = 0;
+    /** @type {ReturnType<typeof readDxfDocument>["appidTable"]} */
     let addedAppId;
     const entityTags = (entity, record) => {
         const generated = readDxfDocument(encode([entity], {}));

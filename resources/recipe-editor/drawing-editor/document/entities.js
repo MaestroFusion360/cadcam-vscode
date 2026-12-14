@@ -1,3 +1,17 @@
+// @ts-check
+
+/** @typedef {import('../../types.js').Point2} Point2 */
+/** @typedef {import('../../types.js').PointMap} PointMap */
+/** @typedef {import('../../types.js').Bounds2} Bounds2 */
+
+/** @typedef {import('../types.js').Shape} Shape */
+/** @typedef {import('../types.js').ContourShape} ContourShape */
+/** @typedef {import('../types.js').ContourKind} ContourKind */
+/** @typedef {import('../types.js').EntitySpec} EntitySpec */
+/** @typedef {import('../types.js').DrawingEntity} DrawingEntity */
+/** @typedef {import('../types.js').DrawingReference} DrawingReference */
+/** @typedef {import('../types.js').DrawingHit} DrawingHit */
+
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { wrapText } from '../geometry/text.js';
@@ -9,15 +23,34 @@ const { add, sub, mul, mod, radians, dist, TAU } = G;
 
 // Text metrics belong to the drawing surface, so the surface supplies the
 // measurement primitive instead of the entity model reaching for a canvas.
+/**
+ * @param {{ measureLine: (text: string, height: number) => number }} options
+ */
 export function createEntityGeometry({ measureLine }) {
+    /**
+     * @param {{ vertices?: readonly (readonly number[])[], closed?: boolean }} entity
+     */
     function contour(entity) {
         return new G.Contour(entity.vertices, entity.closed);
     }
 
+    /**
+     * @param {InstanceType<typeof G.Contour>} contourValue
+     * @param {ContourKind} [kind]
+     * @returns {ContourShape}
+     */
     function contourEntity(contourValue, kind = 'polyline') {
-        return { kind, vertices: clone(contourValue.vertices), closed: contourValue.closed };
+        return {
+            kind,
+            vertices: contourValue.vertices.map(([x, y, bulge]) => [x, y, bulge]),
+            closed: contourValue.closed,
+        };
     }
 
+    /**
+     * @param {InstanceType<typeof G.Segment>} segment
+     * @returns {ContourShape}
+     */
     function segmentEntity(segment) {
         return {
             kind: Math.abs(segment.bulge) > 1e-12 ? 'arc' : 'line',
@@ -29,6 +62,13 @@ export function createEntityGeometry({ measureLine }) {
         };
     }
 
+    /**
+     * @param {readonly number[]} center
+     * @param {number} radius
+     * @param {number} startAngle
+     * @param {number} sweep
+     * @returns {ContourShape}
+     */
     function makeArc(center, radius, startAngle, sweep) {
         if (!(radius > 1e-6 && Math.abs(sweep) > 1e-8 && Math.abs(sweep) < TAU - 1e-8)) throw Error(L('Invalid arc'));
         return {
@@ -41,12 +81,20 @@ export function createEntityGeometry({ measureLine }) {
         };
     }
 
+    /**
+     * @param {readonly number[]} center
+     * @param {number} radius
+     */
     function makeCircle(center, radius) {
         return contourEntity(G.circle_contour(center, radius), 'circle');
     }
 
+    /**
+     * @param {EntitySpec} spec
+     * @returns {Shape}
+     */
     function fromSpec([type, args]) {
-        if (type === 'LINE') return segmentEntity(new G.Segment(...args));
+        if (type === 'LINE') return segmentEntity(new G.Segment(args[0], args[1]));
         if (type === 'CIRCLE') return makeCircle(...args);
         if (type === 'ARC') return makeArc(args[0], args[1], radians(args[2]), radians(mod(args[3] - args[2], 360)));
         if (type === 'LWPOLYLINE')
@@ -61,8 +109,14 @@ export function createEntityGeometry({ measureLine }) {
         throw Error(template('Unsupported entity {0}', type));
     }
 
+    /**
+     * @param {Shape} entity
+     */
     const segments = (entity) => (entity.vertices ? [...contour(entity).segments()] : []);
 
+    /**
+     * @param {Shape} entity
+     */
     function curvePoints(entity) {
         if (entity.vertices) {
             const points = [];
@@ -90,6 +144,9 @@ export function createEntityGeometry({ measureLine }) {
     }
 
     // Clamped cubic B-spline, matching the control-point construction in MiniCAD.
+    /**
+     * @param {Point2[]} points
+     */
     function splineEvaluator(points) {
         const n = points.length - 1;
         const k = 3;
@@ -110,16 +167,25 @@ export function createEntityGeometry({ measureLine }) {
         };
     }
 
+    /**
+     * @param {Point2[]} points
+     */
     function splinePoints(points) {
         const evaluate = splineEvaluator(points);
         const count = Math.max(80, (points.length - 1) * 16);
         return Array.from({ length: count + 1 }, (_, index) => evaluate(index / count));
     }
 
+    /**
+     * @param {{ text?: string, width?: number, height?: number }} entity
+     */
     function textLines(entity) {
         return wrapText(entity.text, entity.width, (line) => measureLine(line, entity.height));
     }
 
+    /**
+     * @param {{ p: Point2, text: string, width?: number, height: number, align?: string, angle?: number, attachment?: number, top?: boolean }} entity
+     */
     function textBox(entity) {
         const height = entity.height || 3;
         const lines = textLines(entity);
@@ -135,6 +201,9 @@ export function createEntityGeometry({ measureLine }) {
         ].map((point) => add(entity.p, rotate(point, entity.angle || 0)));
     }
 
+    /**
+     * @param {Shape | DrawingReference} entity
+     */
     function outlines(entity) {
         if (entity.kind === 'reference') return entity.paths;
         if (entity.kind === 'spline') return [splinePoints(entity.points)];
@@ -153,8 +222,11 @@ export function createEntityGeometry({ measureLine }) {
         return [];
     }
 
+    /**
+     * @param {Shape | DrawingReference} entity
+     */
     function bounds(entity) {
-        if (entity.vertices) return contour(entity).bounds();
+        if ('vertices' in entity && entity.vertices) return contour(entity).bounds();
         if (entity.kind === 'ellipse') {
             const normal = rotate(entity.major, Math.PI / 2);
             const x = Math.hypot(entity.major[0], normal[0] * entity.ratio);
@@ -172,6 +244,10 @@ export function createEntityGeometry({ measureLine }) {
             : [0, 0, 0, 0];
     }
 
+    /**
+     * @param {(Shape | DrawingReference)[]} entities
+     * @returns {Bounds2}
+     */
     function unionBounds(entities) {
         const boxes = entities.map(bounds);
         return [
@@ -182,10 +258,18 @@ export function createEntityGeometry({ measureLine }) {
         ];
     }
 
+    /**
+     * @param {InstanceType<typeof G.Segment>} segment
+     * @param {Point2} point
+     */
     function nearestSegment(segment, point) {
         return G.segment_point(segment, clamp(G.segment_parameter(segment, point), 0, 1));
     }
 
+    /**
+     * @param {readonly (readonly number[])[]} points
+     * @param {readonly number[]} point
+     */
     function pointIn(points, point) {
         let inside = false;
         for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
@@ -200,6 +284,10 @@ export function createEntityGeometry({ measureLine }) {
         return inside;
     }
 
+    /**
+     * @param {Point2} point
+     * @param {{ entities: DrawingEntity[], visible: (entity: DrawingEntity) => boolean, zoom: number, onlySegments?: boolean }} options
+     */
     function hit(point, { entities, visible, zoom, onlySegments = false }) {
         let best = null;
         let distance = 9 / zoom;
@@ -240,6 +328,10 @@ export function createEntityGeometry({ measureLine }) {
         return best;
     }
 
+    /**
+     * @param {Shape} entity
+     * @param {readonly number[]} box
+     */
     function rectIntersects(entity, box) {
         const extent = bounds(entity);
         if (extent[2] < box[0] || extent[0] > box[2] || extent[3] < box[1] || extent[1] > box[3]) return false;
@@ -269,6 +361,12 @@ export function createEntityGeometry({ measureLine }) {
         );
     }
 
+    /**
+     * @template {Shape} T
+     * @param {T} entity
+     * @param {PointMap} map
+     * @returns {T}
+     */
     function transform(entity, map, scale = 1, mirrored = false, theta = 0) {
         const result = clone(entity);
         if (result.vertices)

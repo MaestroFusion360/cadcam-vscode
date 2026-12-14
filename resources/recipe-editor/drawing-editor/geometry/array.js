@@ -1,3 +1,4 @@
+// @ts-check
 // Placement rules from MiniCAD app/ui/operations/workflow.py (array_matrices).
 import { L } from '../i18n.js';
 const maxObjects = 10000;
@@ -8,6 +9,13 @@ function checkCount(count, selectionSize) {
     if (count * selectionSize > maxObjects) throw Error(L('Array limit: 10000 resulting objects, including originals'));
 }
 
+/**
+ * @param {number} rows
+ * @param {number} columns
+ * @param {number} dx
+ * @param {number} dy
+ * @param {number} selectionSize
+ */
 export function rectangularArrayOffsets(rows, columns, dx, dy, selectionSize) {
     if (![rows, columns].every((n) => Number.isSafeInteger(n) && n > 0) || ![dx, dy].every(Number.isFinite))
         throw Error(L('Enter valid rows, columns and spacing'));
@@ -23,6 +31,11 @@ export function rectangularArrayOffsets(rows, columns, dx, dy, selectionSize) {
     return offsets;
 }
 
+/**
+ * @param {number} count
+ * @param {number} sweep
+ * @param {number} selectionSize
+ */
 export function circularArrayAngles(count, sweep, selectionSize) {
     checkCount(count, selectionSize);
     const magnitude = Math.abs(sweep);

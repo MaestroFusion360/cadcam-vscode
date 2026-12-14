@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { rotate } from '../../js/core/math.js';
@@ -7,6 +9,16 @@ import { L } from '../i18n.js';
 const { add, sub, radians } = G;
 
 // Builds rectangular and circular array copies for preview and commit.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {CommandInputs} deps.inputs
+ * @param {Measurements} deps.measurements
+ * @param {EntityGeometry} deps.entities
+ * @param {(text?: string) => void} deps.finish
+ * @param {() => void} deps.cancel
+ */
 export function createArrayCommands({ store, session, inputs, measurements, entities, finish, cancel }) {
     function* copies(selection, cursor) {
         if (!selection.length) throw Error(L('Select entities'));

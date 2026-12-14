@@ -1,10 +1,115 @@
-export const element = (id) => document.getElementById(id);
+// @ts-check
+// Specialized IDs declared in the editor HTML templates and host action markup.
+/**
+ * @typedef {object} EditorElements
+ * @property {HTMLButtonElement} addLayer
+ * @property {HTMLButtonElement} apply
+ * @property {HTMLButtonElement} new
+ * @property {HTMLButtonElement} run-operation
+ * @property {HTMLButtonElement} open
+ * @property {HTMLButtonElement} save
+ * @property {HTMLButtonElement} undo
+ * @property {HTMLButtonElement} redo
+ * @property {HTMLButtonElement} delete
+ * @property {HTMLButtonElement} import-model
+ * @property {HTMLButtonElement} body-move
+ * @property {HTMLButtonElement} body-rotate
+ * @property {HTMLButtonElement} body-scale
+ * @property {HTMLButtonElement} body-mirror
+ * @property {HTMLDetailsElement} native-report
+ * @property {HTMLButtonElement} apply-drawing
+ * @property {HTMLSelectElement} arc-side
+ * @property {HTMLButtonElement} assignLayer
+ * @property {HTMLButtonElement} boolean-apply
+ * @property {HTMLSelectElement} boolean-base
+ * @property {HTMLButtonElement} boolean-cancel
+ * @property {HTMLSelectElement} boolean-operation
+ * @property {HTMLSelectElement} boolean-tool
+ * @property {HTMLButtonElement} cancel
+ * @property {HTMLCanvasElement} canvas
+ * @property {HTMLInputElement} center-x
+ * @property {HTMLInputElement} center-y
+ * @property {HTMLButtonElement} close-drawing
+ * @property {HTMLButtonElement} closePoly
+ * @property {HTMLButtonElement} confirm-cancel
+ * @property {HTMLButtonElement} confirm-ok
+ * @property {HTMLInputElement} coordinate
+ * @property {HTMLInputElement} copy
+ * @property {HTMLButtonElement} copy-json
+ * @property {HTMLInputElement} count
+ * @property {HTMLSelectElement} drawing-units
+ * @property {HTMLInputElement} grid
+ * @property {HTMLInputElement} gridStep
+ * @property {HTMLTextAreaElement} json
+ * @property {HTMLInputElement} layerName
+ * @property {HTMLSelectElement} layerSelect
+ * @property {HTMLSelectElement} leader-head
+ * @property {HTMLInputElement} leader-length
+ * @property {HTMLInputElement} leader-width
+ * @property {HTMLSelectElement} measure-kind
+ * @property {HTMLSelectElement} offset-corner
+ * @property {HTMLSelectElement} operation-kind
+ * @property {HTMLInputElement} rotate-items
+ * @property {HTMLInputElement} rows
+ * @property {HTMLButtonElement} save-report
+ * @property {HTMLInputElement} solid
+ * @property {HTMLInputElement} spacing-x
+ * @property {HTMLInputElement} spacing-y
+ * @property {HTMLInputElement} sweep
+ * @property {HTMLButtonElement} tab-button-json
+ * @property {HTMLButtonElement} tab-button-params
+ * @property {HTMLSelectElement} text-alignment
+ * @property {HTMLInputElement} text-angle
+ * @property {HTMLButtonElement} text-cancel
+ * @property {HTMLTextAreaElement} text-content
+ * @property {HTMLDialogElement} text-dialog
+ * @property {HTMLFormElement} text-form
+ * @property {HTMLInputElement} text-height
+ * @property {HTMLButtonElement} text-insert
+ * @property {HTMLCanvasElement} three-canvas
+ * @property {HTMLButtonElement} tolerance-cancel
+ * @property {HTMLDialogElement} tolerance-dialog
+ * @property {HTMLFormElement} tolerance-form
+ * @property {HTMLSelectElement} tolerance-format
+ * @property {HTMLInputElement} tolerance-lower
+ * @property {HTMLButtonElement} tolerance-setup
+ * @property {HTMLInputElement} tolerance-upper
+ * @property {HTMLInputElement} trim-both
+ * @property {HTMLInputElement} value
+ * @property {HTMLInputElement} value2
+ * @property {HTMLButtonElement} zoom-fit
+ */
 
+/**
+ * @template {string} K
+ * @param {K} id
+ * @returns {K extends keyof EditorElements ? EditorElements[K] : HTMLElement}
+ */
+export function element(id) {
+    // The generated editor markup supplies the elements under these fixed IDs.
+    return /** @type {K extends keyof EditorElements ? EditorElements[K] : HTMLElement} */ (
+        document.getElementById(id)
+    );
+}
+
+/**
+ * @param {string} id
+ */
+export function inputField(id) {
+    const input = element(id);
+    if (input && 'value' in input && (typeof input.value === 'string' || typeof input.value === 'number')) {
+        return input;
+    }
+    throw new Error(`Missing form field: ${id}`);
+}
+
+/** @param {string} id */
 export function numberField(id) {
-    const value = String(element(id).value).trim();
+    const value = String(inputField(id).value).trim();
     return value ? Number(value) : NaN;
 }
 
+/** @param {string} text */
 export function setStatus(text, kind = '') {
     const target = element('status');
     target.textContent = text;
@@ -12,20 +117,23 @@ export function setStatus(text, kind = '') {
     target.classList.toggle('ok', kind === 'ok');
 }
 
+/** @param {(key: string) => string} translate */
 export function localizeElements(translate) {
-    for (const node of document.querySelectorAll('[data-i18n]')) {
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-i18n]'))) {
         const key = node.dataset.i18n;
         if (key) node.textContent = translate(key);
     }
-    for (const node of document.querySelectorAll('[data-i18n-title]')) {
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-i18n-title]'))) {
         const key = node.dataset.i18nTitle;
         if (key) node.title = translate(key);
     }
-    for (const node of document.querySelectorAll('[data-i18n-aria]')) {
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-i18n-aria]'))) {
         const key = node.dataset.i18nAria;
         if (key) node.setAttribute('aria-label', translate(key));
     }
-    for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
+    for (const node of /** @type {NodeListOf<HTMLInputElement | HTMLTextAreaElement>} */ (
+        document.querySelectorAll('[data-i18n-placeholder]')
+    )) {
         const key = node.dataset.i18nPlaceholder;
         if (key) node.placeholder = translate(key);
     }

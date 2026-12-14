@@ -1,3 +1,6 @@
+// @ts-check
+/** @import { CommandSession, DrawingStore, Measurements } from '../types.js' */
+import { errorMessage } from '../../js/core/errors.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { dimensionTolerance } from '../geometry/dimension.js';
@@ -9,6 +12,17 @@ const { degrees, radians } = G;
 
 // Text, leader and dimension-tolerance dialogs. The module owns the dialog DOM
 // and commits edits through the drawing store.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {Measurements} deps.measurements
+ * @param {() => string} deps.getActiveLayer
+ * @param {() => void} deps.cancel
+ * @param {() => void} deps.render
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {() => void} deps.focusCanvas
+ */
 export function createAnnotationDialogs({
     store,
     session,
@@ -29,7 +43,7 @@ export function createAnnotationDialogs({
         element('text-content').value = draft.text ?? '';
         element('text-content').setCustomValidity('');
         measurements.setLengthField('text-height', draft.height ?? measurements.mmToModel(5));
-        element('text-angle').value = degrees(draft.angle ?? 0);
+        element('text-angle').value = String(degrees(draft.angle ?? 0));
         element('text-alignment').value = draft.align ?? 'left';
         element('text-rotation-field').hidden = element('text-alignment-field').hidden = leader;
         element('leader-fields').hidden = !leader;
@@ -94,7 +108,7 @@ export function createAnnotationDialogs({
             element('tolerance-dialog').close();
             tell(L(session.toleranceTarget ? 'Dimension tolerance updated' : 'Dimension tolerance set'));
         } catch (error) {
-            element('tolerance-error').textContent = error.message;
+            element('tolerance-error').textContent = errorMessage(error);
         }
     }
 
@@ -140,7 +154,7 @@ export function createAnnotationDialogs({
             closeText();
             tell(template(id ? '{0} updated' : '{0} created', L(leader ? 'Leader' : 'Text')));
         } catch (error) {
-            element('text-dialog-error').textContent = error.message;
+            element('text-dialog-error').textContent = errorMessage(error);
         }
     }
 

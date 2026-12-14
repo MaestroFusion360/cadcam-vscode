@@ -3,11 +3,15 @@ import tseslint from 'typescript-eslint';
 import globals from 'globals';
 import prettier from 'eslint-config-prettier';
 
+const webviewSources = ['src/preview/webview/*.{js,mjs}', 'resources/recipe-editor/**/*.{js,mjs}'];
+
 export default [
     {
         ignores: [
             'node_modules/**',
             'out/**',
+            'resources/recipe-editor/**/vendor/**',
+            'resources/recipe-editor/**/*.{min,bundle}.{js,mjs}',
             'dist/**',
             '.vscode-test/**',
             '.cadcam/**',
@@ -16,6 +20,7 @@ export default [
     js.configs.recommended,
     ...tseslint.configs.recommended,
     {
+        ignores: webviewSources,
         languageOptions: {
             globals: globals.node,
         },
@@ -30,7 +35,7 @@ export default [
         },
     },
     {
-        files: ['src/preview/webview/*.{js,mjs}'],
+        files: webviewSources,
         languageOptions: { globals: { ...globals.browser, acquireVsCodeApi: 'readonly' } },
     },
     prettier,

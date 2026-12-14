@@ -1,3 +1,8 @@
+// @ts-check
+/** @import { CommandSession, EntityGeometry, Measurements } from '../types.js' */
+
+/** @typedef {import('../types.js').DimensionStyle} DimensionStyle */
+
 import { Construction } from '../geometry/construction.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { dimensionDefaults, dimensionTolerance } from '../geometry/dimension.js';
@@ -5,6 +10,12 @@ import { isDimensionless } from '../document/units.js';
 
 // Reads command parameters from the parameter panel. Other command modules use
 // this object instead of reaching into the DOM themselves.
+/**
+ * @param {object} deps
+ * @param {Measurements} deps.measurements
+ * @param {CommandSession} deps.session
+ * @param {EntityGeometry} deps.entities
+ */
 export function createCommandInputs({ measurements, session, entities }) {
     const value = () => (isDimensionless(session.mode) ? numberField('value') : measurements.lengthField('value'));
     const value2 = () => Number(element('value2').value);
@@ -21,6 +32,10 @@ export function createCommandInputs({ measurements, session, entities }) {
         });
     }
 
+    /**
+     * @param {import("../../types.js").Point2[]} points
+     * @returns {import("../types.js").Shape}
+     */
     function construct(points, closed = false) {
         if (session.mode === 'Point') return { kind: 'point', p: points[0] };
         return entities.fromSpec(Construction.geometry_spec(session.mode, points, parameters(), closed));
@@ -28,6 +43,7 @@ export function createCommandInputs({ measurements, session, entities }) {
 
     function dimensionFields() {
         const factor = measurements.factor();
+        /** @type {DimensionStyle} */
         const fields = {
             ...dimensionDefaults,
             height: value(),

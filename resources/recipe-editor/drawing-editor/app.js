@@ -1,9 +1,10 @@
+// @ts-check
 import { element, setStatus } from '../js/core/dom.js';
 import { clone } from '../js/core/math.js';
-import { runSafely } from '../js/core/errors.js';
+import { errorMessage, runSafely } from '../js/core/errors.js';
 import { createNativeDrawingView } from './vscode/native-view.js';
 import { createEntityGeometry } from './document/entities.js';
-import { createDrawingStore } from './document/document-store.js';
+import { createDrawingStore, DEFAULT_LAYER } from './document/document-store.js';
 import { createViewport } from './rendering/viewport.js';
 import { createRenderer } from './rendering/renderer.js';
 import { createMeasurementFields } from './ui/measurement-fields.js';
@@ -34,7 +35,8 @@ import { L } from './i18n.js';
 
 // Composition root: builds the drawing editor services, wires their callbacks
 // and exposes the small API used by the VS Code adapter and the tests.
-export function initializeDrawing({ inspecting = false } = {}) {
+/** @param {{ inspecting?: boolean, onNew?: () => void }} options */
+export function initializeDrawing({ inspecting = false, onNew } = {}) {
     const canvas = element('canvas');
     const context = canvas.getContext('2d');
     const nativeView = createNativeDrawingView(element('native-drawing'), () => render());
@@ -142,7 +144,7 @@ export function initializeDrawing({ inspecting = false } = {}) {
         onActivate: (command) =>
             runSafely(
                 () => commands.activate(command),
-                (error) => tell(error.message, true),
+                (error) => tell(errorMessage(error), true),
             ),
         onSnap: (kind) => snapController.setSnap(kind),
     });
@@ -214,6 +216,7 @@ export function initializeDrawing({ inspecting = false } = {}) {
         refresh: () => refresh(),
     });
     const inspector = createInspector({ store, entities });
+    const newDrawing = () => io.load({ entities: [], layers: { 0: { ...DEFAULT_LAYER } } });
 
     annotations.bindDialogs();
     renderDrawingHeaderTools(L);
@@ -246,6 +249,10 @@ export function initializeDrawing({ inspecting = false } = {}) {
         refresh: () => refresh(),
         render: () => render(),
         tell,
+        requestNew: () => {
+            if (onNew) onNew();
+            else if (!store.dirty || confirm(L('Discard unsaved changes?'))) newDrawing();
+        },
     });
     bindKeyboard({ session, store, commands, setSnap: (kind) => snapController.setSnap(kind), tell });
     toolbar.render();
@@ -259,6 +266,8 @@ export function initializeDrawing({ inspecting = false } = {}) {
         getEditableFile: io.editableFile,
         setNativeDrawing: (resources) => nativeView.configure(resources),
         isDirty: () => store.dirty,
+        markSaved: store.markSaved,
+        newDrawing,
         getSelection: () => [...store.selection],
         load: io.load,
         exportDXF: io.exportDxf,

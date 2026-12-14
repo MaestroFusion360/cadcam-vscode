@@ -1,3 +1,4 @@
+// @ts-check
 import { localizeElements } from '../js/core/dom.js';
 import { createTranslator } from '../js/core/i18n.js';
 

@@ -1,61 +1,187 @@
+﻿// @ts-check
+
+/** @typedef {import('../../types.js').Point2} Point2 */
+/** @typedef {import('../../types.js').Bounds2} Bounds2 */
+
 // The recipe editor owns its view. Reuse the shipped MLightCAD engine, not the
 // engineering Preview panel or a second DXF parser. Only the editable planar
 // primitives are adapted into the recipe's existing segment representation.
+/**
+ * @typedef {{x: number, y: number, z?: number}} CadPoint
+ * @typedef {{
+ *   dxfTypeName?: string,
+ *   objectId?: string,
+ *   layer?: string,
+ *   geometricExtents?: {isEmpty: () => boolean, min: CadPoint, max: CadPoint},
+ *   normal?: Required<CadPoint>,
+ *   startPoint?: CadPoint,
+ *   endPoint?: CadPoint,
+ *   center?: CadPoint,
+ *   radius?: number,
+ *   numberOfVertices?: number,
+ *   getPoint3dAt?: (index: number) => CadPoint,
+ *   getBulgeAt?: (index: number) => number,
+ *   closed?: boolean,
+ *   majorAxis?: CadPoint,
+ *   majorAxisRadius?: number,
+ *   minorAxisRadius?: number,
+ *   startAngle?: number,
+ *   endAngle?: number
+ * }} CadEntity
+ *
+ * @typedef {{kind: 'line', start: Point2, end: Point2}} LineSegment
+ * @typedef {{kind: 'arc', center: Point2, radius: number, startAngle: number, endAngle: number,
+ *   counterClockwise: boolean, start: Point2, end: Point2}} ArcSegment
+ * @typedef {{kind: 'ellipse', center: Point2, u: Point2, v: Point2, startAngle: number, endAngle: number,
+ *   counterClockwise: boolean, start: Point2, end: Point2}} EllipseSegment
+ * @typedef {{handle: string, type: string, layer: string, segments: (LineSegment | ArcSegment | EllipseSegment)[],
+ *   native: boolean, localEditable: boolean, locked: boolean, closed: boolean, bounds?: Bounds2}} AdaptedEntity
+ * @typedef {{handle: string, native?: boolean, modified?: boolean, actionIndex?: number}} NativeEntityState
+ */
 const DEG = 180 / Math.PI;
-const units = [1, 25.4, 304.8, 1609344, 1, 10, 1000, 1e6, 25.4e-6, 0.0254, 914.4,
-    1e-7, 1e-6, 0.001, 100, 1e4, 1e5, 1e12, 149597870700000, 9.46e18, 3.09e19,
-    1200000 / 3937, 100000 / 3937, 3600000 / 3937, 6336000000 / 3937];
-const xy = (p, unit) => p && Number.isFinite(p.x) && Number.isFinite(p.y)
-    ? [p.x * unit, p.y * unit] : undefined;
+const units = [
+    1,
+    25.4,
+    304.8,
+    1609344,
+    1,
+    10,
+    1000,
+    1e6,
+    25.4e-6,
+    0.0254,
+    914.4,
+    1e-7,
+    1e-6,
+    0.001,
+    100,
+    1e4,
+    1e5,
+    1e12,
+    149597870700000,
+    9.46e18,
+    3.09e19,
+    1200000 / 3937,
+    100000 / 3937,
+    3600000 / 3937,
+    6336000000 / 3937,
+];
+/**
+ * @param {CadPoint | undefined} p
+ * @param {number} unit
+ * @returns {Point2 | undefined}
+ */
+const xy = (p, unit) => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? [p.x * unit, p.y * unit] : undefined);
+/**
+ * @param {CadPoint | undefined} p
+ */
 const inXY = (p) => p && (p.z === undefined || p.z === 0);
+/**
+ * @param {Point2} p
+ * @param {Point2} center
+ */
 const angle = (p, center) => Math.atan2(p[1] - center[1], p[0] - center[0]) * DEG;
+/**
+ * @param {Point2} start
+ * @param {Point2} end
+ * @returns {LineSegment}
+ */
 const line = (start, end) => ({ kind: 'line', start, end });
-const planar = (normal) => !normal || (Math.abs(normal.x) < 1e-9 && Math.abs(normal.y) < 1e-9 && Math.abs(normal.z) > 0.999999);
+/**
+ * @param {Required<CadPoint> | undefined} normal
+ */
+const planar = (normal) =>
+    !normal || (Math.abs(normal.x) < 1e-9 && Math.abs(normal.y) < 1e-9 && Math.abs(normal.z) > 0.999999);
 
+/**
+ * @param {Point2} start
+ * @param {Point2} end
+ * @param {number} bulge
+ * @returns {LineSegment | ArcSegment}
+ */
 export function bulgeSegment(start, end, bulge) {
-    const dx = end[0] - start[0], dy = end[1] - start[1];
+    const dx = end[0] - start[0],
+        dy = end[1] - start[1];
     const chord = Math.hypot(dx, dy);
     if (!chord || !Number.isFinite(bulge) || Math.abs(bulge) < 1e-12) return line(start, end);
-    const offset = chord * (1 - bulge * bulge) / (4 * bulge);
-    const center = [(start[0] + end[0]) / 2 - dy / chord * offset,
-        (start[1] + end[1]) / 2 + dx / chord * offset];
-    return { kind: 'arc', center, radius: Math.hypot(start[0] - center[0], start[1] - center[1]),
-        startAngle: angle(start, center), endAngle: angle(end, center), counterClockwise: bulge > 0, start, end };
+    const offset = (chord * (1 - bulge * bulge)) / (4 * bulge);
+    /** @type {Point2} */
+    const center = [(start[0] + end[0]) / 2 - (dy / chord) * offset, (start[1] + end[1]) / 2 + (dx / chord) * offset];
+    return {
+        kind: 'arc',
+        center,
+        radius: Math.hypot(start[0] - center[0], start[1] - center[1]),
+        startAngle: angle(start, center),
+        endAngle: angle(end, center),
+        counterClockwise: bulge > 0,
+        start,
+        end,
+    };
 }
 
 // No group codes or DXF text parsing. Unsupported entity classes remain in
 // MLightCAD and are never approximated as editable edges.
+/**
+ * @param {CadEntity} entity
+ * @returns {AdaptedEntity}
+ */
 export function adaptEntity(entity, unit = 1, locked = false) {
     const type = String(entity.dxfTypeName ?? '').toUpperCase();
     const handle = String(entity.objectId ?? '').toUpperCase();
-    const result = { handle, type, layer: entity.layer || '0', segments: [], native: true,
-        localEditable: false, locked, closed: false };
+    /** @type {AdaptedEntity} */
+    const result = {
+        handle,
+        type,
+        layer: entity.layer || '0',
+        segments: [],
+        native: true,
+        localEditable: false,
+        locked,
+        closed: false,
+    };
     try {
         const box = entity.geometricExtents;
         if (box && !box.isEmpty()) {
-            const min = xy(box.min, unit), max = xy(box.max, unit);
+            const min = xy(box.min, unit),
+                max = xy(box.max, unit);
             if (min && max) result.bounds = [...min, ...max];
         }
-    } catch { /* Some annotation classes have no geometric extents. */ }
+    } catch {
+        /* Some annotation classes have no geometric extents. */
+    }
     try {
         const normal = entity.normal;
         if (!planar(normal)) return result;
         const sign = normal?.z < 0 ? -1 : 1;
         if (type === 'LINE') {
             if (!inXY(entity.startPoint) || !inXY(entity.endPoint)) return result;
-            const start = xy(entity.startPoint, unit), end = xy(entity.endPoint, unit);
+            const start = xy(entity.startPoint, unit),
+                end = xy(entity.endPoint, unit);
             if (start && end) result.segments = [line(start, end)];
         } else if (type === 'CIRCLE' || type === 'ARC') {
-            if (!inXY(entity.center) || (type === 'ARC' && (!inXY(entity.startPoint) || !inXY(entity.endPoint)))) return result;
-            const center = xy(entity.center, unit), radius = entity.radius * unit;
+            if (!inXY(entity.center) || (type === 'ARC' && (!inXY(entity.startPoint) || !inXY(entity.endPoint))))
+                return result;
+            const center = xy(entity.center, unit),
+                radius = entity.radius * unit;
             if (!center || !Number.isFinite(radius) || radius <= 0) return result;
             const full = type === 'CIRCLE';
+            /** @type {Point2 | undefined} */
             const start = full ? [center[0] + radius, center[1]] : xy(entity.startPoint, unit);
             const end = full ? start : xy(entity.endPoint, unit);
             if (!start || !end) return result;
             const a = angle(start, center);
-            result.segments = [{ kind: 'arc', center, radius, startAngle: a,
-                endAngle: full ? a + 360 : angle(end, center), counterClockwise: sign > 0, start, end }];
+            result.segments = [
+                {
+                    kind: 'arc',
+                    center,
+                    radius,
+                    startAngle: a,
+                    endAngle: full ? a + 360 : angle(end, center),
+                    counterClockwise: sign > 0,
+                    start,
+                    end,
+                },
+            ];
             result.closed = full;
         } else if (type === 'LWPOLYLINE' || type === 'POLYLINE') {
             // getPoint3dAt is the WCS API used by MLightCAD's own dimension tools.
@@ -74,21 +200,40 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             result.closed = !!entity.closed;
         } else if (type === 'ELLIPSE') {
             if (!inXY(entity.center) || !inXY(entity.majorAxis)) return result;
-            const center = xy(entity.center, unit), axis = xy(entity.majorAxis, 1);
-            const major = entity.majorAxisRadius * unit, minor = entity.minorAxisRadius * unit;
-            if (!center || !axis || !Number.isFinite(major) || !Number.isFinite(minor) || major <= 0 || minor <= 0) return result;
+            const center = xy(entity.center, unit),
+                axis = xy(entity.majorAxis, 1);
+            const major = entity.majorAxisRadius * unit,
+                minor = entity.minorAxisRadius * unit;
+            if (!center || !axis || !Number.isFinite(major) || !Number.isFinite(minor) || major <= 0 || minor <= 0)
+                return result;
             const length = Math.hypot(...axis);
             if (!length) return result;
-            const u = axis.map((v) => v / length * major);
-            const v = [-axis[1] / length * minor * sign, axis[0] / length * minor * sign];
+            /** @type {Point2} */
+            const u = [(axis[0] / length) * major, (axis[1] / length) * major];
+            /** @type {Point2} */
+            const v = [(-axis[1] / length) * minor * sign, (axis[0] / length) * minor * sign];
             const startAngle = entity.startAngle * DEG;
             let endAngle = entity.endAngle * DEG;
             if (!Number.isFinite(startAngle) || !Number.isFinite(endAngle)) return result;
             if (Math.abs(endAngle - startAngle) < 1e-9) endAngle = startAngle + 360;
-            const point = (a) => [center[0] + u[0] * Math.cos(a / DEG) + v[0] * Math.sin(a / DEG),
-                center[1] + u[1] * Math.cos(a / DEG) + v[1] * Math.sin(a / DEG)];
-            result.segments = [{kind: 'ellipse', center, u, v, startAngle, endAngle, counterClockwise: true,
-                start: point(startAngle), end: point(endAngle)}];
+            /** @type {(a: number) => Point2} */
+            const point = (a) => [
+                center[0] + u[0] * Math.cos(a / DEG) + v[0] * Math.sin(a / DEG),
+                center[1] + u[1] * Math.cos(a / DEG) + v[1] * Math.sin(a / DEG),
+            ];
+            result.segments = [
+                {
+                    kind: 'ellipse',
+                    center,
+                    u,
+                    v,
+                    startAngle,
+                    endAngle,
+                    counterClockwise: true,
+                    start: point(startAngle),
+                    end: point(endAngle),
+                },
+            ];
             result.closed = Math.abs(endAngle - startAngle) >= 360 - 1e-9;
         }
         result.localEditable = result.segments.length > 0;
@@ -99,11 +244,19 @@ export function adaptEntity(entity, unit = 1, locked = false) {
     return result;
 }
 
+/**
+ * @param {string} encoded
+ */
 function bytes(encoded) {
     const decoded = atob(encoded);
     return Uint8Array.from(decoded, (value) => value.charCodeAt(0)).buffer;
 }
 
+/**
+ * @param {HTMLElement} host
+ * @param {string} uri
+ * @param {{background?: number}} [options]
+ */
 export async function createRecipeDrawing(host, uri, options = {}) {
     const assets = new URL('.', uri);
     const font = async (name) => {
@@ -112,13 +265,25 @@ export async function createRecipeDrawing(host, uri, options = {}) {
         return response.arrayBuffer();
     };
     const [engine, latin, cyrillic] = await Promise.all([
-        import(uri), font('arimo-latin-400-normal.woff'), font('arimo-cyrillic-400-normal.woff'),
+        import(uri),
+        font('arimo-latin-400-normal.woff'),
+        font('arimo-cyrillic-400-normal.woff'),
     ]);
     engine.AcApSettingManager.instance.apply(
-        { isShowCommandLine: false, isShowCoordinate: false, isShowViewCubeCompass: false }, { persist: false });
-    const manager = engine.AcApDocManager.createInstance({container: host, autoResize: true,
-        useMainThreadDraw: true, baseUrl: assets.href, builtinOpenFileDialog: false, disableExport: true,
-        notificationCenter: false, simpleUi: false, webworkerFileUrls: {}});
+        { isShowCommandLine: false, isShowCoordinate: false, isShowViewCubeCompass: false },
+        { persist: false },
+    );
+    const manager = engine.AcApDocManager.createInstance({
+        container: host,
+        autoResize: true,
+        useMainThreadDraw: true,
+        baseUrl: assets.href,
+        builtinOpenFileDialog: false,
+        disableExport: true,
+        notificationCenter: false,
+        simpleUi: false,
+        webworkerFileUrls: {},
+    });
     try {
         engine.AcTrMTextRenderer.getInstance().setMeshGlyphInstancing(false);
         const fonts = engine.FontManager.instance;
@@ -131,33 +296,59 @@ export async function createRecipeDrawing(host, uri, options = {}) {
         await manager.destroy();
         throw error;
     }
-    let view, store, unit, roots = new Map(), entities = [], layers = new Map();
-    let hidden = new Set(), highlighted = new Set(), cameraKey = '', opened = false;
+    let view,
+        store,
+        unit,
+        roots = new Map(),
+        entities = [],
+        layers = new Map();
+    let hidden = new Set(),
+        highlighted = new Set(),
+        cameraKey = '',
+        opened = false;
     const redraw = () => view.activeLayoutView.render(view.cadScene);
     return {
+        /**
+         * @param {ArrayBuffer | string} data
+         */
         async open(data) {
             if (opened) await manager.closeDocument();
             opened = false;
             const color = getComputedStyle(document.body).getPropertyValue('--vscode-editor-background').trim();
-            const background = options.background ?? (/^#[\da-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0x1e1e1e);
-            if (!await manager.openDocument('drawing.dxf', typeof data === 'string' ? bytes(data) : data, {
-                mode: engine.AcEdOpenMode.Read, openViewMode: engine.AcApOpenViewMode.Extents,
-                progressiveRendering: false, drawNoPlotLayers: true,
-                sysVars: {modelbkcolor: engine.layoutBackgroundColorFromRgb(background), ucsicon: 0},
-            })) throw new Error('MLightCAD could not open the drawing.');
+            const background =
+                options.background ?? (/^#[\da-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0x1e1e1e);
+            if (
+                !(await manager.openDocument('drawing.dxf', typeof data === 'string' ? bytes(data) : data, {
+                    mode: engine.AcEdOpenMode.Read,
+                    openViewMode: engine.AcApOpenViewMode.Extents,
+                    progressiveRendering: false,
+                    drawNoPlotLayers: true,
+                    sysVars: { modelbkcolor: engine.layoutBackgroundColorFromRgb(background), ucsicon: 0 },
+                }))
+            )
+                throw new Error('MLightCAD could not open the drawing.');
             opened = true;
             view = manager.curView;
             await view.waitUntilIdle();
             view.backgroundColor = background;
             view.mode = engine.AcEdViewMode.PAN;
             // Recipe coordinates are always the XY plan, not a saved tilted CAD view.
-            view.activeLayoutView.setViewOrientation({directionFromTarget: {x: 0, y: 0, z: 1}, up: {x: 0, y: 1, z: 0}});
-            const {database, layerStore} = manager.curDocument;
+            view.activeLayoutView.setViewOrientation({
+                directionFromTarget: { x: 0, y: 0, z: 1 },
+                up: { x: 0, y: 1, z: 0 },
+            });
+            const { database, layerStore } = manager.curDocument;
             store = layerStore;
             unit = units[database.insunits] ?? 1;
-            layers = new Map(store.getLayers().map((layer) => [layer.name, {
-                visible: layer.isOn && !layer.isFrozen, locked: !!layer.isLocked,
-            }]));
+            layers = new Map(
+                store.getLayers().map((layer) => [
+                    layer.name,
+                    {
+                        visible: layer.isOn && !layer.isFrozen,
+                        locked: !!layer.isLocked,
+                    },
+                ]),
+            );
             roots = new Map();
             entities = [];
             for (const entity of database.tables.blockTable.modelSpace.newIterator()) {
@@ -166,32 +357,54 @@ export async function createRecipeDrawing(host, uri, options = {}) {
                 roots.set(adapted.handle, entity.objectId);
                 entities.push(adapted);
             }
-            hidden = new Set(); highlighted = new Set(); cameraKey = '';
-            return { entities, unit, layers: [...layers].map(([name, value]) => ({name, ...value})) };
+            hidden = new Set();
+            highlighted = new Set();
+            cameraKey = '';
+            return { entities, unit, layers: [...layers].map(([name, value]) => ({ name, ...value })) };
         },
+        /**
+         * @param {{entities: NativeEntityState[]}} result
+         * @param {ReadonlySet<string>} hiddenLayers
+         * @param {ReadonlySet<string>} selection
+         * @param {{x: number,y: number}} pan
+         * @param {number} scale
+         * @param {number} width
+         * @param {number} height
+         */
         sync(result, hiddenLayers, selection, pan, scale, width, height) {
             if (!opened || !width || !height) return;
             let changed = false;
             // Restore only the native objects that were suppressed by our recipe.
             // Geometry removed/modified by local actions is represented by the overlay.
-            const present = new Set(result.entities.filter((e) => e.native && !e.modified && e.actionIndex === undefined).map((e) => e.handle));
+            const present = new Set(
+                result.entities
+                    .filter((e) => e.native && !e.modified && e.actionIndex === undefined)
+                    .map((e) => e.handle),
+            );
             for (const [handle, id] of roots) {
                 const suppress = !present.has(handle);
                 if (suppress === hidden.has(handle)) continue;
                 if (view.setEntitySceneVisible(id, !suppress)) {
-                    if (suppress) hidden.add(handle); else hidden.delete(handle);
+                    if (suppress) hidden.add(handle);
+                    else hidden.delete(handle);
                     changed = true;
                 }
             }
             for (const [name, value] of layers) {
                 const visible = !hiddenLayers.has(name);
                 if (visible === value.visible) continue;
-                if (visible && store.getLayers().find((layer) => layer.name === name)?.isFrozen) store.setLayerFrozen(name, false);
+                if (visible && store.getLayers().find((layer) => layer.name === name)?.isFrozen)
+                    store.setLayerFrozen(name, false);
                 store.setLayerOn(name, visible);
                 value.visible = visible;
                 changed = true;
             }
-            const next = new Set([...selection].filter((handle) => present.has(handle)).map((handle) => roots.get(handle)).filter(Boolean));
+            const next = new Set(
+                [...selection]
+                    .filter((handle) => present.has(handle))
+                    .map((handle) => roots.get(handle))
+                    .filter(Boolean),
+            );
             const removed = [...highlighted].filter((id) => !next.has(id));
             const added = [...next].filter((id) => !highlighted.has(id));
             if (removed.length) view.unhighlight(removed);
@@ -201,19 +414,24 @@ export async function createRecipeDrawing(host, uri, options = {}) {
             if (cameraKey !== key) {
                 const layout = view.activeLayoutView;
                 const camera = layout.internalCamera;
-                const zoom = scale * unit * (camera.top - camera.bottom) / height;
-                layout.flyTo({x: pan.x / unit, y: pan.y / unit}, zoom);
+                const zoom = (scale * unit * (camera.top - camera.bottom)) / height;
+                layout.flyTo({ x: pan.x / unit, y: pan.y / unit }, zoom);
                 camera.updateMatrixWorld(true);
                 cameraKey = key;
                 changed = true;
             }
             if (changed || removed.length || added.length) redraw();
         },
+        /**
+         * @param {{x: number,y: number}} point
+         */
         pick(point) {
             if (!opened) return [];
-            const screen = view.worldToScreen({x: point.x / unit, y: point.y / unit});
-            return view.pickFromScreen(screen, 8, false).map(({id}) => String(id).toUpperCase());
+            const screen = view.worldToScreen({ x: point.x / unit, y: point.y / unit });
+            return view.pickFromScreen(screen, 8, false).map(({ id }) => String(id).toUpperCase());
         },
-        async dispose() { await manager.destroy(); },
+        async dispose() {
+            await manager.destroy();
+        },
     };
 }

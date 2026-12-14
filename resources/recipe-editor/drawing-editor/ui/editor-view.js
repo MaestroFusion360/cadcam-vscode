@@ -1,3 +1,6 @@
+// @ts-check
+/** @import { AnnotationDialogs, DrawingStore, EntityGeometry, LayersPanel, Measurements } from '../types.js' */
+import { errorMessage } from '../../js/core/errors.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { clone } from '../../js/core/math.js';
@@ -5,6 +8,18 @@ import { L, template } from '../i18n.js';
 import { DISPLAY_MILLIMETERS, fieldValue, formatNumber } from '../document/units.js';
 
 // Renders the selection counter, history controls and property editor.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {EntityGeometry} deps.entities
+ * @param {Measurements} deps.measurements
+ * @param {LayersPanel} deps.layersPanel
+ * @param {boolean} deps.inspecting
+ * @param {AnnotationDialogs["openText"]} deps.openText
+ * @param {AnnotationDialogs["openTolerance"]} deps.openTolerance
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {() => void} deps.render
+ */
 export function createEditorView({
     store,
     entities,
@@ -60,16 +75,14 @@ export function createEditorView({
                                 const updated = new G.Contour(vertices, entity.closed);
                                 if ([...updated.segments()].some((segment) => G.segment_length(segment) < 1e-6))
                                     throw Error(L('Zero-length segment'));
-                                Object.assign(
-                                    entity,
-                                    entities.contourEntity(
-                                        updated,
-                                        entity.kind === 'circle' ? 'polyline' : entity.kind,
-                                    ),
-                                );
+                                let kind = entity.kind;
+                                if (kind === 'circle') kind = 'polyline';
+                                if (kind === 'line' || kind === 'arc')
+                                    kind = entities.segmentEntity([...updated.segments()][0]).kind;
+                                Object.assign(entity, entities.contourEntity(updated), { kind });
                             });
                         } catch (error) {
-                            tell(error.message, true);
+                            tell(errorMessage(error), true);
                         }
                     };
                     row.append(input);
@@ -88,9 +101,9 @@ export function createEditorView({
             const input = document.createElement('input');
             input.type = 'number';
             input.disabled = inspecting;
-            input.min = fieldValue(0.01 / DISPLAY_MILLIMETERS[measurements.displayUnit]);
+            input.min = String(fieldValue(0.01 / DISPLAY_MILLIMETERS[measurements.displayUnit]));
             input.step = 'any';
-            input.value = fieldValue(entity.spacing * measurements.factor());
+            input.value = String(fieldValue(entity.spacing * measurements.factor()));
             input.title = L('Hatch spacing');
             input.onchange = () => {
                 if (Number(input.value) > 0)

@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { DrawingStore } from '../types.js' */
 import { element, numberField } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 import { parseCoordinate } from '../document/coordinate.js';
@@ -12,7 +14,7 @@ import {
     mmToModel as toModel,
 } from '../document/units.js';
 
-const LENGTH_FIELD_IDS = [
+const LENGTH_FIELD_IDS = /** @type {const} */ ([
     'gridStep',
     'spacing-x',
     'spacing-y',
@@ -23,18 +25,29 @@ const LENGTH_FIELD_IDS = [
     'leader-width',
     'tolerance-upper',
     'tolerance-lower',
-];
+]);
 
 // Converts between the document's model units and the unit shown in the
 // editor fields. The model document itself always stays in DXF units.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {() => string} deps.getMode
+ * @param {() => void} deps.onUnitChanged
+ */
 export function createMeasurementFields({ store, getMode, onUnitChanged = () => {} }) {
+    /** @type {keyof typeof DISPLAY_MILLIMETERS} */
     let displayUnit = 'mm';
 
     const dxfUnits = () => store.document.units;
     const factor = () => displayFactor(dxfUnits(), displayUnit);
     const lengthField = (id) => numberField(id) / factor();
+    /**
+     * @param {typeof LENGTH_FIELD_IDS[number] | "value"} id
+     * @param {number} value
+     */
     const setLengthField = (id, value) => {
-        element(id).value = fieldValue(value * factor());
+        element(id).value = String(fieldValue(value * factor()));
     };
     const mmToModel = (value) => toModel(value, dxfUnits());
     const lengthText = (value, power = 1) => formatLength(value, dxfUnits(), displayUnit, power);
@@ -45,19 +58,20 @@ export function createMeasurementFields({ store, getMode, onUnitChanged = () => 
     }
 
     function updateLengthLabels() {
-        for (const label of document.querySelectorAll('[data-length-label]'))
+        for (const label of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-length-label]')))
             label.textContent = `${L(label.dataset.lengthLabel)} (${displayUnit})`;
     }
 
     function setDisplayUnit(unit) {
         if (!isDisplayUnit(unit) || unit === displayUnit) return;
         const ratio = DISPLAY_MILLIMETERS[displayUnit] / DISPLAY_MILLIMETERS[unit];
+        /** @type {(typeof LENGTH_FIELD_IDS[number] | 'value')[]} */
         const fields = [...LENGTH_FIELD_IDS];
         if (!isDimensionless(getMode())) fields.push('value');
         for (const id of fields) {
             const value = numberField(id);
-            if (Number.isFinite(value)) element(id).value = fieldValue(value * ratio);
-            if (element(id).min) element(id).min = fieldValue(Number(element(id).min) * ratio);
+            if (Number.isFinite(value)) element(id).value = String(fieldValue(value * ratio));
+            if (element(id).min) element(id).min = String(fieldValue(Number(element(id).min) * ratio));
         }
         const coordinate = element('coordinate');
         const draft = parseCoordinate(coordinate.value);

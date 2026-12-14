@@ -1,3 +1,6 @@
+// @ts-check
+/** @import { NativePreviewController, SceneModel, SceneState } from '../types.js' */
+/** @import { Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { serialize } from './scene-document.js';
 
@@ -7,6 +10,17 @@ const EDIT_FLUSH_DELAY = 600;
 // Undo/redo and the two mutation paths used by the scene editor:
 // `commit` records an atomic history entry, `edit` batches continuous field
 // input and flushes it after a short idle period.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneModel} deps.model
+ * @param {NativePreviewController} deps.nativePreview
+ * @param {() => void} deps.persistDraft
+ * @param {() => void} deps.renderAll
+ * @param {() => void} deps.renderEditViews
+ * @param {() => void} deps.refreshDirty
+ * @param {Status} deps.status
+ */
 export function createHistory({
     state,
     model,
@@ -23,15 +37,18 @@ export function createHistory({
         element('redo').disabled = busy || !state.future.length;
     }
 
-    function pushHistory(previous, refreshNative = false) {
+    /**
+     * @param {string | null} previous
+     */
+    function pushHistory(previous) {
         if (!previous || previous === serialize(state)) return;
-        state.history.push({ snapshot: previous, refreshNative });
+        state.history.push(previous);
         if (state.history.length > HISTORY_LIMIT) state.history.shift();
         state.future.length = 0;
         updateHistory();
     }
 
-    function flushEdit() {
+    function flushEdit(refreshNative = true) {
         if (state.editTimer) {
             clearTimeout(state.editTimer);
             state.editTimer = 0;
@@ -39,35 +56,41 @@ export function createHistory({
         if (state.editSnapshot) {
             pushHistory(state.editSnapshot);
             state.editSnapshot = null;
+            persistDraft();
+            if (refreshNative) nativePreview.refreshIfNeeded();
         }
     }
 
+    /**
+     * @param {string[]} from
+     * @param {string[]} to
+     */
     function restoreHistory(from, to) {
         if (state.nativePreviewRequest || state.applyRequest) return;
-        flushEdit();
+        flushEdit(false);
         const entry = from.pop();
         if (!entry) return;
-        to.push({ snapshot: serialize(state), refreshNative: entry.refreshNative });
+        to.push(serialize(state));
         const previousPreview = state.nativePreview;
-        Object.assign(state, JSON.parse(entry.snapshot));
+        Object.assign(state, JSON.parse(entry));
         nativePreview.clearSceneResult();
         state.nativePreview = nativePreview.compatiblePreview(previousPreview);
         model.setSelection(state.selected, model.selectedIndices());
         refreshDirty();
         persistDraft();
         renderAll();
-        if (entry.refreshNative) {
-            if (
-                state.actions.some((action) => action?.op !== 'group_transform') ||
-                state.objects.some((body) => body?.source || body?.boolean)
-            )
-                nativePreview.requestNativePreview({ history: true });
-            else status('');
-        }
+        nativePreview.refreshIfNeeded();
+        if (!nativePreview.needsNativePreview()) status('');
     }
 
+    /**
+     * @param {() => void} mutate
+     * @param {number} selected
+     * @param {import("../types.js").NativePreview | null} [preview]
+     * @param {number[]} [selection]
+     */
     function commit(mutate, selected, preview = null, selection) {
-        flushEdit();
+        flushEdit(false);
         const previous = serialize(state);
         const previousPreview = state.nativePreview;
         mutate();
@@ -75,13 +98,17 @@ export function createHistory({
         state.nativePreview = preview
             ? nativePreview.cacheNativePreview(preview)
             : nativePreview.compatiblePreview(previousPreview);
-        pushHistory(previous, Boolean(preview));
+        pushHistory(previous);
         model.setSelection(selected, selection);
         refreshDirty();
         persistDraft();
         renderAll();
+        nativePreview.refreshIfNeeded();
     }
 
+    /**
+     * @param {() => void} mutate
+     */
     function edit(mutate) {
         if (!state.editSnapshot) state.editSnapshot = serialize(state);
         const previousPreview = state.nativePreview;
@@ -91,10 +118,7 @@ export function createHistory({
         refreshDirty();
         renderEditViews();
         clearTimeout(state.editTimer);
-        state.editTimer = setTimeout(() => {
-            flushEdit();
-            persistDraft();
-        }, EDIT_FLUSH_DELAY);
+        state.editTimer = setTimeout(flushEdit, EDIT_FLUSH_DELAY);
     }
 
     const undo = () => restoreHistory(state.history, state.future);

@@ -1,9 +1,28 @@
+// @ts-check
+/** @import { CommandSession, DrawingCommands, DrawingHit, DrawingStore, EntityGeometry, Measurements, Pointer, SnapController, Viewport } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { TRANSFORM_COMMANDS, VARIABLE_POINT_COMMANDS } from '../commands/catalog.js';
 
 const { dist } = G;
 
 // Binds pointer, wheel and double-click interaction on the drawing canvas.
+/**
+ * @param {object} deps
+ * @param {HTMLCanvasElement} deps.canvas
+ * @param {Viewport} deps.viewport
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {Pointer} deps.pointer
+ * @param {SnapController} deps.snap
+ * @param {DrawingCommands} deps.commands
+ * @param {(point: Point2, onlySegments?: boolean) => DrawingHit | null} deps.hit
+ * @param {EntityGeometry} deps.entities
+ * @param {Measurements} deps.measurements
+ * @param {() => void} deps.render
+ * @param {() => void} deps.refresh
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ */
 export function bindCanvas({
     canvas,
     viewport,
@@ -93,7 +112,9 @@ export function bindCanvas({
                         position[0] >= drag.start[0]
                             ? bounds[0] >= box[0] && bounds[1] >= box[1] && bounds[2] <= box[2] && bounds[3] <= box[3]
                             : entities.rectIntersects(entity, box);
-                    if (inside) drag.subtract ? store.selection.delete(entity.id) : store.selection.add(entity.id);
+                    if (!inside) continue;
+                    if (drag.subtract) store.selection.delete(entity.id);
+                    else store.selection.add(entity.id);
                 }
             }
             refresh();

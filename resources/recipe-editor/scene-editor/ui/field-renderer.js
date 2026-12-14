@@ -1,7 +1,18 @@
+// @ts-check
+/** @import { SceneModel, SceneState } from '../types.js' */
+/** @import { Label } from '../../types.js' */
 import { clone } from '../../js/core/math.js';
 
 // Renders the recursive field schema shared by scene bodies, operations,
 // topology selectors and operation parameter maps.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {(prefix: string) => string} deps.nextId
+ * @param {typeof import("../../js/core/math.js").optionalNumber} deps.num
+ * @param {SceneModel} deps.model
+ */
 export function createFieldRenderer({ state, L, nextId, num, model }) {
     function fieldRow(labelText, required) {
         const row = document.createElement('div');
@@ -118,10 +129,10 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                 const actions = document.createElement('div');
                 actions.className = 'inline-actions';
                 if (options.ordered || options.key === 'rotate') {
-                    for (const [delta, label] of [
+                    for (const [delta, label] of /** @type {[number, string][]} */ ([
                         [-1, 'Up'],
                         [1, 'Down'],
-                    ]) {
+                    ])) {
                         const target = index + delta;
                         const button = editorButton(label, () => {
                             const next = [...values];
@@ -210,6 +221,7 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
     function renderParameterValue(value, change) {
         const box = document.createElement('div');
         let current = value;
+        /** @type {[string, string, unknown][]} */
         const types = [
             ['text', 'Text', ''],
             ['number', 'Number', 0],
@@ -236,7 +248,7 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
             box.replaceChildren(
                 choiceInput(
                     types.map(([key, label]) => [key, L(label)]),
-                    type,
+                    String(type),
                     (kind) => {
                         set(clone(types.find(([key]) => key === kind)[2]));
                         draw();
@@ -280,7 +292,8 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                         change(current);
                     }),
                     editorButton('Delete', () => {
-                        const { [key]: _removed, ...next } = current;
+                        const next = { ...current };
+                        delete next[key];
                         current = next;
                         change(current);
                         draw();

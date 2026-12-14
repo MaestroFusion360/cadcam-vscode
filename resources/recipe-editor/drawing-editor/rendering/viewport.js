@@ -1,9 +1,18 @@
+// @ts-check
+/** @import { EntityGeometry } from '../types.js' */
 import { clamp } from '../../js/core/math.js';
 
 const MIN_ZOOM = 0.0001;
 const MAX_ZOOM = 5000;
 
 // Maps model coordinates to the drawing canvas and owns pan, zoom and fit.
+/**
+ * @param {object} deps
+ * @param {HTMLCanvasElement} deps.canvas
+ * @param {CanvasRenderingContext2D} deps.context
+ * @param {EntityGeometry["unionBounds"]} deps.unionBounds
+ * @param {() => void} deps.onChange
+ */
 export function createViewport({ canvas, context, unionBounds, onChange = () => {} }) {
     let zoom = 4;
     let ox = 0;
@@ -11,10 +20,22 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     let width = 0;
     let height = 0;
 
+    /**
+     * @param {readonly number[]} point
+     * @returns {import("../../types.js").Point2}
+     */
     const screen = (point) => [ox + point[0] * zoom, oy - point[1] * zoom];
 
+    /**
+     * @param {readonly number[]} point
+     * @returns {import("../../types.js").Point2}
+     */
     const world = (point) => [(point[0] - ox) / zoom, (oy - point[1]) / zoom];
 
+    /**
+     * @param {Pick<MouseEvent, "clientX" | "clientY">} event
+     * @returns {import("../../types.js").Point2}
+     */
     function canvasPoint(event) {
         const rect = canvas.getBoundingClientRect();
         return [event.clientX - rect.left, event.clientY - rect.top];
@@ -35,6 +56,9 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         onChange();
     }
 
+    /**
+     * @param {Parameters<EntityGeometry["unionBounds"]>[0]} entities
+     */
     function fit(entities) {
         if (!entities.length) {
             zoom = 4;
@@ -53,6 +77,10 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         onChange();
     }
 
+    /**
+     * @param {readonly number[]} canvasPosition
+     * @param {number} deltaY
+     */
     function zoomAt(canvasPosition, deltaY) {
         const anchor = world(canvasPosition);
         zoom = clamp(zoom * Math.exp(-deltaY * 0.0015), MIN_ZOOM, MAX_ZOOM);
@@ -60,6 +88,10 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         oy = canvasPosition[1] + anchor[1] * zoom;
     }
 
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     function setOffset(x, y) {
         ox = x;
         oy = y;

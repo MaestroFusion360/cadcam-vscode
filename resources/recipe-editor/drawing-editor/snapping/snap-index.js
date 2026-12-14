@@ -1,3 +1,4 @@
+// @ts-check
 // Point priority and capture rules follow MiniCAD's canvas_picking.py and dxf/adapters/snapping.py.
 import { Geometry as G } from '../geometry/geometry.js';
 import { Snapping as S } from './snapping.js';

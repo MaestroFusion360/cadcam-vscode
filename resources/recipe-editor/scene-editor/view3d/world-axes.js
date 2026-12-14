@@ -1,10 +1,16 @@
+// @ts-check
 const AXIS_LENGTH = 48;
+/** @type {[string, string, import("../../types.js").Point3][]} */
 const AXES = [
     ['X', '#e02020', [1, 0, 0]],
     ['Y', '#159447', [0, 1, 0]],
     ['Z', '#1769d2', [0, 0, 1]],
 ];
 
+/**
+ * @param {import("../types.js").ThreeModule} THREE
+ * @param {HTMLElement} viewport
+ */
 export function createWorldAxes(THREE, viewport) {
     const group = new THREE.Group();
     const axisLabels = document.createElement('div');
@@ -12,6 +18,11 @@ export function createWorldAxes(THREE, viewport) {
     axisLabels.setAttribute('aria-hidden', 'true');
     viewport.append(axisLabels);
 
+    /**
+     * @param {import("three").BufferGeometry} geometry
+     * @param {import("three").ColorRepresentation} color
+     * @param {number} order
+     */
     function mesh(geometry, color, order) {
         const object = new THREE.Mesh(
             geometry,
@@ -50,6 +61,11 @@ export function createWorldAxes(THREE, viewport) {
     group.add(mesh(new THREE.SphereGeometry(0.055, 18, 12), '#ffd400', 2));
     const screen = new THREE.Vector3();
 
+    /**
+     * @param {import("three").OrthographicCamera} camera
+     * @param {number} width
+     * @param {number} height
+     */
     function update(camera, width, height) {
         if (!width || !height) return;
         const scale = (AXIS_LENGTH * (camera.top - camera.bottom)) / (height * camera.zoom);
@@ -66,5 +82,5 @@ export function createWorldAxes(THREE, viewport) {
         }
     }
 
-    return { group, update };
+    return { group, update, dispose: () => axisLabels.remove() };
 }

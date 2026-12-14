@@ -47,7 +47,7 @@ async function runMiniCadInspection(args: string[], settings: Settings, cwd: str
     return result.steps[0]?.report;
 }
 
-async function miniCadInspect(args: string[], settings: Settings, cwd?: string) {
+async function miniCadInspect(args: string[], settings: Settings, cwd?: string, signal?: AbortSignal) {
     return vscode.window.withProgress(
         {
             title: t('Reading MiniCAD input'),
@@ -59,7 +59,12 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string) 
             const subscription = token.onCancellationRequested(() => controller.abort());
             if (token.isCancellationRequested) controller.abort();
             try {
-                return await runMiniCadInspection(args, settings, cwd, controller.signal);
+                return await runMiniCadInspection(
+                    args,
+                    settings,
+                    cwd,
+                    signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+                );
             } finally {
                 subscription.dispose();
             }
@@ -69,7 +74,7 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string) 
 
 function editorHost(settings: Settings, cwd?: string) {
     return {
-        inspect: (args: string[]) => miniCadInspect(args, settings, cwd),
+        inspect: (args: string[], signal?: AbortSignal) => miniCadInspect(args, settings, cwd, signal),
         workingDirectory: resolveWorkingDirectory(settings, cwd),
         workspaceFolder: settings.workspaceFolder,
     };
@@ -401,6 +406,7 @@ async function run(
     interactive: boolean,
     directory?: string,
     toolToken?: vscode.CancellationToken,
+    editorSignal?: AbortSignal,
 ) {
     async function executeJobs(
         token?: vscode.CancellationToken,
@@ -416,7 +422,10 @@ async function run(
             return await execute(
                 jobs,
                 settings,
-                { signal: controller.signal, log: (text) => output.append(text) },
+                {
+                    signal: editorSignal ? AbortSignal.any([controller.signal, editorSignal]) : controller.signal,
+                    log: (text) => output.append(text),
+                },
                 (message, completed) => {
                     const percent = (100 * completed) / jobs.length;
                     progress?.report({ message, increment: percent - reported });
@@ -622,7 +631,7 @@ export function activate(context: vscode.ExtensionContext) {
                 command,
                 request,
                 settings,
-                async (name, jobs, directory, resolved, preset = false) => {
+                async (name, jobs, directory, resolved, preset = false, editorSignal) => {
                     title = name;
                     if (resolved && !temporarySource) {
                         replay = { command, request: resolved, preset, workingDirectory: settings.workingDirectory };
@@ -640,7 +649,7 @@ export function activate(context: vscode.ExtensionContext) {
                         }
                     }
                     started = true;
-                    return run(name, settings, jobs, interactive, directory, token);
+                    return run(name, settings, jobs, interactive, directory, token, editorSignal);
                 },
                 interactive
                     ? promptsFor(settings, candidate, request.cwd, releaseSelections, context.extensionUri)

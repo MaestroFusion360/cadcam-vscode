@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * @param {string} name
+ * @param {BlobPart} data
+ */
 export function download(name, data, type = 'text/plain') {
     const anchor = document.createElement('a');
     const url = URL.createObjectURL(new Blob([data], { type }));

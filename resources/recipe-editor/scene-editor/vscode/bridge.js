@@ -1,8 +1,31 @@
+// @ts-check
+/** @import { DraftStore, NativePreviewController, SceneHistory, SceneModel, SceneState, SceneView, ThreeView } from '../types.js' */
+/** @import { Label, Status, Template } from '../../types.js' */
+/** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element } from '../../js/core/dom.js';
 import { documentSnapshot, setDocument } from '../document/scene-document.js';
 
 // Webview protocol: initial scene, recipe loads, native previews, topology
 // requests, saves and apply validation.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneBridge["post"]} deps.post
+ * @param {SceneBridge["onMessage"]} deps.onMessage
+ * @param {Label} deps.L
+ * @param {Template} deps.template
+ * @param {SceneModel} deps.model
+ * @param {SceneHistory} deps.history
+ * @param {NativePreviewController} deps.nativePreview
+ * @param {ThreeView} deps.threeView
+ * @param {SceneView} deps.view
+ * @param {DraftStore} deps.draftStore
+ * @param {() => void} deps.applyLabels
+ * @param {() => void} deps.initOperationPanel
+ * @param {(source: string) => void} deps.importModel
+ * @param {() => void} deps.bindEvents
+ * @param {Status} deps.status
+ */
 export function createSceneBridge({
     state,
     post,
@@ -26,6 +49,9 @@ export function createSceneBridge({
         status(L('The editor did not receive the scene in time.'), 'error');
     }, 15000);
 
+    /**
+     * @param {Extract<import("../../js/core/messages.js").SceneHostMessage, {type: "init"}>} data
+     */
     function initScene(data) {
         state.loading = false;
         state.inspecting = data.mode === 'inspect';
@@ -57,7 +83,8 @@ export function createSceneBridge({
             element('cancel').textContent = L('Close');
         } else {
             initOperationPanel();
-            for (const id of ['file-tools', 'selection-tools', 'transform-tools', 'boolean-tools']) element(id).hidden = false;
+            for (const id of ['file-tools', 'selection-tools', 'transform-tools', 'boolean-tools'])
+                element(id).hidden = false;
             state.savedSnapshot = documentSnapshot(state);
             restored = draftStore.restoreDraft();
         }
@@ -65,13 +92,22 @@ export function createSceneBridge({
         view.renderAll();
         view.refreshDirty();
         threeView.update3dNotice();
-        if (restored) status(L('Restored unsaved changes.'), 'ok');
+        if (restored) {
+            status(L('Restored unsaved changes.'), 'ok');
+            nativePreview.refreshIfNeeded();
+        }
         void threeView.setup3d();
     }
 
+    /**
+     * @param {import("../../js/core/messages.js").LoadedScene} data
+     */
     function receiveRecipe(data) {
         if (data.kind !== 'scene') return;
-        history.flushEdit();
+        history.flushEdit(false);
+        state.applyRequest = null;
+        state.nativePreviewRequest = null;
+        state.topologyRequest = null;
         setDocument(state, data.document);
         state.booleanEdit = null;
         state.operation = 'primitives';
@@ -90,15 +126,22 @@ export function createSceneBridge({
         threeView.sync3d(true);
         draftStore.persistDraft();
         const errors = Array.isArray(data.errors) ? data.errors : [];
+        if (state.fileRequest) state.fileRequest.refreshAfter = !errors.length;
         status(errors.length ? errors.join('\n') : L('Recipe loaded.'), errors.length ? 'error' : 'ok');
         if (!errors.length && (state.actions.length || state.objects.some((body) => body?.source || body?.boolean)))
             nativePreview.requestNativePreview();
     }
 
+    /**
+     * @param {import("../types.js").SceneRequest} request
+     */
     function matchesDocument(request) {
         return request.snapshot === documentSnapshot(state) && request.base === state.recipeBase;
     }
 
+    /**
+     * @param {import("../../js/core/messages.js").SceneHostMessage} data
+     */
     function handleMessage(data) {
         if (data.type === 'init') {
             if (!state.loading || (data.mode !== 'scene' && data.mode !== 'inspect')) return;
@@ -134,6 +177,7 @@ export function createSceneBridge({
                                 : 'The recipe changed; the preview was discarded.',
                         ),
                     );
+                    nativePreview.refreshIfNeeded();
                 } else if (data.error) {
                     status(String(data.error), 'error');
                 } else if (request.action) {
@@ -191,18 +235,31 @@ export function createSceneBridge({
             case 'apply-checked': {
                 const request = state.applyRequest;
                 if (!request || request.id !== data.id) break;
-                state.applyRequest = null;
-                view.updateButtons();
-                if (!matchesDocument(request)) {
-                    status(L('The recipe changed during validation. Apply again.'));
-                } else if (data.error) {
-                    status(String(data.error), 'error');
+                if (!matchesDocument(request) || data.error) {
+                    if (!data.error) post({ type: 'reject-apply', id: data.id });
+                    state.applyRequest = null;
+                    view.updateButtons();
+                    status(
+                        data.error ? String(data.error) : L('The recipe changed during validation. Apply again.'),
+                        data.error ? 'error' : '',
+                    );
+                    if (!data.error) nativePreview.refreshIfNeeded();
                 } else {
                     post({ type: 'confirm-apply', id: data.id });
                 }
                 break;
             }
+            case 'file-finished': {
+                if (!state.fileRequest || state.fileRequest.id !== data.id) break;
+                const request = state.fileRequest;
+                state.fileRequest = null;
+                view.updateButtons();
+                if (data.error) status(String(data.error), 'error');
+                else if (request.type !== 'open' || request.refreshAfter) nativePreview.refreshIfNeeded();
+                break;
+            }
             case 'saved':
+                if (data.id !== undefined && state.fileRequest?.id !== data.id) break;
                 state.savedSnapshot = data.snapshot;
                 view.refreshDirty();
                 draftStore.persistDraft();

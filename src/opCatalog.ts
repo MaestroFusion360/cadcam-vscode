@@ -1,3 +1,12 @@
+import type { FieldChoice, FieldDef, OperationDef, ScenePrimitiveDef } from './opCatalogTypes';
+export type {
+    FieldKind,
+    FieldChoice,
+    FieldDef,
+    OperationDef,
+    ScenePrimitiveId,
+    ScenePrimitiveDef,
+} from './opCatalogTypes';
 import { t } from './localization';
 import { record } from './model';
 import { sceneActions, SOLID_BOOLEANS, SOLID_TRANSFORM, TOPOLOGY_SELECTORS } from './minicad/sceneContract';
@@ -22,65 +31,6 @@ export type Selection = {
     bounds?: { xmin: number; xmax: number; ymin: number; ymax: number };
     center?: { x: number; y: number; tolerance?: number };
 };
-
-export type FieldKind =
-    | 'number'
-    | 'integer'
-    | 'text'
-    | 'multiline'
-    | 'boolean'
-    | 'choice'
-    | 'point'
-    | 'vector'
-    | 'axis'
-    | 'vertices'
-    | 'picks'
-    | 'selection'
-    | 'items'
-    | 'cells'
-    | 'array'
-    | 'group'
-    | 'tuple'
-    | 'corners'
-    | 'selector'
-    | 'reference'
-    | 'parameterMap'
-    | 'primitiveParameters'
-    | 'layer';
-
-export interface FieldChoice {
-    value: string;
-    label: string;
-}
-
-export interface FieldDef {
-    key: string;
-    label: string;
-    kind: FieldKind;
-    required?: boolean;
-    nullable?: boolean;
-    default?: unknown;
-    min?: number;
-    exclusiveMin?: number;
-    max?: number;
-    step?: number;
-    choices?: readonly FieldChoice[];
-    count?: number;
-    help?: string;
-    values?: readonly number[];
-    fields?: readonly FieldDef[];
-    item?: FieldDef;
-    empty?: boolean;
-    numericText?: boolean;
-}
-
-export interface OperationDef {
-    op: string;
-    label: string;
-    description: string;
-    mode: 'create' | 'edit' | 'both';
-    fields: readonly FieldDef[];
-}
 
 const layer: FieldDef = { key: 'layer', label: 'Target layer', kind: 'layer' };
 const pick = (count = 2, required = true): FieldDef => ({
@@ -580,14 +530,6 @@ export const CAD_OPERATIONS: readonly OperationDef[] = [
 export const CAD_MAP: ReadonlyMap<string, OperationDef> = new Map(
     CAD_OPERATIONS.map((operation) => [operation.op, operation]),
 );
-
-export type ScenePrimitiveId = 'box' | 'cylinder' | 'sphere' | 'cone' | 'torus' | 'prism' | 'pyramid';
-
-export interface ScenePrimitiveDef {
-    id: ScenePrimitiveId;
-    label: string;
-    fields: readonly FieldDef[];
-}
 
 export const SCENE_PRIMITIVES: readonly ScenePrimitiveDef[] = [
     {

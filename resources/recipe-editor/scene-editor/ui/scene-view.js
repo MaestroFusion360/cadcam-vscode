@@ -1,20 +1,55 @@
+// @ts-check
+/** @import { FormPanel, ListPanel, SceneHistory, SceneModel, SceneState, ThreeView } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
+import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
 import { documentSnapshot } from '../document/scene-document.js';
 
 // Coordinates the scene panels and owns selection and busy-state presentation.
-export function createSceneView({ state, model, listPanel, formPanel, history, threeView, renderOperation }) {
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneModel} deps.model
+ * @param {ListPanel} deps.listPanel
+ * @param {FormPanel} deps.formPanel
+ * @param {SceneHistory} deps.history
+ * @param {ThreeView} deps.threeView
+ * @param {() => void} deps.renderOperation
+ * @param {Label} deps.L
+ * @param {Status} deps.status
+ */
+export function createSceneView({
+    state,
+    model,
+    listPanel,
+    formPanel,
+    history,
+    threeView,
+    renderOperation,
+    L,
+    status,
+}) {
+    const watch = createRequestWatchdog(() =>
+        status(L('The operation is still pending. Cancel it in VS Code or close the editor.'), 'error'),
+    );
     function updateButtons() {
-        element('delete').disabled = !state.selection.size;
-        const busy = Boolean(state.applyRequest || state.nativePreviewRequest);
+        const frozen = Boolean(state.fileRequest || state.applyRequest);
+        element('recipe-header').inert = frozen;
+        element('recipe-workspace').inert = frozen;
+        const busy = frozen || Boolean(state.nativePreviewRequest);
+        watch(busy);
+        element('delete').disabled = frozen || !state.selection.size;
         element('apply').disabled = state.loading || busy;
         element('new').disabled = element('open').disabled = element('save').disabled = busy;
         element('import-model').disabled = busy;
         element('boolean-apply').disabled = busy || !state.booleanEdit?.tool || !state.booleanEdit?.base;
-        for (const button of element('transform-tools').children) button.disabled = busy;
+        for (const button of element('transform-tools').children) {
+            if ('disabled' in button) button.disabled = busy;
+        }
         const operation = element('run-operation');
         if (operation) operation.disabled = busy;
         element('operation-kind').disabled = busy;
-        for (const id of ['boolean-operation', 'boolean-base', 'boolean-tool', 'boolean-cancel'])
+        for (const id of /** @type {const} */ (['boolean-operation', 'boolean-base', 'boolean-tool', 'boolean-cancel']))
             element(id).disabled = busy;
         const nativeReport =
             state.nativePreview?.scene &&

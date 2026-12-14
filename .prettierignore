@@ -5,3 +5,8 @@ dist/
 .cadcam/
 package-lock.json
 *.vsix
+resources/recipe-editor/**/vendor/
+resources/recipe-editor/**/*.min.js
+resources/recipe-editor/**/*.min.mjs
+resources/recipe-editor/**/*.bundle.js
+resources/recipe-editor/**/*.bundle.mjs

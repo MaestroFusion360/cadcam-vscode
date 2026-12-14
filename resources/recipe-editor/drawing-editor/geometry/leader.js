@@ -1,15 +1,26 @@
+// @ts-check
 // Geometry from MiniCAD app/core/leaders.py (leader_geometry and filled arrow_geometry).
 import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
 
 export const leaderDefaults = { height: 5, arrowLength: 3, arrowWidth: 1, headStyle: 'filled' };
 
+/**
+ * @param {import("../../types.js").Point2} anchor
+ * @param {import("../../types.js").Point2} elbow
+ * @param {readonly number[]} shelf
+ * @returns {import("../../types.js").Point2[]}
+ */
 export function leaderPlacement(anchor, elbow, [x]) {
+    /** @type {import("../../types.js").Point2[]} */
     const points = [anchor, elbow, [x, elbow[1]]];
     leaderParts(points);
     return points;
 }
 
+/**
+ * @param {import("../../types.js").Point2[]} points
+ */
 export function leaderParts(points, length = 3, width = 1) {
     const [anchor, elbow, shelfEnd] = points;
     if (!shelfEnd || G.dist(anchor, elbow) < 1e-9 || G.dist(elbow, shelfEnd) < 1e-9)

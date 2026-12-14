@@ -1,6 +1,27 @@
+// @ts-check
+/** @import { NativePreviewController, SceneHistory, SceneModel, SceneState } from '../types.js' */
+/** @import { Label, Status, Template } from '../../types.js' */
 import { clone } from '../../js/core/math.js';
+import {
+    bodyReferences,
+    dependentItems,
+    forwardReferences,
+    changesHistoryIndices,
+} from '../document/scene-document.js';
 
 // Scene mutations triggered from Properties, the toolbar and keyboard.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {Template} deps.template
+ * @param {SceneModel} deps.model
+ * @param {SceneHistory} deps.history
+ * @param {NativePreviewController} deps.nativePreview
+ * @param {Status} deps.status
+ * @param {() => void} deps.renderAll
+ * @param {() => void} deps.updateButtons
+ */
 export function createSceneCommands({
     state,
     L,
@@ -44,42 +65,70 @@ export function createSceneCommands({
         const clipboard = state.clipboard;
         if (!clipboard) return;
         const after = state.sceneList === clipboard.kind ? state.selected : -1;
-        state.sceneList = clipboard.kind;
-        state.tab = 'params';
-        const list = model.currentList();
-        const start = model.isBodyList() || after < 0 ? list.length : after + 1;
-        if (model.isBodyList()) {
+        const isBody = clipboard.kind === 'objects';
+        const list = isBody ? state.objects : state.actions;
+        const start = isBody || after < 0 ? list.length : after + 1;
+        if (isBody) {
             const { bodies, selected } = model.pastedBodies(clipboard);
             const indices = bodies.flatMap((body, index) => (selected.has(body.name) ? [start + index] : []));
+            state.sceneList = clipboard.kind;
+            state.tab = 'params';
             history.commit(() => list.push(...bodies), indices.at(-1), null, indices);
         } else {
             const items = clone(clipboard.items);
+            if (changesHistoryIndices(state.actions, start) || items.some((item) => item?.op === 'resolve')) {
+                status(L('The change would invalidate history references.'), 'error');
+                return;
+            }
             const names = new Set([
                 ...state.objects.map(model.bodyName),
                 ...state.actions.filter((action) => ['copy', 'create'].includes(action?.op)).map(model.bodyName),
             ]);
             const renamed = new Map();
             for (const action of items) {
-                for (const key of ['object', 'tool']) {
-                    if (renamed.has(action[key])) action[key] = renamed.get(action[key]);
+                for (const { owner, key } of bodyReferences(action, true)) {
+                    const name = typeof owner[key] === 'string' ? owner[key].trim() : '';
+                    if (renamed.has(name)) owner[key] = renamed.get(name);
                 }
                 const name = model.bodyName(action);
-                if (!name || !['copy', 'create'].includes(action.op)) continue;
+                if (!name || !(action.op === 'copy' || action.op === 'create')) continue;
                 action.name = model.uniqueName(names);
                 names.add(action.name);
                 renamed.set(name, action.name);
             }
+            const candidate = [...list.slice(0, start), ...items, ...list.slice(start)];
+            if (forwardReferences(state.objects, candidate).length) {
+                status(L('The change would create a forward body reference.'), 'error');
+                return;
+            }
             const indices = items.map((_, index) => start + index);
+            state.sceneList = clipboard.kind;
+            state.tab = 'params';
             history.commit(() => list.splice(start, 0, ...items), indices.at(-1), null, indices);
         }
-        status(template('Pasted {0} items', clipboard.items.length), 'ok');
-        if (state.objects.some((body) => body?.source || body?.boolean)) nativePreview.requestNativePreview();
+        if (!state.nativePreviewRequest) status(template('Pasted {0} items', clipboard.items.length), 'ok');
     }
 
     function deleteItem() {
         const list = model.currentList();
         const indices = model.selectedIndices();
         if (!indices.length) return;
+        const dependent = dependentItems(state, indices, model.isBodyList());
+        if (dependent.length) {
+            status(
+                `${L('Remove dependent scene items first.')} ${dependent.map(({ kind, index, name }) => `${L(kind === 'body' ? 'Body' : 'Action')} ${index + 1}: ${name}`).join('; ')}`,
+                'error',
+            );
+            return;
+        }
+        if (
+            model.isBodyList()
+                ? state.actions.some((action) => action?.op === 'resolve')
+                : changesHistoryIndices(state.actions, indices[0], indices)
+        ) {
+            status(L('The change would invalidate history references.'), 'error');
+            return;
+        }
         const next = Math.min(indices[0], list.length - indices.length - 1);
         history.commit(() => indices.reverse().forEach((index) => list.splice(index, 1)), next);
     }
@@ -96,14 +145,33 @@ export function createSceneCommands({
         state.sceneList = 'objects';
         state.tab = 'params';
         history.commit(() => state.objects.push(object), at);
-        if (object.source) nativePreview.requestNativePreview();
-        else status('');
+        if (!state.nativePreviewRequest) status('');
     }
 
     function moveItem(delta) {
         const list = model.currentList();
         const target = state.selected + delta;
         if (state.selection.size !== 1 || target < 0 || target >= list.length) return;
+        const candidate = list.slice();
+        const [moved] = candidate.splice(state.selected, 1);
+        candidate.splice(target, 0, moved);
+        if (
+            model.isBodyList()
+                ? state.actions.some((action) => action?.op === 'resolve')
+                : changesHistoryIndices(state.actions, Math.min(target, state.selected))
+        ) {
+            status(L('The change would invalidate history references.'), 'error');
+            return;
+        }
+        if (
+            forwardReferences(
+                model.isBodyList() ? candidate : state.objects,
+                model.isBodyList() ? state.actions : candidate,
+            ).length
+        ) {
+            status(L('The change would create a forward body reference.'), 'error');
+            return;
+        }
         history.commit(() => {
             const [item] = list.splice(state.selected, 1);
             list.splice(target, 0, item);

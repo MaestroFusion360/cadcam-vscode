@@ -1,3 +1,4 @@
+// @ts-check
 import { transformIcons } from '../../js/ui/transform-icons.js';
 
 export const ICONS = {

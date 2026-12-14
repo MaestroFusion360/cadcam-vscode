@@ -1,9 +1,12 @@
+// @ts-check
 import { Geometry as G } from '../geometry/geometry.js';
 import { Snapping as S } from './snapping.js';
 
 // Keep nearest targets on the curve. Use sampled segments for cross-curve intersections.
 export class SnapCurve {
     constructor(evaluate, bounds, segments = 96) {
+        /** @type {InstanceType<typeof S.SpatialIndex> | undefined} */
+        this.lines = undefined;
         this.evaluate = evaluate;
         this.box = bounds;
         this.points = Array.from({ length: segments + 1 }, (_, index) => evaluate(index / segments));

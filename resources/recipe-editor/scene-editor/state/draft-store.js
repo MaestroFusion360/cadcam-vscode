@@ -1,6 +1,16 @@
+// @ts-check
+/** @import { SceneState } from '../types.js' */
+/** @import { SceneBridge } from '../../js/core/messages.js' */
 import { documentValue } from '../document/scene-document.js';
 
 // Persists the unsaved scene so a webview reload can resume the draft.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneBridge["getState"]} deps.getState
+ * @param {SceneBridge["setState"]} deps.setState
+ * @param {typeof import("../document/scene-document.js").setDocument} deps.setDocument
+ */
 export function createDraftStore({ state, getState, setState, setDocument }) {
     function persistDraft() {
         if (state.loading) return;

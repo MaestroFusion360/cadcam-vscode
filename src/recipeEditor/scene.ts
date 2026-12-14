@@ -14,13 +14,28 @@ import {
 } from '../minicad/nativeRecipe';
 import { message, record } from '../model';
 import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../opCatalog';
-import { resolveGroupTransforms } from './sceneTransform';
+import { resolveGroupTransforms, validateEditorScene } from './sceneTransform';
 import { createRecipeWebview } from './webview';
 
 export interface SceneEditorHost {
-    inspect(args: string[]): Promise<unknown>;
+    inspect(args: string[], signal?: AbortSignal): Promise<unknown>;
     workingDirectory?: string;
     workspaceFolder?: string;
+}
+
+// Per CLI invocation; the runner terminates the child process on abort.
+const INSPECT_TIMEOUT_MS = 5 * 60 * 1000;
+
+function scopedInspect(host: SceneEditorHost, signal: AbortSignal) {
+    return async (args: string[]) => {
+        const deadline = AbortSignal.timeout(INSPECT_TIMEOUT_MS);
+        try {
+            return await host.inspect(args, AbortSignal.any([signal, deadline]));
+        } catch (error) {
+            if (deadline.aborted) throw new Error(t('MiniCAD operation timed out.'));
+            throw error;
+        }
+    };
 }
 
 export interface SceneEditorResult {
@@ -29,6 +44,12 @@ export interface SceneEditorResult {
 }
 
 const labelKeys = [
+    'The operation is still pending. Cancel it in VS Code or close the editor.',
+    'Approximate primitive preview',
+    'Action',
+    'Select at least two bodies to transform.',
+    'The change would invalidate history references.',
+    'The change would create a forward body reference.',
     '3D preview is unavailable. Build the extension to enable it.',
     '3D scene · drag to orbit · wheel to zoom',
     'Add',
@@ -80,6 +101,9 @@ const labelKeys = [
     'MiniCAD report',
     'Name',
     'Native MiniCAD result',
+    'Native preview is unavailable or outdated.',
+    'Enter a unique nonempty body name.',
+    'Remove dependent scene items first.',
     'Building MiniCAD preview…',
     'Apply Boolean',
     'Apply transform',
@@ -166,7 +190,6 @@ const labelKeys = [
     'Preserve STEP assembly',
     'Text',
     'Number',
-    'Boolean',
     'Object',
     'Null',
     'Tool body',
@@ -255,6 +278,8 @@ export async function openSceneInspector(
         mode: 'inspect',
         resources: resources ? [resources.root] : [],
     });
+    const controller = new AbortController();
+    const inspect = scopedInspect(host, controller.signal);
     let ready = false;
     let disposed = false;
     let saving = false;
@@ -266,7 +291,7 @@ export async function openSceneInspector(
             post({ ...sceneInit(title, resources, resource), mode: 'inspect', source, report });
             if (!resources) return;
             try {
-                const result = await nativeModelPreview(host.inspect, source, report, object);
+                const result = await nativeModelPreview(inspect, source, report, object);
                 if (!disposed) post({ type: 'inspection-preview', ...result });
             } catch (error) {
                 if (!disposed) post({ type: 'inspection-preview', error: message(error) });
@@ -292,6 +317,7 @@ export async function openSceneInspector(
     });
     panel.onDidDispose(() => {
         disposed = true;
+        controller.abort();
         subscription.dispose();
     });
     panel.webview.html = html;
@@ -305,6 +331,8 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
         mode: 'scene',
         resources: resources ? [resources.root] : [],
     });
+    const controller = new AbortController();
+    const inspect = scopedInspect(host, controller.signal);
     const initialBase = host.workingDirectory ?? host.workspaceFolder ?? os.homedir();
     const baseDirectory = (payload: JsonRecord) =>
         typeof payload.base === 'string' && path.isAbsolute(payload.base) ? payload.base : initialBase;
@@ -313,15 +341,27 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
         if (errors.length) throw new Error(errors.join('\n'));
     };
     const resolveDocument = (document: JsonRecord, base: string) =>
-        resolveGroupTransforms(host.inspect, rebaseScene(document, base), check);
+        resolveGroupTransforms(inspect, rebaseScene(document, base), check);
 
     return new Promise<SceneEditorResult | null>((resolve) => {
         let sent = false;
         let applying = false;
         let previewing = false;
+        let fileBusy = false;
+        let disposed = false;
         let approved: { id: number; recipe: JsonRecord } | undefined;
         const subscription = panel.webview.onDidReceiveMessage(async (payload: unknown) => {
-            if (!record(payload)) return;
+            if (!record(payload) || disposed) return;
+            const fileRequest = payload.type === 'save' || payload.type === 'open' || payload.type === 'import-model';
+            if (fileRequest && (fileBusy || applying || previewing)) {
+                post({ type: 'file-finished', id: payload.id, error: t('Another editor operation is running.') });
+                return;
+            }
+            if (fileRequest) {
+                fileBusy = true;
+                approved = undefined;
+            }
+            let fileError: string | undefined;
             try {
                 switch (payload.type) {
                     case 'ready':
@@ -338,13 +378,18 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         break;
                     case 'apply': {
                         const { id, document } = payload;
-                        if (applying || typeof id !== 'number' || !record(document)) return;
+                        if (typeof id !== 'number' || !record(document)) return;
+                        if (applying || fileBusy || previewing) {
+                            post({ type: 'apply-checked', id, error: t('Applying…') });
+                            return;
+                        }
                         applying = true;
                         approved = undefined;
                         try {
                             const recipe = await resolveDocument(document, baseDirectory(payload));
                             check(recipe);
-                            await validateNativeRecipe(host.inspect, 'scene', recipe);
+                            await validateNativeRecipe(inspect, 'scene', recipe);
+                            if (disposed) return;
                             approved = { id, recipe };
                             post({ type: 'apply-checked', id });
                         } catch (error) {
@@ -354,11 +399,19 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         }
                         break;
                     }
+                    case 'reject-apply':
+                        if (approved?.id === payload.id) approved = undefined;
+                        break;
                     case 'confirm-apply':
                         if (approved && approved.id === payload.id) {
                             resolve({ kind: 'scene', recipe: approved.recipe });
                             panel.dispose();
-                        }
+                        } else
+                            post({
+                                type: 'apply-checked',
+                                id: payload.id,
+                                error: t('The recipe changed during validation. Apply again.'),
+                            });
                         break;
                     case 'topology': {
                         const { id, document, object, kind } = payload;
@@ -374,7 +427,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             check(recipe);
                             const report = await withRecipeFile(async (file) => {
                                 await writeNativeRecipe(file, recipe);
-                                return host.inspect([
+                                return inspect([
                                     '3d',
                                     'topology',
                                     '--object',
@@ -394,13 +447,17 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                     }
                     case 'native-preview': {
                         const { id, document } = payload;
-                        if (previewing || typeof id !== 'number' || !Number.isSafeInteger(id) || !record(document))
+                        if (typeof id !== 'number' || !Number.isSafeInteger(id) || !record(document)) return;
+                        if (previewing || applying || fileBusy) {
+                            post({ type: 'native-preview', id, error: t('Building MiniCAD preview…') });
                             return;
+                        }
                         previewing = true;
+                        approved = undefined;
                         try {
                             const recipe = await resolveDocument(document, baseDirectory(payload));
                             check(recipe);
-                            const result = await nativeScenePreview(host.inspect, recipe, { separate: true });
+                            const result = await nativeScenePreview(inspect, recipe, { separate: true });
                             post({ type: 'native-preview', id, ...result });
                         } catch (error) {
                             post({ type: 'native-preview', id, error: message(error) });
@@ -419,9 +476,10 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             filters: { [t('JSON files')]: ['json'] },
                             saveLabel: t('Save recipe'),
                         });
-                        if (!target) return;
+                        if (!target || disposed) return;
                         const base = baseDirectory(payload);
                         const recipe = await resolveDocument(document, base);
+                        if (disposed) return;
                         const output = rebaseScene(
                             { ...recipe, objects: document.objects },
                             base,
@@ -431,7 +489,12 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             target,
                             Buffer.from(JSON.stringify(output, null, 2) + '\n'),
                         );
-                        post({ type: 'saved', path: target.fsPath, snapshot: JSON.stringify(document) });
+                        post({
+                            type: 'saved',
+                            id: payload.id,
+                            path: target.fsPath,
+                            snapshot: JSON.stringify(document),
+                        });
                         break;
                     }
                     case 'open':
@@ -445,7 +508,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                                 : { [t('3D scenes and models')]: ['json', 'step', 'stp', 'stl'] },
                             openLabel: t(importing ? 'Import' : 'Open'),
                         });
-                        if (!picked?.[0]) return;
+                        if (!picked?.[0] || disposed) return;
                         const file = picked[0].fsPath;
                         if (importing) {
                             if (/\.(step|stp|stl)$/i.test(file)) post({ type: 'model-imported', source: file });
@@ -458,7 +521,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                                 type: 'loaded',
                                 kind: 'scene',
                                 document,
-                                errors: validateScene(document),
+                                errors: validateEditorScene(document),
                                 base: path.dirname(file),
                             });
                             return;
@@ -486,17 +549,25 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             type: 'loaded',
                             kind: 'scene',
                             document,
-                            errors: validateScene(document),
+                            errors: validateEditorScene(document),
                             base: path.dirname(file),
                         });
                         break;
                     }
                 }
             } catch (error) {
-                post({ type: 'error', message: message(error) });
+                if (fileRequest) fileError = message(error);
+                else post({ type: 'error', message: message(error) });
+            } finally {
+                if (fileRequest) {
+                    fileBusy = false;
+                    if (!disposed) post({ type: 'file-finished', id: payload.id, error: fileError });
+                }
             }
         });
         panel.onDidDispose(() => {
+            disposed = true;
+            controller.abort();
             subscription.dispose();
             resolve(null);
         });

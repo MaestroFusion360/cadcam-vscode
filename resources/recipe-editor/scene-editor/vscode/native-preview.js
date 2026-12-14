@@ -1,4 +1,20 @@
+// @ts-check
+/** @import { SceneDocument, SceneState } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
+/** @import { SceneBridge } from '../../js/core/messages.js' */
+import { errorMessage } from '../../js/core/errors.js';
 // Native MiniCAD preview bookkeeping shared by history and the bridge.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {SceneBridge["post"]} deps.post
+ * @param {Label} deps.L
+ * @param {() => SceneDocument} deps.documentValue
+ * @param {() => string} deps.documentSnapshot
+ * @param {Status} deps.status
+ * @param {(refreshNative?: boolean) => void} deps.flushEdit
+ * @param {() => void} deps.updateButtons
+ */
 export function createNativePreview({
     state,
     post,
@@ -14,6 +30,9 @@ export function createNativePreview({
         state.topologyReport = null;
     }
 
+    /**
+     * @param {import("../types.js").NativePreview} preview
+     */
     function cacheNativePreview(preview) {
         return {
             ...preview,
@@ -24,36 +43,62 @@ export function createNativePreview({
         };
     }
 
+    /**
+     * @param {import("../types.js").NativePreview | null} preview
+     */
     function compatiblePreview(preview) {
         const scene = preview?.scene;
         if (
             !scene ||
-            state.objects.length < scene.objects.length ||
-            state.actions.length < scene.actions.length ||
+            state.objects.length !== scene.objects.length ||
+            state.actions.length !== scene.actions.length ||
             !scene.objects.every((object, index) => object === JSON.stringify(state.objects[index])) ||
-            !scene.actions.every((action, index) => action === JSON.stringify(state.actions[index])) ||
-            !state.actions.slice(scene.actions.length).every((action) => action?.op === 'group_transform')
+            !scene.actions.every((action, index) => action === JSON.stringify(state.actions[index]))
         )
             return null;
         return preview;
     }
 
+    /**
+     * @param {import("../types.js").PreviewRequestOptions} [options]
+     */
     function requestNativePreview({ action, history } = {}) {
-        if (state.nativePreviewRequest || state.applyRequest || !state.objects.length) return;
-        flushEdit();
+        if (state.nativePreviewRequest || state.applyRequest || state.fileRequest || !state.objects.length) return;
+        flushEdit(false);
         const id = ++state.requestId;
         const snapshot = documentSnapshot();
         const document = documentValue();
         state.nativePreviewRequest = { id, snapshot, base: state.recipeBase, action, history };
         updateButtons();
         status(L('Building MiniCAD preview…'));
-        post({
-            type: 'native-preview',
-            id,
-            base: state.recipeBase,
-            document: action ? { ...document, actions: [...state.actions, action] } : document,
-        });
+        try {
+            post({
+                type: 'native-preview',
+                id,
+                base: state.recipeBase,
+                document: action ? { ...document, actions: [...state.actions, action] } : document,
+            });
+        } catch (error) {
+            state.nativePreviewRequest = null;
+            updateButtons();
+            status(errorMessage(error), 'error');
+        }
     }
 
-    return { cacheNativePreview, clearSceneResult, compatiblePreview, requestNativePreview };
+    function needsNativePreview() {
+        return state.actions.length > 0 || state.objects.some((body) => body?.source || body?.boolean);
+    }
+
+    function refreshIfNeeded() {
+        if (!state.nativePreview && needsNativePreview()) requestNativePreview({ history: true });
+    }
+
+    return {
+        cacheNativePreview,
+        clearSceneResult,
+        compatiblePreview,
+        requestNativePreview,
+        needsNativePreview,
+        refreshIfNeeded,
+    };
 }

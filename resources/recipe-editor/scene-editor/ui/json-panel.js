@@ -1,7 +1,14 @@
+// @ts-check
+/** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 
 // Copies the inspection report to the clipboard, with an execCommand fallback
 // for webviews where the async clipboard permission is unavailable.
+/**
+ * @param {object} deps
+ * @param {Label} deps.L
+ * @param {Status} deps.status
+ */
 export function createJsonPanel({ L, status }) {
     async function copyJson() {
         const json = element('json');

@@ -1,8 +1,26 @@
+// @ts-check
+/** @import { FieldRenderer, SceneDocument, SceneHistory, SceneModel, SceneState } from '../types.js' */
+/** @import { Label, Status } from '../../types.js' */
+/** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element } from '../../js/core/dom.js';
-import { setActionField, setObjectField } from '../document/scene-document.js';
+import { renameBody, setActionField, setObjectField } from '../document/scene-document.js';
 import { booleanLabels } from '../document/scene-model.js';
 
 // Renders existing recipe properties and the transforms for selected bodies.
+/**
+ * @param {object} deps
+ * @param {SceneState} deps.state
+ * @param {Label} deps.L
+ * @param {SceneModel} deps.model
+ * @param {FieldRenderer} deps.fields
+ * @param {typeof import("./tabs.js").setTab} deps.setTab
+ * @param {SceneHistory} deps.history
+ * @param {(prefix: string) => string} deps.nextId
+ * @param {SceneBridge["post"]} deps.post
+ * @param {Status} deps.status
+ * @param {(state: SceneState) => SceneDocument} deps.documentValue
+ * @param {(state: SceneState) => string} deps.documentSnapshot
+ */
 export function createFormPanel({
     state,
     L,
@@ -22,16 +40,25 @@ export function createFormPanel({
         setTab(state, state.tab);
         const form = element('form');
         form.replaceChildren();
-        const item = model.currentList()[state.selected];
+        const item = model.isBodyList() ? state.objects[state.selected] : state.actions[state.selected];
         if (!item) return;
         if (state.inspecting) renderInspectionForm(form, item);
         else if (model.isBodyList()) {
             if (state.selection.size === 1) renderSceneForm(form, item);
-        } else {
+        } else if ('op' in item && typeof item.op === 'string') {
+            const step = state.actions[state.selected];
             renderActionForm(
                 form,
-                item,
+                step,
                 (key, value) => {
+                    if (key === 'name' && ['copy', 'create'].includes(step.op)) {
+                        let accepted = false;
+                        history.commit(() => {
+                            accepted = renameBody(state, step, value);
+                        }, state.selected);
+                        if (!accepted) status(L('Enter a unique nonempty body name.'), 'error');
+                        return;
+                    }
                     setActionField(state, key, value, history.edit);
                     if (key === 'primitive') renderForm();
                 },
@@ -40,6 +67,12 @@ export function createFormPanel({
         }
     }
 
+    /**
+     * @param {HTMLElement} form
+     * @param {import("../types.js").SceneAction} action
+     * @param {(key: string, value: unknown) => void} change
+     * @param {{ stepIndex?: number, group?: boolean }} options
+     */
     function renderActionForm(form, action, change, { stepIndex, group = false } = {}) {
         const definition = model.opDef(action.op);
         if (!definition) return;
@@ -50,10 +83,21 @@ export function createFormPanel({
         section.append(heading);
         for (const field of definition.fields) {
             if (group && field.key === 'object') continue;
+            /** @type {import("../../../../src/opCatalogTypes.js").FieldDef & { primitive?: string }} */
             let spec = field;
             if (field.kind === 'primitiveParameters') spec = { ...field, primitive: action.primitive };
             else if (group && field.key === 'point') spec = { ...field, label: L('Translation (X, Y, Z)') };
-            section.append(renderField(spec, action[field.key], (value) => change(field.key, value)));
+            if (stepIndex !== undefined && field.key === 'name' && ['copy', 'create'].includes(action.op)) {
+                const row = fieldRow(L('Name'), Boolean(field.required));
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.id = nextId('action-name');
+                row.label.htmlFor = input.id;
+                input.value = action.name ?? '';
+                input.addEventListener('change', () => change(field.key, input.value));
+                row.row.append(row.label, input);
+                section.append(row.row);
+            } else section.append(renderField(spec, action[field.key], (value) => change(field.key, value)));
         }
         if (definition.fields.some((field) => ['select', 'face', 'reference_face', 'indices'].includes(field.key))) {
             const row = fieldRow(L('Inspect input topology'));
@@ -121,7 +165,13 @@ export function createFormPanel({
         nameInput.id = nextId('body-name');
         nameRow.label.htmlFor = nameInput.id;
         nameInput.value = object.name ?? '';
-        nameInput.addEventListener('input', () => setObjectField(state, 'name', nameInput.value, history.edit));
+        nameInput.addEventListener('change', () => {
+            let accepted = false;
+            history.commit(() => {
+                accepted = renameBody(state, object, nameInput.value);
+            }, state.selected);
+            if (!accepted) status(L('Enter a unique nonempty body name.'), 'error');
+        });
         nameRow.row.append(nameRow.label, nameInput);
         section.append(nameRow.row);
         const visibility = fieldRow(L('Visible'));
@@ -194,11 +244,11 @@ export function createFormPanel({
             const earlier = (index < 0 ? state.objects : state.objects.slice(0, index))
                 .map((item) => item?.name)
                 .filter((name) => typeof name === 'string' && name.trim());
-            for (const [key, labelKey, values] of [
+            for (const [key, labelKey, values] of /** @type {["boolean" | "base" | "tool", string, string[]][]} */ ([
                 ['boolean', 'Boolean operation', ['union', 'cut', 'intersection']],
                 ['base', 'Base body', earlier],
                 ['tool', 'Tool body', earlier],
-            ]) {
+            ])) {
                 const row = fieldRow(L(labelKey));
                 const select = document.createElement('select');
                 for (const value of values) {

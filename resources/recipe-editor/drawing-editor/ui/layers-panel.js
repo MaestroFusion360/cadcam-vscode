@@ -1,7 +1,15 @@
+// @ts-check
+/** @import { DrawingStore } from '../types.js' */
 import { element } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 
 // Owns the active layer and renders the layer list.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {() => void} deps.refresh
+ * @param {boolean} deps.inspecting
+ */
 export function createLayersPanel({ store, refresh, inspecting }) {
     let activeLayer = '0';
 

@@ -1,3 +1,5 @@
+// @ts-check
+/** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { rotate, toUnit, vectorAngle } from '../../js/core/math.js';
 import { L } from '../i18n.js';
@@ -5,6 +7,14 @@ import { L } from '../i18n.js';
 const { add, sub, mul, dot, dist, radians } = G;
 
 // Applies Move, Rotate, Scale and Mirror to the current selection.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {CommandInputs} deps.inputs
+ * @param {EntityGeometry} deps.entities
+ * @param {(text?: string) => void} deps.finish
+ */
 export function createTransformCommands({ store, session, inputs, entities, finish }) {
     function transformation(points) {
         const [a, b, c] = points;

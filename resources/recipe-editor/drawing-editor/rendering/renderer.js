@@ -1,3 +1,8 @@
+// @ts-check
+/** @import { DrawingStore, EntityGeometry, NativeView, Viewport } from '../types.js' */
+
+/** @typedef {import('../types.js').RenderInput} RenderInput */
+
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
@@ -7,6 +12,18 @@ const { add, mul, mod, TAU } = G;
 
 // Draws the document, native references, command previews and canvas overlays.
 // It never mutates editor state: every input arrives through the render call.
+/**
+ * @param {object} deps
+ * @param {CanvasRenderingContext2D} deps.context
+ * @param {Viewport} deps.viewport
+ * @param {DrawingStore} deps.store
+ * @param {NativeView} deps.nativeView
+ * @param {EntityGeometry} deps.entities
+ * @param {() => string} deps.getMode
+ * @param {() => number} deps.getGridStep
+ * @param {() => number} deps.getDefaultGridStep
+ * @param {() => boolean} deps.getGridVisible
+ */
 export function createRenderer({
     context,
     viewport,
@@ -50,7 +67,8 @@ export function createRenderer({
         context.stroke();
     }
 
-    function fillTriangle([a, b, c]) {
+    function fillTriangle(triangle) {
+        const [a, b, c] = triangle;
         context.beginPath();
         context.moveTo(...screen(a));
         context.lineTo(...screen(b));
@@ -301,6 +319,9 @@ export function createRenderer({
         }
     }
 
+    /**
+     * @param {RenderInput} options
+     */
     function render({ drag, mouse, snapPoint } = {}) {
         if (!viewport.width) return;
         const drawn = nativeView.sync(store.document, store.selection, {

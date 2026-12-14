@@ -1,6 +1,9 @@
+// @ts-check
+/** @import { AnnotationDialogs, ArrayCommands, CommandInputs, CommandSession, DrawingHit, DrawingStore, EditingCommands, Measurements, Pointer, ToolPanel, TransformCommands } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
-import { runSafely } from '../../js/core/errors.js';
+import { errorMessage, runSafely } from '../../js/core/errors.js';
 import { magnitude } from '../../js/core/math.js';
 import { dimensionDefaults } from '../geometry/dimension.js';
 import { leaderPlacement } from '../geometry/leader.js';
@@ -27,6 +30,24 @@ const TWO_POINT_DISTANCE_COMMANDS = new Set(['Measure']);
 // Runs the interactive command state machine: activation, point picking,
 // completion and cancellation. Geometry and document work lives in dedicated
 // command modules.
+/**
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {CommandInputs} deps.inputs
+ * @param {Measurements} deps.measurements
+ * @param {EditingCommands} deps.editing
+ * @param {TransformCommands} deps.transforms
+ * @param {ArrayCommands} deps.arrays
+ * @param {AnnotationDialogs} deps.annotations
+ * @param {Pointer} deps.pointer
+ * @param {(point: Point2, onlySegments?: boolean) => DrawingHit | null} deps.hit
+ * @param {() => void} deps.render
+ * @param {() => void} deps.refresh
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {ToolPanel} deps.toolPanel
+ * @param {() => string} deps.getActiveLayer
+ */
 export function createCommandController({
     store,
     session,
@@ -146,14 +167,14 @@ export function createCommandController({
                 ].includes(nextMode)
             )
                 measurements.setLengthField('value', measurements.mmToModel(5));
-            if (nextMode === 'Scale') element('value').value = 2;
-            if (nextMode === 'Rotate') element('value').value = 45;
-            if (nextMode === 'Circular Array') element('sweep').value = 360;
+            if (nextMode === 'Scale') element('value').value = '2';
+            if (nextMode === 'Rotate') element('value').value = '45';
+            if (nextMode === 'Circular Array') element('sweep').value = '360';
             if (['Move', 'Rotate', 'Scale', 'Mirror', 'Offset'].includes(nextMode))
                 element('copy').checked = nextMode === 'Mirror' || nextMode === 'Offset';
             if (nextMode === 'Hatch') {
                 measurements.setLengthField('value', measurements.mmToModel(3));
-                element('value2').value = 45;
+                element('value2').value = '45';
             }
         }
         updateTool();
@@ -205,10 +226,10 @@ export function createCommandController({
                             annotations.openText({
                                 ...measurements.leaderSizes(),
                                 kind: 'leader',
-                                points: leaderPlacement(...session.points, point),
+                                points: leaderPlacement(session.points[0], session.points[1], point),
                                 text: 'A',
                             }),
-                        (error) => tell(error.message, true),
+                        (error) => tell(errorMessage(error), true),
                     );
                 }
                 return;
@@ -222,6 +243,10 @@ export function createCommandController({
                 return;
             }
             if (EDIT_MODES.has(session.mode)) {
+                if (session.picks.some(({ entity }) => store.find(entity.id) !== entity || !store.editable(entity))) {
+                    session.setPicks([]);
+                    throw Error(L('Pick an editable curve'));
+                }
                 if (session.mode === 'Offset' && session.picks.length) {
                     editing.offset(session.picks[0], raw);
                     return;
@@ -320,7 +345,7 @@ export function createCommandController({
                 render();
             }
         } catch (error) {
-            tell(error.message, true);
+            tell(errorMessage(error), true);
             if (session.points.length > 1) session.points.pop();
             render();
         }
@@ -349,7 +374,7 @@ export function createCommandController({
             if (!store.selectedEntities().length) tell(promptFor());
             else tell(L('Selection ready'));
         } catch (error) {
-            tell(error.message, true);
+            tell(errorMessage(error), true);
         }
     }
 

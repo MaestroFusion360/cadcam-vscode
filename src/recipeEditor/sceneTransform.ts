@@ -2,7 +2,7 @@ import { t } from '../localization';
 import { validateNativeRecipe } from '../minicad/nativeRecipe';
 import { SOLID_TRANSFORM } from '../minicad/sceneContract';
 import { record, strings } from '../model';
-import { JsonRecord, validateField } from '../opCatalog';
+import { JsonRecord, validateField, validateScene } from '../opCatalog';
 
 type Vector = [number, number, number];
 type Axis = 'X' | 'Y' | 'Z';
@@ -123,6 +123,40 @@ export async function planGroupTransform(
     });
 }
 
+/** Validate the authoring format without treating editor-only steps as CLI operations. */
+export function validateEditorScene(recipe: JsonRecord): string[] {
+    if (!Array.isArray(recipe.actions)) return validateScene(recipe);
+    const errors = validateScene({
+        ...recipe,
+        actions: recipe.actions.filter((action: unknown) => !isGroupTransform(action)),
+    });
+    let expanded = false;
+    for (const [index, action] of recipe.actions.entries()) {
+        if (isGroupTransform(action)) {
+            expanded = true;
+            const { selection, transform, pivot } = action;
+            if (
+                !strings(selection) ||
+                selection.length < 2 ||
+                new Set(selection).size !== selection.length ||
+                selection.some((name) => !name.trim())
+            )
+                errors.push(t('Action {0}: {1}', index + 1, t('Select at least two bodies to transform.')));
+            if (!record(transform)) errors.push(t('Enter a group transformation.'));
+            else {
+                const error = validateField(transform, SOLID_TRANSFORM);
+                if (error) errors.push(error);
+            }
+            if (pivot !== undefined && (!Array.isArray(pivot) || pivot.length !== 3 || !pivot.every(Number.isFinite)))
+                errors.push(t('Recipe dimensions must be finite.'));
+        } else if (expanded && record(action) && action.op === 'resolve') {
+            // Expansion changes the native history indexing; do not silently retarget from_step.
+            errors.push(t('Resolve history after a group transformation is ambiguous.'));
+        }
+    }
+    return errors;
+}
+
 /** Resolve the editor's group steps into ordinary MiniCAD actions at their original positions. */
 export async function resolveGroupTransforms(
     inspect: (args: string[]) => Promise<unknown>,
@@ -131,6 +165,8 @@ export async function resolveGroupTransforms(
 ): Promise<JsonRecord> {
     const actions = recipe.actions;
     if (!Array.isArray(actions) || !actions.some(isGroupTransform)) return recipe;
+    const errors = validateEditorScene(recipe);
+    if (errors.length) throw new Error(errors.join('\n'));
     check({ ...recipe, actions: actions.filter((action: unknown) => !isGroupTransform(action)) });
     const resolved: JsonRecord[] = [];
     const result = { ...recipe, actions: resolved };

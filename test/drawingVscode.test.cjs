@@ -233,6 +233,15 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     assert.equal(saved.type, 'save');
     assert.equal(saved.document.format, 'MiniCAD-JS');
     assert.match(saved.document.dxf, /LINE/);
+    assert.equal(element('recipe-workspace').inert, true);
+    const count = posted.length;
+    element('apply-drawing').onclick();
+    assert.equal(posted.length, count);
+    receive({ type: 'saved', path: '/tmp/drawing.json' });
+    assert.equal(element('status').textContent, 'JSON сохранён в /tmp/drawing.json');
+    assert.equal(element('recipe-workspace').inert, true);
+    receive({ type: 'save-finished' });
+    assert.equal(element('recipe-workspace').inert, false);
 
     element('apply-drawing').onclick();
     const applied = posted.at(-1);
@@ -251,14 +260,18 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     receive({ type: 'open-finished' });
     assert.equal(element('open').disabled, false);
 
-    receive({ type: 'saved', path: '/tmp/drawing.json' });
-    assert.equal(element('status').textContent, 'JSON сохранён в /tmp/drawing.json');
+    element('new').onclick();
+    assert.equal(posted.at(-1).type, 'new');
+    receive({ type: 'new-approved' });
+    receive({ type: 'open-finished' });
+    assert.match(element('selection').textContent, /0/);
 });
 
 test('drawing inspection keeps visibility interactive after a redraw and disables editing controls', async () => {
     const { element, posted, receive, labels } = await startEditor();
     receive({ type: 'init', mode: 'inspect', title: 'Inspection', labels, locale: 'ru' });
     receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
+    receive({ type: 'open-finished' });
 
     element('all').onclick();
     const [visibility, lock, color] = element('layers').children[0].children;
@@ -276,4 +289,74 @@ test('drawing inspection keeps visibility interactive after a redraw and disable
     element('save').onclick();
     assert.equal(posted.at(-1).document.entity_count, 1);
     assert.equal(posted.at(-1).document.layers[0].visible, false);
+});
+
+test('drawing file acknowledgements do not mark cancelled saves clean', async () => {
+    const { element, posted, receive, labels } = await startEditor();
+    receive({ type: 'init', mode: 'create', title: 'Drawing', labels });
+    receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
+    element('all').onclick();
+    const bulge = element('properties').children[2].children[3];
+    bulge.value = '0.5';
+    bulge.onchange();
+    element('save').onclick();
+    assert.equal(posted.at(-1).type, 'save');
+    receive({ type: 'save-finished' });
+    element('open').onclick();
+    assert.equal(posted.at(-1).dirty, true);
+    receive({ type: 'open-finished' });
+    element('save').onclick();
+    receive({ type: 'saved', path: '/tmp/drawing.json' });
+    receive({ type: 'save-finished' });
+    element('open').onclick();
+    assert.equal(posted.at(-1).dirty, false);
+    receive({ type: 'open-finished' });
+    element('undo').onclick();
+    element('open').onclick();
+    assert.equal(posted.at(-1).dirty, true);
+    receive({ type: 'open-finished' });
+    element('redo').onclick();
+    element('open').onclick();
+    assert.equal(posted.at(-1).dirty, false);
+    receive({ type: 'open-finished' });
+});
+
+test('abort stops a hanging DWG worker', async () => {
+    const { mkdtemp, mkdir, writeFile, rm, stat } = require('node:fs/promises');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { readDrawingSource } = require('../out/recipeEditor/drawingSource');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-dwg-abort-'));
+    const revision = '0123456789abcdef';
+    const preview = path.join(root, 'out', 'preview');
+    const workerDir = path.join(preview, 'webview', revision, 'cad');
+    const started = path.join(root, 'started');
+    const controller = new AbortController();
+    try {
+        await mkdir(workerDir, { recursive: true });
+        await writeFile(path.join(preview, 'webview-revision'), revision);
+        await writeFile(
+            path.join(workerDir, 'dwg-to-dxf.mjs'),
+            `import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(started)}, ''); setInterval(() => {}, 100);`,
+        );
+        const drawing = path.join(root, 'test.dwg');
+        await writeFile(drawing, 'test');
+        const result = readDrawingSource(root, drawing, controller.signal);
+        const rejection = assert.rejects(result, /test abort/);
+        const deadline = Date.now() + 3000;
+        while (
+            !(await stat(started).then(
+                () => true,
+                () => false,
+            ))
+        ) {
+            assert.ok(Date.now() < deadline, 'worker did not start');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        controller.abort(new Error('test abort'));
+        await rejection;
+    } finally {
+        controller.abort();
+        await rm(root, { recursive: true, force: true });
+    }
 });

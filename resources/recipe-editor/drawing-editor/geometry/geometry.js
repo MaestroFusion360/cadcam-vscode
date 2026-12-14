@@ -1,6 +1,12 @@
+// @ts-check
+
+/** @typedef {import('../../types.js').Point2} Point2 */
+
 // SPDX-License-Identifier: GPL-3.0-only
 // JavaScript port of MiniCAD app/core/geometry/{primitives,planar,contour_model,editing,rectangle,contours,offset}.py
 import { L, template } from '../i18n.js';
+
+/** @typedef {readonly number[]} Coordinates */
 
 export const Geometry = (() => {
     // Model coordinates are millimetres. Arc sweeps are signed radians, DXF angles degrees.
@@ -14,30 +20,62 @@ export const Geometry = (() => {
         cos = Math.cos,
         atan2 = Math.atan2,
         sqrt = Math.sqrt;
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
     const mod = (a, b) => {
         const r = a % b;
         return r < 0 ? r + b : r === 0 ? 0 : r;
     };
-    const radians = (a) => (a * Math.PI) / 180,
-        degrees = (a) => (a * 180) / Math.PI;
-    const add = (a, b) => [a[0] + b[0], a[1] + b[1]],
-        sub = (a, b) => [a[0] - b[0], a[1] - b[1]],
-        mul = (a, t) => [a[0] * t, a[1] * t];
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1],
-        cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-    const dist = (a, b) => hypot(a[0] - b[0], a[1] - b[1]),
-        near = (a, b, tolerance = 1e-5) => dist(a, b) <= tolerance;
+    /** @param {number} a */
+    const radians = (a) => (a * Math.PI) / 180;
+    /** @param {number} a */
+    const degrees = (a) => (a * 180) / Math.PI;
+    /** @type {(a: Coordinates, b: Coordinates) => Point2} */
+    const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
+    /** @type {(a: Coordinates, b: Coordinates) => Point2} */
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+    /** @type {(a: Coordinates, t: number) => Point2} */
+    const mul = (a, t) => [a[0] * t, a[1] * t];
+    /** @type {(a: Coordinates, b: Coordinates) => number} */
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+    /** @type {(a: Coordinates, b: Coordinates) => number} */
+    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+    /** @type {(a: Coordinates, b: Coordinates) => number} */
+    const dist = (a, b) => hypot(a[0] - b[0], a[1] - b[1]);
+    /** @type {(a: Coordinates, b: Coordinates, tolerance?: number) => boolean} */
+    const near = (a, b, tolerance = 1e-5) => dist(a, b) <= tolerance;
+    /**
+     * @param {string} s
+     */
     const fail = (s) => {
         throw new RangeError(L(s));
     };
+    /**
+     * @param {number} t
+     */
     const clamp = (t) => Math.max(0, Math.min(1, t));
+    /** @template T @param {T[]} arr @param {(item: T) => number} key */
     const minBy = (arr, key) => arr.reduce((a, b) => (key(b) < key(a) ? b : a));
+    /**
+     * @param {Coordinates} p
+     * @param {Coordinates} c
+     */
     const angle = (p, c) => atan2(p[1] - c[1], p[0] - c[0]);
+    /**
+     * @param {Coordinates} a
+     */
     function unit(a) {
         const n = hypot(...a);
         if (n <= TOL) fail('Zero line length');
         return mul(a, 1 / n);
     }
+    /**
+     * @param {Coordinates} p
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     */
     function on_segment(p, a, b, tol = TOL) {
         const d = sub(b, a),
             l = hypot(...d);
@@ -45,6 +83,12 @@ export const Geometry = (() => {
         const along = dot(sub(p, a), d) / l;
         return -tol <= along && along <= l + tol && abs(cross(sub(p, a), d)) / l < tol;
     }
+    /**
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     * @param {Coordinates} c
+     * @param {Coordinates} d
+     */
     function line_intersection(a, b, c, d, { finite = false } = {}) {
         const v = sub(b, a),
             w = sub(d, c),
@@ -57,6 +101,12 @@ export const Geometry = (() => {
         if (finite && !(t * lv >= -TOL && t * lv <= lv + TOL && u * lw >= -TOL && u * lw <= lw + TOL)) return null;
         return add(a, mul(v, t));
     }
+    /**
+     * @param {Coordinates} center
+     * @param {number} radius
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     */
     function circle_line_intersections(center, radius, a, b) {
         const d = sub(b, a),
             l = hypot(...d);
@@ -70,6 +120,12 @@ export const Geometry = (() => {
         const half = sqrt(radius * radius - distance * distance);
         return [add(a, mul(u, along - half)), add(a, mul(u, along + half))];
     }
+    /**
+     * @param {Coordinates} c0
+     * @param {number} r0
+     * @param {Coordinates} c1
+     * @param {number} r1
+     */
     function circle_circle_intersections(c0, r0, c1, r1) {
         const d = dist(c0, c1);
         if (d <= TOL || d > r0 + r1 + TOL || d < abs(r0 - r1) - TOL) return [];
@@ -80,6 +136,12 @@ export const Geometry = (() => {
             off = [-v[1] * h, v[0] * h];
         return h <= TOL ? [add(base, off)] : [add(base, off), sub(base, off)];
     }
+    /**
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     * @param {Coordinates} c
+     * @returns {[Point2, number]}
+     */
     function circle_three_points(a, b, c) {
         if (![...a, ...b, ...c].every(Number.isFinite)) fail('The arc points must have finite coordinates');
         const [bx, by] = sub(b, a),
@@ -98,29 +160,49 @@ export const Geometry = (() => {
             fail('The three arc points are too close to collinear to define a circle');
         return [center, r];
     }
+    /**
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     * @param {Coordinates} c
+     * @returns {[Point2, number, number, number]}
+     */
     function circular_arc_three_points(a, b, c) {
         const [center, r] = circle_three_points(a, b, c),
             [start, end] = cross(sub(b, a), sub(c, a)) > 0 ? [a, c] : [c, a];
         return [center, r, mod(degrees(angle(start, center)), 360), mod(degrees(angle(end, center)), 360)];
     }
+    /**
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     * @param {number} r
+     * @returns {[Point2, number, number, number]}
+     */
     function circular_arc_two_points(a, b, r, ccw = true) {
         const d = dist(a, b);
         if (d === 0 || r <= 0 || d > 2 * r) fail('Radius is too small for the two arc points');
         const h = sqrt(Math.max(0, r * r - (d * d) / 4)),
             s = ccw ? 1 : -1,
+            /** @type {Point2} */
             c = [(a[0] + b[0]) / 2 - (s * (b[1] - a[1]) * h) / d, (a[1] + b[1]) / 2 + (s * (b[0] - a[0]) * h) / d],
             [start, end] = ccw ? [a, b] : [b, a];
         return [c, r, mod(degrees(angle(start, c)), 360), mod(degrees(angle(end, c)), 360)];
     }
     class ContourError extends RangeError {
+        /**
+         * @param {string} message
+         */
         constructor(message) {
             super(L(message));
         }
     }
     class Segment {
+        /**
+         * @param {Coordinates} start
+         * @param {Coordinates} end
+         */
         constructor(start, end, bulge = 0) {
-            this.start = Object.freeze([...start]);
-            this.end = Object.freeze([...end]);
+            this.start = Object.freeze(/** @type {Point2} */ ([start[0], start[1]]));
+            this.end = Object.freeze(/** @type {Point2} */ ([end[0], end[1]]));
             this.bulge = bulge;
             Object.freeze(this);
         }
@@ -129,28 +211,47 @@ export const Geometry = (() => {
         }
     }
     class Arc {
+        /**
+         * @param {Coordinates} center
+         * @param {number} radius
+         * @param {number} start_angle
+         * @param {number} sweep
+         */
         constructor(center, radius, start_angle, sweep) {
-            Object.assign(this, { center: Object.freeze([...center]), radius, start_angle, sweep });
+            this.center = Object.freeze(/** @type {Point2} */ ([center[0], center[1]]));
+            this.radius = radius;
+            this.start_angle = start_angle;
+            this.sweep = sweep;
             Object.freeze(this);
         }
     }
+    /**
+     * @param {Coordinates} start
+     * @param {Coordinates} end
+     * @param {number} bulge
+     */
     function arc_from_bulge(start, end, bulge) {
         const chord = dist(start, end);
         if (chord <= TOL || abs(bulge) <= E) throw new ContourError('Segment is not an arc');
         const sweep = 4 * Math.atan(bulge),
-            radius = (chord * (1 + bulge * bulge)) / (4 * abs(bulge)),
-            offset = (chord * (1 - bulge * bulge)) / (4 * bulge),
+            radius = (chord / 4) * (abs(bulge) + 1 / abs(bulge)),
+            offset = (chord / 4) * (1 / bulge - bulge),
             nx = -(end[1] - start[1]) / chord,
             ny = (end[0] - start[0]) / chord,
-            c = [(start[0] + end[0]) / 2 + nx * offset, (start[1] + end[1]) / 2 + ny * offset];
+            c = [start[0] / 2 + end[0] / 2 + nx * offset, start[1] / 2 + end[1] / 2 + ny * offset];
         return new Arc(c, radius, angle(start, c), sweep);
     }
     class Contour {
+        /**
+         * @param {readonly Coordinates[]} vertices
+         */
         constructor(vertices, closed = false) {
             if (vertices.length < 2) throw new ContourError('A contour must contain at least two vertices');
             for (const v of vertices)
                 if (v.length !== 3 || !v.every(Number.isFinite)) throw new ContourError('Invalid contour vertex');
-            this.vertices = Object.freeze(vertices.map((v) => Object.freeze([...v])));
+            this.vertices = Object.freeze(
+                vertices.map((v) => Object.freeze(/** @type {import("../../types.js").Vertex} */ ([v[0], v[1], v[2]]))),
+            );
             this.closed = closed;
             Object.freeze(this);
         }
@@ -177,7 +278,10 @@ export const Geometry = (() => {
                 area += cross([s.start[0] - ox, s.start[1] - oy], [s.end[0] - ox, s.end[1] - oy]) / 2;
                 if (abs(s.bulge) > E && dist(s.start, s.end) > TOL) {
                     const a = arc_from_bulge(s.start, s.end, s.bulge);
-                    area += (a.radius * a.radius * (a.sweep - sin(a.sweep))) / 2;
+                    const x = a.sweep;
+                    const x2 = x * x;
+                    const difference = abs(x) < 0.01 ? x * x2 * (1 / 6 - x2 / 120 + (x2 * x2) / 5040) : x - sin(x);
+                    area += (a.radius * a.radius * difference) / 2;
                 }
             }
             return area;
@@ -208,6 +312,7 @@ export const Geometry = (() => {
                 ymin = Infinity,
                 xmax = -Infinity,
                 ymax = -Infinity;
+            /** @param {Coordinates} point */
             const p = ([x, y]) => {
                 xmin = Math.min(xmin, x);
                 xmax = Math.max(xmax, x);
@@ -227,6 +332,10 @@ export const Geometry = (() => {
             return [xmin, ymin, xmax, ymax];
         }
     }
+    /**
+     * @param {Coordinates} c
+     * @param {number} r
+     */
     function circle_contour(c, r) {
         if (r <= TOL) throw new ContourError('Circle radius must be positive');
         return new Contour(
@@ -237,6 +346,10 @@ export const Geometry = (() => {
             true,
         );
     }
+    /**
+     * @param {Contour} contour
+     * @returns {[Coordinates, number] | null}
+     */
     function circle_geometry(contour, tol = TOL) {
         if (!contour.closed) return null;
         const arcs = [];
@@ -254,17 +367,37 @@ export const Geometry = (() => {
         if (abs(abs(arcs.reduce((s, b) => s + b.sweep, 0)) - TAU) > Math.max(0.001, tol / a.radius)) return null;
         return [a.center, a.radius];
     }
+    /**
+     * @param {Point2[]} points
+     */
     const unique = (points) => {
         const r = [];
         for (const p of points) if (!r.some((q) => near(p, q))) r.push(p);
         return r;
     };
+    /**
+     * @param {Segment} s
+     * @param {number} t
+     * @returns {Point2}
+     */
     function segment_point(s, t) {
+        if (t === 0) return [...s.start];
+        if (t === 1) return [...s.end];
         if (abs(s.bulge) <= E) return add(s.start, mul(sub(s.end, s.start), t));
-        const a = arc_from_bulge(s.start, s.end, s.bulge),
-            v = a.start_angle + a.sweep * t;
-        return add(a.center, [a.radius * cos(v), a.radius * sin(v)]);
+        const [dx, dy] = sub(s.end, s.start);
+        if (hypot(dx, dy) <= TOL) throw new ContourError('Segment is not an arc');
+        const offset = (1 / s.bulge - s.bulge) / 4;
+        const vx = -dx / 2 + dy * offset;
+        const vy = -dy / 2 - dx * offset;
+        const angle = 4 * Math.atan(s.bulge) * t;
+        // cos(angle) - 1 loses precision for shallow arcs.
+        const cm1 = -2 * sin(angle / 2) ** 2;
+        const sa = sin(angle);
+        return add(s.start, [cm1 * vx - sa * vy, sa * vx + cm1 * vy]);
     }
+    /**
+     * @param {Segment} s
+     */
     function segment_tangent(s, end = false) {
         if (abs(s.bulge) > E) {
             const a = arc_from_bulge(s.start, s.end, s.bulge),
@@ -275,6 +408,10 @@ export const Geometry = (() => {
         const d = sub(s.end, s.start);
         return mul(d, 1 / hypot(...d));
     }
+    /**
+     * @param {Segment} s
+     * @param {Coordinates} p
+     */
     function segment_parameter(s, p) {
         if (abs(s.bulge) <= E) {
             const d = sub(s.end, s.start),
@@ -286,6 +423,11 @@ export const Geometry = (() => {
             delta = mod((angle(p, a.center) - a.start_angle) * Math.sign(a.sweep), TAU);
         return delta <= abs(a.sweep) ? delta / abs(a.sweep) : dist(p, s.start) <= dist(p, s.end) ? 0 : 1;
     }
+    /**
+     * @param {Segment} first
+     * @param {Segment} second
+     * @returns {[Arc | null, Arc | null, Point2[]]}
+     */
     function segment_support_intersections(first, second) {
         const a = abs(first.bulge) > E ? arc_from_bulge(first.start, first.end, first.bulge) : null,
             b = abs(second.bulge) > E ? arc_from_bulge(second.start, second.end, second.bulge) : null;
@@ -299,19 +441,35 @@ export const Geometry = (() => {
         }
         return [a, b, points];
     }
+    /**
+     * @param {Segment} first
+     * @param {Segment} second
+     */
     function segment_intersections(first, second, { extend_lines = false } = {}) {
         const [a, b, points] = segment_support_intersections(first, second);
+        /**
+         * @param {Segment} s
+         * @param {Arc | null} arc
+         * @param {Point2} p
+         */
         const contains = (s, arc, p) =>
             arc
                 ? near(p, segment_point(s, segment_parameter(s, p)), TOL)
                 : extend_lines || on_segment(p, s.start, s.end);
         return unique(points.filter((p) => contains(first, a, p) && contains(second, b, p)));
     }
+    /**
+     * @param {Segment} s
+     */
     function segment_length(s) {
         if (abs(s.bulge) <= E) return dist(s.start, s.end);
         const a = arc_from_bulge(s.start, s.end, s.bulge);
         return a.radius * abs(a.sweep);
     }
+    /**
+     * @param {Segment} first
+     * @param {Segment} second
+     */
     function segment_distance(first, second) {
         if (segment_intersections(first, second).length) return 0;
         const nearest = (s, p) => segment_point(s, clamp(segment_parameter(s, p)));
@@ -347,11 +505,19 @@ export const Geometry = (() => {
         }
         return d;
     }
+    /**
+     * @param {Segment} s
+     */
     const parameter_tolerance = (s) => {
         const l = segment_length(s);
         if (l <= TOL) fail('Zero-length segment');
         return TOL / l;
     };
+    /**
+     * @param {Segment} s
+     * @param {number} lo
+     * @param {number} hi
+     */
     function segment_slice(s, lo, hi) {
         if (hi - lo <= parameter_tolerance(s)) fail('Trim would create a zero-length segment');
         return new Segment(
@@ -360,8 +526,16 @@ export const Geometry = (() => {
             abs(s.bulge) > E ? Math.tan(Math.atan(s.bulge) * (hi - lo)) : 0,
         );
     }
+    /**
+     * @param {Segment[]} run
+     */
     const fromSegments = (run, closed = false) =>
         new Contour([...run.map((s) => [...s.start, s.bulge]), ...(!closed ? [[...run.at(-1).end, 0]] : [])], closed);
+    /**
+     * @param {Contour} c
+     * @param {number} index
+     * @param {Coordinates} p
+     */
     function break_contour(c, index, p) {
         const ss = [...c.segments()],
             s = ss[index],
@@ -381,6 +555,11 @@ export const Geometry = (() => {
             fail('Pick an interior point; this element already ends here');
         return (c.closed ? [[...after, ...before]] : [before, after]).map((r) => fromSegments(r));
     }
+    /**
+     * @param {Segment} s
+     * @param {Segment[]} cutters
+     * @param {Coordinates} p
+     */
     function remove_segment_interval(s, cutters, p) {
         const tol = parameter_tolerance(s),
             points = unique(cutters.flatMap((c) => segment_intersections(s, c))),
@@ -401,6 +580,11 @@ export const Geometry = (() => {
         if (hi < 1 - tol) result.push(segment_slice(s, hi, 1));
         return result;
     }
+    /**
+     * @param {Segment} first
+     * @param {Segment} second
+     * @param {Coordinates} keep
+     */
     function trim_segment_to_segment(first, second, keep) {
         const points = segment_intersections(first, second, { extend_lines: true });
         if (!points.length) fail('Selected segments do not intersect');
@@ -412,7 +596,12 @@ export const Geometry = (() => {
         if (abs(t - click) <= parameter_tolerance(first)) fail('Click the kept side away from the intersection');
         return click < t ? segment_slice(first, 0, t) : segment_slice(first, t, 1);
     }
+    /**
+     * @param {Contour} c
+     * @param {ReadonlyMap<number, Segment[]>} replacements
+     */
     function replace_contour_segments(c, replacements) {
+        /** @type {Segment[][]} */
         const runs = [];
         let i = 0;
         for (const s of c.segments()) {
@@ -425,7 +614,12 @@ export const Geometry = (() => {
             runs[0] = [...runs.pop(), ...runs[0]];
         return runs.map((r) => fromSegments(r, c.closed && near(r[0].start, r.at(-1).end, TOL)));
     }
+    /**
+     * @param {Contour} first
+     * @param {Contour} second
+     */
     function join_open_corner(first, second) {
+        /** @type {[number, Contour][]} */
         const candidates = [];
         for (const a of [first, first.reversed()])
             for (const b of [second, second.reversed()]) {
@@ -455,6 +649,11 @@ export const Geometry = (() => {
         return minBy(candidates, (c) => c[0])[1];
     }
     class CornerSizeError extends RangeError {
+        /**
+         * @param {number} setback
+         * @param {number} remaining
+         * @param {number} limit
+         */
         constructor(setback, remaining, limit) {
             super(
                 template(
@@ -464,14 +663,30 @@ export const Geometry = (() => {
                     limit.toFixed(4),
                 ),
             );
-            Object.assign(this, { setback, remaining, limit });
+            this.setback = setback;
+            this.remaining = remaining;
+            this.limit = limit;
         }
     }
     class Corner {
+        /**
+         * @param {[Coordinates, Coordinates]} first
+         * @param {[Coordinates, Coordinates]} second
+         * @param {Coordinates} connector_start
+         * @param {Coordinates} connector_end
+         * @param {[Coordinates, number, number, number] | null} arc
+         */
         constructor(first, second, connector_start, connector_end, arc = null) {
-            Object.assign(this, { first, second, connector_start, connector_end, arc });
+            this.first = first;
+            this.second = second;
+            this.connector_start = connector_start;
+            this.connector_end = connector_end;
+            this.arc = arc;
         }
     }
+    /**
+     * @param {Corner} c
+     */
     function corner_connector(c) {
         let b = 0;
         if (c.arc) {
@@ -514,15 +729,20 @@ export const Geometry = (() => {
         if (d > room + TOL) throw new CornerSizeError(d, room, fillet ? room * Math.tan(theta / 2) : room);
         const t1 = add(p, mul(u, d)),
             t2 = add(p, mul(v, d));
+        /** @type {[Coordinates, number, number, number] | null} */
         let arc = null;
         if (fillet) {
             const c = add(p, mul(unit(add(u, v)), amount / sin(theta / 2))),
                 a1 = mod(degrees(angle(t1, c)), 360),
                 a2 = mod(degrees(angle(t2, c)), 360);
-            arc = [c, amount, ...(cross(sub(t1, c), sub(t2, c)) > 0 ? [a1, a2] : [a2, a1])];
+            arc = cross(sub(t1, c), sub(t2, c)) > 0 ? [c, amount, a1, a2] : [c, amount, a2, a1];
         }
         return new Corner([k1, t1], [k2, t2], t1, t2, arc);
     }
+    /**
+     * @param {Segment} s
+     * @param {number} d
+     */
     function offset_support(s, d) {
         if (abs(s.bulge) <= E) {
             const [dx, dy] = sub(s.end, s.start),
@@ -541,6 +761,10 @@ export const Geometry = (() => {
             s.bulge,
         );
     }
+    /**
+     * @param {Segment} s
+     * @param {Coordinates} p
+     */
     function support_point(s, p) {
         if (abs(s.bulge) <= E) return segment_point(s, segment_parameter(s, p));
         const a = arc_from_bulge(s.start, s.end, s.bulge),
@@ -548,11 +772,20 @@ export const Geometry = (() => {
             l = hypot(...d);
         return l <= TOL ? null : add(a.center, mul(d, a.radius / l));
     }
+    /**
+     * @param {Segment} s
+     * @param {Coordinates} p
+     */
     function valid_parameter(s, p) {
         const t = segment_parameter(s, p);
         if (abs(s.bulge) <= E) return t >= -1e-7 && t <= 1 + 1e-7 ? t : null;
         return near(segment_point(s, t), p, 1e-7) ? t : null;
     }
+    /**
+     * @param {number} v
+     * @param {number} a
+     * @param {number} b
+     */
     function between(v, a, b) {
         return Math.min(a, b) - 1e-7 <= v && v <= Math.max(a, b) + 1e-7;
     }
@@ -583,6 +816,7 @@ export const Geometry = (() => {
             const [a, b] = tangents;
             return new Corner([segment_point(first, fe), a], [segment_point(second, se), b], a, b);
         }
+        /** @type {[number, number, number, Point2, Point2, Point2][]} */
         const candidates = [];
         for (const d1 of [amount, -amount]) {
             const f = offset_support(first, d1);
@@ -632,6 +866,10 @@ export const Geometry = (() => {
             return i;
         }
     }
+    /**
+     * @param {Contour[]} contours
+     * @param {Iterable<number>} seeds
+     */
     function connected_indices(contours, seeds) {
         const nodes = new Nodes(JOIN_TOL),
             incident = new Map(),
@@ -661,12 +899,18 @@ export const Geometry = (() => {
         }
         return [...found].sort((a, b) => a - b);
     }
+    /**
+     * @param {Segment[]} segments
+     */
     function build_chains(segments, tol = JOIN_TOL) {
         return build_contour_chains(
             segments.map((s) => fromSegments([s])),
             tol,
         );
     }
+    /**
+     * @param {Contour[]} contours
+     */
     function build_contour_chains(contours, tol = JOIN_TOL) {
         if (!(tol > 0 && Number.isFinite(tol))) throw new ContourError('Join tolerance must be positive');
         const nodes = new Nodes(tol),
@@ -718,6 +962,11 @@ export const Geometry = (() => {
         });
         return { contours: complete, junctions: nodes.points.filter((_, i) => incident[i].length >= 3), dropped };
     }
+    /**
+     * @param {Contour} c
+     * @param {number} d
+     * @param {string} side
+     */
     function signed_distance(c, d, side) {
         if (!['left', 'right', 'inside', 'outside'].includes(side))
             throw new ContourError(template('Unknown offset side: {0}', side));
@@ -730,10 +979,20 @@ export const Geometry = (() => {
         const inward = c.orientation === 'ccw' ? d : -d;
         return side === 'inside' ? inward : -inward;
     }
+    /**
+     * @param {Segment} a
+     * @param {Segment} b
+     * @param {Coordinates} p
+     */
     function support_intersection(a, b, p) {
         const [, , ps] = segment_support_intersections(a, b);
         return ps.length ? minBy(ps, (q) => dist(q, p)) : null;
     }
+    /**
+     * @param {Segment} s
+     * @param {Coordinates} a
+     * @param {Coordinates} b
+     */
     function trim_support(s, a, b) {
         if (abs(s.bulge) <= E || dist(a, b) <= TOL) return new Segment(a, b);
         const arc = arc_from_bulge(s.start, s.end, s.bulge),
@@ -741,11 +1000,19 @@ export const Geometry = (() => {
             sweep = d * mod(d * (angle(b, arc.center) - angle(a, arc.center)), TAU);
         return new Segment(a, b, Math.tan(sweep / 4));
     }
+    /**
+     * @param {Segment[]} ss
+     * @param {boolean} closed
+     */
     function offset_result(ss, closed, keep = false) {
         if (!keep) ss = ss.filter((s) => dist(s.start, s.end) > TOL);
         if (!ss.length) throw new ContourError('Offset collapsed to zero-length geometry');
         return fromSegments(ss, closed);
     }
+    /**
+     * @param {Contour} c
+     * @param {number} signed
+     */
     function raw_cut_offset(c, signed, corner = 'cut') {
         const ss = [],
             refs = [],
@@ -807,6 +1074,9 @@ export const Geometry = (() => {
         return segment_tangent(s, end);
     };
     const tangent_gap = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(tangent(a, true), tangent(b, false)))));
+    /**
+     * @param {Contour} c
+     */
     function trim_offset_loops(c) {
         const ss = [...c.segments()];
         let i = 0;
@@ -831,6 +1101,12 @@ export const Geometry = (() => {
         }
         return offset_result(ss, c.closed, true);
     }
+    /**
+     * @param {Contour} result
+     * @param {Contour} source
+     * @param {number} distance
+     * @param {number} eps
+     */
     function cut_round_joins(result, source, distance, eps) {
         const ss = [...result.segments()];
         let i = 0;
@@ -865,6 +1141,12 @@ export const Geometry = (() => {
         }
         return offset_result(ss, result.closed);
     }
+    /**
+     * @param {Coordinates} origin
+     * @param {number} width
+     * @param {number} height
+     * @returns {Point2[]}
+     */
     function rectangle_vertices(origin, width, height, angle = 0) {
         if (![...origin, width, height, angle].every(Number.isFinite)) fail('Rectangle parameters must be finite');
         if (abs(width) <= TOL || abs(height) <= TOL) fail('Rectangle must have nonzero width and height');
@@ -879,6 +1161,9 @@ export const Geometry = (() => {
             [0, height],
         ].map(([i, j]) => [x + i * u - j * v, y + i * v + j * u]);
     }
+    /**
+     * @param {readonly Coordinates[]} vertices
+     */
     function rectangle_frame(vertices) {
         if (vertices.length !== 4 || vertices.some((v) => abs(v[2]) > E)) return null;
         const ps = vertices.map((v) => v.slice(0, 2));
@@ -894,8 +1179,13 @@ export const Geometry = (() => {
             dist(c, add(b, v)) > Math.max(TOL, 1e-8 * Math.max(w, l))
         )
             return null;
-        return [a, w, cross(u, v) / w, degrees(atan2(u[1], u[0]))];
+        return /** @type {const} */ ([a, w, cross(u, v) / w, degrees(atan2(u[1], u[0]))]);
     }
+    /**
+     * @param {NonNullable<ReturnType<typeof rectangle_frame>>} frame
+     * @param {number} index
+     * @param {Coordinates} p
+     */
     function resize_rectangle_corner(frame, index, p) {
         const [origin, w, h, a] = frame;
         if (![0, 1, 2, 3].includes(index)) fail('Invalid rectangle corner');
