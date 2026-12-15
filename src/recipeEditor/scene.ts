@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { t } from '../localization';
 import {
+    type SceneInspect,
     migrateScene,
     nativeModelPreview,
     nativeScenePreview,
@@ -16,10 +17,11 @@ import { message, record } from '../model';
 import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../opCatalog';
 import { resolveGroupTransforms, validateEditorScene } from './sceneTransform';
 import { createRecipeWebview } from './webview';
-import { resolveSceneFeatureSelection, scenePickFrame, scenePoint } from './scenePicking';
+import { resolvePickedAction, scenePickFrame, scenePoint } from './scenePicking';
 
 export interface SceneEditorHost {
     inspect(args: string[], signal?: AbortSignal): Promise<unknown>;
+    connect?(lifetime: AbortSignal): NonNullable<SceneInspect['query']>;
     workingDirectory?: string;
     workspaceFolder?: string;
 }
@@ -27,8 +29,8 @@ export interface SceneEditorHost {
 // Per CLI invocation; the runner terminates the child process on abort.
 const INSPECT_TIMEOUT_MS = 5 * 60 * 1000;
 
-function scopedInspect(host: SceneEditorHost, signal: AbortSignal) {
-    return async (args: string[]) => {
+function scopedInspect(host: SceneEditorHost, signal: AbortSignal): SceneInspect {
+    const inspect: SceneInspect = async (args: string[]) => {
         const deadline = AbortSignal.timeout(INSPECT_TIMEOUT_MS);
         try {
             return await host.inspect(args, AbortSignal.any([signal, deadline]));
@@ -37,6 +39,8 @@ function scopedInspect(host: SceneEditorHost, signal: AbortSignal) {
             throw error;
         }
     };
+    inspect.query = host.connect?.(signal);
+    return inspect;
 }
 
 export interface SceneEditorResult {
@@ -115,6 +119,50 @@ const labelKeys = [
     'History',
     'Height',
     'Holes',
+    'Measure',
+    'Measurement',
+    'Center point',
+    'Measurement unavailable.',
+    'Distance',
+    'Normal distance',
+    'Center distance',
+    'Angle',
+    'Supplementary angle',
+    'Area',
+    'Diameter',
+    'Major diameter',
+    'Minor diameter',
+    'Major radius',
+    'Minor radius',
+    'Half angle',
+    'Normal',
+    'Direction',
+    'Axis',
+    'Axis origin',
+    'Apex',
+    'Point',
+    'Face',
+    'Edge',
+    'mm²',
+    'Hole type',
+    'Plain',
+    'Entry chamfer',
+    'Counterbore',
+    'Countersink',
+    'Thread',
+    'No thread',
+    'Custom drill',
+    'Drill diameter (mm)',
+    'Enter the drill diameter. Only the bore is saved, without a thread designation.',
+    'Extent',
+    'Blind',
+    'Through all',
+    'Drill point',
+    'Custom',
+    'On face',
+    'Pick a face on the model.',
+    'Pick one or two faces or edges.',
+    'Pick edges and a reference face on the same body.',
     'Import STEP or STL',
     'Inspect',
     'Inspect 3D Model',
@@ -452,6 +500,8 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             check(recipe);
                             const report = await withRecipeFile(async (file) => {
                                 await writeNativeRecipe(file, recipe);
+                                const result = await inspect.query?.({ method: 'topology', scene: file, object, kind });
+                                if (result !== undefined) return result;
                                 return inspect([
                                     '3d',
                                     'topology',
@@ -484,7 +534,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             const hasPick = selection !== undefined || worldPivot === true;
                             const input = hasPick ? { ...document, actions: inputActions.slice(0, -1) } : document;
                             let recipe = await resolveDocument(input, baseDirectory(payload));
-                            let resolvedSelection;
+                            let resolvedAction;
                             let resolvedPoint;
                             if (hasPick) {
                                 const candidate: unknown = inputActions.at(-1);
@@ -492,13 +542,8 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                                 check(recipe);
                                 let action = candidate;
                                 if (selection !== undefined) {
-                                    resolvedSelection = await resolveSceneFeatureSelection(
-                                        inspect,
-                                        recipe,
-                                        candidate,
-                                        selection,
-                                    );
-                                    action = { ...candidate, select: resolvedSelection };
+                                    resolvedAction = await resolvePickedAction(inspect, recipe, candidate, selection);
+                                    action = resolvedAction;
                                 } else {
                                     if (
                                         candidate.op !== 'pivot' ||
@@ -516,8 +561,21 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                                 recipe = { ...recipe, actions: [...actions, action] };
                             }
                             check(recipe);
+                            if (resolvedAction?.op === 'measure') {
+                                const report = await validateNativeRecipe(inspect, 'scene', recipe);
+                                const result: unknown =
+                                    record(report) && Array.isArray(report.actions) ? report.actions.at(-1) : undefined;
+                                if (
+                                    !record(result) ||
+                                    result.op !== 'measure' ||
+                                    (!record(result.measurement) && !record(result.properties))
+                                )
+                                    throw new Error(t('Measurement unavailable.'));
+                                post({ type: 'native-preview', id, resolvedAction, measurementResult: result });
+                                break;
+                            }
                             const result = await nativeScenePreview(inspect, recipe, { separate: true });
-                            post({ type: 'native-preview', id, ...result, resolvedSelection, resolvedPoint });
+                            post({ type: 'native-preview', id, ...result, resolvedAction, resolvedPoint });
                         } catch (error) {
                             post({ type: 'native-preview', id, error: message(error) });
                         } finally {

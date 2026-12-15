@@ -40,11 +40,7 @@ export function createSceneModel({ state, L }) {
      */
     function setSelection(primary, indices = [primary]) {
         const items = currentList();
-        state.selection = new Set(
-            indices.filter(
-                (index) => index >= 0 && index < items.length && (isBodyList() || items[index]?.op !== 'measure'),
-            ),
-        );
+        state.selection = new Set(indices.filter((index) => index >= 0 && index < items.length));
         state.selected = state.selection.has(primary) ? primary : (selectedIndices()[0] ?? -1);
     }
 

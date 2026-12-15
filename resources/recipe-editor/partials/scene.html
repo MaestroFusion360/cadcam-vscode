@@ -76,6 +76,11 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
 <p id="status" class="status" role="status" aria-live="polite"></p>
 
 <!-- slot:dialogs -->
+<dialog id="measurement-dialog" class="annotation-dialog" aria-labelledby="measurement-title">
+    <h2 id="measurement-title" data-i18n="Measurement">Measurement</h2>
+    <div id="measurement-values"></div>
+    <form method="dialog" class="text-actions"><button type="submit" class="primary" autofocus data-i18n="Close">Close</button></form>
+</dialog>
 <div id="confirm" class="modal" hidden>
     <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
         <p id="confirm-title" class="confirm-text"></p>

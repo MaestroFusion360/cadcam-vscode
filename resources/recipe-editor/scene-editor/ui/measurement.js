@@ -1,0 +1,82 @@
+// @ts-check
+import { element } from '../../js/core/dom.js';
+
+/** @typedef {Record<string,unknown>} Values */
+/** @typedef {{measurement?:Values,properties?:Values}} MeasurementResult */
+
+const comparison = [
+    ['distance', 'Distance', 'mm'],
+    ['normal_distance', 'Normal distance', 'mm'],
+    ['center_distance', 'Center distance', 'mm'],
+    ['angle', 'Angle', '°'],
+    ['supplementary_angle', 'Supplementary angle', '°'],
+    ['delta', 'Δ X / Y / Z', 'mm'],
+];
+const properties = [
+    ['area', 'Area', 'mm²'],
+    ['length', 'Length', 'mm'],
+    ['diameter', 'Diameter', 'mm'],
+    ['radius', 'Radius', 'mm'],
+    ['major_diameter', 'Major diameter', 'mm'],
+    ['minor_diameter', 'Minor diameter', 'mm'],
+    ['major_radius', 'Major radius', 'mm'],
+    ['minor_radius', 'Minor radius', 'mm'],
+    ['semi_angle', 'Half angle', '°'],
+    ['normal', 'Normal', ''],
+    ['direction', 'Direction', ''],
+    ['axis', 'Axis', ''],
+    ['axis_origin', 'Axis origin', 'mm'],
+    ['center', 'Center point', 'mm'],
+    ['apex', 'Apex', 'mm'],
+    ['point', 'Point', 'mm'],
+];
+
+/** @param {MeasurementResult} result @param {import('../types.js').SceneAction} action @param {import('../../types.js').Label} L */
+export function showMeasurement(result, action, L) {
+    const container = element('measurement-values');
+    container.replaceChildren();
+    const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en', {
+        maximumSignificantDigits: 10,
+        useGrouping: false,
+    });
+    /** @param {number} n */
+    const format = (n) => numbers.format(n === 0 ? 0 : n);
+    /** @param {Values} values @param {string[][]} fields */
+    function rows(values, fields) {
+        const list = document.createElement('dl');
+        for (const [key, label, unit] of fields) {
+            const value = values[key];
+            const text =
+                typeof value === 'number' && Number.isFinite(value)
+                    ? format(value)
+                    : Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+                      ? value.map(format).join('  ·  ')
+                      : '';
+            if (!text) continue;
+            const name = document.createElement('dt');
+            name.textContent = key === 'delta' ? label : L(label);
+            const data = document.createElement('dd');
+            data.textContent = text + (unit === '°' ? unit : unit ? ' ' + L(unit) : '');
+            list.append(name, data);
+        }
+        if (list.childElementCount) container.append(list);
+    }
+    const pair = result.measurement;
+    if (pair) rows(pair, comparison);
+    for (const key of /** @type {const} */ (['first', 'second'])) {
+        const reference = action[key];
+        if (!reference) continue;
+        const title = document.createElement('h3');
+        title.textContent = [
+            reference.object,
+            L(reference.kind === 'face' ? 'Face' : 'Edge') + ' ' + reference.index,
+        ].join(' · ');
+        container.append(title);
+        const values = pair?.[key + '_properties'] ?? result.properties;
+        rows(
+            { ...(values && typeof values === 'object' ? values : {}), ...(pair && { point: pair[key] }) },
+            properties,
+        );
+    }
+    element('measurement-dialog').showModal();
+}

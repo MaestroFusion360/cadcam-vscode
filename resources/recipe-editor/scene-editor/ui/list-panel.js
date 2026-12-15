@@ -39,7 +39,6 @@ export function createListPanel({ state, L, model, onSelect }) {
         if (!state.inspecting) {
             const byName = new Map(bodies.filter(({ name }) => name).map((item) => [item.name, item]));
             state.actions.forEach((step, index) => {
-                if (step?.op === 'measure') return;
                 const name = model.bodyName(step);
                 if (producesBody(step) && !byName.has(name)) {
                     const item = {

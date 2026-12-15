@@ -51,7 +51,8 @@ export type SceneHostMessage =
           type: 'native-preview';
           id: number;
           error?: string;
-          resolvedSelection?: SceneAction['select'];
+          resolvedAction?: SceneAction;
+          measurementResult?: import('../../scene-editor/ui/measurement.js').MeasurementResult;
           resolvedPoint?: Point3;
       } & NativePreview)
     | { type: 'topology'; id: number; error?: string; report?: unknown }

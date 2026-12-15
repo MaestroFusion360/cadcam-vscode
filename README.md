@@ -90,6 +90,8 @@ To insert a **Leader**, pick the arrow tip, elbow and shelf end, then enter its 
 
 Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
 
+With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse it until the extension deactivates. A preview computes the scene once for its statistics and all visible bodies. Older CLI builds automatically use the existing commands. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
+
 The 3D toolbar opens scene recipes and STEP/STL models, saves scene recipes, and supports multi-selection, copy and paste. Use **Alt+↑** or **Alt+↓** to move the selected body or action in its list.
 
 Select a solid and choose **Union**, **Subtract**, or **Intersect** from the 3D toolbar. In Parameters choose the tool body and click **Apply Boolean**. MiniCAD calculates the result, updates the base body and records the operation in **Actions**. **Inspect 3D Model** opens the same viewport and shows read-only properties for the selected body.

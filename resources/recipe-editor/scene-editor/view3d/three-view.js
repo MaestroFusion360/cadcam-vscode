@@ -18,9 +18,10 @@ const topologyColor = 0xffa500;
  * @param {SceneModel} deps.model
  * @param {Status} deps.status
  * @param {(index: number, modifiers?: SelectionModifiers) => void} deps.select
+ * @param {(body:string, point:import("../../types.js").Point3)=>void} deps.pickPivot
  * @param {(plane: string) => void} deps.selectPlane
  */
-export function createThreeView({ state, L, model, status, select, selectPlane }) {
+export function createThreeView({ state, L, model, status, select, selectPlane, pickPivot }) {
     const { bodyName, isBodyList, setSelection } = model;
     /** @type {WeakMap<import('three').Mesh, ReturnType<typeof createMeshPicking>>} */
     const meshPicking = new WeakMap();
@@ -343,27 +344,18 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
             return;
         }
         const target = group.children.some((child) => child.name === tool.object);
-        selectedFaces.visible = Boolean(target && tool.kind === 'face' && tool.regions.length);
-        selectedEdges.visible = Boolean(target && tool.kind === 'edge' && tool.regions.length);
-        if (
-            (selectedFaces.visible || selectedEdges.visible) &&
-            (view.displayedRegions !== tool.regions || view.displayedKind !== tool.kind)
-        ) {
+        selectedFaces.visible = target && tool.faces.length > 0;
+        selectedEdges.visible = target && tool.edges.length > 0;
+        if (target && view.displayedRegions !== tool.regions) {
             view.displayedRegions = tool.regions;
-            view.displayedKind = tool.kind;
-            const positions = new Float32Array(tool.regions.reduce((length, region) => length + region.length, 0));
-            let offset = 0;
-            for (const region of tool.regions) {
-                positions.set(region, offset);
-                offset += region.length;
-            }
             if (selectedFaces.visible) {
                 selectedFaces.geometry.dispose();
                 selectedFaces.geometry = new THREE.BufferGeometry();
-                selectedFaces.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            } else {
+                selectedFaces.geometry.setAttribute('position', new THREE.BufferAttribute(mergeRegions(tool.faces), 3));
+            }
+            if (selectedEdges.visible) {
                 selectedEdges.geometry.dispose();
-                selectedEdges.geometry = new THREE.LineSegmentsGeometry().setPositions(positions);
+                selectedEdges.geometry = new THREE.LineSegmentsGeometry().setPositions(mergeRegions(tool.edges));
             }
         }
         view.invalidate?.();
@@ -585,6 +577,11 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
                     );
                     const surface = ray.intersectObjects(group.children, false)[0];
                     const hit = surface?.object;
+                    if (event.shiftKey && !state.inspecting && hit?.name && surface) {
+                        if (!state.nativePreviewRequest && !state.applyRequest && !state.fileRequest)
+                            pickPivot(hit.name, surface.point.toArray());
+                        return;
+                    }
                     const tool = state.canvasPick;
                     if (tool && 'regions' in tool) {
                         if (tool.kind === 'edge') {
@@ -705,4 +702,15 @@ export function createThreeView({ state, L, model, status, select, selectPlane }
     }
 
     return { fit3d, setup3d, sync3d, syncPicking, update3dNotice };
+}
+
+/** @param {Float32Array[]} regions */
+function mergeRegions(regions) {
+    const positions = new Float32Array(regions.reduce((sum, r) => sum + r.length, 0));
+    let offset = 0;
+    for (const region of regions) {
+        positions.set(region, offset);
+        offset += region.length;
+    }
+    return positions;
 }

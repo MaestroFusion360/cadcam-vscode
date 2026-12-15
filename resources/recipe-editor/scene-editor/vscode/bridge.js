@@ -1,4 +1,5 @@
 // @ts-check
+import { showMeasurement } from '../ui/measurement.js';
 /** @import { DraftStore, NativePreviewController, SceneHistory, SceneModel, SceneState, SceneView, ThreeView } from '../types.js' */
 /** @import { Label, Status, Template } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
@@ -57,7 +58,7 @@ export function createSceneBridge({
         state.inspecting = data.mode === 'inspect';
         state.labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
         state.primitives = data.catalog?.primitives ?? [];
-        state.sceneActions = (data.catalog?.sceneActions ?? []).filter(({ op }) => op !== 'measure');
+        state.sceneActions = data.catalog?.sceneActions ?? [];
         state.topologySelectors = data.catalog?.topologySelectors ?? {};
         state.transform = data.catalog?.transform;
         state.recipeBase = data.recipeBase ?? '';
@@ -183,16 +184,10 @@ export function createSceneBridge({
                 } else if (data.error) {
                     status(String(data.error), 'error');
                 } else if (request.action) {
-                    const action = request.action;
-                    if (request.selection) {
-                        if (
-                            !data.resolvedSelection?.kind ||
-                            (!data.resolvedSelection.indices?.length && !data.resolvedSelection.selector)
-                        ) {
-                            status(L('Click inside one face or along one edge.'), 'error');
-                            break;
-                        }
-                        action.select = data.resolvedSelection;
+                    const action = request.selection ? data.resolvedAction : request.action;
+                    if (!action || action.op !== request.action.op) {
+                        status(L('Click inside one face or along one edge.'), 'error');
+                        break;
                     }
                     if (request.worldPivot) {
                         if (
@@ -204,6 +199,14 @@ export function createSceneBridge({
                             break;
                         }
                         action.point = data.resolvedPoint;
+                    }
+                    if (action.op === 'measure') {
+                        if (!data.measurementResult) status(L('Measurement unavailable.'), 'error');
+                        else {
+                            showMeasurement(data.measurementResult, action, L);
+                            status('');
+                        }
+                        break;
                     }
                     history.commit(() => state.actions.push(action), state.selected, data, model.selectedIndices());
                     status(

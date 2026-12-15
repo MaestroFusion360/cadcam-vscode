@@ -117,9 +117,7 @@ class FakeOption extends Element {
     }
 }
 
-let ui;
-async function sceneEditor() {
-    if (ui) return ui;
+function sceneDom() {
     const elements = new Map();
     const find = (node, id) => {
         if (node.id === id) return node;
@@ -167,6 +165,10 @@ async function sceneEditor() {
         addEventListener: (name, callback) => elementEvents.push([name, callback]),
     };
 
+    return { element };
+}
+async function sceneEditor() {
+    const { element } = sceneDom();
     const { startSceneEditor } = await import('../resources/recipe-editor/scene-editor/app.js');
     const posted = [];
     let savedState;
@@ -182,28 +184,30 @@ async function sceneEditor() {
         },
     });
     assert.equal(typeof receive, 'function');
-    ui = { element, receive, posted, saved: () => savedState };
-    return ui;
+    function init() {
+        const { publicCatalog } = require('../out/opCatalog');
+        receive({
+            type: 'init',
+            mode: 'scene',
+            title: 'Test Scene',
+            labels: {},
+            locale: 'en',
+            catalog: publicCatalog(),
+            recipeBase: '',
+            three: '',
+            cube: '',
+        });
+    }
+    return { element, receive, posted, saved: () => savedState, init };
 }
 
 test('scene editor initializes, edits the scene, records history and posts file operations', async () => {
-    const { publicCatalog } = require('../out/opCatalog');
     const editor = await sceneEditor();
     const $ = editor.element;
     $('loading').hidden = false;
     editor.receive({ type: 'init', mode: 'create' });
     assert.equal($('loading').hidden, false);
-    editor.receive({
-        type: 'init',
-        mode: 'scene',
-        title: 'Test Scene',
-        labels: {},
-        locale: 'en',
-        catalog: publicCatalog(),
-        recipeBase: '',
-        three: '',
-        cube: '',
-    });
+    editor.init();
 
     assert.equal($('mode-title').textContent, 'Test Scene');
     assert.equal($('item-list').children.length, 0);
@@ -379,14 +383,13 @@ test('scene editor initializes, edits the scene, records history and posts file 
     editor.receive({ type: 'file-finished', id: imported.id });
     assert.equal(editor.saved().document.objects.at(-1).source, '/tmp/body.step');
     assert.equal(editor.posted.at(-1).type, 'native-preview');
+    editor.receive({ type: 'native-preview', id: editor.posted.at(-1).id, meshes: [] });
 });
 
 test('native preview is rebuilt after an existing body is renamed and after history travel', async () => {
     const editor = await sceneEditor();
     const $ = editor.element;
-    // Finish the preview from the previous test before opening a fresh document.
-    const previous = editor.posted.at(-1);
-    if (previous?.type === 'native-preview') editor.receive({ type: 'native-preview', id: previous.id, meshes: [] });
+    editor.init();
     editor.receive({
         type: 'loaded',
         kind: 'scene',
@@ -518,6 +521,20 @@ test('explicit dependencies include copy results and prevent forward/history ref
     assert.equal(changesHistoryIndices(history, 3), false);
 });
 
+test('feature arrays preserve their source action reference', async () => {
+    const { isArraySource, changesHistoryIndices } =
+        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+    const history = [
+        { op: 'hole', object: 'A' },
+        { op: 'rectangular_array', object: 'A', source_action: 0, counts: [3, 2], steps: [20, 30] },
+    ];
+    assert.equal(isArraySource(history[0]), true);
+    assert.equal(isArraySource(history[1]), false);
+    assert.equal(changesHistoryIndices(history, 0), true);
+    assert.equal(changesHistoryIndices(history, 1), false);
+    assert.equal(changesHistoryIndices(history, 0, [0, 1]), false);
+});
+
 test('request watchdog warns only for an unresolved transaction', async () => {
     const { createRequestWatchdog } = await import('../resources/recipe-editor/js/core/request-watchdog.js');
     let warnings = 0;
@@ -561,7 +578,7 @@ test('scene inspection fit shortcut accepts a key event dispatched on window', a
 
 test('canvas selection infers the body and makes no MiniCAD request on a face or edge click', async () => {
     const { createCanvasPicking } = await import('../resources/recipe-editor/scene-editor/ui/canvas-picking.js');
-    const editor = await sceneEditor();
+    const editor = sceneDom();
     const state = {
         nativePreview: null,
         view3d: {},
@@ -703,4 +720,522 @@ test('mesh picking joins the triangles of each box face and excludes tessellatio
     assert(face.every((value, offset) => offset % 3 !== 0 || value === 12.5));
     assert.equal(picking.segments.length, 12 * 6);
     for (let i = 0; i < 12; i++) assert.equal(picking.edge(i).length, 6);
+});
+
+async function historyFixture() {
+    const { element } = sceneDom();
+    const { createEditorState } = await import('../resources/recipe-editor/scene-editor/state/editor-state.js');
+    const { createHistory } = await import('../resources/recipe-editor/scene-editor/document/history.js');
+    const state = createEditorState();
+    state.loading = false;
+    state.objects = [{ source: 'original.step' }];
+    let refreshes = 0;
+    const noop = () => {};
+    const history = createHistory({
+        state,
+        model: { setSelection: noop, selectedIndices: () => [] },
+        nativePreview: {
+            clearSceneResult: noop,
+            compatiblePreview: () => null,
+            refreshIfNeeded: () => refreshes++,
+            needsNativePreview: () => true,
+        },
+        persistDraft: noop,
+        refreshDirty: noop,
+        renderAll: () => history.updateHistory(),
+        renderEditViews: () => history.updateHistory(),
+    });
+    history.updateHistory();
+    return {
+        state,
+        element,
+        history,
+        refreshes: () => refreshes,
+        edit: (source) =>
+            history.edit(() => {
+                state.objects[0].source = source;
+            }),
+    };
+}
+
+test('pending edits are immediately undoable as one batch and file requests lock history', async () => {
+    const { state, element, history, edit } = await historyFixture();
+    edit('first.step');
+    edit('second.step');
+    const disabled = element('undo').disabled;
+    history.undo();
+    assert.equal(disabled, false);
+    assert.equal(state.objects[0].source, 'original.step');
+    assert.equal(state.history.length, 0);
+    state.fileRequest = { id: 1 };
+    history.updateHistory();
+    assert.equal(element('redo').disabled, true);
+    history.redo();
+    assert.equal(state.objects[0].source, 'original.step');
+    state.fileRequest = null;
+    history.redo();
+    assert.equal(state.objects[0].source, 'second.step');
+});
+
+test('redo during a new edit keeps the new branch and refreshes its preview once', async () => {
+    const { state, element, history, edit, refreshes } = await historyFixture();
+    edit('first.step');
+    history.undo();
+    edit('replacement.step');
+    const disabled = element('redo').disabled;
+    history.redo();
+    assert.equal(refreshes(), 2);
+    assert.equal(disabled, true);
+    assert.equal(state.future.length, 0);
+    assert.equal(state.objects[0].source, 'replacement.step');
+});
+
+test('face tools, reference faces and mixed measurements share local picks without losing edges', async () => {
+    const { createCanvasPicking } = await import('../resources/recipe-editor/scene-editor/ui/canvas-picking.js');
+    const { element } = sceneDom();
+    const state = { objects: [{ name: 'A' }, { name: 'B' }], actions: [], requestId: 0, operation: 'hole' };
+    const picking = createCanvasPicking({ state, L: (key) => key, status() {}, redraw() {} });
+    const edge = new Float32Array(6),
+        top = new Float32Array(9),
+        side = new Float32Array(9);
+    const a = [1, 2, 3],
+        b = [1, 0, 3],
+        c = [4, 5, 6];
+    picking.activateTopology('face');
+    assert.equal(element('canvas-pick-tools').hidden, true);
+    state.canvasPick.pick('A', a, top);
+    state.canvasPick.pick('B', c, side);
+    assert.deepEqual(state.canvasPick.faces, [side]);
+    assert.deepEqual(state.canvasPick.selection(), { object: 'B', kind: 'face', points: [c] });
+    state.operation = 'feature';
+    picking.activateTopology();
+    state.canvasPick.pick('A', b, edge);
+    picking.activateTopology('chamfer');
+    element('pick-faces').onclick();
+    state.canvasPick.pick('A', a, top);
+    state.canvasPick.pick('B', c, side);
+    assert.deepEqual(state.canvasPick.selection(), { object: 'A', kind: 'edge', points: [b], reference: a });
+    state.canvasPick.pick('A', c, side);
+    element('pick-edges').onclick();
+    assert.deepEqual(state.canvasPick.faces, [side]);
+    assert.deepEqual(state.canvasPick.edges, [edge]);
+    picking.activateTopology();
+    assert.deepEqual(state.canvasPick.selection(), { object: 'A', kind: 'edge', points: [b] });
+    state.operation = 'measure';
+    picking.activateTopology('measure');
+    element('pick-edges').onclick();
+    state.canvasPick.pick('A', b, edge);
+    element('pick-faces').onclick();
+    state.canvasPick.pick('B', a, top);
+    assert.deepEqual(state.canvasPick.selection(), {
+        object: 'A',
+        kind: 'edge',
+        points: [b],
+        second: { object: 'B', kind: 'face', point: a },
+    });
+    state.objects[0].name = 'Changed';
+    assert.equal(state.canvasPick.selection(), undefined);
+    assert.equal(state.requestId, 0);
+});
+
+test('Apply resolves only index fields, batches measurement probes and rejects ambiguous hits', async () => {
+    const { readFile } = require('node:fs/promises');
+    const { resolvePickedAction } = require('../out/recipeEditor/scenePicking');
+    const { validateScene } = require('../out/opCatalog');
+    const recipe = { version: 1, objects: ['A', 'B'].map((name) => ({ name, primitive: 'box', size: [10, 10, 10] })) };
+    const requests = [];
+    const inspect = async (args) => {
+        const { actions } = JSON.parse(await readFile(args.at(-1), 'utf8'));
+        requests.push(actions);
+        return {
+            actions: actions.map(({ op, object, select }, i) => ({ op, object, kind: select.kind, indices: [6 - i] })),
+        };
+    };
+    const point = [2, 3, 10],
+        face = { kind: 'face', points: [point] };
+    const resolve = (action, selection = face) =>
+        resolvePickedAction(inspect, recipe, { object: 'A', ...action }, selection);
+    const hole = await resolve({ op: 'hole', diameter: 2, through: true });
+    const created = await resolve({
+        op: 'create',
+        primitive: 'box',
+        name: 'C',
+        parameters: { size: [1, 2, 3] },
+        offsets: [1, 2, 3],
+    });
+    assert.equal(hole.face, 6);
+    assert.equal(created.face, 6);
+    assert.deepEqual(created.offsets, [1, 2, 3]);
+    const chamfer = await resolve(
+        { op: 'chamfer', size: 1, size2: 2 },
+        { kind: 'edge', points: [[1, 0, 10]], reference: point },
+    );
+    assert.equal(chamfer.reference_face, 6);
+    assert.deepEqual(chamfer.select, { kind: 'edge', selector: { kind: 'nearest', value: [1, 0, 10] } });
+    const measured = await resolve(
+        { op: 'measure' },
+        { ...face, second: { object: 'B', kind: 'edge', point: [1, 0, 10] } },
+    );
+    assert.deepEqual(measured, {
+        op: 'measure',
+        first: { object: 'A', kind: 'face', index: 6 },
+        second: { object: 'B', kind: 'edge', index: 5 },
+    });
+    assert.deepEqual(
+        requests.map((list) => list.length),
+        [1, 1, 1, 2],
+    );
+    for (const action of [hole, created, chamfer, measured])
+        assert.deepEqual(validateScene({ ...recipe, actions: [action] }), []);
+    assert.equal(recipe.actions, undefined);
+    await assert.rejects(
+        resolvePickedAction(
+            async () => ({ actions: [{ op: 'select', object: 'A', kind: 'face', indices: [1, 2] }] }),
+            recipe,
+            { op: 'hole', object: 'A' },
+            face,
+        ),
+    );
+});
+
+test('canvas pivot stages world coordinates and waits for explicit confirmation', async () => {
+    const { createOperationPanel } = await import('../resources/recipe-editor/scene-editor/ui/operation-panel.js');
+    const { createSceneModel } = await import('../resources/recipe-editor/scene-editor/document/scene-model.js');
+    const { element } = sceneDom();
+    const state = {
+        objects: [{ name: 'A' }, { name: 'B' }],
+        actions: [],
+        sceneList: 'actions',
+        operation: 'hole',
+        showProperties: true,
+    };
+    const model = createSceneModel({ state, L: (key) => key });
+    const applied = [];
+    const panel = createOperationPanel({
+        state,
+        model,
+        canvasPicking: { clear() {} },
+        view: { renderAll: () => panel.render() },
+        commands: { applyOperation: (...args) => applied.push(args) },
+        fields: {
+            editorButton(label, click) {
+                const button = new Element('button');
+                button.addEventListener('click', click);
+                return button;
+            },
+        },
+        formPanel: {
+            renderActionForm(form, action, change, options) {
+                assert.equal(options.worldPivot, true);
+            },
+        },
+    });
+    panel.pickPivot('B', [2, 3, 4]);
+    assert.equal(state.selected, 1);
+    assert.equal(state.operation, 'pivot');
+    assert.equal(applied.length, 0);
+    element('operation-form').children.at(-1).events.click[0]();
+    assert.deepEqual(applied, [[{ op: 'pivot', object: 'B', mode: 'custom', point: [2, 3, 4] }, undefined, true]]);
+});
+
+test('Measure uses the drawing toolbar icon, defaults to faces and never starts a query on activation', async () => {
+    const { ICONS } = await import('../resources/recipe-editor/drawing-editor/ui/icons.js');
+    const editor = await sceneEditor();
+    editor.init();
+    const $ = editor.element;
+    assert.equal($('measure').querySelector('img').src, ICONS.distance_point_to_point);
+    assert.ok(!$('operation-kind').children.some((item) => item.value === 'measure'));
+    $('measure').events.click[0]();
+    assert.equal($('measure').attributes['aria-pressed'], 'true');
+    assert.equal($('pick-faces').attributes['aria-pressed'], 'true');
+    assert.equal($('operation-form').children.at(-1).textContent, 'Measure');
+    assert.equal(editor.posted.length, 0);
+    $('select').events.click[0]();
+    assert.equal($('measure').attributes['aria-pressed'], 'false');
+});
+
+test('measurement dialog formats the native report, including zero and single-element properties', async () => {
+    const { showMeasurement } = await import('../resources/recipe-editor/scene-editor/ui/measurement.js');
+    const { element } = sceneDom();
+    const modal = element('measurement-dialog');
+    modal.showModal = () => {
+        modal.open = true;
+    };
+    const first = { object: 'Box', kind: 'face', index: 4 };
+    const properties = { area: 999.9999999999998, normal: [0, 1, 0] };
+    showMeasurement(
+        {
+            measurement: {
+                distance: 100,
+                delta: [0, -100, 0],
+                angle: 0,
+                supplementary_angle: 180,
+                normal_distance: 100,
+                first_properties: properties,
+                second_properties: properties,
+            },
+        },
+        { op: 'measure', first, second: { ...first, index: 3 } },
+        (key) => key,
+    );
+    const values = () =>
+        element('measurement-values').children.flatMap((child) => child.children.map((row) => row.textContent));
+    assert.equal(modal.open, true);
+    assert.deepEqual(values().slice(0, 8), [
+        'Distance',
+        '100 mm',
+        'Normal distance',
+        '100 mm',
+        'Angle',
+        '0°',
+        'Supplementary angle',
+        '180°',
+    ]);
+    assert.equal(values().filter((v) => v === '1000 mm²').length, 2);
+    assert.equal(element('native-report').open, false);
+    showMeasurement(
+        { properties: { length: 2.5, radius: 1 } },
+        { op: 'measure', first: { ...first, kind: 'edge' } },
+        (key) => key,
+    );
+    assert.deepEqual(values(), ['Length', '2.5 mm', 'Radius', '1 mm']);
+});
+
+test('hole presets use explicit drill values, restore manual diameter and remove inactive dimensions', async () => {
+    const { createFieldRenderer } = await import('../resources/recipe-editor/scene-editor/ui/field-renderer.js');
+    const { renderHolePanel, threads } = await import('../resources/recipe-editor/scene-editor/ui/hole-panel.js');
+    const { publicCatalog, validateScene } = require('../out/opCatalog');
+    const { element } = sceneDom();
+    const L = (key) => key;
+    const fields = createFieldRenderer({ L, nextId: (key) => key, num: Number });
+    const action = {
+        op: 'hole',
+        face: 6,
+        object: 'Box',
+        diameter: 7,
+        depth: 5,
+        drill_angle: 135,
+        kind: 'chamfer',
+        chamfer_width: 1,
+    };
+    const change = (key, value) => {
+        if (value === undefined) delete action[key];
+        else action[key] = value;
+    };
+    const definition = publicCatalog().sceneActions.find((op) => op.op === 'hole');
+    const section = element('form');
+    renderHolePanel(section, action, change, definition, fields, L);
+    const choose = (key, value) => {
+        const select = element('hole-' + key);
+        select.value = value;
+        select.events.change[0]();
+    };
+    assert.equal(threads.length, 124);
+    assert.ok(!threads.some((item) => item.diameter === 68 && item.pitch === 1.5));
+    choose('thread', 'M6 × 0.75');
+    assert.deepEqual(action.thread, { diameter: 6, pitch: 0.75 });
+    assert.equal(action.diameter, 5.2);
+    const drill = () => section.children.find((row) => row.querySelector('input')?.readOnly);
+    assert.equal(drill().querySelector('input').value, '5.2');
+    choose('type', 'simple');
+    choose('extent', 'through');
+    assert.equal(action.depth, undefined);
+    assert.equal(action.drill_angle, undefined);
+    assert.equal(action.chamfer_width, undefined);
+    assert.deepEqual(
+        validateScene({
+            version: 1,
+            objects: [{ name: 'Box', primitive: 'box', size: [20, 20, 20] }],
+            actions: [action],
+        }),
+        [],
+    );
+    choose('thread', 'M6 × 1');
+    assert.equal(action.diameter, 5);
+    choose('thread', 'custom');
+    assert.equal(action.thread, undefined);
+    assert.equal(action.diameter, 7);
+    assert.equal(drill(), undefined);
+});
+
+// A real child process exercises pipe framing, asynchronous cancellation and
+// lifecycle handling without requiring the MiniCAD installation on CI.
+function workerFixture(t, timeout, script) {
+    const { SceneWorker } = require('../out/minicad/sceneWorker');
+    const worker = new SceneWorker(
+        {
+            path: process.execPath,
+            args: [
+                '-e',
+                script ??
+                    String.raw`
+        const write=value=>process.stdout.write(JSON.stringify(value)+'\n');
+        write({ready:1});
+        let busy=false;
+        require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {id,scene}=JSON.parse(line);
+            if(busy)process.exit(3);
+            if(scene==='hang')return;
+            if(scene==='crash')process.exit(5);
+            if(scene==='bad-id')return write({id:id+1,result:{}});
+            if(scene==='invalid')return write({id,error:'bad recipe'});
+            busy=true;
+            setTimeout(()=>{
+                busy=false;
+                const text=JSON.stringify({id,result:{pid:process.pid,id,scene}})+'\n';
+                process.stdout.write(text.slice(0,5));
+                setImmediate(()=>process.stdout.write(text.slice(5)));
+            },10);
+        });
+    `,
+            ],
+        },
+        process.cwd(),
+        timeout,
+    );
+    t.after(() => worker.dispose());
+    return {
+        worker,
+        query: (scene, signal = new AbortController().signal) => worker.request({ method: 'stats', scene }, signal),
+    };
+}
+
+test('scene worker prewarms without a request and reuses the process across editors', async (t) => {
+    const { SceneWorkers } = require('../out/minicad/sceneWorkers');
+    const { mkdtempSync, readFileSync } = require('node:fs');
+    const { rm } = require('node:fs/promises');
+    const { tmpdir } = require('node:os');
+    const path = require('node:path');
+    const cwd = mkdtempSync(path.join(tmpdir(), 'cadcam-worker-'));
+    const workers = new SceneWorkers();
+    t.after(async () => {
+        workers.dispose();
+        // On Windows taskkill releases the child's working directory asynchronously.
+        await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const script = String.raw`
+        require('node:fs').appendFileSync('starts', process.pid+'\n');
+        const write=value=>process.stdout.write(JSON.stringify(value)+'\n');
+        setTimeout(()=>write({ready:1}),100);
+        require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {id,scene}=JSON.parse(line);
+            write({id,result:{pid:process.pid,scene}});
+        });
+    `;
+    const settings = {
+        workspaceFolder: cwd,
+        workingDirectory: cwd,
+        launchers: { minicad: { path: process.execPath, args: ['-e', script] } },
+    };
+    const worker = workers.get(settings);
+    const warming = worker.warmUp();
+    assert.equal(workers.get(settings, '.'), worker);
+    assert.equal(worker.warmUp(), warming);
+    const closingPanel = new AbortController();
+    const cancelled = worker.request({ method: 'stats', scene: 'cancelled' }, closingPanel.signal);
+    const early = workers.get(settings).request({ method: 'stats', scene: 'early' }, new AbortController().signal);
+    closingPanel.abort();
+    await assert.rejects(cancelled, /cancelled/);
+    await warming;
+    const first = await early;
+    const reopened = await workers
+        .get(settings)
+        .request({ method: 'stats', scene: 'reopened' }, new AbortController().signal);
+    assert.equal(first.pid, reopened.pid);
+    assert.equal(readFileSync(path.join(cwd, 'starts'), 'utf8').trim(), String(first.pid));
+    assert.notEqual(workers.get(settings, 'other'), worker);
+    workers.dispose();
+    await assert.rejects(
+        worker.request({ method: 'stats', scene: 'closed' }, new AbortController().signal),
+        /cancelled/,
+    );
+});
+
+test('idle warm-up handles ready, unsupported CLI and startup timeout', async (t) => {
+    const ready = workerFixture(t, 5000);
+    await ready.worker.warmUp();
+    assert.equal((await ready.query('first')).id, 1);
+    const legacy = workerFixture(t, 5000, "console.error('invalid choice: worker'); process.exitCode=2;");
+    await legacy.worker.warmUp();
+    assert.equal(await legacy.query('fallback'), undefined);
+    const stuck = workerFixture(t, 300, 'setInterval(()=>{},1000);');
+    await assert.rejects(stuck.worker.warmUp(), /timed out/);
+});
+
+test('scene worker serializes requests, isolates recipe errors and restarts after process and protocol failures', async (t) => {
+    const { query } = workerFixture(t);
+    const [a, b] = await Promise.all([query('one'), query('two')]);
+    assert.equal(a.pid, b.pid);
+    assert.deepEqual([a.id, b.id], [1, 2]);
+    await assert.rejects(query('invalid'), /bad recipe/);
+    assert.equal((await query('next')).pid, b.pid);
+    await assert.rejects(query('crash'), /stopped/);
+    const fresh = await query('fresh');
+    assert.notEqual(fresh.pid, b.pid);
+    await assert.rejects(query('bad-id'), /Invalid MiniCAD/);
+    assert.notEqual((await query('restart')).pid, fresh.pid);
+});
+
+test('queued cancellation leaves the running request alone and active cancellation discards the child', async (t) => {
+    const { query, worker } = workerFixture(t);
+    const start = await query('first');
+    const active = new AbortController(),
+        queued = new AbortController();
+    const current = query('hang', active.signal);
+    const skipped = query('skip', queued.signal);
+    queued.abort();
+    await assert.rejects(skipped, /cancelled/);
+    const follow = query('later');
+    active.abort();
+    await assert.rejects(current, /cancelled/);
+    assert.notEqual((await follow).pid, start.pid);
+    const pending = [query('hang'), query('queued')];
+    worker.dispose();
+    await Promise.all(pending.map((p) => assert.rejects(p, /cancelled/)));
+    await assert.rejects(query('after close'), /cancelled/);
+});
+
+test('worker deadlines and extension deactivation release outstanding requests', async (t) => {
+    const { query } = workerFixture(t, 1500);
+    await assert.rejects(query('hang'), /timed out/);
+    assert.equal((await query('ok')).scene, 'ok');
+    const pending = query('hang');
+    require('../out/processRunner').stopRunningProcesses();
+    await assert.rejects(pending, /cancelled/);
+});
+
+test('only unsupported worker commands fall back to the original CLI path', async (t) => {
+    const { query } = workerFixture(t, 5000, "console.error('invalid choice: worker'); process.exitCode=2;");
+    assert.equal(await query('first'), undefined);
+    assert.equal(await query('next'), undefined);
+});
+
+test('native preview requests all meshes once and does not repeat failed requests', async () => {
+    const { nativeScenePreview } = require('../out/minicad/nativeRecipe');
+    const { readFile } = require('node:fs/promises');
+    const recipe = { version: 1, objects: [{ name: 'a' }, { name: 'b' }] };
+    const inspect = () => assert.fail('unexpected CLI invocation');
+    const preview = { report: { objects: recipe.objects }, meshes: ['AA', 'BB'], meshNames: ['a', 'b'] };
+    let calls = 0;
+    inspect.query = async (request) => {
+        calls++;
+        assert.equal(request.method, 'preview');
+        assert.deepEqual(JSON.parse(await readFile(request.scene, 'utf8')), recipe);
+        return preview;
+    };
+    assert.deepEqual(await nativeScenePreview(inspect, recipe, { separate: true }), preview);
+    assert.equal(calls, 1);
+    inspect.query = async () => {
+        throw new Error('failed');
+    };
+    await assert.rejects(nativeScenePreview(inspect, recipe, { separate: true }), /failed/);
+    const legacy = [];
+    inspect.query = undefined;
+    const fallback = async (args) => {
+        legacy.push(args[1]);
+        return { objects: [] };
+    };
+    fallback.query = async () => undefined;
+    await nativeScenePreview(fallback, recipe, { separate: true });
+    assert.deepEqual(legacy, ['stats']);
 });

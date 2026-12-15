@@ -75,6 +75,11 @@ export function documentSnapshot(state) {
     return JSON.stringify(documentValue(state));
 }
 
+/** @param {import('../types.js').SceneAction | undefined} action */
+export function isArraySource(action) {
+    return Boolean(action && ['hole', 'fillet', 'chamfer', 'boolean'].includes(action.op));
+}
+
 // Only explicit body references are rewritten. MiniCAD-generated assembly/array
 // names are not inferred from strings.
 const nameOf = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -174,5 +179,10 @@ export function forwardReferences(objects, actions) {
 // Native history references use execution indices, not stable editor IDs.
 export function changesHistoryIndices(actions, firstChanged, removed = []) {
     const deleted = new Set(removed);
-    return actions.some((action, index) => !deleted.has(index) && index >= firstChanged && action?.op === 'resolve');
+    return actions.some(
+        (action, index) =>
+            !deleted.has(index) &&
+            ((index >= firstChanged && action?.op === 'resolve') ||
+                (Number.isInteger(action?.source_action) && action.source_action >= firstChanged)),
+    );
 }

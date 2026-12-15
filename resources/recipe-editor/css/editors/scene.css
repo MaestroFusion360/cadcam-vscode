@@ -335,3 +335,37 @@
 .viewport3d canvas.picking-geometry {
     cursor: crosshair;
 }
+
+#measurement-dialog {
+    width: min(440px, calc(100vw - 32px));
+    max-height: 85vh;
+    overflow: auto;
+}
+#measurement-values h3 {
+    margin: 14px 0 6px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+#measurement-values dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 7px 12px;
+    background: var(--recipe-input);
+    border-radius: 4px;
+    margin: 0;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+}
+#measurement-values dt {
+    color: var(--recipe-muted);
+}
+#measurement-values dd {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    margin: 0;
+}
+#measurement-values dl:first-child dd:first-of-type {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--recipe-accent);
+}

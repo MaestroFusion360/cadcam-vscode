@@ -1,11 +1,13 @@
 import js from '@eslint/js';
-import tseslint from 'typescript-eslint';
-import globals from 'globals';
+import { defineConfig } from 'eslint/config';
 import prettier from 'eslint-config-prettier';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
 
-const webviewSources = ['src/preview/webview/*.{js,mjs}', 'resources/recipe-editor/**/*.{js,mjs}'];
+const webviews = ['src/preview/webview/**/*.{js,mjs}', 'resources/recipe-editor/**/*.{js,mjs}'];
+const webviewTypes = 'resources/recipe-editor/**/*.d.ts';
 
-export default [
+export default defineConfig([
     {
         ignores: [
             'node_modules/**',
@@ -18,25 +20,46 @@ export default [
         ],
     },
     js.configs.recommended,
-    ...tseslint.configs.recommended,
     {
-        ignores: webviewSources,
-        languageOptions: {
-            globals: globals.node,
-        },
+        name: 'typescript',
+        files: ['**/*.{ts,cts,mts}'],
+        extends: [tseslint.configs.recommended],
     },
     {
+        name: 'node',
+        files: ['**/*.{ts,cts,js,cjs}'],
+        ignores: [...webviews, webviewTypes],
+        languageOptions: { globals: globals.node },
+    },
+    {
+        name: 'node/modules',
+        files: ['**/*.{mts,mjs}'],
+        ignores: webviews,
+        languageOptions: { sourceType: 'module', globals: globals.nodeBuiltin },
+    },
+    {
+        name: 'node/commonjs',
         files: ['**/*.cjs'],
+        languageOptions: { sourceType: 'commonjs' },
+    },
+    {
+        name: 'webview',
+        files: [...webviews, webviewTypes],
         languageOptions: {
-            sourceType: 'commonjs',
-        },
-        rules: {
-            '@typescript-eslint/no-require-imports': 'off',
+            sourceType: 'module',
+            // Three.js is an imported module, not a global injected by VS Code.
+            globals: { ...globals.browser, acquireVsCodeApi: 'readonly' },
         },
     },
     {
-        files: webviewSources,
-        languageOptions: { globals: { ...globals.browser, acquireVsCodeApi: 'readonly' } },
+        name: 'javascript',
+        files: ['**/*.{js,mjs,cjs}'],
+        plugins: { '@typescript-eslint': tseslint.plugin },
+        rules: {
+            'no-array-constructor': 'error',
+            'no-unused-expressions': 'error',
+            '@typescript-eslint/ban-ts-comment': 'error',
+        },
     },
     prettier,
-];
+]);

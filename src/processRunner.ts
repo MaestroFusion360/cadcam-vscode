@@ -20,7 +20,12 @@ export function checkCancelled(signal: AbortSignal) {
     }
 }
 
-function stopProcess(child: ChildProcess): NodeJS.Timeout | undefined {
+export function trackComputation(cancel: () => void) {
+    running.add(cancel);
+    return () => running.delete(cancel);
+}
+
+export function stopProcess(child: ChildProcess): NodeJS.Timeout | undefined {
     const pid = child.pid;
     if (!pid) {
         return;
@@ -117,9 +122,9 @@ export async function runProcess(
             stopping = true;
             killTimer = stopProcess(child);
         };
-        running.add(cancel);
+        const untrack = trackComputation(cancel);
         const cleanup = () => {
-            running.delete(cancel);
+            untrack();
             // A cancelled launcher may close its pipes before a descendant exits.
             // Keep the process-group escalation alive after cancellation.
             if (!stopping) clearTimeout(killTimer);

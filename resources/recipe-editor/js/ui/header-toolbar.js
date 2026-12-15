@@ -1,4 +1,5 @@
 // @ts-check
+import { measureIcon } from './measure-icon.js';
 import { element } from '../core/dom.js';
 import { addControlIcon } from './control-icons.js';
 import { transformIcons } from './transform-icons.js';
@@ -73,6 +74,9 @@ export function renderDrawingHeaderTools(translate = (key) => key) {
 export function renderSceneHeaderTools(translate = (key) => key) {
     for (const spec of SCENE_FILE_TOOLS) element('file-tools').append(button(spec, true, translate));
     for (const spec of SCENE_SELECTION_TOOLS) element('selection-tools').append(button(spec, true, translate));
+    element('selection-tools').append(
+        button({ id: 'measure', icon: 'measure', title: 'Measure' }, true, translate, { measure: measureIcon }),
+    );
     for (const spec of SCENE_HISTORY_TOOLS) element('history-tools').append(button(spec, true, translate));
     for (const spec of SCENE_TRANSFORM_TOOLS) {
         const node = button(spec, true, translate, transformIcons);

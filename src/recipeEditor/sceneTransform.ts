@@ -170,11 +170,22 @@ export async function resolveGroupTransforms(
     check({ ...recipe, actions: actions.filter((action: unknown) => !isGroupTransform(action)) });
     const resolved: JsonRecord[] = [];
     const result = { ...recipe, actions: resolved };
-    for (const action of actions as JsonRecord[]) {
+    const nativeIndices = new Map<number, number>();
+    for (const [index, action] of (actions as JsonRecord[]).entries()) {
+        nativeIndices.set(index, resolved.length);
         if (isGroupTransform(action)) {
             resolved.push(
                 ...(await planGroupTransform(inspect, result, action.selection, action.transform, action.pivot)),
             );
+        } else if (typeof action.source_action === 'number') {
+            const source = nativeIndices.get(action.source_action);
+            if (
+                source === undefined ||
+                action.source_action >= index ||
+                isGroupTransform(actions[action.source_action])
+            )
+                throw new Error(t('Choose an earlier operation on the same body.'));
+            resolved.push({ ...action, source_action: source });
         } else {
             resolved.push(action);
         }

@@ -18,6 +18,8 @@ import { previewFormat } from './preview/previewFormats';
 import { setTranslator, t } from './localization';
 import { EntitySelectionOptions, RecipeCancelled } from './minicad/recipePrompts';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
+import type { SceneQuery } from './minicad/sceneWorker';
+import { SceneWorkers } from './minicad/sceneWorkers';
 import { launchProgram, stopRunningProcesses } from './processRunner';
 import { Job, execute, planJob, rawJob } from './workflow';
 import { assertWithinRoots } from './destinations';
@@ -30,6 +32,7 @@ import { openSceneInspector } from './recipeEditor/scene';
 
 let output: vscode.OutputChannel;
 let engineeringPreview: EngineeringPreview;
+let sceneWorkers: SceneWorkers;
 const openFiles = new Map<string, Settings>();
 const editors = new Set(['.json', '.csv', '.txt', '.html', '.svg']);
 
@@ -48,6 +51,10 @@ async function runMiniCadInspection(args: string[], settings: Settings, cwd: str
 }
 
 async function miniCadInspect(args: string[], settings: Settings, cwd?: string, signal?: AbortSignal) {
+    return withInspectionProgress(signal, (abort) => runMiniCadInspection(args, settings, cwd, abort));
+}
+
+async function withInspectionProgress(signal: AbortSignal | undefined, run: (abort: AbortSignal) => Promise<unknown>) {
     return vscode.window.withProgress(
         {
             title: t('Reading MiniCAD input'),
@@ -59,12 +66,7 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string, 
             const subscription = token.onCancellationRequested(() => controller.abort());
             if (token.isCancellationRequested) controller.abort();
             try {
-                return await runMiniCadInspection(
-                    args,
-                    settings,
-                    cwd,
-                    signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-                );
+                return await run(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
             } finally {
                 subscription.dispose();
             }
@@ -74,6 +76,10 @@ async function miniCadInspect(args: string[], settings: Settings, cwd?: string, 
 
 function editorHost(settings: Settings, cwd?: string) {
     return {
+        connect(lifetime: AbortSignal) {
+            return (query: SceneQuery) =>
+                withInspectionProgress(lifetime, (signal) => sceneWorkers.get(settings, cwd).request(query, signal));
+        },
         inspect: (args: string[], signal?: AbortSignal) => miniCadInspect(args, settings, cwd, signal),
         workingDirectory: resolveWorkingDirectory(settings, cwd),
         workspaceFolder: settings.workspaceFolder,
@@ -541,6 +547,7 @@ async function confirmRun(command: string, jobs: Job[], settings: Settings, toke
 }
 
 export function deactivate() {
+    sceneWorkers?.dispose();
     stopRunningProcesses();
 }
 
@@ -548,6 +555,22 @@ export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     output = vscode.window.createOutputChannel('CAD/CAM');
     engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
+    const workers = new SceneWorkers();
+    sceneWorkers = workers;
+    context.subscriptions.push(workers);
+    // Resolve the same launcher and cwd as a normal editor request. Do not
+    // block extension activation, run commands in untrusted workspaces, or
+    // create a process when no workspace folder is open.
+    const uri = activeUri();
+    const folder = (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0];
+    if (folder && vscode.workspace.isTrusted) {
+        void settingsForCommand(folder.uri, true)
+            .then((settings) => workers.get(settings).warmUp())
+            .catch((error) => {
+                // A failed warm-up must not prevent activation or subsequent CLI use.
+                if (!workers.isDisposed) output.appendLine(message(error));
+            });
+    }
     context.subscriptions.push(output, engineeringPreview.register(), { dispose: () => openFiles.clear() });
     const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
     const recordRun = registerSidebar(context, {

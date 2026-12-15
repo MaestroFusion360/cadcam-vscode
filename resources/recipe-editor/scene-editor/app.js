@@ -82,6 +82,7 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         model,
         status,
         select: (index, modifiers) => view.select(index, modifiers),
+        pickPivot: (body, point) => operations.pickPivot(body, point),
         selectPlane: (plane) => {
             state.primitivePlane = plane;
             operations.render();

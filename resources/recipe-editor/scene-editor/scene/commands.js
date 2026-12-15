@@ -7,6 +7,7 @@ import {
     dependentItems,
     forwardReferences,
     changesHistoryIndices,
+    isArraySource,
 } from '../document/scene-document.js';
 
 // Scene mutations triggered from Properties, the toolbar and keyboard.
@@ -41,6 +42,11 @@ export function createSceneCommands({
     function applyOperation(action, selection, worldPivot) {
         if (!model.opDef(action.op)) return;
         if (!state.objects.length) return status(L('Add at least one body.'), 'error');
+        if (action.source_action !== undefined) {
+            const source = state.actions[action.source_action];
+            if (!isArraySource(source) || source.object !== action.object)
+                return status(L('Choose an earlier operation on the same body.'), 'error');
+        }
         if (['pivot', 'position'].includes(action.op) && !action.object?.trim())
             return status(L('Choose a body'), 'error');
         if (action.op === 'chamfer' || action.op === 'fillet') {
@@ -48,12 +54,23 @@ export function createSceneCommands({
                 return status(L('Select faces or edges on the canvas.'), 'error');
             if (typeof action.size !== 'number' || !Number.isFinite(action.size) || action.size <= 0)
                 return status(L('Enter a positive size.'), 'error');
-            if (selection) {
-                const { object, kind, points } = selection;
-                nativePreview.requestNativePreview({ action: { ...action, object }, selection: { kind, points } });
-                return;
-            }
-            if (!action.object?.trim()) return status(L('Choose a body'), 'error');
+            if (
+                action.op === 'chamfer' &&
+                action.size2 !== undefined &&
+                (!selection?.reference || selection.kind !== 'edge')
+            )
+                return status(L('Pick edges and a reference face on the same body.'), 'error');
+            if (!selection && !action.object?.trim()) return status(L('Choose a body'), 'error');
+        }
+        if (['hole', 'create', 'measure'].includes(action.op) && !selection?.points.length)
+            return status(
+                L(action.op === 'measure' ? 'Pick one or two faces or edges.' : 'Pick a face on the model.'),
+                'error',
+            );
+        if (selection) {
+            const { object, ...geometry } = selection;
+            nativePreview.requestNativePreview({ action: { ...action, object }, selection: geometry });
+            return;
         }
         if (
             action.op === 'pivot' &&
@@ -101,7 +118,10 @@ export function createSceneCommands({
             history.commit(() => list.push(...bodies), indices.at(-1), null, indices);
         } else {
             const items = clone(clipboard.items);
-            if (changesHistoryIndices(state.actions, start) || items.some((item) => item?.op === 'resolve')) {
+            if (
+                changesHistoryIndices(state.actions, start) ||
+                items.some((item) => item?.op === 'resolve' || item?.source_action !== undefined)
+            ) {
                 status(L('The change would invalidate history references.'), 'error');
                 return;
             }
@@ -158,15 +178,18 @@ export function createSceneCommands({
         history.commit(() => indices.reverse().forEach((index) => list.splice(index, 1)), next);
     }
 
-    function addSceneItem(properties) {
-        if (state.applyRequest || state.nativePreviewRequest) return;
-        const at = state.objects.length;
+    function nextBodyName() {
         const names = new Set(
             [...state.objects, ...state.actions.filter((action) => ['copy', 'create'].includes(action?.op))].map(
                 model.bodyName,
             ),
         );
-        const object = { name: model.uniqueName(names), ...clone(properties) };
+        return model.uniqueName(names);
+    }
+    function addSceneItem(properties) {
+        if (state.applyRequest || state.nativePreviewRequest) return;
+        const at = state.objects.length;
+        const object = { name: nextBodyName(), ...clone(properties) };
         state.sceneList = 'objects';
         state.tab = 'params';
         history.commit(() => state.objects.push(object), at);
@@ -203,5 +226,5 @@ export function createSceneCommands({
         }, target);
     }
 
-    return { applyOperation, addSceneItem, copySelected, deleteItem, moveItem, pasteSelected, selectAll };
+    return { nextBodyName, applyOperation, addSceneItem, copySelected, deleteItem, moveItem, pasteSelected, selectAll };
 }

@@ -62,6 +62,8 @@
  * @property {HTMLInputElement} text-angle
  * @property {HTMLButtonElement} text-cancel
  * @property {HTMLTextAreaElement} text-content
+ * @property {HTMLDialogElement} measurement-dialog
+ * @property {HTMLButtonElement} measure
  * @property {HTMLDialogElement} text-dialog
  * @property {HTMLFormElement} text-form
  * @property {HTMLInputElement} text-height

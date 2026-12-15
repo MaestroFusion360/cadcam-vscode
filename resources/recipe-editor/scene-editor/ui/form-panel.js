@@ -1,9 +1,10 @@
 // @ts-check
+import { renderHolePanel } from './hole-panel.js';
 /** @import { FieldRenderer, SceneDocument, SceneHistory, SceneModel, SceneState } from '../types.js' */
 /** @import { Label, Status } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element } from '../../js/core/dom.js';
-import { renameBody, setActionField, setObjectField } from '../document/scene-document.js';
+import { isArraySource, renameBody, setActionField, setObjectField } from '../document/scene-document.js';
 import { booleanLabels } from '../document/scene-model.js';
 
 // Renders existing recipe properties and the transforms for selected bodies.
@@ -61,6 +62,10 @@ export function createFormPanel({
                         return;
                     }
                     setActionField(state, key, value, history.edit);
+                    if (key === 'object' && ['circular_array', 'rectangular_array'].includes(step.op)) {
+                        setActionField(state, 'source_action', undefined, history.edit);
+                        renderForm();
+                    }
                     if (key === 'primitive') renderForm();
                 },
                 { stepIndex: state.selected },
@@ -83,7 +88,37 @@ export function createFormPanel({
         heading.textContent = L(group ? 'Transform' : definition.label);
         if (stepIndex !== undefined) section.append(heading);
         const feature = action.op === 'fillet' || action.op === 'chamfer';
+        if (action.op === 'hole') {
+            if (stepIndex !== undefined) {
+                for (const field of definition.fields) {
+                    if (field.key === 'object' || field.key === 'face')
+                        section.append(renderField(field, action[field.key], (value) => change(field.key, value)));
+                }
+            }
+            renderHolePanel(section, action, change, definition, fields, L);
+            form.append(section);
+            return;
+        }
         for (const field of definition.fields) {
+            if (field.key === 'source_action') {
+                const row = fieldRow(L('Array source'));
+                const entries = [['', L('Entire body')]];
+                state.actions.slice(0, stepIndex).forEach((source, index) => {
+                    if (isArraySource(source) && source.object === action.object)
+                        entries.push([String(index), `${index + 1}. ${L(model.opDef(source.op)?.label ?? source.op)}`]);
+                });
+                const select = choiceInput(
+                    entries,
+                    action.source_action === undefined ? '' : String(action.source_action),
+                    (value) => change('source_action', value === '' ? undefined : Number(value)),
+                );
+                select.id = nextId('array-source');
+                row.label.htmlFor = select.id;
+                row.row.append(row.label, select);
+                section.append(row.row);
+                continue;
+            }
+            if (stepIndex === undefined && field.key === 'reference_face') continue;
             if (group && field.key === 'object') continue;
             if (feature && (field.key === 'object' || field.key === 'select')) continue;
             if (action.op === 'pivot' && (field.key === 'mode' || field.key === 'point')) continue;

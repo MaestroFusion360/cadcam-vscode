@@ -14,14 +14,16 @@ import { documentSnapshot } from '../document/scene-document.js';
 export function createCanvasPicking({ state, L, status, redraw }) {
     /** @type {'edge' | 'face'} */
     let topologyKind = 'edge';
-    /** @type {Map<Float32Array, Point3>} */
+    /** @type {Map<Float32Array, {object:string, point:Point3, kind:'edge'|'face'}>} */
     const selected = new Map();
-    let object = '';
+
     let context = '';
+    let singleFace = false;
+    let previousMode = '';
 
     function updateTools() {
         const tool = state.canvasPick;
-        element('canvas-pick-tools').hidden = tool?.kind !== 'face' && tool?.kind !== 'edge';
+        element('canvas-pick-tools').hidden = !tool || !('regions' in tool) || singleFace;
         for (const [id, kind] of [
             ['pick-faces', 'face'],
             ['pick-edges', 'edge'],
@@ -38,7 +40,7 @@ export function createCanvasPicking({ state, L, status, redraw }) {
         state.canvasPick = null;
         if (selected.size) status('');
         selected.clear();
-        object = '';
+
         context = '';
         updateTools();
     }
@@ -47,58 +49,92 @@ export function createCanvasPicking({ state, L, status, redraw }) {
         return state.nativePreviewRequest || state.fileRequest || state.applyRequest;
     }
 
-    function activateTopology() {
-        const nextContext = JSON.stringify([state.recipeBase, documentSnapshot(state)]);
+    /** @param {'feature'|'face'|'chamfer'|'measure'} mode */
+    function activateTopology(mode = 'feature') {
+        const revision = () => JSON.stringify([state.operation, state.recipeBase, documentSnapshot(state)]);
+        const nextContext = revision();
+        singleFace = mode === 'face';
         if (context !== nextContext) {
+            if (selected.size) status('');
             selected.clear();
-            object = '';
             context = nextContext;
+            topologyKind = singleFace || mode === 'measure' ? 'face' : 'edge';
+        } else if (previousMode !== mode) {
+            // Changing the second distance must not discard the selected edges.
+            for (const [region, pick] of selected) if (pick.kind !== 'edge') selected.delete(region);
+            topologyKind = 'edge';
         }
+        previousMode = mode;
+        const entries = () => [...selected.values()];
         /** @type {Extract<CanvasPick, {kind: 'edge' | 'face'}>} */
         const tool = {
             kind: topologyKind,
-            object,
-            regions: [...selected.keys()],
+            object: '',
+            regions: [],
+            faces: [],
+            edges: [],
             pick(body, point, region) {
-                if (busy()) return;
-                if (object !== body) selected.clear();
-                if (!selected.delete(region)) selected.set(region, point);
-                object = tool.object = selected.size ? body : '';
-                tool.regions = [...selected.keys()];
+                if (busy() || state.canvasPick !== tool) return;
+                if (!selected.delete(region)) {
+                    if (mode === 'chamfer' && tool.object && tool.object !== body)
+                        return status(L('Pick edges and a reference face on the same body.'), 'error');
+                    if (mode !== 'measure' && tool.object !== body) selected.clear();
+                    if (singleFace || (mode === 'measure' && selected.size === 2)) selected.clear();
+                    if (mode === 'chamfer' && tool.kind === 'face') {
+                        for (const [key, pick] of selected) if (pick.kind === 'face') selected.delete(key);
+                    }
+                    selected.set(region, { object: body, kind: tool.kind, point });
+                }
+                sync();
                 redraw();
-                status(
-                    selected.size
-                        ? [object, L(tool.kind === 'face' ? 'Faces' : 'Edges'), selected.size].join(' · ')
-                        : '',
-                );
+                const summary = [...new Set(entries().map((p) => p.object))];
+                if (tool.edges.length) summary.push(L('Edges'), String(tool.edges.length));
+                if (tool.faces.length) summary.push(L('Faces'), String(tool.faces.length));
+                status(summary.join(' \u00b7 '));
             },
             reset() {
                 selected.clear();
-                object = tool.object = '';
-                tool.regions = [];
+                sync();
                 status('');
             },
             selection() {
-                if (context !== JSON.stringify([state.recipeBase, documentSnapshot(state)])) {
-                    tool.reset();
-                    redraw();
+                if (context !== revision() || state.canvasPick !== tool) {
+                    if (state.canvasPick === tool) {
+                        tool.reset();
+                        redraw();
+                    }
                     return;
                 }
-                if (selected.size) return { object, kind: tool.kind, points: [...selected.values()] };
+                const picks = entries();
+                const [first, second] = picks;
+                if (!first) return;
+                if (mode === 'measure')
+                    return { object: first.object, kind: first.kind, points: [first.point], ...(second && { second }) };
+                const kind = mode === 'chamfer' ? 'edge' : tool.kind;
+                const points = picks.filter((p) => p.kind === kind).map((p) => p.point);
+                const reference = mode === 'chamfer' ? picks.find((p) => p.kind === 'face')?.point : undefined;
+                return { object: first.object, kind, points, ...(reference && { reference }) };
             },
         };
+        function sync() {
+            tool.object = entries()[0]?.object ?? '';
+            tool.regions = [...selected.keys()];
+            tool.faces = [];
+            tool.edges = [];
+            for (const [region, pick] of selected) (pick.kind === 'edge' ? tool.edges : tool.faces).push(region);
+        }
+        sync();
         state.canvasPick = tool;
         for (const [id, kind] of /** @type {const} */ ([
             ['pick-faces', 'face'],
             ['pick-edges', 'edge'],
         ])) {
             element(id).onclick = () => {
-                if (tool.kind === kind || busy()) return;
+                if (state.canvasPick !== tool || singleFace || tool.kind === kind || busy()) return;
                 topologyKind = kind;
-                selected.clear();
-                object = '';
-                status('');
-                activateTopology();
+                if (mode === 'feature') tool.reset();
+                tool.kind = kind;
+                updateTools();
             };
         }
         updateTools();

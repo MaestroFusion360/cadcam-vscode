@@ -66,6 +66,7 @@ export function bindSceneEvents({
     element('save').addEventListener('click', actions.save);
     element('select').addEventListener('click', () => {
         if (state.booleanEdit) booleanPanel.closeBoolean();
+        if (state.operation === 'measure') state.operation = 'primitives';
         clearCanvasPicking();
         state.showProperties = state.selected >= 0;
         view.renderAll();
@@ -119,12 +120,14 @@ export function bindSceneEvents({
     window.addEventListener('beforeunload', persistDraft);
 
     function onKeyDown(event) {
+        if (element('measurement-dialog').open) return;
         if (state.fileRequest || state.applyRequest) {
             event.preventDefault();
             return;
         }
         if (event.key === 'Escape') {
             if (!element('confirm').hidden) dialogs.closeConfirm(false);
+            else if (state.operation === 'measure') element('select').click();
             else if (state.canvasPick) clearCanvasPicking();
             else if (state.booleanEdit) booleanPanel.closeBoolean();
             else view.select(-1);

@@ -2,10 +2,36 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../localization';
-import { record } from '../model';
+import type { SceneQuery } from './sceneWorker';
+import { record, strings } from '../model';
 import type { JsonRecord } from '../opCatalog';
 
-type Inspect = (args: string[]) => Promise<unknown>;
+export type SceneInspect = ((args: string[]) => Promise<unknown>) & {
+    query?: (query: SceneQuery) => Promise<unknown>;
+};
+
+export async function sceneStats(inspect: SceneInspect, scene: string) {
+    return (await inspect.query?.({ method: 'stats', scene })) ?? inspect(nativeValidationArgs('scene', scene));
+}
+
+async function workerPreview(inspect: SceneInspect, file: string, object?: string) {
+    const value = await inspect.query?.({
+        method: 'preview',
+        object,
+        ...(/\.(step|stp|stl)$/i.test(file) ? { source: file } : { scene: file }),
+    });
+    if (value === undefined) return;
+    if (
+        !record(value) ||
+        !record(value.report) ||
+        !Array.isArray(value.report.objects) ||
+        !strings(value.meshes) ||
+        !strings(value.meshNames) ||
+        value.meshNames.length !== value.meshes.length
+    )
+        throw new Error(t('Invalid MiniCAD worker response.'));
+    return { report: value.report, meshes: value.meshes, meshNames: value.meshNames };
+}
 
 export async function withRecipeFile<T>(use: (file: string) => Promise<T>) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'cadcam-recipe-'));
@@ -82,13 +108,14 @@ export function migrateScene(recipe: JsonRecord): JsonRecord {
 }
 
 export async function validateNativeRecipe(
-    inspect: Inspect,
+    inspect: SceneInspect,
     kind: 'cad' | 'scene',
     recipe: JsonRecord,
     source?: string,
 ) {
     return withRecipeFile(async (file) => {
         await writeNativeRecipe(file, recipe);
+        if (kind === 'scene') return sceneStats(inspect, file);
         return inspect(nativeValidationArgs(kind, file, source));
     });
 }
@@ -99,7 +126,7 @@ interface SceneMeshOptions {
 }
 
 async function sceneMeshes(
-    inspect: Inspect,
+    inspect: SceneInspect,
     source: string,
     directory: string,
     report: unknown,
@@ -145,15 +172,21 @@ async function sceneMeshes(
     return { meshes, meshNames, report };
 }
 
-export async function nativeScenePreview(inspect: Inspect, recipe: JsonRecord, options?: SceneMeshOptions) {
+export async function nativeScenePreview(inspect: SceneInspect, recipe: JsonRecord, options?: SceneMeshOptions) {
     return withRecipeFile(async (file) => {
         await writeNativeRecipe(file, recipe);
-        const report = await inspect(nativeValidationArgs('scene', file));
+        if (options?.separate) {
+            const result = await workerPreview(inspect, file, options.object);
+            if (result) return result;
+        }
+        const report = await sceneStats(inspect, file);
         return sceneMeshes(inspect, file, path.dirname(file), report, options);
     });
 }
 
-export async function nativeModelPreview(inspect: Inspect, source: string, report: unknown, object?: string) {
+export async function nativeModelPreview(inspect: SceneInspect, source: string, report: unknown, object?: string) {
+    const result = await workerPreview(inspect, source, object);
+    if (result) return result;
     return withRecipeFile((file) =>
         sceneMeshes(inspect, source, path.dirname(file), report, { separate: true, object }),
     );

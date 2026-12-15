@@ -1,7 +1,7 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { record } from '../model';
 import { t } from '../localization';
-import { withRecipeFile, writeNativeRecipe } from '../minicad/nativeRecipe';
+import { sceneStats, withRecipeFile, writeNativeRecipe } from '../minicad/nativeRecipe';
 import type { JsonRecord } from '../opCatalog';
 
 export type ScenePoint = [number, number, number];
@@ -55,7 +55,7 @@ export async function scenePickFrame(inspect: Inspect, recipe: JsonRecord, objec
     ]);
     const report = await withRecipeFile(async (file) => {
         await writeNativeRecipe(file, { ...recipe, actions: [...actions, ...probe] });
-        return inspect(['3d', 'stats', '--json', '--', file]);
+        return sceneStats(inspect, file);
     });
     const lower = lowerBound(report, object);
     const origin = subtract(lower, lowerBound(report, names[0]));
@@ -99,6 +99,10 @@ export async function resolveSceneFeatureSelection(
 
     const { kind, points } = selection;
     const toLocal = await scenePickFrame(inspect, recipe, feature.object);
+    return pickedSelector(kind, points, toLocal);
+}
+
+function pickedSelector(kind: string, points: ScenePoint[], toLocal: (point: ScenePoint) => ScenePoint) {
     // A feature accepts the same selector contract as a select action. Resolve
     // all picked points inside the feature instead of replaying the entire
     // recipe in a separate stats request merely to obtain indices.
@@ -111,4 +115,94 @@ export async function resolveSceneFeatureSelection(
         return { kind: 'union', left: union(start, middle), right: union(middle, end) };
     }
     return { kind, selector: union(0, leaves.length) };
+}
+
+type Pick = { object: string; kind: 'face' | 'edge'; point: ScenePoint };
+
+function validPick(value: unknown): value is Pick {
+    return (
+        record(value) &&
+        typeof value.object === 'string' &&
+        Boolean(value.object.trim()) &&
+        (value.kind === 'face' || value.kind === 'edge') &&
+        scenePoint(value.point)
+    );
+}
+
+// Index-only fields require a native lookup. Batch all lookups in a temporary
+// recipe so neither the selectors nor their step numbers enter user history.
+async function resolveIndices(
+    inspect: Inspect,
+    recipe: JsonRecord,
+    picks: Pick[],
+    frames: Map<string, Awaited<ReturnType<typeof scenePickFrame>>>,
+) {
+    const actions = Array.isArray(recipe.actions) ? recipe.actions : [];
+    const queries: JsonRecord[] = [];
+    for (const { object, kind, point } of picks) {
+        const local = frames.get(object) ?? (await scenePickFrame(inspect, recipe, object));
+        frames.set(object, local);
+        queries.push({ op: 'select', object, select: pickedSelector(kind, [point], local) });
+    }
+    const report = await withRecipeFile(async (file) => {
+        await writeNativeRecipe(file, { ...recipe, actions: [...actions, ...queries] });
+        return sceneStats(inspect, file);
+    });
+    const results: unknown[] = record(report) && Array.isArray(report.actions) ? report.actions : [];
+    return picks.map(({ object, kind }, i) => {
+        const result = results[actions.length + i];
+        if (
+            !record(result) ||
+            result.op !== 'select' ||
+            result.object !== object ||
+            result.kind !== kind ||
+            !Array.isArray(result.indices) ||
+            result.indices.length !== 1 ||
+            !Number.isSafeInteger(result.indices[0]) ||
+            result.indices[0] < 1
+        )
+            throw new Error(t('Click inside one face or along one edge.'));
+        return { object, kind, index: Number(result.indices[0]) };
+    });
+}
+
+export async function resolvePickedAction(
+    inspect: Inspect,
+    recipe: JsonRecord,
+    action: JsonRecord,
+    selection: unknown,
+): Promise<JsonRecord> {
+    const invalid = () => new Error(t('Select faces or edges on the canvas.'));
+    if (
+        !record(selection) ||
+        !Array.isArray(selection.points) ||
+        !selection.points.length ||
+        !selection.points.every(scenePoint)
+    )
+        throw invalid();
+    const { object, op } = action;
+    const { kind, points, reference, second } = selection;
+    const first = { object, kind, point: points[0] };
+    if (!validPick(first)) throw invalid();
+    const frames = new Map<string, Awaited<ReturnType<typeof scenePickFrame>>>();
+    if (op === 'measure') {
+        if (points.length !== 1 || (second !== undefined && !validPick(second))) throw invalid();
+        const [a, b] = await resolveIndices(inspect, recipe, second ? [first, second] : [first], frames);
+        return { op, first: a, ...(b && { second: b }) };
+    }
+    if (op === 'create' || op === 'hole') {
+        if (kind !== 'face' || points.length !== 1) throw invalid();
+        const [face] = await resolveIndices(inspect, recipe, [first], frames);
+        return { ...action, face: face.index };
+    }
+    if (op === 'chamfer' && action.size2 !== undefined) {
+        if (kind !== 'edge' || !scenePoint(reference)) throw invalid();
+        const [face] = await resolveIndices(inspect, recipe, [{ ...first, kind: 'face', point: reference }], frames);
+        return {
+            ...action,
+            reference_face: face.index,
+            select: pickedSelector(kind, points, frames.get(first.object)!),
+        };
+    }
+    return { ...action, select: await resolveSceneFeatureSelection(inspect, recipe, action, selection) };
 }

@@ -164,6 +164,7 @@ export function sceneActions(primitiveIds: readonly string[]): readonly Operatio
             { ...object, key: 'tool', label: 'Tool body' },
         ]),
         action('circular_array', 'Circular array', [
+            index('source_action', 'Array source', false, 0),
             index('count', 'Count', true),
             { ...axis, required: false },
             angle,
@@ -171,6 +172,7 @@ export function sceneActions(primitiveIds: readonly string[]): readonly Operatio
             field('rotate_copies', 'Rotate copies', 'boolean'),
         ]),
         action('rectangular_array', 'Rectangular array', [
+            index('source_action', 'Array source', false, 0),
             field('counts', 'Counts (X, Y)', 'tuple', {
                 required: true,
                 fields: [index('nx', 'X', true), index('ny', 'Y', true)],

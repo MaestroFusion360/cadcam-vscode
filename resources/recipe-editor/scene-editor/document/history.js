@@ -31,10 +31,11 @@ export function createHistory({
     refreshDirty,
     status,
 }) {
+    const locked = () => Boolean(state.nativePreviewRequest || state.applyRequest || state.fileRequest);
     function updateHistory() {
-        const busy = Boolean(state.nativePreviewRequest || state.applyRequest);
-        element('undo').disabled = busy || !state.history.length;
-        element('redo').disabled = busy || !state.future.length;
+        const busy = locked();
+        element('undo').disabled = busy || (!state.editSnapshot && !state.history.length);
+        element('redo').disabled = busy || Boolean(state.editSnapshot) || !state.future.length;
     }
 
     /**
@@ -45,7 +46,6 @@ export function createHistory({
         state.history.push(previous);
         if (state.history.length > HISTORY_LIMIT) state.history.shift();
         state.future.length = 0;
-        updateHistory();
     }
 
     function flushEdit(refreshNative = true) {
@@ -56,6 +56,7 @@ export function createHistory({
         if (state.editSnapshot) {
             pushHistory(state.editSnapshot);
             state.editSnapshot = null;
+            updateHistory();
             persistDraft();
             if (refreshNative) nativePreview.refreshIfNeeded();
         }
@@ -66,10 +67,14 @@ export function createHistory({
      * @param {string[]} to
      */
     function restoreHistory(from, to) {
-        if (state.nativePreviewRequest || state.applyRequest) return;
+        if (locked()) return;
+        const pending = Boolean(state.editSnapshot);
         flushEdit(false);
         const entry = from.pop();
-        if (!entry) return;
+        if (!entry) {
+            if (pending) nativePreview.refreshIfNeeded();
+            return;
+        }
         to.push(serialize(state));
         const previousPreview = state.nativePreview;
         Object.assign(state, JSON.parse(entry));

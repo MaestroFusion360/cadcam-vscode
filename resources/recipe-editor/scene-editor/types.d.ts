@@ -33,6 +33,7 @@ type Point2Bounds = [number, number];
 
 export interface SceneAction extends Record<string, unknown> {
     op: string;
+    source_action?: number;
     name?: string;
     object?: string;
     primitive?: string;
@@ -59,6 +60,8 @@ export interface SceneReport extends Record<string, unknown> {
 export interface CanvasTopologySelection {
     kind: 'face' | 'edge';
     points: Point3[];
+    reference?: Point3;
+    second?: { object: string; kind: 'edge' | 'face'; point: Point3 };
 }
 
 export type CanvasPick =
@@ -66,6 +69,8 @@ export type CanvasPick =
           kind: CanvasTopologySelection['kind'];
           object: string;
           regions: Float32Array[];
+          faces: Float32Array[];
+          edges: Float32Array[];
           pick(object: string, point: Point3, region: Float32Array): void;
           reset(): void;
           selection(): (CanvasTopologySelection & { object: string }) | undefined;
@@ -154,7 +159,7 @@ export interface SceneView3D {
     selectedFaces: import('three').Mesh<Geometry, import('three').MeshBasicMaterial>;
     selectedEdges: import('three/addons/lines/LineSegments2.js').LineSegments2;
     displayedRegions?: Float32Array[];
-    displayedKind?: CanvasPick['kind'];
+
     halfSpan: number;
     lastCount: number;
     cube: ViewCube | null;

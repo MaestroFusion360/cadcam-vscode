@@ -42,6 +42,7 @@ export function createSceneView({
         element('apply').disabled = state.loading || busy;
         element('new').disabled = element('open').disabled = element('save').disabled = busy;
         element('import-model').disabled = busy;
+        element('measure').disabled = busy;
         element('boolean-apply').disabled = busy || !state.booleanEdit?.tool || !state.booleanEdit?.base;
         for (const button of element('transform-tools').children) {
             if ('disabled' in button) button.disabled = busy;
@@ -60,8 +61,9 @@ export function createSceneView({
         const report = state.topologyReport ?? nativeReport ?? state.inspectionReport;
         element('native-report').hidden = !report;
         element('native-report-json').textContent = report ? JSON.stringify(report, null, 2) : '';
-        element('select').classList.toggle('active', !state.booleanEdit);
-        element('select').setAttribute('aria-pressed', String(!state.booleanEdit));
+        const selecting = !state.booleanEdit && (state.operation !== 'measure' || state.showProperties);
+        element('select').classList.toggle('active', selecting);
+        element('select').setAttribute('aria-pressed', String(selecting));
         history.updateHistory();
     }
 

@@ -3,6 +3,7 @@
 /** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { clone } from '../../js/core/math.js';
+import { isArraySource } from '../document/scene-document.js';
 import { primitivePlacement } from '../scene/primitive-planes.js';
 
 const boxDimensions = ['Width', 'Length', 'Height'];
@@ -76,6 +77,7 @@ export function createOperationPanel({
     function selectOperation(operation, tool = operationTools[operation]?.[0][0] ?? operation) {
         state.showProperties = false;
         if (!operation) {
+            if (state.operation === 'measure') state.operation = 'primitives';
             state.showProperties = state.selected >= 0;
             view.renderAll();
             return;
@@ -84,6 +86,16 @@ export function createOperationPanel({
         if (state.operation !== operation || draft.op !== tool) {
             draft = actionDraft(tool);
             worldPivot = false;
+        }
+        if (['circular_array', 'rectangular_array'].includes(tool)) {
+            delete draft.source_action;
+            delete draft.object;
+            const source = state.actions[state.selected];
+            if (state.sceneList === 'actions' && state.selection.size === 1 && isArraySource(source)) {
+                draft.object = source.object;
+                draft.source_action = state.selected;
+                selectedBody = source.object;
+            }
         }
         state.booleanEdit = null;
         state.operation = operation;
@@ -98,7 +110,27 @@ export function createOperationPanel({
                 .filter((field) => field.default !== undefined)
                 .map((field) => [field.key, clone(field.default)]),
         );
-        return { ...action, op, ...(op === 'pivot' && { mode: 'center' }), ...(object && { object }) };
+        return {
+            ...action,
+            op,
+            ...(op === 'hole' && { offsets: [0, 0] }),
+            ...(op === 'pivot' && { mode: 'center' }),
+            ...(object && { object }),
+        };
+    }
+
+    /** @param {string} body @param {import('../../types.js').Point3} point */
+    function pickPivot(body, point) {
+        state.sceneList = 'objects';
+        model.setSelection(state.objects.findIndex((item) => model.bodyName(item) === body));
+        selectedBody = model.itemTarget(state.selected);
+        state.showProperties = false;
+        state.booleanEdit = null;
+        state.operation = 'pivot';
+        state.tab = 'params';
+        draft = { op: 'pivot', object: body, mode: 'custom', point };
+        worldPivot = true;
+        view.renderAll();
     }
 
     function initOperationPanel() {
@@ -114,12 +146,20 @@ export function createOperationPanel({
                 selectOperation(tool === 'position' ? 'position' : 'transform', tool),
             );
         }
+        element('measure').addEventListener('click', () => {
+            if (state.operation === 'measure' && !state.showProperties && state.canvasPick) {
+                element('run-operation').click();
+            } else selectOperation('measure');
+        });
         element('operation-picker').hidden = false;
     }
 
     function render() {
         if (state.inspecting) return;
-        element('operation-kind').value = state.showProperties ? '' : state.operation;
+        const measuring = state.operation === 'measure' && !state.showProperties;
+        element('measure').classList.toggle('active', measuring);
+        element('measure').setAttribute('aria-pressed', String(measuring));
+        element('operation-kind').value = state.showProperties || measuring ? '' : state.operation;
         const activeTool = state.operation === 'position' || state.operation === 'transform' ? draft.op : '';
         for (const button of element('transform-tools').children) {
             const active =
@@ -129,7 +169,12 @@ export function createOperationPanel({
         }
         const form = element('operation-form');
         form.replaceChildren();
-        if (state.operation !== 'feature' || state.showProperties) canvasPicking.clear();
+        if (
+            state.showProperties ||
+            (!['feature', 'hole', 'measure'].includes(state.operation) &&
+                !(state.operation === 'primitives' && state.primitivePlane === 'face'))
+        )
+            canvasPicking.clear();
         if (state.showProperties) return;
         if (state.operation === 'primitives') renderPrimitive(form);
         else if (state.operation !== 'boolean') renderAction(form);
@@ -153,12 +198,13 @@ export function createOperationPanel({
             tool.setAttribute('aria-label', L(operations.find(([key]) => key === state.operation)[1]));
             form.append(tool);
         }
-        const feature = state.operation === 'feature';
+        const feature = ['feature', 'hole', 'measure'].includes(state.operation);
         const object = feature ? undefined : model.itemTarget(state.selected);
         if (selectedBody !== object) {
             selectedBody = object;
             delete draft.object;
             delete draft.select;
+            delete draft.source_action;
             if (worldPivot) delete draft.point;
             worldPivot = false;
         }
@@ -181,10 +227,35 @@ export function createOperationPanel({
             }
             if (value === undefined) delete action[key];
             else action[key] = value;
+            if (moved && ['circular_array', 'rectangular_array'].includes(action.op)) {
+                delete draft.source_action;
+                render();
+            }
             if (moved && action.op === 'pivot') render();
+            if (action.op === 'chamfer' && key === 'size2') activateFeature();
         };
-        formPanel.renderActionForm(form, action, change, { group, worldPivot });
-        if (feature) canvasPicking.activateTopology();
+        function activateFeature() {
+            if (action.op === 'hole') return showPicker('face', 'Pick a face on the model.');
+            if (action.op === 'measure') return showPicker('measure', 'Pick one or two faces or edges.');
+            if (action.op === 'chamfer' && action.size2 !== undefined)
+                return showPicker('chamfer', 'Pick edges and a reference face on the same body.');
+            showPicker('feature', 'Select faces or edges on the canvas.');
+        }
+        /** @param {Parameters<typeof canvasPicking.activateTopology>[0]} mode @param {string} message */
+        function showPicker(mode, message) {
+            canvasPicking.activateTopology(mode);
+            hint.textContent = L(message);
+        }
+        const hint = document.createElement('span');
+        if (action.op === 'measure') {
+            const heading = document.createElement('h3');
+            heading.textContent = L('Measurement');
+            form.append(heading);
+        } else formPanel.renderActionForm(form, action, change, { group, worldPivot });
+        if (feature) {
+            activateFeature();
+            form.append(hint);
+        }
         if (action.op === 'pivot' || (action.op === 'position' && !group)) {
             form.append(
                 fields.editorButton('Pick on canvas', () => {
@@ -192,10 +263,7 @@ export function createOperationPanel({
                         action.op === 'pivot' ? 'pivot' : 'position',
                         action.object,
                         (point) => {
-                            if (action.op === 'pivot') {
-                                worldPivot = true;
-                                change('mode', 'custom');
-                            }
+                            if (action.op === 'pivot') return pickPivot(action.object, point);
                             change('point', point);
                             render();
                             view.updateButtons();
@@ -212,17 +280,20 @@ export function createOperationPanel({
             );
         }
         form.append(
-            operationButton(action.op === 'pivot' ? 'Set base point' : 'Apply', () => {
-                if (group) applyGroupTransform(toGroupTransform(action));
-                else {
-                    const tool = state.canvasPick;
-                    commands.applyOperation(
-                        action,
-                        feature && tool && 'selection' in tool ? tool.selection() : undefined,
-                        action.op === 'pivot' && action.mode === 'custom' && worldPivot,
-                    );
-                }
-            }),
+            operationButton(
+                action.op === 'pivot' ? 'Set base point' : action.op === 'measure' ? 'Measure' : 'Apply',
+                () => {
+                    if (group) applyGroupTransform(toGroupTransform(action));
+                    else {
+                        const tool = state.canvasPick;
+                        commands.applyOperation(
+                            action,
+                            feature && tool && 'selection' in tool ? tool.selection() : undefined,
+                            action.op === 'pivot' && action.mode === 'custom' && worldPivot,
+                        );
+                    }
+                },
+            ),
         );
     }
 
@@ -316,6 +387,8 @@ export function createOperationPanel({
                 }),
             );
         });
+        const onFace = state.primitivePlane === 'face';
+        if (onFace) canvasPicking.activateTopology('face');
         const planeRow = document.createElement('div');
         planeRow.className = 'scene-plane-row';
         const label = document.createElement('label');
@@ -324,6 +397,12 @@ export function createOperationPanel({
         show.checked = state.showPrimitivePlanes;
         show.addEventListener('change', () => {
             state.showPrimitivePlanes = show.checked;
+            if (onFace) {
+                state.primitivePlane = '';
+                render();
+                view.sync3d();
+                return;
+            }
             plane.hidden = !show.checked;
             support.hidden = show.checked;
             view.sync3d();
@@ -333,7 +412,7 @@ export function createOperationPanel({
         showText.textContent = L('Show planes');
         label.append(showText);
         const support = document.createElement('span');
-        support.textContent = state.primitivePlane || L('Base plane');
+        support.textContent = onFace ? L('Pick a face on the model.') : state.primitivePlane || L('Base plane');
         support.hidden = show.checked;
         const plane = fields.choiceInput(
             [['', L('Base plane')], ...['XY', 'XZ', 'YZ'].map((name) => [name, name])],
@@ -347,7 +426,15 @@ export function createOperationPanel({
         plane.id = 'primitive-plane';
         plane.setAttribute('aria-label', L('Construction plane'));
         plane.hidden = !show.checked;
-        planeRow.append(label, support, plane);
+        const face = fields.editorButton('On face', () => {
+            state.primitivePlane = onFace ? '' : 'face';
+            state.showPrimitivePlanes = false;
+            render();
+            view.updateButtons();
+            view.sync3d();
+        });
+        face.setAttribute('aria-pressed', String(onFace));
+        planeRow.append(label, support, plane, face);
         form.append(
             choice,
             size,
@@ -383,6 +470,20 @@ export function createOperationPanel({
         )
             return status(L('Enter valid primitive dimensions.'), 'error');
         if (!offsets.every(Number.isFinite)) return status(L('Recipe dimensions must be finite.'), 'error');
+        if (state.primitivePlane === 'face') {
+            const tool = state.canvasPick;
+            commands.applyOperation(
+                {
+                    op: 'create',
+                    primitive: primitive.id,
+                    name: commands.nextBodyName(),
+                    parameters: values,
+                    offsets: [...offsets],
+                },
+                tool && 'selection' in tool ? tool.selection() : undefined,
+            );
+            return;
+        }
         const transform = primitivePlacement(state.primitivePlane, offsets);
         commands.addSceneItem({
             primitive: primitive.id,
@@ -391,5 +492,5 @@ export function createOperationPanel({
         });
     }
 
-    return { initOperationPanel, render };
+    return { initOperationPanel, render, pickPivot };
 }
