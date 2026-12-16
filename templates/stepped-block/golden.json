@@ -1,0 +1,74 @@
+{
+  "parameters": {
+    "width": 80,
+    "height": 40,
+    "thickness": 10,
+    "step_width": 40,
+    "step_height": 20
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "base",
+        "primitive": "box",
+        "size": [
+          80,
+          40,
+          10
+        ]
+      },
+      {
+        "name": "step",
+        "primitive": "box",
+        "size": [
+          40,
+          40,
+          20
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "base",
+        "operation": "union",
+        "tool": "step"
+      }
+    ]
+  },
+  "stats": {
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "base"
+      }
+    ],
+    "objects": [
+      {
+        "name": "base",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            80
+          ],
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            20
+          ]
+        ],
+        "volume": 48000,
+        "area": 10399.999999999998,
+        "triangles": 28
+      }
+    ]
+  },
+  "stl_sha256": "8ace274e1032874ce70677e4904810ad76b76b6254b9fbe0183250cbc5dcc3af",
+  "nativeValidation": "passed"
+}

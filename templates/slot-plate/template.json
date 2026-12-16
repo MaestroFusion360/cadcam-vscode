@@ -1,0 +1,150 @@
+{
+  "id": "slot-plate",
+  "title": {
+    "en": "Plate with oblong slot",
+    "ru": "Пластина с продолговатым пазом"
+  },
+  "description": {
+    "en": "Plate with oblong slot",
+    "ru": "Пластина с продолговатым пазом"
+  },
+  "tags": [
+    "cad",
+    "slot",
+    "plate"
+  ],
+  "category": "cad",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "slot_length": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Slot length",
+        "ru": "Длина паза"
+      }
+    },
+    "slot_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 5,
+      "description": {
+        "en": "Slot end radius",
+        "ru": "Радиус конца паза"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "2*slot_radius < slot_length",
+      "message": {
+        "en": "Slot must have a straight portion.",
+        "ru": "Паз должен иметь прямолинейный участок."
+      }
+    },
+    {
+      "expr": "slot_length < width",
+      "message": {
+        "en": "Slot must stay inside the length.",
+        "ru": "Паз должен помещаться по длине."
+      }
+    },
+    {
+      "expr": "2*slot_radius < height",
+      "message": {
+        "en": "Slot must stay inside the width.",
+        "ru": "Паз должен помещаться по ширине."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "SLOT",
+        "color": 3
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          "${width}",
+          "${height}"
+        ],
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "lwpolyline",
+        "vertices": [
+          [
+            "${(width-slot_length)/2+slot_radius}",
+            "${height/2-slot_radius}",
+            0
+          ],
+          [
+            "${(width+slot_length)/2-slot_radius}",
+            "${height/2-slot_radius}",
+            1
+          ],
+          [
+            "${(width+slot_length)/2-slot_radius}",
+            "${height/2+slot_radius}",
+            0
+          ],
+          [
+            "${(width-slot_length)/2+slot_radius}",
+            "${height/2+slot_radius}",
+            1
+          ]
+        ],
+        "closed": true,
+        "layer": "SLOT"
+      }
+    ]
+  },
+  "requires": [
+    "layer",
+    "rectangle",
+    "lwpolyline"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

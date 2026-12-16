@@ -140,6 +140,19 @@ export function createOperationPanel({
             ...operations.map(([key, label]) => new Option(L(label), key)),
         );
         select.addEventListener('change', () => selectOperation(select.value));
+        for (const node of element('solid-tools').children) {
+            const button = /** @type {HTMLButtonElement} */ (node);
+            button.addEventListener('click', () => {
+                const { primitive, operation } = button.dataset;
+                if (primitive) {
+                    primitiveId = primitive;
+                    selectOperation('primitives');
+                } else {
+                    selectOperation(operation);
+                    if (operation === 'hole') document.getElementById('hole-thread')?.focus();
+                }
+            });
+        }
         for (const button of element('transform-tools').children) {
             const tool = 'dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform;
             button.addEventListener('click', () =>
@@ -160,7 +173,16 @@ export function createOperationPanel({
         element('measure').classList.toggle('active', measuring);
         element('measure').setAttribute('aria-pressed', String(measuring));
         element('operation-kind').value = state.showProperties || measuring ? '' : state.operation;
-        const activeTool = state.operation === 'position' || state.operation === 'transform' ? draft.op : '';
+        const operation = state.showProperties ? '' : state.operation;
+        const activeTool = operation === 'position' || operation === 'transform' ? draft.op : '';
+        for (const node of element('solid-tools').children) {
+            const button = /** @type {HTMLButtonElement} */ (node);
+            const active = button.dataset.primitive
+                ? operation === 'primitives' && button.dataset.primitive === primitiveId
+                : operation === button.dataset.operation;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        }
         for (const button of element('transform-tools').children) {
             const active =
                 ('dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform) === activeTool;

@@ -6,6 +6,10 @@ body.recipe-shell {
     font: 13px Arial, sans-serif;
 }
 
+body.recipe-shell[data-editor='scene'] {
+    grid-template-rows: 48px minmax(0, 1fr) auto;
+}
+
 .recipe-shell [hidden] {
     display: none !important;
 }
@@ -26,11 +30,10 @@ body.recipe-shell {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin-right: 6px;
     font-size: 15px;
     font-weight: 600;
-    letter-spacing: 0.3px;
 }
 
 .recipe-heading b {
@@ -54,8 +57,8 @@ body.recipe-shell {
     gap: inherit;
 }
 
-.recipe-mark {
-    color: var(--recipe-accent);
+[data-editor='scene'] .recipe-tools {
+    scrollbar-width: thin;
 }
 
 .header-actions {

@@ -50,16 +50,15 @@
 .form-section {
     border: 1px solid var(--recipe-border);
     border-radius: 5px;
-    padding: 9px;
-    margin-bottom: 9px;
+    padding: 8px;
+    margin-bottom: 8px;
 }
 
 .form-section > h3 {
     margin: 0 0 8px;
     font-size: 12px;
     color: var(--recipe-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-weight: 600;
 }
 
 .boolean-actions {
@@ -107,7 +106,7 @@
     background: var(--vscode-textCodeBlock-background, var(--recipe-input));
     border: 1px solid var(--recipe-border);
     border-radius: 3px;
-    padding: 7px;
+    padding: 8px;
     font-family: var(--vscode-editor-font-family, monospace);
     font-size: 11px;
     white-space: pre;
@@ -119,6 +118,6 @@
 }
 
 #copy-json {
-    padding: 3px 7px;
+    padding: 4px 8px;
     font-size: 11px;
 }

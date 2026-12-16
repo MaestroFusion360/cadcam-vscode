@@ -21,7 +21,7 @@ textarea {
 button {
     border: 1px solid var(--recipe-border);
     border-radius: 3px;
-    padding: 5px var(--recipe-button-padding, 9px);
+    padding: 4px 8px;
     cursor: pointer;
 }
 
@@ -34,13 +34,12 @@ button:disabled {
     white-space: nowrap;
 }
 
-[data-editor='scene'] :is(button, input, select, textarea):focus-visible {
+.recipe-shell :is(button, input, select, textarea):focus-visible {
     outline: 1px solid var(--recipe-accent);
     outline-offset: 1px;
 }
 
 [data-editor='drawing'] {
-    --recipe-button-padding: 8px;
     --recipe-disabled-opacity: 0.35;
 }
 

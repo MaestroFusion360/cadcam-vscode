@@ -174,7 +174,20 @@ async function prepare() {
     }
 }
 
-Promise.all([prepare(), prepareRecipeEditor()]).catch((error) => {
+async function prepareTemplateGeometry() {
+    await build({
+        entryPoints: [
+            path.join(root, 'resources', 'recipe-editor', 'drawing-editor', 'geometry', 'template-arrays.js'),
+        ],
+        outfile: path.join(root, 'out', 'templates', 'drawing-geometry.cjs'),
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+    });
+}
+
+Promise.all([prepare(), prepareRecipeEditor(), prepareTemplateGeometry()]).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

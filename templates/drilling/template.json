@@ -1,0 +1,187 @@
+{
+  "id": "drilling",
+  "title": {
+    "en": "G83 drilling",
+    "ru": "Сверление G83"
+  },
+  "description": {
+    "en": "G83 drilling",
+    "ru": "Сверление G83"
+  },
+  "tags": [
+    "cam",
+    "drilling"
+  ],
+  "category": "cam",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 200,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "stock_thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Stock thickness",
+        "ru": "Толщина заготовки"
+      }
+    },
+    "margin": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 1000,
+      "default": 5,
+      "description": {
+        "en": "Stock margin",
+        "ru": "Припуск заготовки"
+      }
+    },
+    "diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 10,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 1200,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 120,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 60,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 12,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    },
+    "peck_depth": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 2,
+      "description": {
+        "en": "Peck depth",
+        "ru": "Глубина шага сверления"
+      }
+    }
+  },
+  "constraints": [],
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O2001",
+      "comment": "Plate drill",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "postprocessor": "fanuc",
+      "stock": [
+        "${-margin}",
+        "${width+margin}",
+        "${-margin}",
+        "${height+margin}",
+        "${-stock_thickness}",
+        0
+      ]
+    },
+    "tools": {
+      "drill10": {
+        "tool": 1,
+        "diameter": "${diameter}",
+        "speed": "${speed}",
+        "feed": "${feed}",
+        "plunge": "${plunge}"
+      }
+    },
+    "operations": [
+      {
+        "kind": "drilling",
+        "name": "Holes 10 mm",
+        "tool": "drill10",
+        "select": {
+          "layers": [
+            "HOLES10"
+          ]
+        },
+        "parameters": {
+          "cycle": "G83",
+          "peck_depth": "${peck_depth}",
+          "bottom": "${-bottom}"
+        }
+      }
+    ]
+  },
+  "requires": [
+    "drilling"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  },
+  "source": {
+    "template": "plate",
+    "layers": [
+      "HOLES10"
+    ]
+  }
+}

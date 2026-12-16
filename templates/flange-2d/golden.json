@@ -1,0 +1,126 @@
+{
+  "parameters": {
+    "outer_radius": 50,
+    "bore_radius": 15,
+    "pitch_radius": 35,
+    "bolt_radius": 4,
+    "bolt_count": 4
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "BORE",
+        "color": 3
+      },
+      {
+        "op": "layer",
+        "name": "HOLES",
+        "color": 4
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          0
+        ],
+        "radius": 50,
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          0
+        ],
+        "radius": 15,
+        "layer": "BORE"
+      },
+      {
+        "op": "circle",
+        "center": [
+          35,
+          0
+        ],
+        "radius": 4,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          35
+        ],
+        "radius": 4,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          -35,
+          0
+        ],
+        "radius": 4,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          -35
+        ],
+        "radius": 4,
+        "layer": "HOLES"
+      }
+    ]
+  },
+  "stats": {
+    "bounds": [
+      -50,
+      -50,
+      50,
+      50
+    ],
+    "entity_count": 6,
+    "geometry_types": {
+      "CIRCLE": 6
+    },
+    "contours": {
+      "open": 0,
+      "closed": 6
+    },
+    "layers": [
+      {
+        "name": "OUTLINE",
+        "count": 1,
+        "types": {
+          "CIRCLE": 1
+        }
+      },
+      {
+        "name": "BORE",
+        "count": 1,
+        "types": {
+          "CIRCLE": 1
+        }
+      },
+      {
+        "name": "HOLES",
+        "count": 4,
+        "types": {
+          "CIRCLE": 4
+        }
+      }
+    ],
+    "problems": []
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="256" height="256" version="1.1" viewBox="0 0 72.249 72.249" xmlns="http://www.w3.org/2000/svg">
+ <g stroke="#3b82f6">
+  <path d="m84.086-3.4011h62.682v62.687h-62.682z" fill="none" opacity="0" stroke-linecap="square" stroke-width=".53293"/>
+  <path d="m65.085-9.4977h62.682v62.687h-62.682z" fill="none" opacity="0" stroke-linecap="square" stroke-width=".53293"/>
+  <g fill-rule="evenodd" stroke-width="2.2578">
+   <path d="m38.78 38.803 27.258 26.928"/>
+   <path d="m6.6924 5.57 26.2 27.958"/>
+  </g>
+ </g>
+ <g fill="#3b82f6">
+  <path d="m33.745 15.549-19.081 19.234" fill-rule="evenodd" stroke="#3b82f6" stroke-width="2.2578"/>
+  <path d="m59.573 39.894-19.081 19.234" fill-rule="evenodd" stroke="#3b82f6" stroke-width="2.2578"/>
+  <path d="m25.751 26.702-9.5402 9.6209-0.79534-0.78935-0.79534-0.78935 19.08-19.242 1.5907 1.5787z"/>
+  <path d="m50.12 49.596-9.5178 9.6828-1.5939-1.5813 19.036-19.366 1.5939 1.5813z"/>
+  <g fill-rule="evenodd" stroke="#3b82f6">
+   <path d="m49.742 49.442 2.8337 9.9668 7.1554-7.2129z" stroke-linecap="round" stroke-width="2.2578"/>
+   <path d="m24.826 25.156-9.9891-2.754 7.1554-7.2129z" stroke-linecap="round" stroke-width="2.2578"/>
+   <path d="m18.443 41.601 41.164-26.526 2.99 3.6834-19.602 12.631 1.0298 4.9465c-9.1045 5.0268-20.709 9.4787-25.582 5.2647z" stroke-width="2.3449"/>
+  </g>
+ </g>
+</svg>

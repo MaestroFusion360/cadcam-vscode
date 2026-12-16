@@ -1,0 +1,65 @@
+{
+  "parameters": {
+    "width": 200,
+    "height": 100,
+    "stock_thickness": 10,
+    "margin": 5,
+    "diameter": 10,
+    "speed": 1200,
+    "feed": 120,
+    "plunge": 60,
+    "bottom": 12,
+    "peck_depth": 2
+  },
+  "example": "examples/drilling.json",
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O2001",
+      "comment": "Plate drill",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "postprocessor": "fanuc",
+      "stock": [
+        -5,
+        205,
+        -5,
+        105,
+        -10,
+        0
+      ]
+    },
+    "tools": {
+      "drill10": {
+        "tool": 1,
+        "diameter": 10,
+        "speed": 1200,
+        "feed": 120,
+        "plunge": 60
+      }
+    },
+    "operations": [
+      {
+        "kind": "drilling",
+        "name": "Holes 10 mm",
+        "tool": "drill10",
+        "select": {
+          "layers": [
+            "HOLES10"
+          ]
+        },
+        "parameters": {
+          "cycle": "G83",
+          "peck_depth": 2,
+          "bottom": -12
+        }
+      }
+    ]
+  },
+  "stats": {
+    "cam_count": 1,
+    "entity_count": 17
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

@@ -1,0 +1,98 @@
+{
+  "parameters": {
+    "width": 100,
+    "height": 50,
+    "slot_length": 50,
+    "slot_radius": 5
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "SLOT",
+        "color": 3
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          100,
+          50
+        ],
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "lwpolyline",
+        "vertices": [
+          [
+            30,
+            20,
+            0
+          ],
+          [
+            70,
+            20,
+            1
+          ],
+          [
+            70,
+            30,
+            0
+          ],
+          [
+            30,
+            30,
+            1
+          ]
+        ],
+        "closed": true,
+        "layer": "SLOT"
+      }
+    ]
+  },
+  "stats": {
+    "bounds": [
+      0,
+      0,
+      100,
+      50
+    ],
+    "entity_count": 2,
+    "geometry_types": {
+      "LWPOLYLINE": 2
+    },
+    "contours": {
+      "open": 0,
+      "closed": 2
+    },
+    "layers": [
+      {
+        "name": "OUTLINE",
+        "count": 1,
+        "types": {
+          "LWPOLYLINE": 1
+        }
+      },
+      {
+        "name": "SLOT",
+        "count": 1,
+        "types": {
+          "LWPOLYLINE": 1
+        }
+      }
+    ],
+    "problems": []
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

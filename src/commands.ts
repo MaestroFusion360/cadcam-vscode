@@ -19,7 +19,7 @@ import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
 import { Job, Prompts, execute, preparePreset, rawJob } from './workflow';
-import { publicCatalog } from './opCatalog';
+import { CAM_OPERATION_KINDS, publicCatalog } from './opCatalog';
 
 export interface Invocation extends RunOptions {
     preset?: string;
@@ -30,6 +30,10 @@ export interface Invocation extends RunOptions {
     options?: Record<string, NativeValue>;
     generatedRecipe?: GeneratedRecipe;
     generatedDrawing?: string;
+    query?: string;
+    commandIds?: string[];
+    recipeFormat?: keyof typeof formats;
+    workflow?: 'drawing-cam';
 }
 
 export interface CommandPrompts extends Prompts {
@@ -144,17 +148,7 @@ const formats = {
     camRecipe: {
         description: 'Version 1 CAM recipe for generateCamOperations and for editing a saved project.',
         root: '{"version": 1, "setup": {...}, "tools": {...}, "operations": [...]}',
-        operationKinds: [
-            'contour',
-            'pocket',
-            'adaptive',
-            'engrave',
-            'cutting',
-            'drilling',
-            'face',
-            'bore',
-            'threadmill',
-        ],
+        operationKinds: [...CAM_OPERATION_KINDS],
         example: {
             version: 1,
             setup: { name: 'O1001', wcs: 'G54', lcs: 'wcs', stock: [-5, 75, -5, 55, -8, 0] },
@@ -304,8 +298,35 @@ export function createCommands(builtinPath: string, text: CommandText) {
 
     // The catalog exposes the same fields and defaults that the command palette uses.
     async function list(settings: Settings, request: Invocation) {
-        if (request.app) {
+        const filtered =
+            request.query !== undefined ||
+            request.commandIds !== undefined ||
+            request.recipeFormat !== undefined ||
+            request.workflow !== undefined;
+        if (request.app && !filtered) {
             return listNativeCommands(request.app, request.subcommand);
+        }
+        if (filtered) {
+            if (
+                request.app !== undefined ||
+                request.subcommand !== undefined ||
+                (request.query !== undefined &&
+                    (typeof request.query !== 'string' || !request.query.trim() || request.query.length > 256)) ||
+                (request.commandIds !== undefined &&
+                    (!strings(request.commandIds) || !request.commandIds.length || request.commandIds.length > 16)) ||
+                (request.recipeFormat !== undefined &&
+                    (typeof request.recipeFormat !== 'string' || !Object.hasOwn(formats, request.recipeFormat))) ||
+                (request.workflow !== undefined && request.workflow !== 'drawing-cam') ||
+                (request.workflow !== undefined &&
+                    (request.query !== undefined ||
+                        request.commandIds !== undefined ||
+                        request.recipeFormat !== undefined)) ||
+                (request.query !== undefined && request.commandIds !== undefined)
+            ) {
+                throw new Error(
+                    t('Invalid catalog filter. Use workflow alone, query or commandIds, and optionally recipeFormat.'),
+                );
+            }
         }
         const describe = ({ id, name, description, inputs, outputs, parameters, steps }: Preset) => ({
             id,
@@ -323,6 +344,82 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 ? describe(localizePreset({ ...operation, name, description }))
                 : { id, name, description, app: rawApps.get(id) };
         });
+        if (filtered) {
+            const exact = (id: string) => {
+                const command = commands.find((item) => item.id === id) ?? nativeCommand(id);
+                if (!command) throw new Error(t('Unknown CAD/CAM command: {0}', id));
+                return command;
+            };
+            if (request.workflow === 'drawing-cam') {
+                return {
+                    workflow: request.workflow,
+                    guidance: [
+                        t(
+                            'For an existing drawing, inspect its actual geometry before selecting machining operations. Use the inspection report, not a similarly named template or guessed layers.',
+                        ),
+                        t(
+                            'Read steps[0].report.contour_details: handles, closed, layer, bbox, area and nesting where available. Select complete contour handle groups; exclude skipped or invalid profiles. If details are missing or truncated, do not guess.',
+                        ),
+                        t(
+                            'A matching CAM template is optional. If it does not match the inspected geometry and layers, author a custom version 1 CAM recipe using select.handles. The request to prepare machining authorizes planning a custom recipe, not unconfirmed machining parameters or file writes.',
+                        ),
+                        t(
+                            'Confirm stock, work offset, tools, depths, cutting conditions and intended output paths before saving the recipe with workspace editing tools. Replace example paths with actual workspace paths and use the requested postprocessor. Stop on errors or cancellation. Do not use shell commands or native help when the catalog supplies the fields.',
+                        ),
+                    ],
+                    // Example paths are placeholders; the agent must substitute actual workspace paths.
+                    requests: [
+                        { command: 'minicad.inspect', options: { source: 'part.dxf', geometry: true, json: true } },
+                        {
+                            command: 'generateCamOperations',
+                            inputs: { source: 'part.dxf', recipe: 'part-cam-recipe.json' },
+                            outputs: { result: 'part.cnc' },
+                        },
+                        {
+                            command: 'postprocess',
+                            inputs: { source: 'part.cnc' },
+                            parameters: { postprocessor: 'fanuc' },
+                            outputs: { result: 'part.nc' },
+                        },
+                    ],
+                    commands: ['minicad.inspect', 'generateCamOperations', 'postprocess'].map(exact),
+                    formats: { camRecipe: formats.camRecipe },
+                    camAuthoring: {
+                        selection: { handles: ['DXF_ENTITY_HANDLE'] },
+                        setup: 'Use confirmed machine, name, wcs, lcs, postprocessor and stock [xmin,xmax,ymin,ymax,zmin,zmax] for milling.',
+                        tool: 'A named tool has tool (number), diameter (mm), speed (rpm), feed and plunge (mm/min).',
+                        commonParameters:
+                            'top, bottom, safe (Z in mm), speed, feed, plunge, coolant; stepdown for contour and pocket.',
+                        contour: 'side: inside/outside/center/left/right; direction: keep/cw/ccw; lead_enabled.',
+                        pocket: 'side: inside/left/right; stepover, stock_xy, direction, pocket_order, keep_tool_down.',
+                        drilling:
+                            'cycle: G81/G82/G83/G84/G1/G0; retract (R plane), dwell_ms for G82/G83, peck_depth for G83, thread_pitch for G84.',
+                        limits: 'These are fields used by the extension milling recipe builder, not a complete native CAM schema. Confirm parameters with the user; native calculation and machine verification are separate.',
+                    },
+                };
+            }
+            const selectedFormats = request.recipeFormat
+                ? { formats: { [request.recipeFormat]: formats[request.recipeFormat] } }
+                : {};
+            if (request.commandIds) {
+                return { commands: [...new Set(request.commandIds)].map(exact), ...selectedFormats };
+            }
+            if (request.query !== undefined) {
+                const words = request.query.trim().toLowerCase().split(/\s+/);
+                const index = [
+                    ...commands.map(({ id, name, description }) => ({ id, name, description })),
+                    ...(['minicad', 'egp'] as const).flatMap((app) => listNativeCommands(app).commands),
+                ];
+                return {
+                    commands: index.filter((item) => {
+                        const haystack = Object.values(item).join(' ').toLowerCase();
+                        return words.every((word) => haystack.includes(word));
+                    }),
+                    ...selectedFormats,
+                };
+            }
+            return selectedFormats;
+        }
         return {
             usage: [
                 t(

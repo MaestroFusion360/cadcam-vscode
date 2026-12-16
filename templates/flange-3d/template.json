@@ -1,0 +1,190 @@
+{
+  "id": "flange-3d",
+  "title": {
+    "en": "Flange with circular bolt array",
+    "ru": "Фланец с круговым массивом отверстий"
+  },
+  "description": {
+    "en": "Flange with circular bolt array",
+    "ru": "Фланец с круговым массивом отверстий"
+  },
+  "tags": [
+    "scene",
+    "flange",
+    "3d"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "outer_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Outer radius",
+        "ru": "Наружный радиус"
+      }
+    },
+    "bore_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 15,
+      "description": {
+        "en": "Bore radius",
+        "ru": "Радиус центрального отверстия"
+      }
+    },
+    "pitch_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 35,
+      "description": {
+        "en": "Pitch circle radius",
+        "ru": "Радиус окружности центров"
+      }
+    },
+    "bolt_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 4,
+      "description": {
+        "en": "Bolt-hole radius",
+        "ru": "Радиус крепёжного отверстия"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 12,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "count": {
+      "type": "integer",
+      "unit": "",
+      "min": 2,
+      "max": 32,
+      "default": 4,
+      "description": {
+        "en": "Count",
+        "ru": "Количество"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "pitch_radius+bolt_radius < outer_radius",
+      "message": {
+        "en": "Bolt holes must stay inside the flange.",
+        "ru": "Крепёжные отверстия должны оставаться внутри фланца."
+      }
+    },
+    {
+      "expr": "bore_radius+bolt_radius < pitch_radius",
+      "message": {
+        "en": "Bolt holes must clear the bore.",
+        "ru": "Крепёжные отверстия не должны пересекать центральное."
+      }
+    },
+    {
+      "expr": "2*bolt_radius < pitch_radius",
+      "message": {
+        "en": "Bolt holes must not overlap (conservative spacing).",
+        "ru": "Крепёжные отверстия не должны пересекаться (консервативный шаг)."
+      }
+    },
+    {
+      "expr": "2*bolt_radius < 4*pitch_radius/count",
+      "message": {
+        "en": "Bolt holes must not overlap (conservative chord bound).",
+        "ru": "Крепёжные отверстия не должны пересекаться (консервативная оценка хорды)."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "flange",
+        "primitive": "cylinder",
+        "radius": "${outer_radius}",
+        "height": "${thickness}"
+      },
+      {
+        "name": "bore",
+        "primitive": "cylinder",
+        "radius": "${bore_radius}",
+        "height": "${thickness+2}",
+        "transform": {
+          "translate": [
+            0,
+            0,
+            -1
+          ]
+        }
+      },
+      {
+        "name": "bolt",
+        "primitive": "cylinder",
+        "radius": "${bolt_radius}",
+        "height": "${thickness+2}",
+        "transform": {
+          "translate": [
+            "${pitch_radius}",
+            0,
+            -1
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "flange",
+        "operation": "cut",
+        "tool": "bore"
+      },
+      {
+        "op": "boolean",
+        "object": "flange",
+        "operation": "cut",
+        "tool": "bolt"
+      },
+      {
+        "op": "circular_array",
+        "object": "flange",
+        "source_action": 1,
+        "axis": "Z",
+        "count": "${count}",
+        "angle": 360,
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "rotate_copies": true
+      }
+    ]
+  },
+  "requires": [
+    "cylinder",
+    "boolean",
+    "circular_array"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

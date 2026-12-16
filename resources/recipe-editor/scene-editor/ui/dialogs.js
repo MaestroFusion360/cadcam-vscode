@@ -4,9 +4,11 @@ import { element } from '../../js/core/dom.js';
 // Confirmation modal used by destructive actions and a shared focus trap.
 export function createDialogs() {
     let pendingConfirm = null;
+    let previousFocus = null;
 
     function confirmDialog(message, action) {
         pendingConfirm = action;
+        if (element('confirm').hidden) previousFocus = document.activeElement;
         element('confirm-title').textContent = message;
         element('confirm').hidden = false;
         element('confirm-cancel').focus();
@@ -16,6 +18,8 @@ export function createDialogs() {
         const action = pendingConfirm;
         pendingConfirm = null;
         element('confirm').hidden = true;
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+        previousFocus = null;
         if (run && action) action();
     }
 

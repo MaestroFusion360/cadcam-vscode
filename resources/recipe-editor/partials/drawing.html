@@ -42,13 +42,13 @@ id="toolbox"
     <div class="field" id="coordinate-field" hidden><label for="coordinate" data-i18n="Coordinates">Coordinates</label>{{panelCoordinate}}</div>
     <div id="parameter-status" class="hint">{{panelFeedback}}</div>
     <div class="field" id="value-field">
-        <label id="valueLabel">Value</label><input id="value" type="number" step="any" value="5" />
+        <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" value="5" />
     </div>
     <div class="field" id="angle-field">
-        <label data-i18n="Angle / start">Angle / start</label><input id="value2" type="number" step="any" value="0" />
+        <label for="value2" data-i18n="Angle / start">Angle / start</label><input id="value2" type="number" step="any" value="0" />
     </div>
     <div class="field" id="sweep-field">
-        <label data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" />
+        <label for="sweep" data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" />
     </div>
     <div class="field" id="count-field">
         <label id="count-label" for="count">Count</label
@@ -109,9 +109,12 @@ id="toolbox"
 </section>
 <div class="toolTitle" data-i18n="Layers">Layers</div>
 <div id="layers"></div>
-<div class="row"><input id="layerName" placeholder="Layer name" data-i18n-placeholder="Layer name" /><button id="addLayer">+</button></div>
+<div class="row">
+    <input id="layerName" placeholder="Layer name" data-i18n-placeholder="Layer name" aria-label="Layer name" data-i18n-aria="Layer name" />
+    <button id="addLayer" type="button" aria-label="Add layer" data-i18n-aria="Add layer" data-i18n-title="Add layer">+</button>
+</div>
 <div class="field">
-    <label data-i18n="Active">Active</label
+    <label for="layerSelect" data-i18n="Active">Active</label
     ><select id="layerSelect"></select>
 </div>
 <button id="assignLayer" data-i18n="Assign selected">Assign selected</button>

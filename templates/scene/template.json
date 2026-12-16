@@ -1,0 +1,73 @@
+{
+  "id": "scene",
+  "title": {
+    "en": "Box scene",
+    "ru": "Параллелепипед"
+  },
+  "description": {
+    "en": "Box scene",
+    "ru": "Параллелепипед"
+  },
+  "tags": [
+    "scene"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 70,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 8,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    }
+  },
+  "constraints": [],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "block",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      }
+    ]
+  },
+  "requires": [
+    "box"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

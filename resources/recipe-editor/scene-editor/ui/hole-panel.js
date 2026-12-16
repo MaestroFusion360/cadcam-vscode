@@ -52,7 +52,7 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
         return node;
     }
     const kind = String(action.kind ?? 'simple');
-    choice(
+    const type = choice(
         'type',
         'Hole type',
         [
@@ -62,14 +62,15 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
             ['countersink', L('Countersink')],
         ],
         kind,
-        (next) => {
-            change('kind', next);
-            for (const key of new Set(Object.values(extraFields).flat())) {
-                if (!extraFields[next].includes(key) && action[key] !== undefined) change(key, undefined);
-            }
-            extras.replaceChildren(...extraFields[next].map(input));
-        },
+        setKind,
     );
+    function setKind(next) {
+        change('kind', next);
+        for (const key of new Set(Object.values(extraFields).flat())) {
+            if (!extraFields[next].includes(key) && action[key] !== undefined) change(key, undefined);
+        }
+        extras.replaceChildren(...extraFields[next].map(input));
+    }
     section.append(input('offsets'));
     const thread = /** @type {{diameter:number,pitch:number}|undefined} */ (action.thread);
     const initial = threads.find((t) => t.diameter === thread?.diameter && t.pitch === thread?.pitch);
@@ -85,6 +86,13 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
             change('thread', preset ? { diameter: preset.diameter, pitch: preset.pitch } : undefined);
             change('diameter', preset?.drill ?? plainDiameter);
             drawDiameter(preset, value === 'custom');
+            if (preset && (action.kind ?? 'simple') === 'simple' && preset.diameter > preset.drill) {
+                // Open the bore to the nominal thread diameter at the entry.
+                change('chamfer_width', Number(((preset.diameter - preset.drill) / 2).toFixed(6)));
+                change('chamfer_angle', 90);
+                type.querySelector('select').value = 'chamfer';
+                setKind('chamfer');
+            }
         },
     );
     const diameter = slot();

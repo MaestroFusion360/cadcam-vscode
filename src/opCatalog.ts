@@ -186,6 +186,18 @@ export const CONTOUR_SELECTION_FIELDS: FieldDef[] = [
     },
 ];
 
+export const CAM_OPERATION_KINDS = [
+    'contour',
+    'pocket',
+    'adaptive',
+    'engrave',
+    'cutting',
+    'drilling',
+    'face',
+    'bore',
+    'threadmill',
+] as const;
+
 export const CAD_OPERATIONS: readonly OperationDef[] = [
     {
         op: 'line',

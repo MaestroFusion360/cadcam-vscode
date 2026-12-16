@@ -2,7 +2,7 @@
     display: flex;
     gap: 4px;
     align-items: center;
-    margin: 3px 0;
+    margin: 4px 0;
 }
 
 .layer input[type='color'] {
@@ -34,7 +34,7 @@
     display: grid;
     grid-template-columns: 22px minmax(0, 1fr);
     gap: 6px;
-    padding: 7px;
+    padding: 8px;
     border: 1px solid transparent;
     border-radius: 4px;
     cursor: pointer;

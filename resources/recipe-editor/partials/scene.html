@@ -5,11 +5,12 @@
 <div class="tool-group" id="file-tools" role="group" aria-label="Scene contents" data-i18n-aria="Scene contents" hidden></div>
 <div class="tool-group" id="selection-tools" role="group" aria-label="Select" data-i18n-aria="Select" hidden></div>
 <div class="tool-group" id="history-tools" role="group" aria-label="History" data-i18n-aria="History"></div>
+<div class="tool-group" id="solid-tools" role="group" aria-label="Operations" data-i18n-aria="Operations" hidden></div>
 <div class="tool-group" id="transform-tools" role="group" aria-label="Transform" data-i18n-aria="Transform" hidden></div>
 <div class="tool-group" id="boolean-tools" role="group" aria-label="Boolean operation" data-i18n-aria="Boolean operation" hidden>
-    <button type="button" class="tool" data-boolean="union" data-i18n-title="Union" data-i18n-aria="Union"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v5h7v13H9v-5H2z" stroke="#dddddd" stroke-width="0.9"/><path d="M12 9.2v5.6M9.2 12h5.6" stroke="#3b82f6" stroke-width="0.9"/></g></svg></button>
-    <button type="button" class="tool" data-boolean="cut" data-i18n-title="Subtract" data-i18n-aria="Subtract"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M9 8h13v13H9z" stroke="#3b82f6" stroke-width="0.9" stroke-dasharray="3 2.5"/><path d="M2 3h13v5H9v8H2z" stroke="#dddddd" stroke-width="0.9"/></g></svg></button>
-    <button type="button" class="tool" data-boolean="intersection" data-i18n-title="Intersect" data-i18n-aria="Intersect"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><g stroke-linecap="square" stroke-linejoin="miter"><path d="M2 3h13v13H2zM9 8h13v13H9z" stroke="#dddddd" stroke-width="0.9"/><path d="M9 8h6v8H9z" fill="#3b82f6" stroke="none"/></g></svg></button>
+    <button type="button" class="tool" data-boolean="union" data-i18n-title="Union" data-i18n-aria="Union"><img src="{{iconRoot}}/solid-union.svg" alt="" /></button>
+    <button type="button" class="tool" data-boolean="cut" data-i18n-title="Subtract" data-i18n-aria="Subtract"><img src="{{iconRoot}}/solid-cut.svg" alt="" /></button>
+    <button type="button" class="tool" data-boolean="intersection" data-i18n-title="Intersect" data-i18n-aria="Intersect"><img src="{{iconRoot}}/solid-intersection.svg" alt="" /></button>
 </div>
 
 <!-- slot:actions -->
@@ -30,7 +31,7 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
 <!-- slot:stage -->
 <section class="recipe-stage" id="stage" aria-label="Canvas" data-i18n-aria="Canvas">
     <div id="viewport3d" class="viewport3d" hidden>
-        <canvas id="three-canvas" tabindex="0"></canvas>
+        <canvas id="three-canvas" tabindex="0" aria-label="3D viewport" data-i18n-aria="3D viewport"></canvas>
         {{orbitHint}}
         <p id="three-status" class="three-status"></p>
     </div>
@@ -103,7 +104,7 @@ sidebar
 <!-- slot:inspectionTabs -->
 <nav class="tabs" role="tablist">
     <button type="button" class="active" id="tab-button-params" data-tab="params" role="tab" aria-selected="true" aria-controls="tab-params" data-i18n="Properties">Properties</button>
-    <button type="button" id="tab-button-json" data-tab="json" role="tab" aria-selected="false" aria-controls="tab-json" data-i18n="JSON">JSON</button>
+    <button type="button" id="tab-button-json" data-tab="json" role="tab" tabindex="-1" aria-selected="false" aria-controls="tab-json" data-i18n="JSON">JSON</button>
 </nav>
 
 <!-- slot:jsonPanel -->
@@ -117,5 +118,5 @@ sidebar
 
 <!-- slot:zoomControls -->
 <div class="zoom-controls">
-    <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button type="button" id="zoom-fit" data-i18n-title="Fit (F)" data-i18n-aria="Fit" aria-label="Fit"><img src="{{iconRoot}}/zoom-fit.svg" alt="" /></button>
 </div>

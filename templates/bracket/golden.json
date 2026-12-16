@@ -1,0 +1,298 @@
+{
+  "parameters": {
+    "width": 100,
+    "height": 60,
+    "thickness": 12,
+    "hole_radius": 5,
+    "edge_offset": 15,
+    "below": 10,
+    "above": 8
+  },
+  "example": "examples/bracket.json",
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "plate",
+        "primitive": "box",
+        "size": [
+          100,
+          60,
+          12
+        ]
+      },
+      {
+        "name": "hole1",
+        "primitive": "cylinder",
+        "radius": 5,
+        "height": 30,
+        "transform": {
+          "translate": [
+            15,
+            15,
+            -10
+          ]
+        }
+      },
+      {
+        "name": "hole2",
+        "primitive": "cylinder",
+        "radius": 5,
+        "height": 30,
+        "transform": {
+          "translate": [
+            85,
+            15,
+            -10
+          ]
+        }
+      },
+      {
+        "name": "hole3",
+        "primitive": "cylinder",
+        "radius": 5,
+        "height": 30,
+        "transform": {
+          "translate": [
+            15,
+            45,
+            -10
+          ]
+        }
+      },
+      {
+        "name": "hole4",
+        "primitive": "cylinder",
+        "radius": 5,
+        "height": 30,
+        "transform": {
+          "translate": [
+            85,
+            45,
+            -10
+          ]
+        }
+      },
+      {
+        "name": "cut1",
+        "boolean": "cut",
+        "base": "plate",
+        "tool": "hole1"
+      },
+      {
+        "name": "cut2",
+        "boolean": "cut",
+        "base": "cut1",
+        "tool": "hole2"
+      },
+      {
+        "name": "cut3",
+        "boolean": "cut",
+        "base": "cut2",
+        "tool": "hole3"
+      },
+      {
+        "name": "part",
+        "boolean": "cut",
+        "base": "cut3",
+        "tool": "hole4"
+      }
+    ]
+  },
+  "stats": {
+    "actions": [],
+    "objects": [
+      {
+        "name": "plate",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 72000,
+        "area": 15840,
+        "triangles": 12
+      },
+      {
+        "name": "hole1",
+        "visible": true,
+        "bounds": [
+          [
+            10,
+            20
+          ],
+          [
+            10,
+            20
+          ],
+          [
+            -10,
+            20
+          ]
+        ],
+        "volume": 2356.194490192345,
+        "area": 1099.5574287564277,
+        "triangles": 164
+      },
+      {
+        "name": "hole2",
+        "visible": true,
+        "bounds": [
+          [
+            80,
+            90
+          ],
+          [
+            10,
+            20
+          ],
+          [
+            -10,
+            20
+          ]
+        ],
+        "volume": 2356.1944901923453,
+        "area": 1099.5574287564277,
+        "triangles": 164
+      },
+      {
+        "name": "hole3",
+        "visible": true,
+        "bounds": [
+          [
+            10,
+            20
+          ],
+          [
+            40,
+            50
+          ],
+          [
+            -10,
+            20
+          ]
+        ],
+        "volume": 2356.194490192345,
+        "area": 1099.5574287564277,
+        "triangles": 164
+      },
+      {
+        "name": "hole4",
+        "visible": true,
+        "bounds": [
+          [
+            80,
+            90
+          ],
+          [
+            40,
+            50
+          ],
+          [
+            -10,
+            20
+          ]
+        ],
+        "volume": 2356.1944901923453,
+        "area": 1099.5574287564277,
+        "triangles": 164
+      },
+      {
+        "name": "cut1",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 71057.52220392307,
+        "area": 16059.911485751287,
+        "triangles": 184
+      },
+      {
+        "name": "cut2",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 70115.04440784614,
+        "area": 16279.82297150257,
+        "triangles": 356
+      },
+      {
+        "name": "cut3",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 69172.5666117692,
+        "area": 16499.734457253853,
+        "triangles": 528
+      },
+      {
+        "name": "part",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 68230.08881569227,
+        "area": 16719.64594300514,
+        "triangles": 700
+      }
+    ]
+  },
+  "stl_sha256": "87f83b0e22a58ad8622a6fd99e61d143669f794d7a4f47edddd2a55ab80a560d",
+  "nativeValidation": "passed"
+}

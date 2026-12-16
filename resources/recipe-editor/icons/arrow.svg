@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="256" height="256" version="1.1" viewBox="0 0 72.249 72.249" xmlns="http://www.w3.org/2000/svg" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <metadata>
+  <rdf:RDF>
+   <cc:Work rdf:about="">
+    <dc:format>image/svg+xml</dc:format>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <g transform="translate(-12.736 -1.9711)">
+  <g stroke="#ddd">
+   <path d="m25.135 23.408 35.359 35.099" fill="none" stroke-width="2.54"/>
+   <path d="m18.03 16.703 2.7939 9.9781 7.1842-7.1842-9.9781-2.7939" fill="#3b82f6" fill-rule="evenodd" stroke-linecap="round" stroke-width="2.2578"/>
+   <path d="m59.816 58.148h22.061" fill="none" stroke-width="2.54"/>
+  </g>
+ </g>
+</svg>

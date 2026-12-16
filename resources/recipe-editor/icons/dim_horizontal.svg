@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 72.249 72.249" role="img" aria-label="Горизонтальный размер">
+    <title>Горизонтальный размер</title>
+    <g fill="none" stroke="#3b82f6" stroke-width="3" stroke-linecap="square" stroke-linejoin="round">
+  <path d="M12.25 34.5 V58.5 M60 34.5 V58.5"/>
+  <path d="M13.8 46.5 H58.4"/>
+</g>
+<path d="M13.8 46.5 L24.2 40.6 V52.4 Z" fill="#3b82f6"/>
+<path d="M58.4 46.5 L48 40.6 V52.4 Z" fill="#3b82f6"/>
+<text x="36.12" y="33" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="25.5" fill="#dddddd">A</text>
+  </svg>

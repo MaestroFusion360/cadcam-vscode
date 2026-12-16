@@ -1,0 +1,119 @@
+{
+  "id": "l-bracket",
+  "title": {
+    "en": "L-shaped bracket",
+    "ru": "Г-образный кронштейн"
+  },
+  "description": {
+    "en": "L-shaped bracket",
+    "ru": "Г-образный кронштейн"
+  },
+  "tags": [
+    "scene",
+    "l",
+    "bracket"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 80,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 40,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 8,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "upright_height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Upright height",
+        "ru": "Высота стойки"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "thickness < width",
+      "message": {
+        "en": "Upright thickness must fit on the base.",
+        "ru": "Толщина стойки должна помещаться на основании."
+      }
+    },
+    {
+      "expr": "thickness < upright_height",
+      "message": {
+        "en": "Upright must extend above the base.",
+        "ru": "Стойка должна возвышаться над основанием."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "base",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      },
+      {
+        "name": "upright",
+        "primitive": "box",
+        "size": [
+          "${thickness}",
+          "${height}",
+          "${upright_height}"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "base",
+        "operation": "union",
+        "tool": "upright"
+      }
+    ]
+  },
+  "requires": [
+    "box",
+    "boolean"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

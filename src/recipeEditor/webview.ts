@@ -65,6 +65,7 @@ export async function createRecipeWebview(
     });
     const version = Date.now().toString(36);
     const resource = (uri: vscode.Uri) => `${panel.webview.asWebviewUri(uri)}?v=${version}`;
+    const iconRoot = String(panel.webview.asWebviewUri(vscode.Uri.joinPath(root, 'icons')));
     const source = panel.webview.cspSource;
     const self = options.editor === 'drawing' ? " 'self'" : '';
     const wasm = options.editor === 'drawing' ? " 'wasm-unsafe-eval'" : '';
@@ -90,6 +91,9 @@ export async function createRecipeWebview(
     ];
     const html = render(template, {
         ...slots,
+        tools: slots.tools.replaceAll('{{iconRoot}}', iconRoot),
+        stage: slots.stage.replaceAll('{{iconRoot}}', iconRoot),
+        iconRoot,
         title: options.editor === 'drawing' ? 'MiniCAD JS' : 'Build 3D Model',
         editor: options.editor,
         csp,

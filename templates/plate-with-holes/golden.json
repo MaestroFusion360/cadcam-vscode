@@ -1,0 +1,101 @@
+{
+  "parameters": {
+    "width": 100,
+    "height": 60,
+    "thickness": 10,
+    "hole_radius": 3,
+    "edge_offset": 10,
+    "nx": 3,
+    "ny": 2,
+    "pitch_x": 30,
+    "pitch_y": 30
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "plate",
+        "primitive": "box",
+        "size": [
+          100,
+          60,
+          10
+        ]
+      },
+      {
+        "name": "cutter",
+        "primitive": "cylinder",
+        "radius": 3,
+        "height": 12,
+        "transform": {
+          "translate": [
+            10,
+            10,
+            -1
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "plate",
+        "operation": "cut",
+        "tool": "cutter"
+      },
+      {
+        "op": "rectangular_array",
+        "object": "plate",
+        "source_action": 0,
+        "counts": [
+          3,
+          2
+        ],
+        "steps": [
+          30,
+          30
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "plate"
+      },
+      {
+        "op": "rectangular_array",
+        "object": "plate",
+        "source_action": 0,
+        "copies": []
+      }
+    ],
+    "objects": [
+      {
+        "name": "plate",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            100
+          ],
+          [
+            0,
+            60
+          ],
+          [
+            0,
+            10
+          ]
+        ],
+        "volume": 58303.53996706153,
+        "area": 15991.681348704624,
+        "triangles": 1044
+      }
+    ]
+  },
+  "stl_sha256": "e87238b4e850b6479658e5c92fc74b04d5deb058f48111fecbc03d36f047da02",
+  "nativeValidation": "passed"
+}

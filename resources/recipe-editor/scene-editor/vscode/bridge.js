@@ -84,7 +84,7 @@ export function createSceneBridge({
             element('cancel').textContent = L('Close');
         } else {
             initOperationPanel();
-            for (const id of ['file-tools', 'selection-tools', 'transform-tools', 'boolean-tools'])
+            for (const id of ['file-tools', 'selection-tools', 'solid-tools', 'transform-tools', 'boolean-tools'])
                 element(id).hidden = false;
             state.savedSnapshot = documentSnapshot(state);
             restored = draftStore.restoreDraft();

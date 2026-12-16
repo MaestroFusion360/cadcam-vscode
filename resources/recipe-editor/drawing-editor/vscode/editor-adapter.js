@@ -94,7 +94,11 @@ export function startDrawingEditor({ post: send, onMessage }) {
         drawing.setNativeDrawing(data.native);
         document.title = data.title;
         element('mode-title').textContent = data.title;
-        if (mode === 'inspect') element('save').title = L('Save JSON…');
+        if (mode === 'inspect') {
+            const save = element('save');
+            save.title = L('Save JSON…');
+            save.setAttribute('aria-label', save.title);
+        }
         element('save').onclick = save;
         element('open').onclick = () => requestDocument('open');
         const closeButton = element('close-drawing');

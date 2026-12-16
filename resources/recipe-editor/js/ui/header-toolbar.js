@@ -1,8 +1,6 @@
 // @ts-check
-import { measureIcon } from './measure-icon.js';
 import { element } from '../core/dom.js';
 import { addControlIcon } from './control-icons.js';
-import { transformIcons } from './transform-icons.js';
 
 const DRAWING_TOOLS = [
     { id: 'new', icon: 'file-plus', title: 'New drawing' },
@@ -42,27 +40,36 @@ const SCENE_HISTORY_TOOLS = [
 ];
 
 const SCENE_TRANSFORM_TOOLS = [
-    { id: 'body-move', operation: 'position', icon: 'move_copy', title: 'Move' },
+    { id: 'body-move', operation: 'position', icon: 'solid-position', title: 'Position' },
     { id: 'body-rotate', operation: 'rotate', icon: 'rotate', title: 'Rotate' },
     { id: 'body-scale', operation: 'scale', icon: 'scale', title: 'Scale' },
     { id: 'body-mirror', operation: 'mirror', icon: 'mirror', title: 'Mirror' },
 ];
 
-function button(spec, scene, translate, icons) {
+const SCENE_SOLID_TOOLS = [
+    { id: 'solid-box', icon: 'solid-box', title: 'Box', primitive: 'box' },
+    { id: 'solid-cylinder', icon: 'solid-cylinder', title: 'Cylinder', primitive: 'cylinder' },
+    { id: 'solid-sphere', icon: 'solid-sphere', title: 'Sphere', primitive: 'sphere' },
+    { id: 'solid-cone', icon: 'solid-cone', title: 'Cone', primitive: 'cone' },
+    { id: 'solid-thread', icon: 'thread', title: 'Threaded hole', operation: 'hole' },
+    { id: 'solid-section', icon: 'solid-section', title: 'Section', operation: 'section' },
+];
+
+function button(spec, scene, translate) {
     const node = document.createElement('button');
     node.id = spec.id;
+    node.type = 'button';
     node.title = translate(spec.title);
+    node.setAttribute('aria-label', translate(spec.ariaTitle ?? spec.title));
     if (scene) {
-        node.type = 'button';
         node.className = spec.className ?? 'tool';
-        node.setAttribute('aria-label', translate(spec.ariaTitle ?? spec.title));
         node.dataset.i18nTitle = spec.title;
         node.dataset.i18nAria = spec.ariaTitle ?? spec.title;
         if (spec.pressed) node.setAttribute('aria-pressed', 'true');
     }
     if (spec.mode) node.dataset.mode = spec.mode;
     if (spec.text) node.textContent = spec.text;
-    addControlIcon(node, spec.icon, icons);
+    addControlIcon(node, spec.icon);
     return node;
 }
 
@@ -75,11 +82,17 @@ export function renderSceneHeaderTools(translate = (key) => key) {
     for (const spec of SCENE_FILE_TOOLS) element('file-tools').append(button(spec, true, translate));
     for (const spec of SCENE_SELECTION_TOOLS) element('selection-tools').append(button(spec, true, translate));
     element('selection-tools').append(
-        button({ id: 'measure', icon: 'measure', title: 'Measure' }, true, translate, { measure: measureIcon }),
+        button({ id: 'measure', icon: 'distance_point_to_point', title: 'Measure' }, true, translate),
     );
     for (const spec of SCENE_HISTORY_TOOLS) element('history-tools').append(button(spec, true, translate));
+    for (const spec of SCENE_SOLID_TOOLS) {
+        const node = button(spec, true, translate);
+        if (spec.primitive) node.dataset.primitive = spec.primitive;
+        if (spec.operation) node.dataset.operation = spec.operation;
+        element('solid-tools').append(node);
+    }
     for (const spec of SCENE_TRANSFORM_TOOLS) {
-        const node = button(spec, true, translate, transformIcons);
+        const node = button(spec, true, translate);
         node.dataset.bodyTransform = spec.operation;
         element('transform-tools').append(node);
     }

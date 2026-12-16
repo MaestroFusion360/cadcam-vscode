@@ -1,0 +1,119 @@
+{
+  "parameters": {
+    "outer_radius": 50,
+    "bore_radius": 15,
+    "pitch_radius": 35,
+    "bolt_radius": 4,
+    "thickness": 12,
+    "count": 4
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "flange",
+        "primitive": "cylinder",
+        "radius": 50,
+        "height": 12
+      },
+      {
+        "name": "bore",
+        "primitive": "cylinder",
+        "radius": 15,
+        "height": 14,
+        "transform": {
+          "translate": [
+            0,
+            0,
+            -1
+          ]
+        }
+      },
+      {
+        "name": "bolt",
+        "primitive": "cylinder",
+        "radius": 4,
+        "height": 14,
+        "transform": {
+          "translate": [
+            35,
+            0,
+            -1
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "flange",
+        "operation": "cut",
+        "tool": "bore"
+      },
+      {
+        "op": "boolean",
+        "object": "flange",
+        "operation": "cut",
+        "tool": "bolt"
+      },
+      {
+        "op": "circular_array",
+        "object": "flange",
+        "source_action": 1,
+        "axis": "Z",
+        "count": 4,
+        "angle": 360,
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "rotate_copies": true
+      }
+    ]
+  },
+  "stats": {
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "flange"
+      },
+      {
+        "op": "boolean",
+        "object": "flange"
+      },
+      {
+        "op": "circular_array",
+        "object": "flange",
+        "source_action": 1,
+        "copies": []
+      }
+    ],
+    "objects": [
+      {
+        "name": "flange",
+        "visible": true,
+        "bounds": [
+          [
+            -50,
+            50
+          ],
+          [
+            -50,
+            50
+          ],
+          [
+            0,
+            12
+          ]
+        ],
+        "volume": 83352.7362850444,
+        "area": 19999.37883275262,
+        "triangles": 1308
+      }
+    ]
+  },
+  "stl_sha256": "5881c8a6402e16be0e8d931753a6616241a04a97642326eb6b2653e6a3aacf57",
+  "nativeValidation": "passed"
+}

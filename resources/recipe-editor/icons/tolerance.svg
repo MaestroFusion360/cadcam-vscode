@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="256" height="256" aria-label="Геометрический допуск перпендикулярности 0.02 A" role="img" version="1.1" viewBox="0 0 72.249 72.249" xmlns="http://www.w3.org/2000/svg" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <title>Геометрический допуск перпендикулярности 0.02 A</title>
+ <g fill="#3b82f6" stroke-linejoin="round" stroke-width="2.55">
+  <path d="m3.8008 22.824a1.2751 1.2751 0 0 0-1.2754 1.2754v24.051a1.2751 1.2751 0 0 0 1.2754 1.2754h64.648a1.2751 1.2751 0 0 0 1.2754-1.2754v-24.051a1.2751 1.2751 0 0 0-1.2754-1.2754zm1.2734 2.5508h62.102v21.5h-62.102z" stop-color="#3b82f6"/>
+  <path d="m21.824 24.1v24.051h2.5508v-24.051zm28 0v24.051h2.5508v-24.051z" stop-color="#3b82f6"/>
+  <path d="m12.225 29.4v11.924h-3.625v2.5508h9.8008v-2.5508h-3.625v-11.924z" stop-color="#3b82f6"/>
+ </g>
+ <g fill="#ddd" font-family="Arial, Helvetica, sans-serif" font-weight="500" text-anchor="middle">
+  <text x="37.1" y="41.5" font-size="13.2">0.02</text>
+  <text x="59.8" y="42.8" font-size="17.3">A</text>
+ </g>
+ <g>
+  <path d="m6.3604 42.669v-1.4082l5.3665-0.05658 0.03408-6.9733 0.03406-6.9733h3.5758v13.999h5.4328v2.8207h-14.443z" fill="#fff"/>
+  <path d="m8.668 42.82v-1.2068l3.6259-0.04848 0.04604-11.952h2.416v11.997h3.6706v2.4173h-9.7585z" fill="#ddd"/>
+  <path transform="scale(.28222)" d="m43.301 132.58c0-7.6223 0.0046-10.741 0.01014-6.9294 0.0056 3.8112 0.0056 10.048 0 13.859-0.0056 3.8112-0.01014 0.69294-0.01014-6.9294z" fill="#fff"/>
+ </g>
+ <metadata>
+  <rdf:RDF>
+   <cc:Work rdf:about="">
+    <dc:title>Геометрический допуск перпендикулярности 0.02 A</dc:title>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+</svg>

@@ -252,8 +252,21 @@ test('scene editor initializes, edits the scene, records history and posts file 
     );
 
     const click = (id) => $(id).events.click[0]();
-    $('operation-kind').value = 'primitives';
-    $('operation-kind').events.change[0]();
+    assert.deepEqual(
+        $('solid-tools').children.map(({ id }) => id),
+        ['solid-box', 'solid-cylinder', 'solid-sphere', 'solid-cone', 'solid-thread', 'solid-section'],
+    );
+    for (const primitive of ['cylinder', 'sphere', 'cone']) {
+        click(`solid-${primitive}`);
+        assert.equal($('operation-form').children[0].value, primitive);
+        assert.equal($(`solid-${primitive}`)['aria-pressed'], 'true');
+    }
+    click('solid-section');
+    assert.equal($('operation-kind').value, 'section');
+    click('solid-thread');
+    assert.equal($('operation-kind').value, 'hole');
+    click('solid-box');
+    assert.equal($('solid-box')['aria-pressed'], 'true');
     const [primitive, dimensions, offsets, planes, create] = $('operation-form').children;
     assert.equal(primitive.value, 'box');
     create.events.click[0]();
@@ -939,11 +952,10 @@ test('canvas pivot stages world coordinates and waits for explicit confirmation'
 });
 
 test('Measure uses the drawing toolbar icon, defaults to faces and never starts a query on activation', async () => {
-    const { ICONS } = await import('../resources/recipe-editor/drawing-editor/ui/icons.js');
     const editor = await sceneEditor();
     editor.init();
     const $ = editor.element;
-    assert.equal($('measure').querySelector('img').src, ICONS.distance_point_to_point);
+    assert.match($('measure').querySelector('img').src, /\/icons\/distance_point_to_point\.svg$/);
     assert.ok(!$('operation-kind').children.some((item) => item.value === 'measure'));
     $('measure').events.click[0]();
     assert.equal($('measure').attributes['aria-pressed'], 'true');
@@ -1035,6 +1047,7 @@ test('hole presets use explicit drill values, restore manual diameter and remove
     choose('thread', 'M6 × 0.75');
     assert.deepEqual(action.thread, { diameter: 6, pitch: 0.75 });
     assert.equal(action.diameter, 5.2);
+    assert.equal(action.chamfer_width, 1);
     const drill = () => section.children.find((row) => row.querySelector('input')?.readOnly);
     assert.equal(drill().querySelector('input').value, '5.2');
     choose('type', 'simple');
@@ -1052,6 +1065,10 @@ test('hole presets use explicit drill values, restore manual diameter and remove
     );
     choose('thread', 'M6 × 1');
     assert.equal(action.diameter, 5);
+    assert.equal(action.kind, 'chamfer');
+    assert.equal(action.chamfer_width, 0.5);
+    assert.equal(action.chamfer_angle, 90);
+    assert.equal(element('hole-type').value, 'chamfer');
     choose('thread', 'custom');
     assert.equal(action.thread, undefined);
     assert.equal(action.diameter, 7);

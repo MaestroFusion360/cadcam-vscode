@@ -147,6 +147,7 @@ export const drawingLabelKeys = [
     'Keep original',
     'Layer is locked',
     'Layer name',
+    'Add layer',
     'Layers',
     'leader',
     'Leader',

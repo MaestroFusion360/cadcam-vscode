@@ -391,7 +391,32 @@ process.stdout.write(JSON.stringify(report));
             vscode.window.showWarningMessage = showWarningMessage;
         }
     }
+    // Inspect the registered metadata without asking a real model to select a tool.
+    const registered = vscode.lm.tools.find(({ name }) => name === 'cadcam_list_commands');
+    assert.ok(registered);
+    assert.match(registered.description, /drawing-cam/);
+    assert.deepEqual(registered.inputSchema.properties.workflow.enum, ['drawing-cam']);
+    const templates = await tool('cadcam_list_templates', {});
+    assert.equal(templates.length, 18);
+    const template = await tool('cadcam_get_template', { id: 'plate-with-hole-grid' });
+    assert.ok(template.title.en && template.title.ru);
+    assert.equal(template.parameters.nx.type, 'integer');
+    const expanded = await tool('cadcam_expand_template', { id: template.id, values: { nx: 3, ny: 2 } });
+    assert.deepEqual(expanded.errors, []);
+    assert.equal(expanded.recipe.version, 1);
+    assert.equal(expanded.recipe.actions.filter(({ op }) => op === 'circle').length, 6);
+    const invalidTemplate = await tool('cadcam_expand_template', { id: template.id, values: { nx: '3' } });
+    assert.deepEqual(invalidTemplate.errors, [vscode.l10n.t('Invalid template parameter: {0}', 'nx')]);
+    const unknownTemplate = await tool('cadcam_get_template', { id: 'missing' });
+    assert.deepEqual(unknownTemplate.errors, [vscode.l10n.t('Unknown template: {0}', 'missing')]);
     const catalog = await tool('cadcam_list_commands', {});
+    const compact = await tool('cadcam_list_commands', { workflow: 'drawing-cam' });
+    assert.deepEqual(
+        compact.commands.map(({ id }) => id),
+        ['minicad.inspect', 'generateCamOperations', 'postprocess'],
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(compact)) < Buffer.byteLength(JSON.stringify(catalog)) / 5);
+
     assert.equal(catalog.commands.length, cases.length + 4);
     assert.ok(catalog.presets.some((preset) => preset.id === 'local-custom'));
     if (process.env.CADCAM_TEST_LOCALE === 'ru') {
@@ -574,5 +599,5 @@ process.stdout.write(JSON.stringify(report));
     if (process.env.CADCAM_TEST_COMPLETION) {
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }
-    console.log(`CAD/CAM extension host passed all ${tested.size} commands and both agent tools.`);
+    console.log(`CAD/CAM extension host passed all ${tested.size} commands and five agent tools.`);
 };

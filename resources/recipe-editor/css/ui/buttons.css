@@ -6,6 +6,20 @@ button.wide {
     width: 100%;
 }
 
+.keyboard-tooltip {
+    position: fixed;
+    z-index: 30;
+    max-width: min(320px, calc(100vw - 8px));
+    padding: 4px 8px;
+    border: 1px solid var(--recipe-border);
+    border-radius: 4px;
+    background: var(--recipe-status-bg);
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+
 button img {
     width: 24px;
     height: 24px;
@@ -14,7 +28,7 @@ button img {
 }
 
 .recipe-header button {
-    padding: 3px 6px;
+    padding: 4px 6px;
     border-radius: 3px;
 }
 
@@ -26,7 +40,7 @@ button img {
     gap: 2px;
     min-width: 38px;
     height: 32px;
-    padding: 0 5px;
+    padding: 0 4px;
 }
 
 .recipe-header .recipe-tools button > :is(img, svg) {

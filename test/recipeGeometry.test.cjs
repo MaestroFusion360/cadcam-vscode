@@ -30,6 +30,12 @@ test('recipe WebViews share one entry and render mode-specific controls in their
     const layout = async (options) => {
         const { html } = await exports.createRecipeWebview(extension, 'Test', options);
         assert.doesNotMatch(html, /\{\{\w+\}\}/);
+        const iconRoot = html.match(/data-icon-root="([^"]+)"/)?.[1];
+        assert.equal(iconRoot, path.join(extension.fsPath, 'resources', 'recipe-editor', 'icons'));
+        for (const [, file] of html.matchAll(/<img src="([^"]+\.svg)"/g)) {
+            assert.ok(file.startsWith(`${iconRoot}/`));
+            assert.match(await readFile(file, 'utf8'), /<svg[\s>]/);
+        }
         const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
         assert.equal(new Set(ids).size, ids.length);
         const script = html.match(/<script type="module" src="([^"?]+)\?[^"]+"><\/script>/);

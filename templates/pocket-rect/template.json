@@ -1,0 +1,202 @@
+{
+  "id": "pocket-rect",
+  "title": {
+    "en": "Rectangular pocket milling",
+    "ru": "Фрезерование прямоугольного кармана"
+  },
+  "description": {
+    "en": "Rectangular pocket milling",
+    "ru": "Фрезерование прямоугольного кармана"
+  },
+  "tags": [
+    "cam",
+    "pocket",
+    "rect"
+  ],
+  "category": "cam",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 200,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "stock_thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Stock thickness",
+        "ru": "Толщина заготовки"
+      }
+    },
+    "margin": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 1000,
+      "default": 5,
+      "description": {
+        "en": "Stock margin",
+        "ru": "Припуск заготовки"
+      }
+    },
+    "diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 4,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 6000,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 500,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 120,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 3,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    },
+    "stepover": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 1.5,
+      "description": {
+        "en": "Stepover",
+        "ru": "Шаг фрезерования"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "bottom <= stock_thickness",
+      "message": {
+        "en": "Milling depth must not exceed stock thickness.",
+        "ru": "Глубина фрезерования не должна превышать толщину заготовки."
+      }
+    },
+    {
+      "expr": "stepover <= diameter",
+      "message": {
+        "en": "Stepover must not exceed tool diameter.",
+        "ru": "Шаг не должен превышать диаметр инструмента."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O2002",
+      "comment": "Plate pocket",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "postprocessor": "fanuc",
+      "stock": [
+        "${-margin}",
+        "${width+margin}",
+        "${-margin}",
+        "${height+margin}",
+        "${-stock_thickness}",
+        0
+      ]
+    },
+    "tools": {
+      "endmill": {
+        "tool": 1,
+        "diameter": "${diameter}",
+        "speed": "${speed}",
+        "feed": "${feed}",
+        "plunge": "${plunge}"
+      }
+    },
+    "operations": [
+      {
+        "kind": "pocket",
+        "name": "Main pocket",
+        "tool": "endmill",
+        "select": {
+          "layers": [
+            "POCKET"
+          ]
+        },
+        "parameters": {
+          "bottom": "${-bottom}",
+          "stepover": "${stepover}"
+        }
+      }
+    ]
+  },
+  "requires": [
+    "pocket"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  },
+  "source": {
+    "template": "plate",
+    "layers": [
+      "POCKET"
+    ]
+  }
+}

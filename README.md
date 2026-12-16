@@ -3,7 +3,7 @@
 <!-- markdownlint-disable MD033 -->
 
 <p align="center">
-  <img src="resources/cadcam-vscode.png" alt="CAD/CAM Tools">
+  <img src="resources/assets/cadcam-vscode.png" alt="CAD/CAM Tools">
 </p>
 
 CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engineering drawings, 3D models and PDF documentation, and optional integration with CAD/CAM applications for automated engineering workflows.
@@ -202,9 +202,17 @@ For the standalone `cadcam` CLI, set `CADCAM_MINICAD_LAUNCHER` or `CADCAM_EGP_LA
 
 Catalog operations and presets always require new output paths, even if a custom preset includes `--overwrite` in a step. To replace an existing output, use a native command with `--overwrite` where the native CLI supports it.
 
+## Parameterized recipe templates
+
+Use `#cadcamListTemplates`, `#cadcamGetTemplate`, and `#cadcamExpandTemplate` in VS Code Chat to discover and expand packaged CAD, 3D and CAM templates. Expansion validates parameters and returns a version-1 recipe without writing files or running MiniCAD. Review the resolved parameters and save the JSON in the workspace before running a CAD/CAM command. See [template library](docs/templates.md) and [suggested agent instructions](docs/template-agent-prompt.md).
+
 ## Chat
 
-The same commands are available in VS Code Chat in **Agent** mode and require the same MiniCAD or EGP executables as commands run from the Command Palette. Describe the task in natural language, for example "postprocess part.cnc with the saved Setup" or "create a STEP model from plate.dxf, 10 mm thick", and the assistant selects and runs the matching command. Use `#cadcamListCommands` to ask for the commands and their fields, and `#cadcamRunCommand` to run a specific command. Chat uses the same settings and result handling as the command palette.
+The same commands are available in VS Code Chat in **Agent** mode and require the same MiniCAD or EGP executables as commands run from the Command Palette. Describe the task in natural language, for example "Prepare machining from the attached DXF and produce a FANUC program" or "Create a STEP model from plate.dxf, 10 mm thick". Tool names are not required when the chat agent supports and enables extension tools. The model descriptions guide the agent to the matching workflow; the model still decides which tool to call.
+
+For an existing drawing, CAD/CAM Tools exposes a compact workflow: inspect geometry and contour handles, select machining operations, save a confirmed CAM recipe, generate a CNC project, then postprocess. A matching template is optional; a custom recipe can use the inspected handles. For a new part, the agent should search the template library first. The existing confirmation dialogs and workspace restrictions still apply.
+
+`#cadcamListCommands` accepts optional `workflow: "drawing-cam"`, `query` (compact text search), `commandIds` (exact command schemas) and `recipeFormat` (one of `cadRecipe`, `camRecipe`, `sceneRecipe`). Omit filters to retrieve the original complete catalog, or use `app` and `subcommand` for the existing native catalog. `#cadcamRunCommand` executes a command. Chat uses the same settings and result handling as the command palette. See [agent discovery and catalog filters](docs/agent-discovery.md).
 
 Chat support requires a chat that can use VS Code language model tools, for example GitHub Copilot Chat in Agent mode.
 

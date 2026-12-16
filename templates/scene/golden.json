@@ -1,0 +1,50 @@
+{
+  "parameters": {
+    "width": 70,
+    "height": 50,
+    "thickness": 8
+  },
+  "example": "examples/scene.json",
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "block",
+        "primitive": "box",
+        "size": [
+          70,
+          50,
+          8
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "actions": [],
+    "objects": [
+      {
+        "name": "block",
+        "visible": true,
+        "bounds": [
+          [
+            0,
+            70
+          ],
+          [
+            0,
+            50
+          ],
+          [
+            0,
+            8
+          ]
+        ],
+        "volume": 28000,
+        "area": 8920,
+        "triangles": 12
+      }
+    ]
+  },
+  "stl_sha256": "e7a17204981c4a8ccf5367835777cb449a429f16147765257c384e0373775e8f",
+  "nativeValidation": "passed"
+}

@@ -1,7 +1,6 @@
 // @ts-check
 import { element } from '../../js/core/dom.js';
 import { createToolButton } from '../../js/ui/tool-buttons.js';
-import { ICONS } from './icons.js';
 import { snapButtons } from '../snapping/snap-index.js';
 import { L } from '../i18n.js';
 
@@ -23,7 +22,7 @@ export function createToolbar({ groups, onActivate, onSnap }) {
             const grid = document.createElement('div');
             grid.className = 'toolGrid';
             for (const [command, icon] of commands) {
-                const button = createToolButton(L(command), icon, ICONS);
+                const button = createToolButton(L(command), icon);
                 button.dataset.mode = command;
                 button.onclick = () => onActivate(command);
                 grid.append(button);
@@ -32,7 +31,7 @@ export function createToolbar({ groups, onActivate, onSnap }) {
             toolbox.append(group);
         }
         for (const [kind, icon, label] of snapButtons) {
-            const button = createToolButton(L(label), icon, ICONS);
+            const button = createToolButton(L(label), icon);
             button.dataset.snap = kind;
             button.onclick = () => onSnap(kind);
             element('snap-tools').append(button);
@@ -40,8 +39,11 @@ export function createToolbar({ groups, onActivate, onSnap }) {
     }
 
     function setActiveMode(mode) {
-        for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-mode]')))
-            button.classList.toggle('active', button.dataset.mode === mode);
+        for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-mode]'))) {
+            const active = button.dataset.mode === mode;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        }
     }
 
     return { render, setActiveMode };

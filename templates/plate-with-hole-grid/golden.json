@@ -1,0 +1,110 @@
+{
+  "parameters": {
+    "width": 100,
+    "height": 60,
+    "hole_radius": 3,
+    "edge_offset": 12,
+    "nx": 2,
+    "ny": 2
+  },
+  "example": null,
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "HOLES",
+        "color": 4
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          100,
+          60
+        ],
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "circle",
+        "center": [
+          12,
+          12
+        ],
+        "radius": 3,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          88,
+          12
+        ],
+        "radius": 3,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          12,
+          48
+        ],
+        "radius": 3,
+        "layer": "HOLES"
+      },
+      {
+        "op": "circle",
+        "center": [
+          88,
+          48
+        ],
+        "radius": 3,
+        "layer": "HOLES"
+      }
+    ]
+  },
+  "stats": {
+    "bounds": [
+      0,
+      0,
+      100,
+      60
+    ],
+    "entity_count": 5,
+    "geometry_types": {
+      "LWPOLYLINE": 1,
+      "CIRCLE": 4
+    },
+    "contours": {
+      "open": 0,
+      "closed": 5
+    },
+    "layers": [
+      {
+        "name": "OUTLINE",
+        "count": 1,
+        "types": {
+          "LWPOLYLINE": 1
+        }
+      },
+      {
+        "name": "HOLES",
+        "count": 4,
+        "types": {
+          "CIRCLE": 4
+        }
+      }
+    ],
+    "problems": []
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

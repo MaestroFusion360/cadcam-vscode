@@ -1,0 +1,215 @@
+{
+  "id": "plate-with-holes",
+  "title": {
+    "en": "Plate with rectangular hole array",
+    "ru": "Пластина с прямоугольным массивом отверстий"
+  },
+  "description": {
+    "en": "Plate with rectangular hole array",
+    "ru": "Пластина с прямоугольным массивом отверстий"
+  },
+  "tags": [
+    "scene",
+    "plate",
+    "with",
+    "holes"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 60,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "hole_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 3,
+      "description": {
+        "en": "Hole radius",
+        "ru": "Радиус отверстия"
+      }
+    },
+    "edge_offset": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Edge offset",
+        "ru": "Отступ от края"
+      }
+    },
+    "nx": {
+      "type": "integer",
+      "unit": "",
+      "min": 1,
+      "max": 32,
+      "default": 3,
+      "description": {
+        "en": "Count X",
+        "ru": "Количество X"
+      }
+    },
+    "ny": {
+      "type": "integer",
+      "unit": "",
+      "min": 1,
+      "max": 32,
+      "default": 2,
+      "description": {
+        "en": "Count Y",
+        "ru": "Количество Y"
+      }
+    },
+    "pitch_x": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 30,
+      "description": {
+        "en": "Pitch X",
+        "ru": "Шаг X"
+      }
+    },
+    "pitch_y": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 30,
+      "description": {
+        "en": "Pitch Y",
+        "ru": "Шаг Y"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "hole_radius < edge_offset",
+      "message": {
+        "en": "First hole must stay inside the plate.",
+        "ru": "Первое отверстие должно оставаться внутри пластины."
+      }
+    },
+    {
+      "expr": "edge_offset+(nx-1)*pitch_x+hole_radius < width",
+      "message": {
+        "en": "Array must fit in X.",
+        "ru": "Массив должен помещаться по X."
+      }
+    },
+    {
+      "expr": "edge_offset+(ny-1)*pitch_y+hole_radius < height",
+      "message": {
+        "en": "Array must fit in Y.",
+        "ru": "Массив должен помещаться по Y."
+      }
+    },
+    {
+      "expr": "min((nx-1)*(pitch_x-2*hole_radius)+max(0,2-nx), (ny-1)*(pitch_y-2*hole_radius)+max(0,2-ny)) > 0",
+      "message": {
+        "en": "Holes must not overlap.",
+        "ru": "Отверстия не должны пересекаться."
+      }
+    },
+    {
+      "expr": "nx*ny >= 2",
+      "message": {
+        "en": "Array needs at least two instances.",
+        "ru": "Массив требует не менее двух экземпляров."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "plate",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      },
+      {
+        "name": "cutter",
+        "primitive": "cylinder",
+        "radius": "${hole_radius}",
+        "height": "${thickness+2}",
+        "transform": {
+          "translate": [
+            "${edge_offset}",
+            "${edge_offset}",
+            -1
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "plate",
+        "operation": "cut",
+        "tool": "cutter"
+      },
+      {
+        "op": "rectangular_array",
+        "object": "plate",
+        "source_action": 0,
+        "counts": [
+          "${nx}",
+          "${ny}"
+        ],
+        "steps": [
+          "${pitch_x}",
+          "${pitch_y}"
+        ]
+      }
+    ]
+  },
+  "requires": [
+    "box",
+    "cylinder",
+    "boolean",
+    "rectangular_array"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

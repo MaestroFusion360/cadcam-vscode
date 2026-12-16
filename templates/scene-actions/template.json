@@ -1,0 +1,253 @@
+{
+  "id": "scene-actions",
+  "title": {
+    "en": "Chamfer, placement, array and section",
+    "ru": "Фаска, размещение, массив и сечение"
+  },
+  "description": {
+    "en": "Chamfer, placement, array and section",
+    "ru": "Фаска, размещение, массив и сечение"
+  },
+  "tags": [
+    "scene",
+    "actions"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 40,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 30,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 20,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "chamfer": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 1,
+      "description": {
+        "en": "Chamfer size",
+        "ru": "Размер фаски"
+      }
+    },
+    "position_x": {
+      "type": "number",
+      "unit": "mm",
+      "min": -10000,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Position X",
+        "ru": "Положение X"
+      }
+    },
+    "position_y": {
+      "type": "number",
+      "unit": "mm",
+      "min": -10000,
+      "max": 10000,
+      "default": 0,
+      "description": {
+        "en": "Position Y",
+        "ru": "Положение Y"
+      }
+    },
+    "position_z": {
+      "type": "number",
+      "unit": "mm",
+      "min": -10000,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Position Z",
+        "ru": "Положение Z"
+      }
+    },
+    "nx": {
+      "type": "integer",
+      "unit": "",
+      "min": 1,
+      "max": 32,
+      "default": 2,
+      "description": {
+        "en": "Count X",
+        "ru": "Количество X"
+      }
+    },
+    "ny": {
+      "type": "integer",
+      "unit": "",
+      "min": 1,
+      "max": 32,
+      "default": 1,
+      "description": {
+        "en": "Count Y",
+        "ru": "Количество Y"
+      }
+    },
+    "pitch_x": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 10000,
+      "default": 60,
+      "description": {
+        "en": "Pitch X",
+        "ru": "Шаг X"
+      }
+    },
+    "pitch_y": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 10000,
+      "default": 0,
+      "description": {
+        "en": "Pitch Y",
+        "ru": "Шаг Y"
+      }
+    },
+    "section_z": {
+      "type": "number",
+      "unit": "mm",
+      "min": -10000,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Section Z",
+        "ru": "Сечение Z"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "2*chamfer < min(min(width,height),thickness)",
+      "message": {
+        "en": "Chamfer fits within the body.",
+        "ru": "Фаска должна помещаться в теле."
+      }
+    },
+    {
+      "expr": "nx*ny >= 2",
+      "message": {
+        "en": "Array needs at least two instances.",
+        "ru": "Массив требует не менее двух экземпляров."
+      }
+    },
+    {
+      "expr": "(nx-1)*width <= (nx-1)*pitch_x",
+      "message": {
+        "en": "X copies must not overlap.",
+        "ru": "Копии по X не должны пересекаться."
+      }
+    },
+    {
+      "expr": "(ny-1)*height <= (ny-1)*pitch_y",
+      "message": {
+        "en": "Y copies must not overlap.",
+        "ru": "Копии по Y не должны пересекаться."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "part",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "op": "chamfer",
+        "object": "part",
+        "size": "${chamfer}",
+        "select": {
+          "kind": "face",
+          "selector": {
+            "kind": "top"
+          }
+        }
+      },
+      {
+        "op": "pivot",
+        "object": "part",
+        "mode": "center"
+      },
+      {
+        "op": "position",
+        "object": "part",
+        "point": [
+          "${position_x}",
+          "${position_y}",
+          "${position_z}"
+        ]
+      },
+      {
+        "op": "rectangular_array",
+        "object": "part",
+        "counts": [
+          "${nx}",
+          "${ny}"
+        ],
+        "steps": [
+          "${pitch_x}",
+          "${pitch_y}"
+        ]
+      },
+      {
+        "op": "section",
+        "object": "part",
+        "axis": "Z",
+        "offset": "${section_z}",
+        "positive": true
+      }
+    ]
+  },
+  "requires": [
+    "box",
+    "chamfer",
+    "pivot",
+    "position",
+    "rectangular_array",
+    "section"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

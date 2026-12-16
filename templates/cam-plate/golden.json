@@ -1,0 +1,134 @@
+{
+  "parameters": {
+    "width": 200,
+    "height": 100,
+    "stock_thickness": 10,
+    "margin": 5,
+    "endmill_diameter": 4,
+    "endmill_speed": 6000,
+    "endmill_feed": 500,
+    "endmill_plunge": 120,
+    "drill10_diameter": 10,
+    "drill10_speed": 1200,
+    "drill10_feed": 120,
+    "drill10_plunge": 60,
+    "drill6_diameter": 6,
+    "drill6_speed": 1800,
+    "drill6_feed": 150,
+    "drill6_plunge": 60,
+    "drilling_1_bottom": 12,
+    "drilling_1_peck_depth": 2,
+    "drilling_2_bottom": 12,
+    "pocket_3_bottom": 3,
+    "pocket_3_stepover": 1.5,
+    "contour_4_bottom": 3
+  },
+  "example": "examples/cam-plate.json",
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O2003",
+      "comment": "Plate contour, pocket and drilling",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "postprocessor": "fanuc",
+      "stock": [
+        -5,
+        205,
+        -5,
+        105,
+        -10,
+        0
+      ]
+    },
+    "tools": {
+      "endmill": {
+        "tool": 1,
+        "diameter": 4,
+        "speed": 6000,
+        "feed": 500,
+        "plunge": 120
+      },
+      "drill10": {
+        "tool": 2,
+        "diameter": 10,
+        "speed": 1200,
+        "feed": 120,
+        "plunge": 60
+      },
+      "drill6": {
+        "tool": 3,
+        "diameter": 6,
+        "speed": 1800,
+        "feed": 150,
+        "plunge": 60
+      }
+    },
+    "operations": [
+      {
+        "kind": "drilling",
+        "name": "Holes 10 mm",
+        "tool": "drill10",
+        "select": {
+          "layers": [
+            "HOLES10"
+          ]
+        },
+        "parameters": {
+          "cycle": "G83",
+          "peck_depth": 2,
+          "bottom": -12
+        }
+      },
+      {
+        "kind": "drilling",
+        "name": "Holes 6 mm",
+        "tool": "drill6",
+        "select": {
+          "layers": [
+            "HOLES6"
+          ]
+        },
+        "parameters": {
+          "cycle": "G81",
+          "bottom": -12
+        }
+      },
+      {
+        "kind": "pocket",
+        "name": "Main pocket",
+        "tool": "endmill",
+        "select": {
+          "layers": [
+            "POCKET"
+          ]
+        },
+        "parameters": {
+          "bottom": -3,
+          "stepover": 1.5
+        }
+      },
+      {
+        "kind": "contour",
+        "name": "Outside",
+        "tool": "endmill",
+        "select": {
+          "layers": [
+            "OUTLINE"
+          ]
+        },
+        "parameters": {
+          "bottom": -3,
+          "side": "outside",
+          "lead_enabled": false
+        }
+      }
+    ]
+  },
+  "stats": {
+    "cam_count": 4,
+    "entity_count": 47
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

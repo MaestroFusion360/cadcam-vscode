@@ -1,0 +1,150 @@
+{
+  "parameters": {
+    "width": 40,
+    "height": 30,
+    "thickness": 20,
+    "chamfer": 1,
+    "position_x": 50,
+    "position_y": 0,
+    "position_z": 10,
+    "nx": 2,
+    "ny": 1,
+    "pitch_x": 60,
+    "pitch_y": 0,
+    "section_z": 10
+  },
+  "example": "examples/scene-actions.json",
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "part",
+        "primitive": "box",
+        "size": [
+          40,
+          30,
+          20
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "op": "chamfer",
+        "object": "part",
+        "size": 1,
+        "select": {
+          "kind": "face",
+          "selector": {
+            "kind": "top"
+          }
+        }
+      },
+      {
+        "op": "pivot",
+        "object": "part",
+        "mode": "center"
+      },
+      {
+        "op": "position",
+        "object": "part",
+        "point": [
+          50,
+          0,
+          10
+        ]
+      },
+      {
+        "op": "rectangular_array",
+        "object": "part",
+        "counts": [
+          2,
+          1
+        ],
+        "steps": [
+          60,
+          0
+        ]
+      },
+      {
+        "op": "section",
+        "object": "part",
+        "axis": "Z",
+        "offset": 10,
+        "positive": true
+      }
+    ]
+  },
+  "stats": {
+    "actions": [
+      {
+        "op": "chamfer",
+        "object": "part"
+      },
+      {
+        "op": "pivot",
+        "object": "part"
+      },
+      {
+        "op": "position",
+        "object": "part"
+      },
+      {
+        "op": "rectangular_array",
+        "object": "part",
+        "copies": [
+          "part[2]"
+        ]
+      },
+      {
+        "op": "section",
+        "object": "part"
+      }
+    ],
+    "objects": [
+      {
+        "name": "part",
+        "visible": true,
+        "bounds": [
+          [
+            30,
+            70
+          ],
+          [
+            -15.000000000000002,
+            15
+          ],
+          [
+            0,
+            20
+          ]
+        ],
+        "volume": 23931.333333333332,
+        "area": 5116.333044482741,
+        "triangles": 20
+      },
+      {
+        "name": "part[2]",
+        "visible": true,
+        "bounds": [
+          [
+            90,
+            130
+          ],
+          [
+            -15.000000000000002,
+            15
+          ],
+          [
+            0,
+            20
+          ]
+        ],
+        "volume": 23931.333333333332,
+        "area": 5116.333044482741,
+        "triangles": 20
+      }
+    ]
+  },
+  "stl_sha256": "bbb043a424f66f9cb64907738a5975c1b096cdeea420fd9c04bd000d6a6459d2",
+  "nativeValidation": "passed"
+}

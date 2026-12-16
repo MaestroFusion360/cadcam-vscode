@@ -1,0 +1,301 @@
+{
+  "id": "plate",
+  "title": {
+    "en": "Plate with pocket and six holes",
+    "ru": "Пластина с карманом и шестью отверстиями"
+  },
+  "description": {
+    "en": "Plate with pocket and six holes",
+    "ru": "Пластина с карманом и шестью отверстиями"
+  },
+  "tags": [
+    "cad",
+    "plate"
+  ],
+  "category": "cad",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 200,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "pocket_width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 80,
+      "description": {
+        "en": "Pocket length X",
+        "ru": "Длина кармана X"
+      }
+    },
+    "pocket_height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 40,
+      "description": {
+        "en": "Pocket width Y",
+        "ru": "Ширина кармана Y"
+      }
+    },
+    "edge_offset": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Edge offset",
+        "ru": "Отступ от края"
+      }
+    },
+    "hole_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 5,
+      "description": {
+        "en": "Hole radius",
+        "ru": "Радиус отверстия"
+      }
+    },
+    "small_offset": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 15,
+      "description": {
+        "en": "Small hole offset",
+        "ru": "Отступ малого отверстия"
+      }
+    },
+    "small_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 3,
+      "description": {
+        "en": "Small hole radius",
+        "ru": "Радиус малого отверстия"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "hole_radius < edge_offset",
+      "message": {
+        "en": "Hole must stay inside the edge.",
+        "ru": "Отверстие должно оставаться внутри края."
+      }
+    },
+    {
+      "expr": "2*(edge_offset+hole_radius) < min(width,height)",
+      "message": {
+        "en": "Opposite holes must not overlap.",
+        "ru": "Противоположные отверстия не должны пересекаться."
+      }
+    },
+    {
+      "expr": "pocket_width < width",
+      "message": {
+        "en": "Pocket fits in the plate.",
+        "ru": "Карман должен помещаться в пластине."
+      }
+    },
+    {
+      "expr": "pocket_height < height",
+      "message": {
+        "en": "Pocket fits in the plate.",
+        "ru": "Карман должен помещаться в пластине."
+      }
+    },
+    {
+      "expr": "small_radius < small_offset",
+      "message": {
+        "en": "Small hole must stay inside the edge.",
+        "ru": "Малое отверстие не должно выходить за край."
+      }
+    },
+    {
+      "expr": "2*(small_offset+small_radius) < height",
+      "message": {
+        "en": "Small holes must not overlap.",
+        "ru": "Малые отверстия не должны пересекаться."
+      }
+    },
+    {
+      "expr": "2*small_radius < width",
+      "message": {
+        "en": "Small holes fit the width.",
+        "ru": "Малые отверстия должны помещаться по ширине."
+      }
+    },
+    {
+      "expr": "small_offset+small_radius < (height-pocket_height)/2",
+      "message": {
+        "en": "Small holes must clear the pocket.",
+        "ru": "Малые отверстия не должны пересекать карман."
+      }
+    },
+    {
+      "expr": "edge_offset+hole_radius < (width-pocket_width)/2",
+      "message": {
+        "en": "Corner holes must clear the pocket.",
+        "ru": "Угловые отверстия не должны пересекать карман."
+      }
+    },
+    {
+      "expr": "edge_offset+hole_radius+small_radius < width/2",
+      "message": {
+        "en": "Corner and small holes must not overlap.",
+        "ru": "Угловые и малые отверстия не должны пересекаться."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "POCKET",
+        "color": 3
+      },
+      {
+        "op": "layer",
+        "name": "HOLES10",
+        "color": 4
+      },
+      {
+        "op": "layer",
+        "name": "HOLES6",
+        "color": 5
+      },
+      {
+        "op": "layer",
+        "name": "NOTES",
+        "color": 2
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          "${width}",
+          "${height}"
+        ],
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          "${(width-pocket_width)/2}",
+          "${(height-pocket_height)/2}"
+        ],
+        "end": [
+          "${(width+pocket_width)/2}",
+          "${(height+pocket_height)/2}"
+        ],
+        "layer": "POCKET"
+      },
+      {
+        "op": "array",
+        "kind": "rectangular",
+        "seed": {
+          "op": "circle",
+          "center": [
+            "${edge_offset}",
+            "${edge_offset}"
+          ],
+          "radius": "${hole_radius}",
+          "layer": "HOLES10"
+        },
+        "rows": 2,
+        "columns": 2,
+        "dx": "${width-2*edge_offset}",
+        "dy": "${height-2*edge_offset}"
+      },
+      {
+        "op": "array",
+        "kind": "rectangular",
+        "seed": {
+          "op": "circle",
+          "center": [
+            "${width/2}",
+            "${small_offset}"
+          ],
+          "radius": "${small_radius}",
+          "layer": "HOLES6"
+        },
+        "rows": 2,
+        "columns": 1,
+        "dx": 0,
+        "dy": "${height-2*small_offset}"
+      },
+      {
+        "op": "line",
+        "start": [
+          0,
+          "${height/2}"
+        ],
+        "end": [
+          "${width}",
+          "${height/2}"
+        ],
+        "layer": "NOTES"
+      },
+      {
+        "op": "line",
+        "start": [
+          "${width/2}",
+          0
+        ],
+        "end": [
+          "${width/2}",
+          "${height}"
+        ],
+        "layer": "NOTES"
+      }
+    ]
+  },
+  "requires": [
+    "layer",
+    "rectangle",
+    "circle",
+    "line"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

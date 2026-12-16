@@ -4,7 +4,12 @@ const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
 const { operations } = require('../out/adapters');
-const { nativeCommand } = require('../out/nativeCommands');
+const { nativeCommand, listNativeCommands } = require('../out/nativeCommands');
+const { createCommands } = require('../out/commands');
+const { commandText } = require('../out/commandText');
+const { resolveSettings } = require('../out/settings');
+const { mkdtemp, rm } = require('node:fs/promises');
+const os = require('node:os');
 const { presets } = require('../presets/builtin.json');
 const russianManifest = require('../package.nls.ru.json');
 const bundle = require('../l10n/bundle.l10n.ru.json');
@@ -75,4 +80,106 @@ test('Russian localization covers command and preset labels and preserves transl
         check(preset.description);
     }
     assert.deepEqual([...missing], []);
+});
+
+test('filtered catalog keeps the legacy catalog and native expansion available', async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-catalog-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const settings = resolveSettings(root, () => undefined, {});
+    const commands = createCommands(path.join(__dirname, '../presets/builtin.json'), commandText);
+    const legacy = await commands.list(settings, {});
+    assert.deepEqual(Object.keys(legacy), [
+        'usage',
+        'examples',
+        'formats',
+        'limits',
+        'commands',
+        'nativeCommands',
+        'presets',
+    ]);
+    assert.deepEqual(await commands.list(settings, { app: 'minicad' }), listNativeCommands('minicad'));
+    assert.deepEqual(
+        await commands.list(settings, { app: 'minicad', subcommand: ['cam', 'postprocess'] }),
+        listNativeCommands('minicad', ['cam', 'postprocess']),
+    );
+    const search = await commands.list(settings, { query: 'postprocess' });
+    assert.deepEqual(
+        search.commands.map(({ id }) => id),
+        ['postprocess', 'minicad.cam.postprocess'],
+    );
+    assert.ok(search.commands.every((command) => !('parameters' in command) && !('arguments' in command)));
+    assert.deepEqual(await commands.list(settings, { query: 'no-such-operation' }), { commands: [] });
+    const selected = await commands.list(settings, {
+        commandIds: ['generateCamOperations', 'postprocess', 'minicad.inspect', 'postprocess'],
+        recipeFormat: 'camRecipe',
+    });
+    assert.deepEqual(selected.commands, [
+        legacy.commands.find(({ id }) => id === 'generateCamOperations'),
+        legacy.commands.find(({ id }) => id === 'postprocess'),
+        nativeCommand('minicad.inspect'),
+    ]);
+    assert.deepEqual(selected.formats, { camRecipe: legacy.formats.camRecipe });
+    assert.deepEqual(await commands.list(settings, { recipeFormat: 'sceneRecipe' }), {
+        formats: { sceneRecipe: legacy.formats.sceneRecipe },
+    });
+    for (const request of [
+        { query: '' },
+        { query: 123 },
+        { commandIds: [] },
+        { commandIds: ['postprocess'], query: 'cam' },
+        { workflow: 'unknown' },
+        { workflow: 'drawing-cam', recipeFormat: 'camRecipe' },
+        { recipeFormat: '__proto__' },
+        { app: 'minicad', query: 'cam' },
+    ]) {
+        await assert.rejects(commands.list(settings, request), /Invalid catalog filter/);
+    }
+    await assert.rejects(commands.list(settings, { commandIds: ['unknown'] }), /Unknown CAD\/CAM command/);
+    const workflow = await commands.list(settings, { workflow: 'drawing-cam' });
+    assert.deepEqual(
+        workflow.commands.map(({ id }) => id),
+        ['minicad.inspect', 'generateCamOperations', 'postprocess'],
+    );
+    assert.deepEqual(Object.keys(workflow.formats), ['camRecipe']);
+    assert.equal(workflow.requests[0].options.geometry, true);
+    assert.equal(workflow.requests[0].options.json, true);
+    assert.equal(workflow.requests[2].parameters.postprocessor, 'fanuc');
+    assert.ok(Buffer.byteLength(JSON.stringify(workflow)) < Buffer.byteLength(JSON.stringify(legacy)) / 5);
+    assert.deepEqual(await commands.list(settings, {}), legacy);
+});
+
+test('LM tool metadata exposes workflow discovery and template routing in both locales', () => {
+    const manifest = require('../package.json');
+    const english = require('../package.nls.json');
+    const tools = manifest.contributes.languageModelTools;
+    assert.deepEqual(
+        tools.map(({ name }) => name),
+        [
+            'cadcam_list_commands',
+            'cadcam_run_command',
+            'cadcam_list_templates',
+            'cadcam_get_template',
+            'cadcam_expand_template',
+        ],
+    );
+    for (const tool of tools) {
+        assert.ok(manifest.activationEvents.includes('onLanguageModelTool:' + tool.name));
+        assert.equal(tool.when, 'isWorkspaceTrusted');
+        assert.equal(tool.canBeReferencedInPrompt, true);
+        const key = tool.modelDescription.slice(1, -1);
+        assert.ok(english[key]);
+        assert.ok(russianManifest[key]);
+    }
+    const [list] = tools;
+    for (const field of ['workflow', 'query', 'commandIds', 'recipeFormat']) {
+        const key = list.inputSchema.properties[field].description.slice(1, -1);
+        assert.ok(english[key] && russianManifest[key]);
+    }
+    assert.deepEqual(list.inputSchema.properties.workflow.enum, ['drawing-cam']);
+    for (const locale of [english, russianManifest]) {
+        assert.match(locale['tool.list.model'], /drawing-cam/);
+        assert.match(locale['tool.list.model'], /cadcam_list_templates/);
+        assert.match(locale['tool.run.model'], /contour_details/);
+        assert.match(locale['tool.templates.list.model'], /drawing-cam/);
+    }
 });

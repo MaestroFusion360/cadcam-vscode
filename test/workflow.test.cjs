@@ -26,6 +26,10 @@ async function workspace(t) {
             'const [action, ...args] = process.argv.slice(2);',
             'if (action === "fail") { process.stderr.write("specific CLI error"); process.exit(2); }',
             'if (action === "wait") { console.log("ready"); setInterval(() => {}, 1000); }',
+            'if (action === "inspect" && args.includes("--geometry")) {',
+            '    console.log(JSON.stringify({ contour_details: [{ handles: ["71"], closed: true, layer: "0", bbox: [0, 0, 20, 10] }] }));',
+            '    process.exit(0);',
+            '}',
             'const output = args.indexOf("-o");',
             'if (output !== -1) { fs.writeFileSync(args[output + 1], JSON.stringify(args)); }',
             'if (action === "trace") { console.log("{trace summary} Output saved."); process.exit(0); }',
@@ -1354,4 +1358,48 @@ test('EGP arc sampling bounds chord error and rejects an arc exceeding the segme
             }),
         /trajectory that is too large/,
     );
+});
+
+test('drawing-cam discovery examples run through the existing restricted command executor (fake CLI)', async (t) => {
+    const { root, settings } = await workspace(t);
+    settings.allowedRoots = [root];
+    const commands = createCommands(builtinPath, commandText);
+    const catalog = await commands.list(settings, { workflow: 'drawing-cam' });
+    const [inspect, generate, postprocess] = catalog.requests;
+    await writeFile(path.join(root, inspect.options.source), 'test drawing placeholder');
+    const run = (request) =>
+        commands.invoke(request.command, request, settings, (_name, jobs, directory) =>
+            execute(jobs, settings, context(), undefined, directory),
+        );
+    const inspected = await run(inspect);
+    assert.equal(inspected.status, 'ok', inspected.error);
+    assert.deepEqual(inspected.steps[0].args, ['inspect', '--json', '--geometry', '--', 'part.dxf']);
+    assert.deepEqual(inspected.files, []);
+    const { forAgent } = require('../out/agentResult');
+    const handles = forAgent(inspected).steps[0].report.contour_details[0].handles;
+    assert.deepEqual(handles, ['71']);
+    // Test fixture only; real machining values must be confirmed before saving a recipe.
+    const recipe = {
+        version: 1,
+        setup: { machine: 'milling', name: 'O2001', wcs: 'G54', lcs: 'wcs', stock: [0, 20, 0, 10, -3, 0] },
+        tools: { endmill: { tool: 1, diameter: 4, speed: 6000, feed: 400, plunge: 100 } },
+        operations: [
+            {
+                kind: 'contour',
+                name: 'Outside',
+                tool: 'endmill',
+                select: { handles },
+                parameters: { bottom: -2, side: 'outside' },
+            },
+        ],
+    };
+    await writeFile(path.join(root, generate.inputs.recipe), JSON.stringify(recipe));
+    const generated = await run(generate);
+    assert.equal(generated.status, 'ok', generated.error);
+    assert.deepEqual(generated.files, [path.join(root, generate.outputs.result)]);
+    const posted = await run(postprocess);
+    assert.equal(posted.status, 'ok', posted.error);
+    assert.deepEqual(posted.files, [path.join(root, postprocess.outputs.result)]);
+    assert.ok(posted.steps[0].args.includes('fanuc'));
+    assert.deepEqual(JSON.parse(await readFile(path.join(root, generate.inputs.recipe), 'utf8')), recipe);
 });

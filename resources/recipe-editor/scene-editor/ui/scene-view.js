@@ -44,8 +44,10 @@ export function createSceneView({
         element('import-model').disabled = busy;
         element('measure').disabled = busy;
         element('boolean-apply').disabled = busy || !state.booleanEdit?.tool || !state.booleanEdit?.base;
-        for (const button of element('transform-tools').children) {
-            if ('disabled' in button) button.disabled = busy;
+        for (const id of ['solid-tools', 'transform-tools']) {
+            for (const button of element(id).children) {
+                if ('disabled' in button) button.disabled = busy;
+            }
         }
         const operation = element('run-operation');
         if (operation) operation.disabled = busy;

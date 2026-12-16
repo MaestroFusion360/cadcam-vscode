@@ -1,0 +1,130 @@
+{
+  "id": "stepped-block",
+  "title": {
+    "en": "Stepped block",
+    "ru": "Ступенчатый блок"
+  },
+  "description": {
+    "en": "Stepped block",
+    "ru": "Ступенчатый блок"
+  },
+  "tags": [
+    "scene",
+    "stepped",
+    "block"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 80,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 40,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "step_width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 40,
+      "description": {
+        "en": "Step length",
+        "ru": "Длина ступени"
+      }
+    },
+    "step_height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 20,
+      "description": {
+        "en": "Step total height",
+        "ru": "Полная высота ступени"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "step_width < width",
+      "message": {
+        "en": "Step must be shorter than base.",
+        "ru": "Ступень должна быть короче основания."
+      }
+    },
+    {
+      "expr": "thickness < step_height",
+      "message": {
+        "en": "Step must be higher than base.",
+        "ru": "Ступень должна быть выше основания."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "base",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      },
+      {
+        "name": "step",
+        "primitive": "box",
+        "size": [
+          "${step_width}",
+          "${height}",
+          "${step_height}"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "op": "boolean",
+        "object": "base",
+        "operation": "union",
+        "tool": "step"
+      }
+    ]
+  },
+  "requires": [
+    "box",
+    "boolean"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

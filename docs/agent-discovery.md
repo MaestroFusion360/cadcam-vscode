@@ -1,0 +1,78 @@
+# CAD/CAM agent discovery (0.4.0)
+
+## What the agent can discover
+
+The extension uses VS Code's `contributes.languageModelTools` API; it does not implement its own chat agent or inject a system message into arbitrary chat sessions. See the [VS Code Language Model Tool API](https://code.visualstudio.com/api/extension-guides/ai/tools) and [contribution point reference](https://code.visualstudio.com/api/references/contribution-points#contributes.languageModelTools).
+
+The manifest (`package.json`, `contributes.languageModelTools`, beginning at line 553) declares all five tool IDs, prompt-reference names, tags, `modelDescription`, `inputSchema`, `canBeReferencedInPrompt: true` and `when: isWorkspaceTrusted`. The corresponding model descriptions resolve from `package.nls.json` / `package.nls.ru.json`. These descriptions and schemas are the information VS Code exposes to an agent for tool discovery; tool results are available only after invocation. Whether an individual chat provider forwards every tool or selects a subset is not controlled by this extension.
+
+| Tool ID | Prompt reference | Input schema summary |
+| --- | --- | --- |
+| `cadcam_list_commands` | `#cadcamListCommands` | Optional `workspaceFolder`, legacy `app` / `subcommand`, new `workflow` / `query` / `commandIds` / `recipeFormat` |
+| `cadcam_run_command` | `#cadcamRunCommand` | Required `command`; optional `preset`, `inputs`, `outputs`, `parameters`, `cwd`, `outputDirectory`, `workspaceFolder`, `args`, `subcommand`, `positionals`, `options` |
+| `cadcam_list_templates` | `#cadcamListTemplates` | Optional `query`, `tags`, `category` |
+| `cadcam_get_template` | `#cadcamGetTemplate` | Required `id` |
+| `cadcam_expand_template` | `#cadcamExpandTemplate` | Required `id`, optional `values` |
+
+All five IDs match `onLanguageModelTool` activation events. Implementations are registered by `activate()` in `src/extension.ts` (list/run, lines 736–754) and by `registerTemplateTools()` in `src/templates/tools.ts` (lines 40–42). There is no registration of `docs/template-agent-prompt.md` as instructions, and no runtime code reads it. It was only linked by README and template documentation. Packaging that Markdown file does not install it as system instructions. The relevant workflow guidance is now in the actual localized `modelDescription` values. The optional Markdown instructions have been aligned with those descriptions.
+
+The previous list description directed every engineering request to the full catalog. The previous template instructions also required an extra explicit request for a custom recipe. Those are plausible contributors to the reported behavior, not proven causes of the first DeepSeek session. No model's tool choice is guaranteed.
+
+## Compact catalog calls
+
+- `{ "workflow": "drawing-cam" }`: an existing drawing to CAM/NC. Returns a focused workflow, three exact command schemas, the CAM recipe contract, example requests and milling recipe authoring guidance. Do not combine with other filters. Paths in examples are placeholders, and the FANUC postprocessor is an example.
+- `{ "query": "postprocess" }`: a compact search over extension command IDs, localized names/descriptions and the native command index. Words must all match; it is not a natural-language ranking engine. No detailed schemas.
+- `{ "commandIds": ["generateCamOperations", "postprocess"], "recipeFormat": "camRecipe" }`: exact schemas plus one recipe contract. Native IDs also work, e.g. `minicad.inspect`. Unknown IDs are rejected. At most 16 requested IDs; duplicates are removed.
+- `{ "recipeFormat": "sceneRecipe" }`: one contract only. Allowed contracts are `cadRecipe`, `camRecipe`, `sceneRecipe`. It may also accompany `query` or `commandIds`.
+- `{}`: the original complete response, including usage, examples, all formats, limits, commands, native index and presets. Existing `app` / `subcommand` calls are unchanged; the new filters cannot be combined with them. Workspace presets remain available through the original full catalog.
+
+The implementation in `src/commands.ts` (list, lines 300 onward) uses the same operation definitions and native argument catalog as existing callers, not a duplicate command schema. No new CLI command is introduced. The existing standalone `list` action also accepts the optional filters through the shared implementation.
+
+## Why the original response is large
+
+Measured in a clean workspace without custom scenarios, using the actual `createCommands().list()` implementation and the same `JSON.stringify` / UTF-8 encoding as the language-model tool. No VS Code host or external application is needed to measure this serialization.
+
+| Original top-level field | UTF-8 bytes (EN; value only) |
+| --- | ---: |
+| `formats` | 33,931 |
+| `commands` | 11,212 |
+| `nativeCommands` | 4,741 |
+| `presets` | 3,126 |
+| `usage` | 1,496 |
+| `limits` | 824 |
+| `examples` | 820 |
+
+`formats.cadRecipe` is 16,443 bytes, `formats.sceneRecipe` is 16,811 bytes and `formats.camRecipe` is 635 bytes. Top-level property names and separators account for the remaining bytes.
+
+| Request | EN bytes | RU bytes (bundle translation emulation) |
+| --- | ---: | ---: |
+| Full catalog `{}` | 56,234 | 61,787 |
+| `workflow: drawing-cam` | 4,786 | 5,773 |
+| `query: postprocess` | 293 | 400 |
+| Two command schemas + CAM contract | 1,770 | 2,086 |
+
+The EN unfiltered response was compared byte-for-byte with the original supplied archive and is identical. The workflow response is about 91.5% smaller. These are serialized byte counts, not model tokens. Custom presets, locale and host tool wrapping can change the observed total.
+
+## Expected route for a natural request
+
+Example user input: `Подготовь обработку по приложенному DXF и выведи программу Fanuc`.
+
+1. The intended first tool call is `cadcam_list_commands` with `workflow: drawing-cam`.
+2. Use `cadcam_run_command` with `command: minicad.inspect`, `options: { source: <actual drawing>, geometry: true, json: true }`. The native schema in `native-commands.json` documents the geometry switch; `src/minicad/selection.ts:40` already uses it for interactive drawing inspection. `inspectDrawing` without this switch is left unchanged for legacy calls. This explicit native inspection uses the registered extension tool and scoped executor, not a shell, and does not require writing a report file. Its structured report contains `contour_details` when supported by the installed CLI.
+3. Select actual entity handles from the complete contour groups. Use a matching template only if its source geometry/layers fit; otherwise plan a custom version 1 recipe. Confirm missing machining values and file paths. Save the recipe through an authorized workspace editor after confirmation.
+4. Invoke `generateCamOperations` with `inputs.source`, `inputs.recipe`, and `outputs.result` (`.cnc`). On success, invoke `postprocess` with the resulting CNC file, `parameters.postprocessor: fanuc` and `outputs.result` (`.nc`). The command schemas include the postprocessor choices, so a native help request is not needed for this route.
+
+The existing `confirmRun()` (`src/extension.ts:517`, call at line 667) and `planJob()` / scoped path checks (`src/workflow.ts`) remain unchanged. The tool still requires confirmation before executing jobs. Recipe-file editing uses the agent's authorized workspace editor; its pre-write approval is guidance, not a new file-writing API or security mechanism. Native report text is still bounded at 64 KiB by `src/agentResult.ts`; if a large inspection report is truncated or missing fields, do not guess missing handles. A saved complete detailed inspection report is not introduced by this change. Milling authoring hints are based on `src/minicad/camRecipe.ts` and existing recipes, not a complete native CAM schema.
+
+## Validation performed in the provided environment
+
+- Targeted catalog/metadata tests in `test/catalog.test.cjs` passed; they cover legacy responses, native expansions, exact filters, compact search, validation of invalid filters and both locales' manifest metadata.
+- The new test in `test/workflow.test.cjs` exercises the workflow's example requests through the existing restricted executor with a **fake CLI**. It verifies the exact native inspection flags, a handle returned in a mock report, generation and postprocessing request fields, and the reported paths `part-cam-recipe.json`, `part.cnc`, `part.nc`. The recipe fixture is not a production machining program; the fake CNC/NC outputs are not real MiniCAD output. The first call was explicitly chosen by the test, not by a language model.
+- Direct execution of `test/catalog.test.cjs` and `test/workflow.test.cjs` after transpilation with the locally installed TypeScript: 45 passed, 1 skipped, 0 failed. This is not a full build or a strict typecheck. A VS Code host test was added in `test/vscode.cjs` to inspect registered metadata before the first LM tool call and exercise the compact catalog; it has not been run here.
+- `npm ci --offline`: failed (`ENOTCACHED`). A registry fetch attempt also encountered `EAI_AGAIN`. Dependencies in the supplied lockfile are unchanged.
+- `npm run format:check`: exit 127, `prettier` not found.
+- `npm run check`: exit 127, `eslint` not found.
+- `npm test`: exit 2, Webview TypeScript compilation could not resolve `three` / related declarations and other missing dependencies. The full test suite did not start.
+- `npm run package`: exit 127, `vsce` not found; no VSIX was produced.
+
+The original DXF from the DeepSeek report, a runnable MiniCAD CLI and an independent authenticated VS Code chat agent are not available here. No real machining calculation or independent agent selection is claimed. To verify automatic selection, start a fresh Agent-mode conversation with extension tools enabled, attach the original DXF and use the exact natural-language request above without hints. Record actual first tool call, subsequent calls, raw catalog payload bytes, confirmation decisions, and output file paths/status. Repeat with a fresh session for each model. A metadata or fake-CLI test cannot establish that a model will choose the correct tool by itself.

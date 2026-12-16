@@ -29,6 +29,7 @@ import { RunReplay, repeatInvocation } from './runHistory';
 import { savePendingScenario } from './scenarioEditor';
 import { createRecipeEditor } from './recipeEditor';
 import { openSceneInspector } from './recipeEditor/scene';
+import { registerTemplateTools } from './templates/tools';
 
 let output: vscode.OutputChannel;
 let engineeringPreview: EngineeringPreview;
@@ -553,6 +554,7 @@ export function deactivate() {
 
 export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
+    registerTemplateTools(context, requireTrust);
     output = vscode.window.createOutputChannel('CAD/CAM');
     engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
     const workers = new SceneWorkers();

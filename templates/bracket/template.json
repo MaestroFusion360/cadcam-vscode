@@ -1,0 +1,211 @@
+{
+  "id": "bracket",
+  "title": {
+    "en": "Original four-hole bracket",
+    "ru": "Исходная пластина с четырьмя отверстиями"
+  },
+  "description": {
+    "en": "Original four-hole bracket",
+    "ru": "Исходная пластина с четырьмя отверстиями"
+  },
+  "tags": [
+    "scene",
+    "bracket"
+  ],
+  "category": "scene",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 60,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 12,
+      "description": {
+        "en": "Thickness",
+        "ru": "Толщина"
+      }
+    },
+    "hole_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 5,
+      "description": {
+        "en": "Hole radius",
+        "ru": "Радиус отверстия"
+      }
+    },
+    "edge_offset": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 15,
+      "description": {
+        "en": "Edge offset",
+        "ru": "Отступ от края"
+      }
+    },
+    "below": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Cutter extension below",
+        "ru": "Вылет резца снизу"
+      }
+    },
+    "above": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 8,
+      "description": {
+        "en": "Cutter extension above",
+        "ru": "Вылет резца сверху"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "hole_radius < edge_offset",
+      "message": {
+        "en": "Hole must stay inside the edge.",
+        "ru": "Отверстие должно оставаться внутри края."
+      }
+    },
+    {
+      "expr": "2*(edge_offset+hole_radius) < min(width,height)",
+      "message": {
+        "en": "Opposite holes must not overlap.",
+        "ru": "Противоположные отверстия не должны пересекаться."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "objects": [
+      {
+        "name": "plate",
+        "primitive": "box",
+        "size": [
+          "${width}",
+          "${height}",
+          "${thickness}"
+        ]
+      },
+      {
+        "name": "hole1",
+        "primitive": "cylinder",
+        "radius": "${hole_radius}",
+        "height": "${thickness+below+above}",
+        "transform": {
+          "translate": [
+            "${edge_offset}",
+            "${edge_offset}",
+            "${-below}"
+          ]
+        }
+      },
+      {
+        "name": "hole2",
+        "primitive": "cylinder",
+        "radius": "${hole_radius}",
+        "height": "${thickness+below+above}",
+        "transform": {
+          "translate": [
+            "${width-edge_offset}",
+            "${edge_offset}",
+            "${-below}"
+          ]
+        }
+      },
+      {
+        "name": "hole3",
+        "primitive": "cylinder",
+        "radius": "${hole_radius}",
+        "height": "${thickness+below+above}",
+        "transform": {
+          "translate": [
+            "${edge_offset}",
+            "${height-edge_offset}",
+            "${-below}"
+          ]
+        }
+      },
+      {
+        "name": "hole4",
+        "primitive": "cylinder",
+        "radius": "${hole_radius}",
+        "height": "${thickness+below+above}",
+        "transform": {
+          "translate": [
+            "${width-edge_offset}",
+            "${height-edge_offset}",
+            "${-below}"
+          ]
+        }
+      },
+      {
+        "name": "cut1",
+        "boolean": "cut",
+        "base": "plate",
+        "tool": "hole1"
+      },
+      {
+        "name": "cut2",
+        "boolean": "cut",
+        "base": "cut1",
+        "tool": "hole2"
+      },
+      {
+        "name": "cut3",
+        "boolean": "cut",
+        "base": "cut2",
+        "tool": "hole3"
+      },
+      {
+        "name": "part",
+        "boolean": "cut",
+        "base": "cut3",
+        "tool": "hole4"
+      }
+    ]
+  },
+  "requires": [
+    "box",
+    "cylinder",
+    "cut"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

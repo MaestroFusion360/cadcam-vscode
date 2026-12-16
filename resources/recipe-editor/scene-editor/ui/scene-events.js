@@ -3,7 +3,7 @@
 /** @import { Label } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element, inputField } from '../../js/core/dom.js';
-import { setTab } from './tabs.js';
+import { bindTabs } from './tabs.js';
 
 // Wires every scene-editor DOM control, including the shared keyboard map.
 /**
@@ -39,9 +39,7 @@ export function bindSceneEvents({
     persistDraft,
     clearCanvasPicking,
 }) {
-    for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-tab]'))) {
-        button.addEventListener('click', () => setTab(state, button.dataset.tab));
-    }
+    bindTabs(state);
     if (state.inspecting) {
         element('zoom-fit').addEventListener('click', threeView.fit3d);
         element('save-report').addEventListener('click', actions.save);
@@ -121,6 +119,11 @@ export function bindSceneEvents({
 
     function onKeyDown(event) {
         if (element('measurement-dialog').open) return;
+        if (event.key === 'Tab') {
+            const confirm = element('confirm');
+            if (!confirm.hidden) dialogs.trapFocus(confirm.querySelector('.modal-card'), event);
+            return;
+        }
         if (state.fileRequest || state.applyRequest) {
             event.preventDefault();
             return;
@@ -131,11 +134,6 @@ export function bindSceneEvents({
             else if (state.canvasPick) clearCanvasPicking();
             else if (state.booleanEdit) booleanPanel.closeBoolean();
             else view.select(-1);
-            return;
-        }
-        if (event.key === 'Tab') {
-            const confirm = element('confirm');
-            if (!confirm.hidden) dialogs.trapFocus(confirm.querySelector('.modal-card'), event);
             return;
         }
         if (!element('confirm').hidden) return;

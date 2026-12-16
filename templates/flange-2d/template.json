@@ -1,0 +1,156 @@
+{
+  "id": "flange-2d",
+  "title": {
+    "en": "Flange with circular bolt hole pattern",
+    "ru": "Фланец с круговым массивом крепёжных отверстий"
+  },
+  "description": {
+    "en": "Flange with circular bolt hole pattern",
+    "ru": "Фланец с круговым массивом крепёжных отверстий"
+  },
+  "tags": [
+    "cad",
+    "flange",
+    "2d"
+  ],
+  "category": "cad",
+  "units": "mm",
+  "parameters": {
+    "outer_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Outer radius",
+        "ru": "Наружный радиус"
+      }
+    },
+    "bore_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 15,
+      "description": {
+        "en": "Bore radius",
+        "ru": "Радиус центрального отверстия"
+      }
+    },
+    "pitch_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 35,
+      "description": {
+        "en": "Pitch circle radius",
+        "ru": "Радиус окружности центров"
+      }
+    },
+    "bolt_radius": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 4,
+      "description": {
+        "en": "Bolt-hole radius",
+        "ru": "Радиус крепёжного отверстия"
+      }
+    },
+    "bolt_count": {
+      "type": "integer",
+      "unit": "",
+      "min": 2,
+      "max": 360,
+      "default": 4,
+      "description": {
+        "en": "Bolt hole count",
+        "ru": "Количество крепёжных отверстий"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "pitch_radius+bolt_radius < outer_radius",
+      "message": {
+        "en": "Bolt holes must stay inside the flange.",
+        "ru": "Крепёжные отверстия должны оставаться внутри фланца."
+      }
+    },
+    {
+      "expr": "bore_radius+bolt_radius < pitch_radius",
+      "message": {
+        "en": "Bolt holes must clear the bore.",
+        "ru": "Крепёжные отверстия не должны пересекать центральное."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "layer",
+        "name": "BORE",
+        "color": 3
+      },
+      {
+        "op": "layer",
+        "name": "HOLES",
+        "color": 4
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          0
+        ],
+        "radius": "${outer_radius}",
+        "layer": "OUTLINE"
+      },
+      {
+        "op": "circle",
+        "center": [
+          0,
+          0
+        ],
+        "radius": "${bore_radius}",
+        "layer": "BORE"
+      },
+      {
+        "op": "array",
+        "kind": "circular",
+        "seed": {
+          "op": "circle",
+          "center": [
+            "${pitch_radius}",
+            0
+          ],
+          "radius": "${bolt_radius}",
+          "layer": "HOLES"
+        },
+        "count": "${bolt_count}",
+        "sweep": 360,
+        "pivot": [
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "requires": [
+    "layer",
+    "circle"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

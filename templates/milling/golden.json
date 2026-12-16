@@ -1,0 +1,62 @@
+{
+  "parameters": {
+    "width": 70,
+    "height": 50,
+    "stock_thickness": 8,
+    "margin": 5,
+    "diameter": 4,
+    "speed": 6000,
+    "feed": 400,
+    "plunge": 100,
+    "bottom": 2
+  },
+  "example": "examples/milling.json",
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O1001",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "stock": [
+        -5,
+        75,
+        -5,
+        55,
+        -8,
+        0
+      ]
+    },
+    "tools": {
+      "endMill": {
+        "tool": 1,
+        "diameter": 4,
+        "speed": 6000,
+        "feed": 400,
+        "plunge": 100
+      }
+    },
+    "operations": [
+      {
+        "kind": "contour",
+        "name": "Outside",
+        "tool": "endMill",
+        "select": {
+          "layers": [
+            "OUTLINE"
+          ]
+        },
+        "parameters": {
+          "bottom": -2,
+          "side": "outside",
+          "lead_enabled": false
+        }
+      }
+    ]
+  },
+  "stats": {
+    "cam_count": 1,
+    "entity_count": 2
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

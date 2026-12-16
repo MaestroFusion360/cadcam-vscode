@@ -1,0 +1,57 @@
+{
+  "parameters": {
+    "width": 70,
+    "height": 50
+  },
+  "example": "examples/drawing.json",
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          70,
+          50
+        ],
+        "layer": "OUTLINE"
+      }
+    ]
+  },
+  "stats": {
+    "bounds": [
+      0,
+      0,
+      70,
+      50
+    ],
+    "entity_count": 1,
+    "geometry_types": {
+      "LWPOLYLINE": 1
+    },
+    "contours": {
+      "open": 0,
+      "closed": 1
+    },
+    "layers": [
+      {
+        "name": "OUTLINE",
+        "count": 1,
+        "types": {
+          "LWPOLYLINE": 1
+        }
+      }
+    ],
+    "problems": []
+  },
+  "stl_sha256": null,
+  "nativeValidation": "passed"
+}

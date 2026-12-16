@@ -1,15 +1,15 @@
 .command {
     display: flex;
-    gap: 7px;
+    gap: 8px;
     align-items: center;
-    padding: 5px 8px;
+    padding: 4px 8px;
     border-top: 1px solid var(--recipe-border);
     background: #292f37;
 }
 
 .command input {
     width: 170px;
-    padding: 5px;
+    padding: 4px;
 }
 
 .command strong {
@@ -46,7 +46,7 @@
 
 .status {
     margin: 0;
-    padding: 5px 10px;
+    padding: 4px 10px;
     min-height: 24px;
     max-height: 88px;
     overflow: auto;
@@ -72,7 +72,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 9px;
+    gap: 8px;
     background: color-mix(in srgb, var(--recipe-surface) 92%, transparent);
     color: var(--recipe-muted);
     font-size: 12px;

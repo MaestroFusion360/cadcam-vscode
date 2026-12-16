@@ -1,0 +1,72 @@
+{
+  "id": "drawing",
+  "title": {
+    "en": "Rectangle drawing",
+    "ru": "Прямоугольный чертёж"
+  },
+  "description": {
+    "en": "Rectangle drawing",
+    "ru": "Прямоугольный чертёж"
+  },
+  "tags": [
+    "cad",
+    "drawing"
+  ],
+  "category": "cad",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 70,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    }
+  },
+  "constraints": [],
+  "recipe": {
+    "version": 1,
+    "actions": [
+      {
+        "op": "layer",
+        "name": "OUTLINE",
+        "color": 7
+      },
+      {
+        "op": "rectangle",
+        "start": [
+          0,
+          0
+        ],
+        "end": [
+          "${width}",
+          "${height}"
+        ],
+        "layer": "OUTLINE"
+      }
+    ]
+  },
+  "requires": [
+    "layer",
+    "rectangle"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  }
+}

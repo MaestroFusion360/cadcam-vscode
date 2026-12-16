@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 72.249 72.249" role="img" aria-label="Обозначение базы A">
+    <title>Обозначение базы A</title>
+    <rect x="19.6" y="7.8" width="33" height="33" fill="none" stroke="#3b82f6" stroke-width="3.0"/>
+<text x="36.1" y="33.7" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="500" text-anchor="middle" fill="#dddddd">A</text>
+<path d="M36.1 40.8 V48.9" fill="none" stroke="#3b82f6" stroke-width="3.0" stroke-linecap="square"/>
+<path d="M36.1 48.7 L25.7 63.2 H46.5 Z" fill="#3b82f6"/>
+  </svg>

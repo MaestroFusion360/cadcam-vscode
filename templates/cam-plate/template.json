@@ -1,0 +1,403 @@
+{
+  "id": "cam-plate",
+  "title": {
+    "en": "Plate machining",
+    "ru": "Обработка пластины"
+  },
+  "description": {
+    "en": "Plate machining",
+    "ru": "Обработка пластины"
+  },
+  "tags": [
+    "cam",
+    "plate"
+  ],
+  "category": "cam",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 200,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 100,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "stock_thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 10,
+      "description": {
+        "en": "Stock thickness",
+        "ru": "Толщина заготовки"
+      }
+    },
+    "margin": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 1000,
+      "default": 5,
+      "description": {
+        "en": "Stock margin",
+        "ru": "Припуск заготовки"
+      }
+    },
+    "endmill_diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 4,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "endmill_speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 6000,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "endmill_feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 500,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "endmill_plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 120,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "drill10_diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 10,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "drill10_speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 1200,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "drill10_feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 120,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "drill10_plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 60,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "drill6_diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 6,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "drill6_speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 1800,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "drill6_feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 150,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "drill6_plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 60,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "drilling_1_bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 12,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    },
+    "drilling_1_peck_depth": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 2,
+      "description": {
+        "en": "Peck depth",
+        "ru": "Глубина шага сверления"
+      }
+    },
+    "drilling_2_bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 12,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    },
+    "pocket_3_bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 3,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    },
+    "pocket_3_stepover": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 1.5,
+      "description": {
+        "en": "Stepover",
+        "ru": "Шаг фрезерования"
+      }
+    },
+    "contour_4_bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 3,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "pocket_3_bottom <= stock_thickness",
+      "message": {
+        "en": "Milling depth must not exceed stock thickness.",
+        "ru": "Глубина фрезерования не должна превышать толщину заготовки."
+      }
+    },
+    {
+      "expr": "pocket_3_stepover <= endmill_diameter",
+      "message": {
+        "en": "Stepover must not exceed tool diameter.",
+        "ru": "Шаг не должен превышать диаметр инструмента."
+      }
+    },
+    {
+      "expr": "contour_4_bottom <= stock_thickness",
+      "message": {
+        "en": "Milling depth must not exceed stock thickness.",
+        "ru": "Глубина фрезерования не должна превышать толщину заготовки."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O2003",
+      "comment": "Plate contour, pocket and drilling",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "postprocessor": "fanuc",
+      "stock": [
+        "${-margin}",
+        "${width+margin}",
+        "${-margin}",
+        "${height+margin}",
+        "${-stock_thickness}",
+        0
+      ]
+    },
+    "tools": {
+      "endmill": {
+        "tool": 1,
+        "diameter": "${endmill_diameter}",
+        "speed": "${endmill_speed}",
+        "feed": "${endmill_feed}",
+        "plunge": "${endmill_plunge}"
+      },
+      "drill10": {
+        "tool": 2,
+        "diameter": "${drill10_diameter}",
+        "speed": "${drill10_speed}",
+        "feed": "${drill10_feed}",
+        "plunge": "${drill10_plunge}"
+      },
+      "drill6": {
+        "tool": 3,
+        "diameter": "${drill6_diameter}",
+        "speed": "${drill6_speed}",
+        "feed": "${drill6_feed}",
+        "plunge": "${drill6_plunge}"
+      }
+    },
+    "operations": [
+      {
+        "kind": "drilling",
+        "name": "Holes 10 mm",
+        "tool": "drill10",
+        "select": {
+          "layers": [
+            "HOLES10"
+          ]
+        },
+        "parameters": {
+          "cycle": "G83",
+          "peck_depth": "${drilling_1_peck_depth}",
+          "bottom": "${-drilling_1_bottom}"
+        }
+      },
+      {
+        "kind": "drilling",
+        "name": "Holes 6 mm",
+        "tool": "drill6",
+        "select": {
+          "layers": [
+            "HOLES6"
+          ]
+        },
+        "parameters": {
+          "cycle": "G81",
+          "bottom": "${-drilling_2_bottom}"
+        }
+      },
+      {
+        "kind": "pocket",
+        "name": "Main pocket",
+        "tool": "endmill",
+        "select": {
+          "layers": [
+            "POCKET"
+          ]
+        },
+        "parameters": {
+          "bottom": "${-pocket_3_bottom}",
+          "stepover": "${pocket_3_stepover}"
+        }
+      },
+      {
+        "kind": "contour",
+        "name": "Outside",
+        "tool": "endmill",
+        "select": {
+          "layers": [
+            "OUTLINE"
+          ]
+        },
+        "parameters": {
+          "bottom": "${-contour_4_bottom}",
+          "side": "outside",
+          "lead_enabled": false
+        }
+      }
+    ]
+  },
+  "requires": [
+    "drilling",
+    "pocket",
+    "contour"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  },
+  "source": {
+    "template": "plate",
+    "layers": [
+      "HOLES10",
+      "HOLES6",
+      "POCKET",
+      "OUTLINE"
+    ]
+  }
+}

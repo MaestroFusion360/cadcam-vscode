@@ -1,0 +1,182 @@
+{
+  "id": "milling",
+  "title": {
+    "en": "Outside contour",
+    "ru": "Наружный контур"
+  },
+  "description": {
+    "en": "Outside contour",
+    "ru": "Наружный контур"
+  },
+  "tags": [
+    "cam",
+    "milling"
+  ],
+  "category": "cam",
+  "units": "mm",
+  "parameters": {
+    "width": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 70,
+      "description": {
+        "en": "Length X",
+        "ru": "Длина X"
+      }
+    },
+    "height": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 50,
+      "description": {
+        "en": "Width Y",
+        "ru": "Ширина Y"
+      }
+    },
+    "stock_thickness": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 8,
+      "description": {
+        "en": "Stock thickness",
+        "ru": "Толщина заготовки"
+      }
+    },
+    "margin": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0,
+      "max": 1000,
+      "default": 5,
+      "description": {
+        "en": "Stock margin",
+        "ru": "Припуск заготовки"
+      }
+    },
+    "diameter": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 1000,
+      "default": 4,
+      "description": {
+        "en": "Tool diameter",
+        "ru": "Диаметр инструмента"
+      }
+    },
+    "speed": {
+      "type": "number",
+      "unit": "rpm",
+      "min": 0.001,
+      "max": 100000,
+      "default": 6000,
+      "description": {
+        "en": "Spindle speed",
+        "ru": "Частота вращения"
+      }
+    },
+    "feed": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 400,
+      "description": {
+        "en": "Feed",
+        "ru": "Подача"
+      }
+    },
+    "plunge": {
+      "type": "number",
+      "unit": "mm/min",
+      "min": 0.001,
+      "max": 100000,
+      "default": 100,
+      "description": {
+        "en": "Plunge feed",
+        "ru": "Подача врезания"
+      }
+    },
+    "bottom": {
+      "type": "number",
+      "unit": "mm",
+      "min": 0.001,
+      "max": 10000,
+      "default": 2,
+      "description": {
+        "en": "Machining depth",
+        "ru": "Глубина обработки"
+      }
+    }
+  },
+  "constraints": [
+    {
+      "expr": "bottom <= stock_thickness",
+      "message": {
+        "en": "Milling depth must not exceed stock thickness.",
+        "ru": "Глубина фрезерования не должна превышать толщину заготовки."
+      }
+    }
+  ],
+  "recipe": {
+    "version": 1,
+    "setup": {
+      "name": "O1001",
+      "wcs": "G54",
+      "lcs": "wcs",
+      "stock": [
+        "${-margin}",
+        "${width+margin}",
+        "${-margin}",
+        "${height+margin}",
+        "${-stock_thickness}",
+        0
+      ]
+    },
+    "tools": {
+      "endMill": {
+        "tool": 1,
+        "diameter": "${diameter}",
+        "speed": "${speed}",
+        "feed": "${feed}",
+        "plunge": "${plunge}"
+      }
+    },
+    "operations": [
+      {
+        "kind": "contour",
+        "name": "Outside",
+        "tool": "endMill",
+        "select": {
+          "layers": [
+            "OUTLINE"
+          ]
+        },
+        "parameters": {
+          "bottom": "${-bottom}",
+          "side": "outside",
+          "lead_enabled": false
+        }
+      }
+    ]
+  },
+  "requires": [
+    "contour"
+  ],
+  "notes": {
+    "en": "Geometry only. Verify strength, clearances, tooling and cutting conditions separately. Native validation is required.",
+    "ru": "Только геометрия. Прочность, зазоры, инструмент и режимы резания проверяются отдельно. Необходима проверка в MiniCAD."
+  },
+  "source": {
+    "template": "drawing",
+    "layers": [
+      "OUTLINE"
+    ]
+  }
+}

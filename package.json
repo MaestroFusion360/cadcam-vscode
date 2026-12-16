@@ -2,8 +2,8 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.3.9",
-  "icon": "resources/logo.png",
+  "version": "0.4.0",
+  "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
   "repository": {
@@ -30,7 +30,10 @@
     "onStartupFinished",
     "onFileSystem:cadcam-scenario",
     "onLanguageModelTool:cadcam_list_commands",
-    "onLanguageModelTool:cadcam_run_command"
+    "onLanguageModelTool:cadcam_run_command",
+    "onLanguageModelTool:cadcam_list_templates",
+    "onLanguageModelTool:cadcam_get_template",
+    "onLanguageModelTool:cadcam_expand_template"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -40,7 +43,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "build": "npm ci && npm run package",
+    "build": "npm run package",
     "check": "npm run lint && npm run format:check && npm run compile",
     "compile": "npm run typecheck:webview && tsc -p . && node scripts/prepare-preview.cjs",
     "typecheck:webview": "tsc -p resources/recipe-editor/tsconfig.json",
@@ -48,7 +51,7 @@
     "format:check": "prettier --check src test scripts/prepare-preview.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
     "lint": "eslint src test scripts/prepare-preview.cjs resources/recipe-editor --max-warnings 0",
     "lint:fix": "eslint src test scripts/prepare-preview.cjs resources/recipe-editor --fix",
-    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs test/drawingPort.test.cjs test/drawingRender.test.cjs test/drawingVscode.test.cjs test/drawingLocalization.test.cjs test/sceneEditor.test.cjs",
+    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs test/drawingPort.test.cjs test/drawingRender.test.cjs test/drawingVscode.test.cjs test/drawingLocalization.test.cjs test/sceneEditor.test.cjs test/templates.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "npm run compile"
@@ -133,7 +136,7 @@
         {
           "id": "cadcam-sidebar",
           "title": "%view.cadcam.title%",
-          "icon": "resources/cube.svg"
+          "icon": "resources/assets/cube.svg"
         }
       ]
     },
@@ -143,19 +146,19 @@
           "id": "cadcam-sidebar-commands",
           "type": "webview",
           "name": "%view.commands.name%",
-          "icon": "resources/cube.svg",
+          "icon": "resources/assets/cube.svg",
           "visibility": "visible"
         },
         {
           "id": "cadcam-sidebar-history",
           "name": "%view.history.name%",
-          "icon": "resources/cube.svg",
+          "icon": "resources/assets/cube.svg",
           "visibility": "visible"
         },
         {
           "id": "cadcam-sidebar-recipes",
           "name": "%view.scenarios.name%",
-          "icon": "resources/cube.svg",
+          "icon": "resources/assets/cube.svg",
           "visibility": "visible"
         }
       ]
@@ -554,7 +557,11 @@
           "cadcam",
           "minicad",
           "egp",
-          "cnc"
+          "cnc",
+          "dxf",
+          "machining",
+          "fanuc",
+          "gcode"
         ],
         "toolReferenceName": "cadcamListCommands",
         "displayName": "%tool.list.name%",
@@ -565,6 +572,37 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "workflow": {
+              "type": "string",
+              "enum": [
+                "drawing-cam"
+              ],
+              "description": "%tool.list.workflow%"
+            },
+            "query": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "%tool.list.query%"
+            },
+            "commandIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "string"
+              },
+              "description": "%tool.list.commandIds%"
+            },
+            "recipeFormat": {
+              "type": "string",
+              "enum": [
+                "cadRecipe",
+                "camRecipe",
+                "sceneRecipe"
+              ],
+              "description": "%tool.list.recipeFormat%"
+            },
             "workspaceFolder": {
               "type": "string",
               "description": "%tool.workspaceFolder%"
@@ -596,7 +634,11 @@
           "cadcam",
           "minicad",
           "egp",
-          "cnc"
+          "cnc",
+          "dxf",
+          "machining",
+          "fanuc",
+          "gcode"
         ],
         "toolReferenceName": "cadcamRunCommand",
         "displayName": "%tool.run.name%",
@@ -698,6 +740,124 @@
           },
           "required": [
             "command"
+          ],
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_list_templates",
+        "tags": [
+          "cadcam",
+          "minicad",
+          "template",
+          "cad",
+          "drawing",
+          "3d",
+          "cam"
+        ],
+        "toolReferenceName": "cadcamListTemplates",
+        "displayName": "%tool.templates.list.name%",
+        "userDescription": "%tool.templates.list.user%",
+        "modelDescription": "%tool.templates.list.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "cad",
+                "scene",
+                "cam"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_get_template",
+        "tags": [
+          "cadcam",
+          "minicad",
+          "template",
+          "cad",
+          "drawing",
+          "3d",
+          "cam"
+        ],
+        "toolReferenceName": "cadcamGetTemplate",
+        "displayName": "%tool.templates.get.name%",
+        "userDescription": "%tool.templates.get.user%",
+        "modelDescription": "%tool.templates.get.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_expand_template",
+        "tags": [
+          "cadcam",
+          "minicad",
+          "template",
+          "cad",
+          "drawing",
+          "3d",
+          "cam"
+        ],
+        "toolReferenceName": "cadcamExpandTemplate",
+        "displayName": "%tool.templates.expand.name%",
+        "userDescription": "%tool.templates.expand.user%",
+        "modelDescription": "%tool.templates.expand.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "boolean",
+                  "string"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id"
           ],
           "additionalProperties": {
             "not": {}

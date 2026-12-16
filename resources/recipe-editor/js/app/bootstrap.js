@@ -1,5 +1,6 @@
 // @ts-check
 import { createWebviewBridge } from '../core/webview.js';
+import { bindFocusTooltips } from '../ui/focus-tooltips.js';
 
 const start = {
     drawing: async () => {
@@ -19,4 +20,7 @@ const start = {
 };
 
 const editor = document.body.dataset.editor;
-if (editor === 'drawing' || editor === 'scene') await start[editor]();
+if (editor === 'drawing' || editor === 'scene') {
+    bindFocusTooltips();
+    await start[editor]();
+}
