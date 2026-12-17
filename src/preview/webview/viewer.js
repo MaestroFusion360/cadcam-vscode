@@ -185,6 +185,10 @@ function load() {
 }
 
 window.addEventListener('message', async ({ data: result }) => {
+    if (result?.type === 'reload') {
+        load();
+        return;
+    }
     if (result?.type === 'select') {
         selection.start(result, viewer);
         return;
@@ -248,7 +252,7 @@ window.addEventListener('message', async ({ data: result }) => {
             }
             const { traceViewer } = await import('./geometry.js');
             signal.throwIfAborted();
-            viewer = traceViewer(viewport, trace, 'xy', rapid.checked);
+            viewer = traceViewer(viewport, trace, 'xy', rapid.checked, false, savedView('camera'));
             showTraceControls(viewer.motionCount);
             setViewControls(true);
             if (!sourceLinesRequested) {
@@ -280,6 +284,8 @@ window.addEventListener('message', async ({ data: result }) => {
                 drawingArchive === 'true' ? result.project : data,
                 signal,
                 document.body.dataset.sourceName,
+                savedView('drawingCamera'),
+                savedView('camera'),
             );
             if (signal.aborted) return drawing.dispose();
             viewer = drawing;

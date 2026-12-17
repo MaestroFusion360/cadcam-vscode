@@ -80,7 +80,7 @@ export function createSceneBridge({
             for (const id of ['history-tools', 'apply']) element(id).hidden = true;
             element('inspection-source').textContent = data.source;
             element('inspection-source').hidden = false;
-            element('save-report').hidden = false;
+            element('save-report').hidden = data.live === true;
             element('cancel').textContent = L('Close');
         } else {
             initOperationPanel();
@@ -97,7 +97,8 @@ export function createSceneBridge({
             status(L('Restored unsaved changes.'), 'ok');
             nativePreview.refreshIfNeeded();
         }
-        void threeView.setup3d();
+        const setup = threeView.setup3d();
+        if (data.liveFrame !== undefined) void setup.then(() => rendered(data.liveFrame));
     }
 
     /**
@@ -142,6 +143,12 @@ export function createSceneBridge({
         return request.snapshot === documentSnapshot(state) && request.base === state.recipeBase;
     }
 
+    /** @param {number | undefined} id */
+    const rendered = (id) => {
+        if (id !== undefined)
+            requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'live-rendered', id })));
+    };
+
     /**
      * @param {import("../../js/core/messages.js").SceneHostMessage} data
      */
@@ -155,12 +162,25 @@ export function createSceneBridge({
         }
         if (state.loading) return;
         switch (data.type) {
+            case 'live-error':
+                status(data.message, 'error');
+                break;
             case 'inspection-preview':
                 if (!state.inspecting) break;
                 if (data.error) status(String(data.error), 'error');
                 else {
+                    const first = !state.nativePreview;
+                    if (data.liveStep !== undefined && data.report) {
+                        state.inspectionReport = data.report;
+                        state.objects = data.report.objects ?? [];
+                        element('json').value = JSON.stringify(data.report, null, 2);
+                        model.setSelection(state.objects.length ? 0 : -1);
+                        view.renderAll();
+                        status(data.liveStep);
+                    }
                     state.nativePreview = data;
-                    threeView.sync3d(true);
+                    threeView.sync3d(data.liveStep === undefined || first);
+                    rendered(data.liveFrame);
                     if (!data.meshes?.length) status(L('No visible bodies in the MiniCAD result.'));
                 }
                 break;

@@ -76,3 +76,31 @@ The existing `confirmRun()` (`src/extension.ts:517`, call at line 667) and `plan
 - `npm run package`: exit 127, `vsce` not found; no VSIX was produced.
 
 The original DXF from the DeepSeek report, a runnable MiniCAD CLI and an independent authenticated VS Code chat agent are not available here. No real machining calculation or independent agent selection is claimed. To verify automatic selection, start a fresh Agent-mode conversation with extension tools enabled, attach the original DXF and use the exact natural-language request above without hints. Record actual first tool call, subsequent calls, raw catalog payload bytes, confirmation decisions, and output file paths/status. Repeat with a fresh session for each model. A metadata or fake-CLI test cannot establish that a model will choose the correct tool by itself.
+
+### Visible execution
+
+`cadcamRunCommand` now opens completed engineering files (DXF/DWG, STEP/STL,
+CNC, NC, PDF and SVG) in their existing VS Code viewers. For headless operation
+set `openPreview: false`. Successful workflow steps publish their outputs before
+starting the next step. Existing engineering preview tabs are refreshed rather
+than duplicated. The normal workflow confirmation and workspace restrictions
+still apply; preview errors are warnings, not machining command failures.
+
+For a user request to watch a drawing or solid being constructed, pass
+`previewSteps: true` to the `createDrawing` or `create3DModel` command. The
+extension displays native recipe prefixes in a separate read-only recipe
+inspector and waits for each webview frame acknowledgement. It does not modify
+an open editable document or its undo history. Scene previews use the shared
+persistent MiniCAD 3D worker (with the existing CLI fallback). Drawing previews
+use temporary DXF files via the ordinary CLI. This is additional computation,
+not native CLI streaming, so enable it only when requested. The original full
+recipe still runs through the normal workflow and writes the actual result.
+Closing the playback panel stops optional previewing; cancelling the LM call
+or the VS Code progress notification cancels the command. No artificial delays
+are inserted. This mode does not support incremental CAM calculation inside a
+single native command; finished CAM outputs are opened after the job.
+
+Live progress is reported through the VS Code notification and CAD/CAM Output
+channel. The existing LM invocation/result contract remains unchanged; a
+registered LM tool cannot stream arbitrary chat messages through the stable
+VS Code 1.100 API.

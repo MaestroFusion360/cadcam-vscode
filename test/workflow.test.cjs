@@ -1403,3 +1403,85 @@ test('drawing-cam discovery examples run through the existing restricted command
     assert.ok(posted.steps[0].args.includes('fanuc'));
     assert.deepEqual(JSON.parse(await readFile(path.join(root, generate.inputs.recipe), 'utf8')), recipe);
 });
+
+test('workflow observer receives completed files before the next job, not failed outputs', async (t) => {
+    const { root, settings } = await workspace(t);
+    const first = path.join(root, 'first.dxf');
+    const second = path.join(root, 'second.dxf');
+    const events = [];
+    const jobs = [
+        rawJob('minicad', ['cad', 'apply', '--new', '--recipe', path.join(root, 'recipe.json'), '-o', first], settings),
+        rawJob(
+            'minicad',
+            ['cad', 'apply', '--new', '--recipe', path.join(root, 'recipe.json'), '-o', second],
+            settings,
+        ),
+    ];
+    await writeFile(path.join(root, 'recipe.json'), '{}');
+    const result = await execute(jobs, settings, context(), undefined, undefined, {
+        async beforeJob(job) {
+            events.push(['before', job.args.at(-1)]);
+        },
+        async afterJob(files) {
+            for (const file of files) await stat(file);
+            events.push(['after', files]);
+        },
+    });
+    assert.equal(result.status, 'ok', result.error);
+    assert.deepEqual(events, [
+        ['before', first],
+        ['after', [first]],
+        ['before', second],
+        ['after', [second]],
+    ]);
+    let notified = false;
+    const failed = await execute([rawJob('minicad', ['fail'], settings)], settings, context(), undefined, undefined, {
+        async afterJob() {
+            notified = true;
+        },
+    });
+    assert.equal(failed.status, 'error');
+    assert.equal(notified, false);
+});
+
+test('recipe playback waits for frame acknowledgements and closing stops only playback', async () => {
+    const { playFrames } = require('../out/recipeEditor/playback');
+    const { EventEmitter } = require('node:events');
+    const events = new EventEmitter();
+    const sent = [];
+    const listen = (event, handler) => {
+        events.on(event, handler);
+        return { dispose: () => events.off(event, handler) };
+    };
+    const panel = {
+        webview: {
+            set html(_html) {
+                queueMicrotask(() => events.emit('message', { type: 'ready' }));
+            },
+            onDidReceiveMessage: (handler) => listen('message', handler),
+            postMessage: async (frame) => {
+                sent.push(frame);
+                return true;
+            },
+        },
+        onDidDispose: (handler) => listen('close', handler),
+        dispose: () => events.emit('close'),
+    };
+    const controller = new AbortController();
+    const task = playFrames(panel, 'html', { type: 'init' }, controller.signal, async (emit) => {
+        await emit({ type: 'loaded' });
+        await emit({ type: 'loaded' });
+    });
+    await delay(0);
+    assert.equal(sent.length, 1);
+    events.emit('message', { type: 'live-rendered', id: 99 });
+    await delay(0);
+    assert.equal(sent.length, 1);
+    events.emit('message', { type: 'live-rendered', id: sent[0].liveFrame });
+    await delay(0);
+    assert.equal(sent.length, 2);
+    panel.dispose();
+    await task;
+    assert.equal(sent.length, 2);
+    assert.equal(controller.signal.aborted, false);
+});

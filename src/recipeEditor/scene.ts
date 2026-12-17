@@ -17,6 +17,7 @@ import { message, record } from '../model';
 import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../opCatalog';
 import { resolveGroupTransforms, validateEditorScene } from './sceneTransform';
 import { createRecipeWebview } from './webview';
+import { playFrames } from './playback';
 import { resolvePickedAction, scenePickFrame, scenePoint } from './scenePicking';
 
 export interface SceneEditorHost {
@@ -693,4 +694,32 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
         });
         panel.webview.html = html;
     });
+}
+
+export async function playSceneRecipe(
+    extension: vscode.Uri,
+    host: SceneEditorHost,
+    source: string,
+    signal: AbortSignal,
+    produce: (
+        inspect: SceneInspect,
+        emit: (frame: Record<string, unknown>) => Promise<void>,
+        signal: AbortSignal,
+    ) => Promise<void>,
+) {
+    const resources = await sceneResources(extension);
+    if (!resources) throw new Error(t('Could not display the preview.'));
+    const title = t('Build 3D Model');
+    const { panel, html, resource } = await createRecipeWebview(extension, title, {
+        editor: 'scene',
+        mode: 'inspect',
+        resources: [resources.root],
+    });
+    await playFrames(
+        panel,
+        html,
+        { ...sceneInit(title, resources, resource), mode: 'inspect', source, report: { objects: [] } },
+        signal,
+        (emit, active) => produce(scopedInspect(host, active), emit, active),
+    );
 }

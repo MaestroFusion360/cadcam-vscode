@@ -183,3 +183,46 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
         assert.match(locale['tool.templates.list.model'], /drawing-cam/);
     }
 });
+
+test('LM preview flags are boolean and exposed in both locales', () => {
+    const { parseInvocation } = require('../out/commands');
+    const tool = require('../package.json').contributes.languageModelTools.find(
+        ({ name }) => name === 'cadcam_run_command',
+    );
+    for (const key of ['openPreview', 'previewSteps']) {
+        const field = tool.inputSchema.properties[key];
+        assert.equal(field.type, 'boolean');
+        assert.ok(require('../package.nls.json')[field.description.slice(1, -1)]);
+        assert.ok(russianManifest[field.description.slice(1, -1)]);
+        assert.throws(() => parseInvocation({ [key]: 'true' }), /boolean/);
+        assert.equal(parseInvocation({ [key]: false })[key], false);
+    }
+});
+
+test('recipe playback preserves order and does not mutate the source recipe', () => {
+    const { recipeFrames } = require('../out/recipeEditor/recipeFrames');
+    const scene = {
+        version: 1,
+        objects: [{ name: 'box' }, { name: 'tool' }],
+        actions: [{ op: 'boolean' }, { op: 'fillet' }],
+    };
+    const original = JSON.stringify(scene);
+    const frames = [...recipeFrames(scene, true)];
+    assert.deepEqual(
+        frames.map(({ value }) => [value.objects.length, value.actions.length]),
+        [
+            [1, 0],
+            [2, 0],
+            [2, 1],
+            [2, 2],
+        ],
+    );
+    assert.deepEqual(frames.at(-1).value, scene);
+    assert.equal(JSON.stringify(scene), original);
+    const drawing = { version: 1, actions: [{ op: 'rectangle' }, { op: 'circle' }] };
+    assert.deepEqual(
+        [...recipeFrames(drawing, false)].map(({ value }) => value.actions.length),
+        [1, 2],
+    );
+    assert.deepEqual([...recipeFrames({ version: 2 }, true)], []);
+});

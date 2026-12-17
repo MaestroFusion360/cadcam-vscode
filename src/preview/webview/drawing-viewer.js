@@ -100,7 +100,7 @@ function nearestSegment(entity, x, y) {
     return index;
 }
 
-export async function drawingViewer(viewport, bytes, signal, sourceName) {
+export async function drawingViewer(viewport, bytes, signal, sourceName, cameraState) {
     const assets = new URL('./cad/', import.meta.url);
     const resource = (file) => new URL(file, assets);
     const read = (file) => readPreviewResource(resource(file), signal);
@@ -231,6 +231,21 @@ export async function drawingViewer(viewport, bytes, signal, sourceName) {
             view.events.viewChanged.dispatch();
         }
         view.canvas.addEventListener('dblclick', fit, { signal });
+        if (cameraState) {
+            const layout = view.activeLayoutView;
+            const initial = cameraState.initial;
+            if (initial && [initial.x, initial.y, initial.zoom].every(Number.isFinite) && initial.zoom > 0) {
+                layout.flyTo({ x: initial.x, y: initial.y }, initial.zoom);
+                redraw();
+            }
+            const save = () => {
+                const { x, y } = view.activeLayoutView.center;
+                cameraState.save({ x, y, zoom: view.activeLayoutView.internalCamera.zoom });
+            };
+            view.events.viewChanged.addEventListener(save);
+            signal.addEventListener('abort', () => view.events.viewChanged.removeEventListener(save), { once: true });
+            save();
+        }
         return {
             layers,
             setLayer(name, visible) {

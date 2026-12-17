@@ -18,17 +18,25 @@ export interface WebviewBridge<Inbound extends { type: string }, Outbound extend
     setState(state: State): State;
 }
 
-type Init = { type: 'init'; title: string; locale?: string; labels?: Record<string, string> };
-type ReadyOrCancel = { type: 'ready' | 'cancel' };
+type Init = {
+    liveFrame?: number;
+    live?: boolean;
+    type: 'init';
+    title: string;
+    locale?: string;
+    labels?: Record<string, string>;
+};
+type ReadyOrCancel = { type: 'ready' | 'cancel' } | { type: 'live-rendered'; id: number };
 
 export type DrawingHostMessage =
     | (Init & { mode: 'create' | 'edit' | 'inspect'; native?: NativeDrawingResources })
-    | ({ type: 'loaded'; source?: string } & (
+    | ({ type: 'loaded'; source?: string; liveFrame?: number } & (
           { drawing: string; document?: never } | { drawing?: never; document: DrawingDocument | EditableDrawingFile }
       ))
     | { type: 'new-approved' }
     | { type: 'open-finished' | 'save-finished' | 'apply-finished'; error?: string }
-    | { type: 'saved'; path: string };
+    | { type: 'saved'; path: string }
+    | { type: 'live-error'; message: string };
 export type DrawingWebviewMessage =
     | ReadyOrCancel
     | { type: 'open' | 'new'; dirty: boolean }
@@ -46,7 +54,7 @@ export type SceneHostMessage =
               | { mode: 'inspect'; report?: SceneReport; source: string }
           ))
     | ({ type: 'loaded' } & LoadedScene)
-    | ({ type: 'inspection-preview'; error?: string } & NativePreview)
+    | ({ type: 'inspection-preview'; error?: string; liveStep?: string; liveFrame?: number } & NativePreview)
     | ({
           type: 'native-preview';
           id: number;
@@ -61,7 +69,8 @@ export type SceneHostMessage =
     | { type: 'apply-checked'; id: number; error?: string }
     | { type: 'file-finished'; id: number; error?: string }
     | { type: 'saved'; id?: number; path: string; snapshot: string }
-    | { type: 'report-saved'; path: string };
+    | { type: 'report-saved'; path: string }
+    | { type: 'live-error'; message: string };
 
 type DocumentRequest = { id: number; base: string; document: SceneDocument };
 export type SceneWebviewMessage =

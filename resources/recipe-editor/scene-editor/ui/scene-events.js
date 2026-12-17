@@ -53,7 +53,7 @@ export function bindSceneEvents({
                 threeView.fit3d();
             if (event.key.toLowerCase() === 's' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
-                actions.save();
+                if (!element('save-report').hidden) actions.save();
             }
         });
         return;

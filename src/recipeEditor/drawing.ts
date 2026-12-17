@@ -6,6 +6,7 @@ import { message, record, RunResult } from '../model';
 import { readDrawingSource } from './drawingSource';
 import { drawingLabelKeys } from './drawingLabels';
 import { createRecipeWebview } from './webview';
+import { playFrames } from './playback';
 
 export interface InspectDrawingOptions {
     mode: 'inspect';
@@ -191,4 +192,32 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
         panel.webview.html = html;
         if (options.mode === 'inspect') resolve(undefined);
     });
+}
+
+export async function playDrawingRecipe(
+    extension: vscode.Uri,
+    signal: AbortSignal,
+    produce: Parameters<typeof playFrames>[4],
+) {
+    const native = await nativeDrawingResources(extension);
+    const title = t('Create Drawing');
+    const { panel, html, resource } = await createRecipeWebview(extension, title, {
+        editor: 'drawing',
+        mode: 'inspect',
+        resources: native ? [native.root] : [],
+    });
+    await playFrames(
+        panel,
+        html,
+        {
+            type: 'init',
+            mode: 'inspect',
+            title,
+            locale: vscode.env.language,
+            native: native && { engine: resource(native.engine), adapter: resource(native.adapter) },
+            labels: Object.fromEntries(drawingLabelKeys.map((key) => [key, t(key)])),
+        },
+        signal,
+        produce,
+    );
 }

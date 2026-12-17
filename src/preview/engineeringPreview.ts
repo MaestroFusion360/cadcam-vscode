@@ -369,16 +369,26 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         );
     }
 
-    async open(uri: vscode.Uri, settings?: Settings, viewColumn = vscode.ViewColumn.Active) {
+    async open(uri: vscode.Uri, settings?: Settings, viewColumn = vscode.ViewColumn.Active, refresh = false) {
         this.requireTrust();
         if (!supportsEngineeringPreview(uri)) {
             throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
+        }
+        const panels = this.#panels.get(uri.toString());
+        if (refresh && panels?.size) {
+            const panel = [...panels].find((item) => item.visible) ?? [...panels][0];
+            // Reveal before posting: a hidden custom editor may recreate its webview.
+            panel.reveal(panel.viewColumn, true);
+            for (const item of panels) {
+                if (item.visible) await item.webview.postMessage({ type: 'reload' });
+            }
+            return;
         }
         if (settings) this.#settings.set(uri.toString(), settings);
         try {
             await vscode.commands.executeCommand('vscode.openWith', uri, viewTypeFor(uri), {
                 viewColumn,
-                preview: true,
+                preview: !refresh,
             });
         } finally {
             if (settings) this.#settings.delete(uri.toString());
@@ -693,7 +703,10 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                                 await post({
                                     type: 'data',
                                     id: request.id,
-                                    url: webview.asWebviewUri(document.uri).toString(),
+                                    url: webview
+                                        .asWebviewUri(document.uri)
+                                        .with({ query: `v=${Date.now()}` })
+                                        .toString(),
                                 });
                             }
                             return;

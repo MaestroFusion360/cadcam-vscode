@@ -653,6 +653,14 @@
               "type": "string",
               "description": "%tool.command%"
             },
+            "openPreview": {
+              "type": "boolean",
+              "description": "%tool.openPreview%"
+            },
+            "previewSteps": {
+              "type": "boolean",
+              "description": "%tool.previewSteps%"
+            },
             "preset": {
               "type": "string",
               "description": "%tool.preset%"

@@ -374,12 +374,18 @@ export async function planJob(job: Job, settings: Settings) {
     return { job, outputs, sourceFolders, postprocess };
 }
 
+export interface WorkflowObserver {
+    beforeJob?(job: Job, signal: AbortSignal): Promise<void>;
+    afterJob?(files: string[], signal: AbortSignal): Promise<void>;
+}
+
 export async function execute(
     jobs: Job[],
     settings: Settings,
     context: RunContext,
     progress: (label: string, completed: number) => void = () => undefined,
     directory?: string,
+    observer?: WorkflowObserver,
 ): Promise<RunResult> {
     const result: RunResult = { status: 'ok', steps: [], files: [] };
     let release: (() => void) | undefined;
@@ -409,6 +415,9 @@ export async function execute(
             for (const output of outerDestinations(outputs)) {
                 await mkdir(path.dirname(output.path), { recursive: true });
             }
+            await observer?.beforeJob?.(job, context.signal);
+            checkCancelled(context.signal);
+            let jobFiles: string[] = [];
             const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation') => {
                 const details =
                     mode === 'desktop'
@@ -477,12 +486,15 @@ export async function execute(
                     }
                 }
             } finally {
-                const files = (await Promise.all(outputs.map(collect))).flat();
-                result.files.push(...files.filter((file) => !result.files.includes(file)));
-                for (const file of files) {
+                jobFiles = (await Promise.all(outputs.map(collect))).flat();
+                result.files.push(...jobFiles.filter((file) => !result.files.includes(file)));
+                for (const file of jobFiles) {
                     context.log(`[output] ${file}\n`);
                 }
             }
+            checkCancelled(context.signal);
+            await observer?.afterJob?.(jobFiles, context.signal);
+            checkCancelled(context.signal);
             progress(label, index + 1);
         }
     } catch (error) {

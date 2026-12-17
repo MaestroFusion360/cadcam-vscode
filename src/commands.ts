@@ -23,6 +23,8 @@ import { CAM_OPERATION_KINDS, publicCatalog } from './opCatalog';
 
 export interface Invocation extends RunOptions {
     preset?: string;
+    openPreview?: boolean;
+    previewSteps?: boolean;
     args?: string[];
     app?: App;
     subcommand?: string[];
@@ -196,6 +198,11 @@ export const cancelled = (): RunResult => ({ status: 'cancelled', steps: [], fil
 export function parseInvocation(value: unknown): Invocation {
     if (!record(value)) {
         throw new Error(t('Supply a command request as a JSON object.'));
+    }
+    for (const key of ['openPreview', 'previewSteps']) {
+        if (value[key] !== undefined && typeof value[key] !== 'boolean') {
+            throw new Error(t('Supply {0} as a boolean.', key));
+        }
     }
     for (const key of ['inputs', 'outputs', 'parameters']) {
         const fields = value[key];

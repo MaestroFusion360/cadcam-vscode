@@ -12,6 +12,7 @@ import { applyStaticLabels, L, setLabels, template } from '../i18n.js';
 export function startDrawingEditor({ post: send, onMessage }) {
     let drawing;
     let mode;
+    let live = false;
     let applying = false;
     let loaded = false;
     let opening = false;
@@ -26,7 +27,7 @@ export function startDrawingEditor({ post: send, onMessage }) {
 
     function save() {
         if (element('text-dialog').open || element('tolerance-dialog').open) return;
-        if (!drawing || !loaded || busy()) return;
+        if (live || !drawing || !loaded || busy()) return;
         try {
             const payload = mode === 'inspect' ? drawing.inspect() : drawing.getEditableFile();
             saving = true;
@@ -87,6 +88,7 @@ export function startDrawingEditor({ post: send, onMessage }) {
      */
     function init(data) {
         mode = data.mode;
+        live = data.live === true;
         setLabels(data.labels);
         document.documentElement.lang = data.locale || 'en';
         applyStaticLabels();
@@ -112,7 +114,8 @@ export function startDrawingEditor({ post: send, onMessage }) {
             applyButton.onclick = apply;
             applyButton.hidden = false;
         }
-        loaded = mode === 'create';
+        if (data.live) element('save').hidden = true;
+        loaded = mode === 'create' || data.live === true;
         opening = !loaded;
         updateButtons();
     }
@@ -191,15 +194,28 @@ export function startDrawingEditor({ post: send, onMessage }) {
         true,
     );
 
+    /** @param {number | undefined} id */
+    const rendered = (id) => {
+        if (id !== undefined)
+            requestAnimationFrame(() => requestAnimationFrame(() => send({ type: 'live-rendered', id })));
+    };
+
     onMessage((data) => {
         if (data.type === 'init') {
-            if (!mode && ['create', 'edit', 'inspect'].includes(data.mode)) init(data);
+            if (!mode && ['create', 'edit', 'inspect'].includes(data.mode)) {
+                init(data);
+                rendered(data.liveFrame);
+            }
             return;
         }
         if (!drawing) return;
         switch (data.type) {
+            case 'live-error':
+                status(data.message, true);
+                break;
             case 'loaded':
                 receiveDrawing(data);
+                rendered(data.liveFrame);
                 break;
             case 'new-approved':
                 drawing.newDrawing();

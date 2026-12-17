@@ -1,6 +1,6 @@
 import { runPreviewTask } from './worker-task.js';
 
-export async function cncViewer(viewport, data, signal, name) {
+export async function cncViewer(viewport, data, signal, name, drawingCamera, traceCamera) {
     let project;
     try {
         project = await runPreviewTask('cnc', { data }, [data.drawing, data.cam], signal);
@@ -12,7 +12,7 @@ export async function cncViewer(viewport, data, signal, name) {
     if (trace) {
         const { traceViewer } = await import('./geometry.js');
         signal.throwIfAborted();
-        const view = traceViewer(viewport, trace, 'xy', true, true);
+        const view = traceViewer(viewport, trace, 'xy', true, true, traceCamera);
         return {
             ...view,
             notice: trace.complete ? undefined : document.body.dataset.camPartial,
@@ -20,7 +20,7 @@ export async function cncViewer(viewport, data, signal, name) {
         };
     }
     const { drawingViewer } = await import('./drawing-viewer.js');
-    const view = await drawingViewer(viewport, drawing.buffer, signal, name.replace(/\.cnc$/i, '.dxf'));
+    const view = await drawingViewer(viewport, drawing.buffer, signal, name.replace(/\.cnc$/i, '.dxf'), drawingCamera);
     return {
         ...view,
         traceError,

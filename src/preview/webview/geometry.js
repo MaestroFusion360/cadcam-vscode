@@ -307,7 +307,7 @@ function traceLine(points, origin, colorValue) {
     return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: colorValue }));
 }
 
-export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes = false) {
+export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes = false, cameraState) {
     const rapid = new Float64Array(trace.rapid);
     const cutting = new Float64Array(trace.cutting);
     const bounds = new THREE.Box3();
@@ -342,7 +342,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         marker.frustumCulled = false;
         group.add(marker);
     }
-    const view = modelViewer(viewport, group, initialView, fixedPlanes);
+    const view = modelViewer(viewport, group, initialView, fixedPlanes, cameraState);
     return {
         ...view,
         motionCount,

@@ -20,7 +20,7 @@ import { EntitySelectionOptions, RecipeCancelled } from './minicad/recipePrompts
 import { PathField, RunResult, Settings, message, record, strings } from './model';
 import type { SceneQuery } from './minicad/sceneWorker';
 import { SceneWorkers } from './minicad/sceneWorkers';
-import { launchProgram, stopRunningProcesses } from './processRunner';
+import { launchProgram, runProcess, stopRunningProcesses } from './processRunner';
 import { Job, execute, planJob, rawJob } from './workflow';
 import { assertWithinRoots } from './destinations';
 import { resolveWorkingDirectory } from './settings';
@@ -29,6 +29,7 @@ import { RunReplay, repeatInvocation } from './runHistory';
 import { savePendingScenario } from './scenarioEditor';
 import { createRecipeEditor } from './recipeEditor';
 import { openSceneInspector } from './recipeEditor/scene';
+import { previewAgentRecipe } from './recipeEditor/agentPlayback';
 import { registerTemplateTools } from './templates/tools';
 
 let output: vscode.OutputChannel;
@@ -87,14 +88,14 @@ function editorHost(settings: Settings, cwd?: string) {
     };
 }
 
-async function openResult(file: string, settings: Settings) {
+async function openResult(file: string, settings: Settings, refresh = false) {
     const uri = vscode.Uri.file(file);
     const kind = await vscode.workspace.fs.stat(uri);
     const extension = path.extname(file).toLowerCase();
     if (kind.type & vscode.FileType.Directory) {
         await vscode.commands.executeCommand('revealFileInOS', uri);
     } else if (supportsEngineeringPreview(uri)) {
-        await engineeringPreview.open(uri, settings);
+        await engineeringPreview.open(uri, settings, vscode.ViewColumn.Active, refresh);
     } else if (extension === '.svg') {
         try {
             await vscode.commands.executeCommand('vscode.openWith', uri, 'imagePreview.previewEditor', {
@@ -414,6 +415,7 @@ async function run(
     directory?: string,
     toolToken?: vscode.CancellationToken,
     editorSignal?: AbortSignal,
+    agent?: { extension: vscode.Uri; command: string; openPreview: boolean; previewSteps: boolean },
 ) {
     async function executeJobs(
         token?: vscode.CancellationToken,
@@ -421,12 +423,19 @@ async function run(
     ) {
         const controller = new AbortController();
         const subscription = token?.onCancellationRequested(() => controller.abort());
-        if (token?.isCancellationRequested) {
+        const toolSubscription = toolToken !== token && toolToken?.onCancellationRequested(() => controller.abort());
+        if (token?.isCancellationRequested || toolToken?.isCancellationRequested) {
             controller.abort();
         }
         let reported = 0;
+        const warnings: string[] = [];
+        const warn = (error: unknown) => {
+            const warning = `Preview: ${message(error)}`;
+            warnings.push(warning);
+            output.appendLine(`[warning] ${warning}`);
+        };
         try {
-            return await execute(
+            const result = await execute(
                 jobs,
                 settings,
                 {
@@ -436,21 +445,82 @@ async function run(
                 (message, completed) => {
                     const percent = (100 * completed) / jobs.length;
                     progress?.report({ message, increment: percent - reported });
+                    if (agent) output.appendLine(`[progress] ${message} (${completed}/${jobs.length})`);
                     reported = percent;
                 },
                 directory,
+                agent && {
+                    beforeJob: agent.previewSteps
+                        ? async (job, signal) => {
+                              try {
+                                  await previewAgentRecipe(
+                                      agent.extension,
+                                      agent.command,
+                                      job,
+                                      settings,
+                                      {
+                                          connect: (lifetime) => (query) =>
+                                              sceneWorkers.get(settings, job.cwd).request(query, lifetime),
+                                          // Only internally generated temporary recipe/mesh paths reach this fallback.
+                                          inspect: async (args, active) => {
+                                              const step = await runProcess(job.launcher, args, job.cwd, {
+                                                  signal: active ?? signal,
+                                                  log: (text) => output.append(text),
+                                              });
+                                              if (step.exitCode !== 0)
+                                                  throw new Error(step.stderr || 'MiniCAD preview failed.');
+                                              return step.report;
+                                          },
+                                      },
+                                      signal,
+                                      (label) => {
+                                          progress?.report({ message: label });
+                                          output.appendLine(`[preview] ${label}`);
+                                      },
+                                      (text) => output.append(text),
+                                  );
+                              } catch (error) {
+                                  if (signal.aborted) signal.throwIfAborted();
+                                  warn(error);
+                              }
+                          }
+                        : undefined,
+                    afterJob: agent.openPreview
+                        ? async (files, signal) => {
+                              for (const file of files) {
+                                  if (signal.aborted) return;
+                                  if (
+                                      !supportsEngineeringPreview(vscode.Uri.file(file)) &&
+                                      path.extname(file).toLowerCase() !== '.svg'
+                                  )
+                                      continue;
+                                  try {
+                                      requireTrust();
+                                      if (settings.allowedRoots) await assertWithinRoots(settings.allowedRoots, [file]);
+                                      await openResult(file, settings, true);
+                                  } catch (error) {
+                                      warn(error);
+                                  }
+                              }
+                          }
+                        : undefined,
+                },
             );
+            if (warnings.length) (result.warnings ??= []).push(...warnings);
+            return result;
         } finally {
             subscription?.dispose();
+            if (toolSubscription) toolSubscription.dispose();
         }
     }
 
-    const result = interactive
-        ? await vscode.window.withProgress(
-              { title: `CAD/CAM: ${title}`, location: vscode.ProgressLocation.Notification, cancellable: true },
-              (progress, token) => executeJobs(token, progress),
-          )
-        : await executeJobs(toolToken);
+    const result =
+        interactive || agent
+            ? await vscode.window.withProgress(
+                  { title: `CAD/CAM: ${title}`, location: vscode.ProgressLocation.Notification, cancellable: true },
+                  (progress, token) => executeJobs(token, progress),
+              )
+            : await executeJobs(toolToken);
     for (const file of result.files) {
         openFiles.set(file, settings);
     }
@@ -674,7 +744,23 @@ export function activate(context: vscode.ExtensionContext) {
                         }
                     }
                     started = true;
-                    return run(name, settings, jobs, interactive, directory, token, editorSignal);
+                    return run(
+                        name,
+                        settings,
+                        jobs,
+                        interactive,
+                        directory,
+                        token,
+                        editorSignal,
+                        fromTool
+                            ? {
+                                  extension: context.extensionUri,
+                                  command: command.replace(/^cadcam\./, ''),
+                                  openPreview: request.openPreview !== false,
+                                  previewSteps: request.previewSteps === true,
+                              }
+                            : undefined,
+                    );
                 },
                 interactive
                     ? promptsFor(settings, candidate, request.cwd, releaseSelections, context.extensionUri)
