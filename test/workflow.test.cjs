@@ -357,9 +357,10 @@ test('uses the reported postprocess source and rejects a different bundle projec
     const boxed = await execute(round.jobs, settings, { ...context(), log: (line) => logs.push(line) });
     assert.equal(boxed.status, 'ok', boxed.error);
     assert.equal(boxed.warnings.length, 1);
-    assert.match(boxed.warnings[0], /rectangular box enclosing the cylindrical/);
+    assert.match(boxed.warnings[0], /supporting millingCylinder/);
     assert.ok(logs.some((line) => line.includes(boxed.warnings[0])));
     const manifest = JSON.parse(await readFile(path.join(round.directory, 'simulation.json'), 'utf8'));
+    assert.deepEqual(manifest.millingCylinder, [0.5, 0.5, 1, -1, 0]);
     assert.deepEqual(manifest.stock, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, zmin: -1, zmax: 0 });
 });
 
@@ -1485,3 +1486,72 @@ test('recipe playback waits for frame acknowledgements and closing stops only pl
     assert.equal(sent.length, 2);
     assert.equal(controller.signal.aborted, false);
 });
+
+test('EGP trace maps repeats to the same one-based editor line', () => {
+    const m = {
+        move: 1,
+        x_scale: 1,
+        start_x: 0,
+        start_y: 0,
+        start_z: 0,
+        end_x: 1,
+        end_y: 0,
+        end_z: 0,
+        source_block: 3,
+    };
+    const trace = previewTrace({ motions: [m, { ...m, move: 0, source_block: 4 }, m] });
+    assert.deepEqual([...new Uint32Array(trace.lines)], [4, 5, 4]);
+    assert.deepEqual([...new Uint32Array(trace.progress)], [0, 0, 0, 2, 2, 2, 2, 4]);
+});
+
+test('EGP lexical motion colors preserve dialect and ignore comments', () => {
+    const { ncTokens } = require('../out/ncSyntax');
+    assert.equal(ncTokens('G01X10 (G02)', 'nc', 0).motion, 1);
+    assert.equal(ncTokens('G03 X1 ;G0', 'mpf', 1).motion, 2);
+    assert.equal(ncTokens('12 L X+1 FMAX', 'h', 2).motion, 0);
+    assert.equal(ncTokens('13 CC X+1 Y+1', 'h', 0).motion, 2);
+    assert.equal(ncTokens('CYCLE81(1,2,3)', 'mpf', 0).ranges[0][0], 5);
+});
+
+test(
+    'MiniCAD CLI pocket on a cylinder passes through the extension to EGP',
+    {
+        skip: !process.env.MINICAD_PYTHON || !process.env.CADCAM_EGP_PYTHON,
+    },
+    async (t) => {
+        const dir = await mkdtemp(path.join(os.tmpdir(), 'cadcam-live-'));
+        t.after(() => rm(dir, { recursive: true, force: true }));
+        const cli = (python, entry, ...args) => {
+            const run = spawnSync(python, [path.resolve(path.dirname(python), '..', '..', entry), ...args], {
+                cwd: dir,
+                encoding: 'utf8',
+                timeout: 120000,
+            });
+            assert.equal(run.status, 0, run.stderr || run.stdout || String(run.error));
+            return run.stdout;
+        };
+        const mini = (...args) => JSON.parse(cli(process.env.MINICAD_PYTHON, 'cad_cli.py', ...args, '--json'));
+        const egp = (...args) => cli(process.env.CADCAM_EGP_PYTHON, 'cli_main.py', ...args);
+        const recipe = JSON.parse(await readFile(path.join(fixtures, 'pocket.json'), 'utf8'));
+        delete recipe.setup.stock;
+        recipe.setup.milling_cylinder = [100, 50, 120, -10, 0];
+        await writeFile(path.join(dir, 'recipe.json'), JSON.stringify(recipe));
+        mini('cad', 'apply', '--new', '--recipe', path.join(fixtures, 'plate.json'), '-o', 'part.dxf');
+        mini('cam', 'generate', 'part.dxf', '--recipe', 'recipe.json', '-o', 'part.cnc');
+        mini('cam', 'postprocess', 'part.cnc', '-o', 'part.nc');
+        const report = mini('cam', 'list', 'part.cnc', '--summary');
+        await require('../out/simulation').writeSimulationBundle(
+            report,
+            path.join(dir, 'part.nc'),
+            path.join(dir, 'simulation.json'),
+        );
+        const bundle = JSON.parse(
+            egp('catalog', '--resource', 'simulation', '--action', 'validate', '--bundle', 'simulation.json'),
+        );
+        assert.deepEqual(bundle.milling_cylinder, recipe.setup.milling_cylinder);
+        assert.equal(bundle.tools.T1.diameter, 4);
+        egp('trace', 'part.nc', '--bundle', 'simulation.json', '-o', 'trace.json');
+        const trace = previewTrace(JSON.parse(await readFile(path.join(dir, 'trace.json'), 'utf8')));
+        assert.ok(trace.complete && trace.cutting.byteLength && new Uint32Array(trace.lines).some(Boolean));
+    },
+);

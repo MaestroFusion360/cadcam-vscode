@@ -1,0 +1,138 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { t } from '../localization';
+import { PreviewFormat } from './previewFormats';
+import { NativeApp } from './previewLaunch';
+
+function escape(value: string) {
+    return value.replace(
+        /[&<>"']/g,
+        (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!,
+    );
+}
+
+export function previewHtml(
+    webview: vscode.Webview,
+    assets: vscode.Uri,
+    pdf: vscode.Uri,
+    document: { uri: vscode.Uri; format: PreviewFormat },
+    nativeApp?: NativeApp,
+) {
+    const source = webview.cspSource;
+    const uri = (name: string) => escape(webview.asWebviewUri(vscode.Uri.joinPath(assets, name)).toString());
+    const pdfUri = (name: string) => escape(webview.asWebviewUri(vscode.Uri.joinPath(pdf, name)).toString());
+    const label = (text: string) => escape(t(text));
+    const iconButton = (id: string, text: string, icon: string, disabled = false, hidden = false) =>
+        `<button type="button" class="icon" id="${id}" aria-label="${label(text)}" title="${label(text)}"${disabled ? ' disabled' : ''}${hidden ? ' hidden' : ''}><span class="codicon codicon-${icon}" aria-hidden="true"></span></button>`;
+    const { format } = document;
+    // The DWG converter evaluates generated JavaScript inside its parser worker.
+    const dwg = path.extname(document.uri.fsPath).toLowerCase() === '.dwg';
+    const evaluation =
+        dwg || format === 'step' ? "'unsafe-eval' 'wasm-unsafe-eval'" : format === 'pdf' ? "'wasm-unsafe-eval'" : '';
+    // MLightCAD creates local style elements and sets styles on its controls at runtime.
+    const styles = format === 'drawing' ? `${source} 'unsafe-inline'` : source;
+    const canOpen = format === 'nc';
+    const drawingArchive = format === 'drawing' && path.extname(document.uri.fsPath).toLowerCase() === '.cnc';
+    const nativeLabel = nativeApp === 'egp' ? 'Open in EGP' : 'Open in MiniCAD';
+    return `<!DOCTYPE html>
+<html lang="${escape(vscode.env.language)}">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${source} ${evaluation}; style-src ${styles}; connect-src ${source} blob:; img-src ${source} blob: data:; font-src ${source} blob: data:; worker-src blob: ${source};">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="${uri('vendor/codicons/codicon.css')}">
+    <link rel="stylesheet" href="${uri('viewer.css')}">
+    ${
+        format === 'pdf'
+            ? `<link rel="stylesheet" href="${pdfUri('pdf_viewer.css')}">
+    <link rel="modulepreload" href="${pdfUri('pdf.min.mjs')}">
+    <link rel="modulepreload" href="${pdfUri('pdf_viewer.mjs')}">
+    <link rel="preload" as="fetch" href="${pdfUri('pdf.worker.min.mjs')}" crossorigin>`
+            : ''
+    }
+</head>
+<body data-format="${format}" data-pdf="${escape(webview.asWebviewUri(pdf).toString())}/"
+    data-filename="${escape(path.parse(document.uri.fsPath).name)}" data-source-name="${escape(path.basename(document.uri.fsPath))}" data-can-open="${canOpen}" data-drawing-archive="${drawingArchive}"
+    data-refresh="${label('Refresh')}" data-retry="${label('Retry')}" data-open-source="${label('Open Source')}"
+    data-source-error="${label('Could not read the source file.')}" data-export-error="${label('Could not export the preview: {0}')}"
+    data-view-cube="${label('View cube')}"
+    data-loading="${label('Loading preview…')}" data-error="${label('Could not display the preview.')}"
+    data-empty="${label('EGP reported no movement to display.')}" data-partial="${label('EGP returned an incomplete trajectory.')}"
+    data-dxf-error="${label('Could not read the DXF drawing.')}" data-dwg-error="${label('Could not read the DWG drawing.')}"
+    data-cnc-error="${label('Could not read drawing.dxf from the CNC project.')}"
+    data-cam-empty="${label('This CNC project has no saved toolpaths.')}"
+    data-cam-error="${label('Could not display the saved CNC toolpaths.')}"
+    data-cam-partial="${label('CAM preview is incomplete or contains schematic drilling cycles.')}"
+    data-step-error="${label('Could not read the STEP geometry.')}" data-stl-error="${label('Could not read the STL geometry.')}"
+    data-pdf-empty="${label('The PDF contains no extractable text.')}"
+    data-selection-error="${label('Geometry selection is not available for this preview.')}" data-select-geometry="${label('Select geometry')}"
+    data-select-entity="${label('No drawable entity at this point.')}" data-add-point="${label('Add point')}"
+    data-finish="${label('Finish')}" data-cancel="${label('Cancel')}" data-invalid-point="${label('Enter finite X and Y coordinates.')}"
+    data-hide-errors="${label('Hide errors')}" data-show-errors="${label('Show errors')}">
+    <header class="toolbar" aria-label="${label('Preview controls')}">
+        <div class="group">
+            ${iconButton('refresh', 'Refresh', 'refresh')}
+            ${iconButton('source', 'Open Source', 'go-to-file', false, !canOpen)}
+            ${nativeApp ? iconButton('open-native', nativeLabel, 'link-external', true) : ''}
+        </div>
+        ${
+            format === 'nc'
+                ? `<div class="group">
+            <button type="button" class="icon" id="diagnostics" aria-label="${label('Hide errors')}" title="${label('Hide errors')}" aria-pressed="true" hidden><span class="codicon codicon-info" aria-hidden="true"></span></button>
+            <span class="select"><select id="language" title="${label('Machining mode')}" aria-label="${label('Machining mode')}"><option value="auto">${label('Auto')}</option><option value="fanuc_mill">${label('Milling')}</option><option value="fanuc_turn">${label('Turning')}</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>
+            <span class="select"><select id="arcType" aria-label="${label('Arc type (EGP)')}" title="${label('Arc type (EGP)')}"><option value="">${label('Auto')}</option><option value="ijk-relative">IJK REL</option><option value="ijk-absolute">IJK ABS</option><option value="radius">R</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>
+        </div>
+        <div class="group">
+            <button type="button" class="icon" id="rapid" aria-label="${label('Rapid moves (G0)')}" title="${label('Rapid moves (G0)')}" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l8-8M8 3h5v5M2 9l4-4M7 14l4-4"/></svg></button>
+            <button type="button" class="icon" id="dashed" aria-label="${label('Dashed rapid moves')}" title="${label('Dashed rapid moves')}" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12h4L10 4h4.5" stroke-dasharray="2.75 1.65"/></svg></button>
+            <input id="feedColor" type="color" value="#347dd6" aria-label="${label('Feed color')}" title="${label('Feed color')}">
+            <input id="rapidColor" type="color" value="#d98b36" aria-label="${label('Rapid color')}" title="${label('Rapid color')}">
+        </div>`
+                : ''
+        }
+        ${format === 'step' || format === 'stl' ? `<div class="group view-controls">${iconButton('wireframe', 'Wireframe', 'package', true)}</div>` : ''}
+        ${format === 'drawing' ? `<details id="layers" class="layers" hidden><summary>${label('Layers')}</summary><div id="layer-list" class="layer-list"></div></details>` : ''}
+        ${
+            format === 'pdf'
+                ? `<div id="pagination" class="group pagination" hidden>
+            ${iconButton('previous', 'Previous page', 'chevron-left')}
+            <input id="page" type="number" min="1" step="1" inputmode="numeric" value="1" aria-label="${label('Page')}"><span id="pages"></span>
+            ${iconButton('next', 'Next page', 'chevron-right')}
+        </div>`
+                : ''
+        }
+        ${
+            format === 'pdf'
+                ? `<div class="group exports">
+            ${iconButton('export-txt', 'Export TXT', 'file-text', true)}
+        </div>`
+                : `<div class="group exports">
+            ${iconButton('export-svg', 'Export SVG', 'file-media', true)}
+            ${iconButton('export-pdf', 'Export PDF', 'file-pdf', true)}
+        </div>`
+        }
+        <div class="group zoom">
+            ${
+                drawingArchive
+                    ? `<span class="select"><select id="plane" aria-label="${label('View plane')}" title="${label('View plane')}" disabled><option value="xy" selected>XY</option><option value="xz">XZ</option><option value="yz">YZ</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>`
+                    : ''
+            }
+            ${iconButton('plus', 'Zoom in', 'zoom-in')}
+            ${iconButton('minus', 'Zoom out', 'zoom-out')}
+            ${iconButton('fit', 'Fit', 'screen-full')}
+        </div>
+    </header>
+    <main id="viewport" aria-label="${label('Engineering preview')}"></main>
+    <pre id="status" role="status">${label('Loading preview…')}</pre>
+    ${
+        format === 'nc' || drawingArchive
+            ? `<div id="trace-controls" hidden>
+        <input type="range" id="trace-position" min="0" step="1" aria-label="${label('Trajectory position')}" title="${label('Trajectory position')}">
+        <output id="trace-count" for="trace-position"></output>
+    </div>`
+            : ''
+    }
+    <script type="module" src="${uri('viewer.js')}"></script>
+</body>
+</html>`;
+}

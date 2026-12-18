@@ -1,6 +1,6 @@
 {
   "minicad": {
-    "version": "0.9.29",
+    "version": "0.9.38",
     "arguments": {
       "help": {"name": "help", "type": "boolean", "flags": ["--help", "-h"], "description": "Show the native command usage."},
       "source": {"name": "source", "type": "path", "required": true},
@@ -92,8 +92,13 @@
     }
   },
   "egp": {
-    "version": "2.9.8",
+    "version": "2.9.9",
     "arguments": {
+      "resource": {"name": "resource", "type": "string", "flags": ["--resource"], "required": true, "choices": ["templates", "milling", "turning", "kinematics", "simulation", "generators"]},
+      "action": {"name": "action", "type": "string", "flags": ["--action"], "choices": ["list", "get", "validate", "create", "update", "render", "pose"], "default": "list"},
+      "key": {"name": "key", "type": "string", "flags": ["--key"], "description": "Template id, T number or profile id."},
+      "controller": {"name": "controller", "type": "string", "flags": ["--controller"], "default": "fanuc_mill"},
+      "data": {"name": "data", "type": "string", "flags": ["--data"], "description": "JSON object with template name/body, render values, tool spec or profile."},
       "help": {"name": "help", "type": "boolean", "flags": ["--help", "-h"], "description": "Show the native command usage."},
       "file": {"name": "file", "type": "path", "required": true},
       "lang": {"name": "lang", "type": "string", "flags": ["--lang"], "choices": ["fanuc_turn", "fanuc_mill"]},
@@ -110,6 +115,8 @@
       "target-dialect": {"name": "target-dialect", "type": "path-or-name", "flags": ["--target-dialect", "--post-profile"], "suggestions": ["fanuc_mill", "fanuc_mill_multiaxis", "fanuc_lathe_a", "fanuc_lathe_b", "sinumerik_iso", "sinumerik_840d", "sinumerik_840d_multiaxis", "heidenhain_itnc530"], "description": "Expanded NC post profile name or a path to a JSON profile."},
       "mode": {"name": "mode", "type": "string", "flags": ["--mode"], "choices": ["expanded", "full"], "default": "expanded"},
       "units": {"name": "units", "type": "string", "flags": ["--units"], "choices": ["auto", "mm", "inch"], "default": "auto"},
+      "library-tools": {"name": "library-tools", "type": "boolean", "flags": ["--library-tools"]},
+      "source-arc-type": {"name": "source-arc-type", "type": "string", "flags": ["--source-arc-type"], "choices": ["auto", "ijk-relative", "ijk-absolute", "radius"]},
       "arc-type": {"name": "arc-type", "type": "string", "flags": ["--arc-type"], "choices": ["auto", "ijk-relative", "ijk-absolute", "radius", "linearized"], "default": "auto"},
       "coordinates": {"name": "coordinates", "type": "string", "flags": ["--coordinates"], "choices": ["absolute", "incremental"], "default": "absolute"},
       "sequence-numbers": {"name": "sequence-numbers", "type": "boolean", "flags": ["--sequence-numbers", "--no-sequence-numbers"]},
@@ -137,9 +144,10 @@
     },
     "commands": {
       "parse": {"description": "Read an NC program and summarize its syntax and program structure.", "arguments": ["help", "file", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding"]},
-      "trace": {"description": "Execute an NC program in the kernel and return a motion trace.", "arguments": ["help", "file", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output"]},
-      "analyze": {"description": "Analyze NC execution and optionally save JSON or HTML reports.", "arguments": ["help", "file", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output", "html", "inches"]},
+      "trace": {"description": "Execute an NC program in the kernel and return a motion trace.", "arguments": ["help", "file", "bundle", "library-tools", "source-arc-type", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output"], "exclusive": [{"arguments": ["bundle", "library-tools"]}]},
+      "analyze": {"description": "Analyze NC execution and optionally save JSON or HTML reports.", "arguments": ["help", "file", "bundle", "library-tools", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output", "html", "inches"], "exclusive": [{"arguments": ["bundle", "library-tools"]}]},
       "export": {"description": "Export the NC program or its toolpath using the requested mode, format and post profile.", "arguments": ["help", "file", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output-required", "compare-with", "format", "target-dialect", "mode", "units", "arc-type", "coordinates", "sequence-numbers", "sequence-spacing", "spaces", "leading-zero", "comments", "safety-line", "modal-feed", "sequence-start", "sequence-increment", "start-program", "end-program", "comment-style", "decimal-places", "force-decimal", "plus-output"]},
+      "catalog": {"description": "Use generators list/get/validate/render for pocket, hole_grid or hole_circle. Use kinematics pose with numeric axis angles. Manage EGP templates, milling and turning tools and kinematics. For simulation use bundle with list (directory), get, validate, create (full v2 manifest) or update (stock, millingCylinder, turningStock, millingAccuracy, kinematics or tools). Create and update persist user library changes.", "arguments": ["help", "resource", "action", "key", "controller", "data", "bundle"]},
       "simulate": {"description": "Open an NC program in EGP for stock simulation with optional machining data.", "arguments": ["help", "file", "bundle", "lang"]},
       "batch": {"description": "Analyze NC programs from a directory and save aggregate reports.", "arguments": ["help", "directory", "kinematics", "lang", "html", "inches", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output-dir", "extensions", "top-level-only", "kinematics-map"]},
       "batch-export": {"description": "Export NC programs or DXF toolpaths from a directory into a separate output tree.", "arguments": ["help", "directory", "kinematics", "lang", "lathe-gcode-system", "sinumerik-cycles", "encoding", "output-dir-required", "extensions", "top-level-only", "kinematics-map", "format", "target-dialect", "mode", "units", "arc-type", "coordinates", "sequence-numbers", "sequence-spacing", "spaces", "leading-zero", "comments", "safety-line", "modal-feed", "sequence-start", "sequence-increment", "start-program", "end-program", "comment-style", "decimal-places", "force-decimal", "plus-output"]}

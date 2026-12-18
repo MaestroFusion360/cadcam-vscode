@@ -156,6 +156,7 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
         tools.map(({ name }) => name),
         [
             'cadcam_list_commands',
+            'cadcam_analyze_editor',
             'cadcam_run_command',
             'cadcam_list_templates',
             'cadcam_get_template',

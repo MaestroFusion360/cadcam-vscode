@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { t } from '../localization';
+import { resolvePreviewAssets } from '../preview/previewAssets';
 import { message, record, RunResult } from '../model';
 import { readDrawingSource } from './drawingSource';
 import { drawingLabelKeys } from './drawingLabels';
@@ -21,10 +22,9 @@ export interface EditDrawingOptions {
 
 async function nativeDrawingResources(extension: vscode.Uri) {
     try {
-        const preview = vscode.Uri.joinPath(extension, 'out', 'preview');
-        const revision = (await readFile(vscode.Uri.joinPath(preview, 'webview-revision').fsPath, 'utf8')).trim();
-        if (!/^[\da-f]{16}$/.test(revision)) return undefined;
-        const root = vscode.Uri.joinPath(preview, 'webview', revision);
+        const assets = await resolvePreviewAssets(extension.fsPath);
+        if (!assets) return undefined;
+        const root = vscode.Uri.file(assets);
         const engine = vscode.Uri.joinPath(root, 'cad', 'cad.js');
         await stat(engine.fsPath);
         const adapter = vscode.Uri.joinPath(

@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -29,6 +29,7 @@
   "activationEvents": [
     "onStartupFinished",
     "onFileSystem:cadcam-scenario",
+    "onLanguageModelTool:cadcam_analyze_editor",
     "onLanguageModelTool:cadcam_list_commands",
     "onLanguageModelTool:cadcam_run_command",
     "onLanguageModelTool:cadcam_list_templates",
@@ -54,7 +55,7 @@
     "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs test/drawingPort.test.cjs test/drawingRender.test.cjs test/drawingVscode.test.cjs test/drawingLocalization.test.cjs test/sceneEditor.test.cjs test/templates.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true })\" && npm run compile"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -243,6 +244,11 @@
         "command": "cadcam.runMiniCadCommand",
         "category": "%command.category%",
         "title": "%command.runMiniCadCommand.title%"
+      },
+      {
+        "command": "cadcam.analyzeEditor",
+        "category": "%command.category%",
+        "title": "%tool.editor.name%"
       },
       {
         "command": "cadcam.analyzeGCode",
@@ -627,6 +633,16 @@
             "not": {}
           }
         }
+      },
+      {
+        "name": "cadcam_analyze_editor",
+        "toolReferenceName": "cadcamAnalyzeEditor",
+        "displayName": "%tool.editor.name%",
+        "userDescription": "%tool.editor.model%",
+        "modelDescription": "%tool.editor.model%",
+        "when": "isWorkspaceTrusted",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
       },
       {
         "name": "cadcam_run_command",

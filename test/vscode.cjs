@@ -4,10 +4,52 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const vscode = require('vscode');
 
+async function checkPreviewIcons(extensionUri) {
+    const { resolvePreviewAssets } = require('../out/preview/previewAssets');
+    const { previewHtml } = require('../out/preview/previewHtml');
+    const assets = vscode.Uri.file(await resolvePreviewAssets(extensionUri.fsPath));
+    const pdf = vscode.Uri.joinPath(extensionUri, 'out', 'preview', 'pdfjs');
+    const codicons = vscode.Uri.joinPath(assets, 'vendor', 'codicons');
+    const css = await readFile(vscode.Uri.joinPath(codicons, 'codicon.css').fsPath, 'utf8');
+    const font = /url\("\.\/([^?"]+)/.exec(css)?.[1];
+    assert.equal(font, 'codicon.ttf');
+    await access(vscode.Uri.joinPath(codicons, font).fsPath);
+
+    const source = 'https://preview.test';
+    const webview = {
+        cspSource: source,
+        asWebviewUri: (uri) => uri.with({ scheme: 'https', authority: 'preview.test' }),
+    };
+    for (const [file, format, app] of [
+        ['sample.nc', 'nc', 'egp'],
+        ['sample.cnc', 'drawing', 'minicad'],
+        ['sample.dwg', 'drawing', 'minicad'],
+        ['sample.step', 'step'],
+        ['sample.stl', 'stl'],
+        ['sample.pdf', 'pdf'],
+    ]) {
+        const html = previewHtml(webview, assets, pdf, { uri: vscode.Uri.joinPath(extensionUri, file), format }, app);
+        assert.match(html, /href="[^"]+\/vendor\/codicons\/codicon\.css"/);
+        assert.ok(html.includes(`font-src ${source} `));
+        for (const [, icon] of html.matchAll(/class="codicon codicon-([\w-]+)/g)) {
+            assert.ok(css.includes(`.codicon-${icon}:before`), `Missing Codicon ${icon} for ${file}`);
+        }
+        if (format === 'nc') {
+            for (const [id, pressed] of [
+                ['rapid', true],
+                ['dashed', false],
+            ]) {
+                assert.match(html, new RegExp(`<button[^>]+id="${id}"[^>]+aria-pressed="${pressed}"`));
+            }
+        }
+    }
+}
+
 exports.run = async function () {
     const extension = vscode.extensions.getExtension('MaestroFusion360.cadcam-vscode');
     assert.ok(extension);
     await extension.activate();
+    await checkPreviewIcons(extension.extensionUri);
     const { views, viewsContainers } = extension.packageJSON.contributes;
     const [container] = viewsContainers.activitybar;
     assert.ok(container);
@@ -69,6 +111,8 @@ if (output >= 0) {
     } else {
         if (args[0] === 'render') {
             fs.writeFileSync(destination, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" /></svg>');
+        } else if(args[0]==='analyze' && path.basename(args[1])==='source.nc') {
+            fs.writeFileSync(destination,JSON.stringify({complete:true,statistics:{total_length:fs.readFileSync(args[1],'utf8').includes('X20')?20:10},diagnostics:[]}));
         } else if (args[0] === 'trace') {
             fs.writeFileSync(destination, JSON.stringify({ ok: true, complete: true, diagnostics: [],
                 motions: [{ move: 1, start_x: 0, start_y: 0, start_z: 0, end_x: 10, end_y: 3, end_z: 0, x_scale: 1 }] }));
@@ -590,6 +634,27 @@ process.stdout.write(JSON.stringify(report));
     for (const { id } of views[container.id]) {
         await vscode.commands.executeCommand(`${id}.focus`);
     }
+    const checkFile = path.join(root, 'editor.nc');
+    const before = 'G17 G90\nS1000 M3\nG1 X10 F100\nM30\n';
+    await writeFile(checkFile, before);
+    if (process.env.CADCAM_EGP_PYTHON) {
+        await config.update(
+            'egp.cliPath',
+            { path: process.env.CADCAM_EGP_PYTHON, args: [process.env.CADCAM_EGP_ENTRY] },
+            target,
+        );
+    }
+    const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(checkFile));
+    tested.add('cadcam.analyzeEditor');
+    const baseline = await vscode.commands.executeCommand('cadcam.analyzeEditor');
+    assert.equal(baseline.current.statistics.total_length, 10);
+    await editor.edit((builder) => builder.replace(editor.document.lineAt(2).range, 'G1 X20 F100'));
+    const revised = await tool('cadcam_analyze_editor', {});
+    assert.equal(revised.previous.statistics.total_length, 10);
+    assert.equal(revised.current.statistics.total_length, 20);
+    assert.equal(revised.delta.total_length, 10);
+    assert.equal(await readFile(checkFile, 'utf8'), before);
+    await vscode.commands.executeCommand('workbench.action.files.revert');
     tested.add('cadcam.openSettings');
     await vscode.commands.executeCommand('cadcam.openSettings');
     assert.deepEqual(
@@ -599,5 +664,5 @@ process.stdout.write(JSON.stringify(report));
     if (process.env.CADCAM_TEST_COMPLETION) {
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }
-    console.log(`CAD/CAM extension host passed all ${tested.size} commands and five agent tools.`);
+    console.log(`CAD/CAM extension host passed all ${tested.size} commands and six agent tools.`);
 };

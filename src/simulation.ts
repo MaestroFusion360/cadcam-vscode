@@ -105,6 +105,7 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         units: 'mm',
         nc,
         stock: Object.fromEntries(axes.map((axis, index) => [axis, stock[index]])),
+        ...(setup.milling_cylinder == null ? {} : { millingCylinder: setup.milling_cylinder }),
         coordinates: { wcs, x: 0, y: 0, z: 0 },
         tools: selected,
         sha256: { [nc]: sha256 },
@@ -114,6 +115,8 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         flag: 'wx',
     });
     if (Array.isArray(setup.milling_cylinder)) {
-        return t('EGP will simulate a rectangular box enclosing the cylindrical milling stock.');
+        return t(
+            'Cylindrical milling stock requires an EGP build supporting millingCylinder. Older versions use the bounding box.',
+        );
     }
 }

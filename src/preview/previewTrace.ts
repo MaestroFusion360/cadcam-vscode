@@ -31,13 +31,15 @@ function subtract(a: Point, b: Point): Point {
     return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
-// EGP v2.9.8: kernel/api/trace_geometry.py stamps every resolved motion with
-// x_scale=0.5 for fanuc_turn and 1.0 for fanuc_mill. The CLI trace JSON has no
-// top-level machine language. Require unanimous, explicit motion metadata.
+// Older CLI versions only report x_scale. Require all motions to agree with the reported mode.
 export function traceLanguage(report: unknown): 'fanuc_mill' | 'fanuc_turn' | undefined {
-    if (!record(report) || !Array.isArray(report.motions) || !report.motions.length) return undefined;
-    if (report.motions.every((motion) => record(motion) && motion.x_scale === 0.5)) return 'fanuc_turn';
-    if (report.motions.every((motion) => record(motion) && motion.x_scale === 1)) return 'fanuc_mill';
+    if (!record(report) || !Array.isArray(report.motions)) return undefined;
+    const mode = report.language;
+    if (!report.motions.length) return mode === 'fanuc_mill' || mode === 'fanuc_turn' ? mode : undefined;
+    if (mode !== 'fanuc_mill' && report.motions.every((motion) => record(motion) && motion.x_scale === 0.5))
+        return 'fanuc_turn';
+    if (mode !== 'fanuc_turn' && report.motions.every((motion) => record(motion) && motion.x_scale === 1))
+        return 'fanuc_mill';
     return undefined;
 }
 
@@ -157,25 +159,19 @@ export function previewTrace(report: unknown, turning?: boolean) {
     const cutting: number[] = [];
     const rapid: number[] = [];
     const progress = new Uint32Array((report.motions.length + 1) * 2);
+    const lines = new Uint32Array(report.motions.length);
     let motionIndex = 0;
-    const diagnosticEntries = Array.isArray(report.diagnostics)
-        ? report.diagnostics
-              .filter(record)
-              .flatMap(({ line, message }) =>
-                  typeof message === 'string'
-                      ? [{ line: finite(line) && Number.isSafeInteger(line) && line > 0 ? line : undefined, message }]
-                      : [],
-              )
-        : [];
-    const diagnostics = Array.isArray(report.diagnostics)
-        ? report.diagnostics
-              .filter(record)
-              .flatMap(({ line, message }) =>
-                  typeof message === 'string'
-                      ? [finite(line) ? t('Line {0}: {1}', String(line), message) : message]
-                      : [],
-              )
-        : [];
+    const findings = [report.diagnostics, report.review].flatMap((items) => (Array.isArray(items) ? items : []));
+    const diagnosticEntries = findings
+        .filter(record)
+        .flatMap(({ line, message }) =>
+            typeof message === 'string'
+                ? [{ line: finite(line) && Number.isSafeInteger(line) && line > 0 ? line : undefined, message }]
+                : [],
+        );
+    const diagnostics = diagnosticEntries.map(({ line, message }) =>
+        line ? t('Line {0}: {1}', String(line), message) : message,
+    );
 
     for (const motion of report.motions) {
         if (
@@ -204,6 +200,9 @@ export function previewTrace(report: unknown, turning?: boolean) {
         for (let index = 1; index < points.length; index++) {
             vertices.push(...points[index - 1], ...points[index]);
         }
+        if (finite(motion.source_block) && Number.isSafeInteger(motion.source_block) && motion.source_block >= 0) {
+            lines[motionIndex] = motion.source_block + 1;
+        }
         motionIndex++;
         progress[motionIndex * 2] = rapid.length / 3;
         progress[motionIndex * 2 + 1] = cutting.length / 3;
@@ -212,6 +211,7 @@ export function previewTrace(report: unknown, turning?: boolean) {
         cutting: new Float64Array(cutting).buffer,
         rapid: new Float64Array(rapid).buffer,
         progress: progress.buffer,
+        lines: lines.buffer,
         diagnostics,
         diagnosticEntries,
         complete: report.ok !== false && report.complete !== false,

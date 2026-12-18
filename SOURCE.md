@@ -38,18 +38,23 @@ npm ci
 npm run package
 ```
 
-`npm run package` runs `vscode:prepublish` → `npm run compile` → `tsc` and
+`npm run package` runs `vscode:prepublish`, which clears the generated
+`out/` directory and runs `npm run compile`. That command runs `tsc` and
 `scripts/prepare-preview.cjs`. The preview script bundles the pinned packages,
 copies the DWG worker/WASM and PDF.js assets, and writes `out/preview`.
+Preview webview sources live in `src/preview/webview`. The build copies static
+assets from `resources/preview`, including the local Codicons CSS, font and
+licenses. Engineering Preview and the Drawing and Scene editors resolve their
+shared assets using the same revision marker.
 `vsce` then packages `out/` and the root notices/licenses. The generated
 `out/preview/webview-revision` ties the webview HTML to the exact assets for the
 build.
 
-To verify a produced VSIX:
+To verify a produced VSIX with Bash and UnZip:
 
 ```bash
 version="$(node -p "require('./package.json').version")"
-unzip -l "dist/cadcam-vscode-${version}.vsix" | grep -E 'out/preview/(webview-revision|webview/[a-f0-9]{16}/(viewer\.js|cad/cad\.js|cad/libredwg-parser-worker\.js|cad/libredwg-web\.wasm|vendor/occt/occt-import-js\.wasm)|pdfjs/pdf\.min\.mjs|pdfjs/pdf\.worker\.min\.mjs)'
+bash scripts/verify-vsix.sh "dist/cadcam-vscode-${version}.vsix"
 ```
 
 CI performs the same checks before uploading the VSIX.

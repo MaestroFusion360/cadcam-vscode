@@ -548,7 +548,7 @@ test(
 test(
     'real MiniCAD previews ordered 3D actions and preserves STEP assembly paths on reopening',
     {
-        skip: !process.env.CADCAM_MINICAD_LAUNCHER || !process.env.CADCAM_MINICAD_SOURCE,
+        skip: !process.env.CADCAM_MINICAD_LAUNCHER,
     },
     () =>
         fixture(async (root) => {
@@ -566,8 +566,18 @@ test(
                 assert.equal(run.status, 'ok', run.error);
                 return run.steps[0].report;
             };
-            const examples = path.join(process.env.CADCAM_MINICAD_SOURCE, 'examples', 'cli');
-            const scene = JSON.parse(await readFile(path.join(examples, 'cli-3d-workspace.json'), 'utf8'));
+            const scene = {
+                version: 1,
+                objects: [
+                    { name: 'part', primitive: 'box', size: [40, 30, 20] },
+                    { name: 'spare', primitive: 'box', size: [10, 10, 10], transform: { translate: [60, 0, 0] } },
+                ],
+                actions: [
+                    { op: 'pivot', object: 'part', mode: 'center' },
+                    { op: 'position', object: 'part', point: [25, 0, 10] },
+                    { op: 'section', object: 'part', axis: 'Z', offset: 10, positive: true },
+                ],
+            };
             assert.deepEqual(validateScene(scene), []);
             const { meshes, report } = await nativeScenePreview(inspect, scene);
             assert.equal(meshes.length, 2);
@@ -579,16 +589,9 @@ test(
             const sectioned = report.objects.find(({ name }) => name === 'part');
             assert.deepEqual(sectioned.section, ['Z', 10, true]);
             const assembly = path.join(root, 'parts.step');
-            await inspect([
-                '3d',
-                'apply',
-                '--all',
-                '-o',
-                assembly,
-                '--json',
-                '--',
-                path.join(examples, 'cli-3d-workspace.json'),
-            ]);
+            const recipeFile = path.join(root, 'assembly.json');
+            await writeFile(recipeFile, JSON.stringify(scene));
+            await inspect(['3d', 'apply', '--all', '-o', assembly, '--json', '--', recipeFile]);
             const imported = { version: 1, objects: [{ name: 'assembly', source: 'parts.step', assembly: true }] };
             assert.deepEqual(validateScene(imported), []);
             const importedReport = await validateNativeRecipe(inspect, 'scene', rebaseScene(imported, root));

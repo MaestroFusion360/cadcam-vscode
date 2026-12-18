@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { t } from '../localization';
+import { resolvePreviewAssets } from '../preview/previewAssets';
 import {
     type SceneInspect,
     migrateScene,
@@ -308,10 +309,9 @@ function localizedCatalog() {
 
 async function sceneResources(extension: vscode.Uri) {
     try {
-        const preview = vscode.Uri.joinPath(extension, 'out', 'preview');
-        const revision = (await readFile(vscode.Uri.joinPath(preview, 'webview-revision').fsPath, 'utf8')).trim();
-        if (!/^[a-f0-9]{16}$/.test(revision)) return undefined;
-        const root = vscode.Uri.joinPath(preview, 'webview', revision);
+        const assets = await resolvePreviewAssets(extension.fsPath);
+        if (!assets) return undefined;
+        const root = vscode.Uri.file(assets);
         const three = vscode.Uri.joinPath(root, 'three-view.js');
         const cube = vscode.Uri.joinPath(root, 'view-cube.js');
         await stat(three.fsPath);

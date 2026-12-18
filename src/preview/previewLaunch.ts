@@ -7,7 +7,7 @@ import { Launcher, Settings } from '../model';
 import { launchProgram, runProcess, RunContext } from '../processRunner';
 
 export type PreviewLanguage = 'auto' | 'fanuc_mill' | 'fanuc_turn';
-type Application = 'minicad' | 'egp';
+export type NativeApp = 'minicad' | 'egp';
 type Launch = { launcher: Launcher; args: string[]; viaCli?: boolean };
 
 const windows = process.platform === 'win32';
@@ -40,7 +40,7 @@ async function availableLauncher(launcher: Launcher, cwd: string): Promise<Launc
 }
 
 export async function resolvePreviewLaunch(
-    app: Application,
+    app: NativeApp,
     file: string,
     language: PreviewLanguage,
     settings: Settings,

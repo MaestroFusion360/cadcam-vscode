@@ -47,7 +47,7 @@ MiniCAD `.cnc` project archives open offline in the built-in viewer without inst
 The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or another supported NC-program extension for plain-text G-code. NC preview requires EGP CLI (`easy_gcode_plot_cli trace`).
 
 - CNC and NC toolpaths open in **XY**. CNC uses the plane selector next to zoom. NC uses the view cube. The slider below either view scrubs through movements in execution order.
-- **G0** toggles rapid moves. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. Auto delegates to EGP: v2.9.8 defaults FANUC files such as `.nc` to turning, so explicitly choose Milling for FANUC milling programs. The resolved trace metadata determines the displayed machining plane. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
+- **Rapid moves (G0)** toggles rapid moves. **Dashed rapid moves** switches their line style. Selecting a source line or clicking a toolpath segment moves the trace slider to the end of that source line. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. Auto delegates to EGP. EGP 2.9.9 prefers milling for ambiguous FANUC files. With v2.9.8 select Milling explicitly. For simulation, pass the MiniCAD v2 manifest with `--bundle`. The optional `millingCylinder` array contains center X, center Y, diameter, Zmin and Zmax in mm along WCS Z and requires an updated EGP build. The resolved trace metadata determines the displayed machining plane. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
 
 **Export SVG** writes the displayed DXF or MiniCAD CNC drawing as vectors. Other CAD/CAM exports capture the visible view at up to three times its displayed size. 3D models and NC trajectories retain the current orientation and zoom in both export formats.
 
@@ -233,3 +233,15 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 GNU General Public License v3.0 only. See [LICENSE](LICENSE) for the full text,
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components, and
 [SOURCE.md](SOURCE.md) for the corresponding source and build instructions.
+
+## EGP editor and simulation in 0.4.1
+
+Use MiniCAD 0.9.38 and EGP 2.9.9 together for cylindrical milling stock.
+
+Run **CAD/CAM → Analyze active NC editor with EGP** or invoke `cadcam_analyze_editor` with an open source editor. The extension sends the current text to the local EGP CLI in a temporary file with the same extension. Problems shows line diagnostics. The result includes the previous analysis for this open document. Review the changes, edit the NC in the workspace and run again. Times exclude acceleration, tool changes and dwell. A review warning is a reason to inspect the program, not a collision verdict.
+
+Refresh NC Preview after editing. It reads unsaved changes from the open editor. Segment navigation pauses when the editor version changes. With the source open beside Preview, select a line to highlight its repeated movements, click a visible path to reveal its line, or drag the trajectory slider to scroll the source to the current move. Arc Type changes source interpretation. Colours, dashed rapid moves, selection and playback update locally.
+
+Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. A simulation manifest is passed to `egp.simulate` together with its NC file.
+
+For the optional integration test set `MINICAD_PYTHON` and `CADCAM_EGP_PYTHON` to the two repositories’ virtual environment interpreters and run `npm test`. For the extension host test also set `CADCAM_EGP_ENTRY` to the absolute path of EGP’s `cli_main.py`.

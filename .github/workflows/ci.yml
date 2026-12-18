@@ -129,20 +129,7 @@ jobs:
             - name: Verify the VSIX contains the compiled extension
               run: |
                   vsix="$(ls dist/*.vsix)"
-                  entries="$(unzip -Z1 "$vsix")"
-                  grep -Fxq 'extension/out/extension.js' <<< "$entries"
-                  grep -Fxq 'extension/out/recipe-editor/app.js' <<< "$entries"
-                  grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"
-                  grep -Fxq 'extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs' <<< "$entries"
-                  grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
-                  grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/viewer\.js$' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/preview-worker\.js$' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/cad\.js$' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/vendor/occt/occt-import-js\.wasm$' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-parser-worker\.js$' <<< "$entries"
-                  grep -Eq '^extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-web\.wasm$' <<< "$entries"
-                  grep -Fxq 'extension/out/preview/pdfjs/pdf.min.mjs' <<< "$entries"
+                  bash scripts/verify-vsix.sh "$vsix"
 
             - name: Upload VSIX artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -208,23 +195,16 @@ jobs:
                   CI_RUN_ID: ${{ steps.ci-run.outputs.run_id }}
               run: gh run download "$CI_RUN_ID" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
 
+            - name: Check out VSIX verification script
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  path: source
+
             - name: Verify the VSIX contains the compiled extension
               run: |
                   vsix="dist/cadcam-vscode-${GITHUB_REF_NAME#v}.vsix"
-                  entries="$(unzip -Z1 "$vsix")"
-                  grep -Fxq 'extension/out/extension.js' <<< "$entries"
-                  grep -Fxq 'extension/out/recipe-editor/app.js' <<< "$entries"
-                  grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"
-                  grep -Fxq 'extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs' <<< "$entries"
-                  grep -Fxq 'extension/package.nls.ru.json' <<< "$entries"
-                  grep -Fxq 'extension/out/preview/webview-revision' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/viewer.js' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/preview-worker\.js' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/cad.js' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/vendor/occt/occt-import-js.wasm' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-parser-worker\.js' <<< "$entries"
-                  grep -Eq 'extension/out/preview/webview/[a-f0-9]{16}/cad/libredwg-web\.wasm' <<< "$entries"
-                  grep -Eq 'extension/out/preview/pdfjs/pdf.worker.min.mjs' <<< "$entries"
+                  bash source/scripts/verify-vsix.sh "$vsix"
 
             - name: Add checksums
               run: |

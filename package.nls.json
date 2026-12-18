@@ -1,4 +1,6 @@
 {
+  "tool.editor.name": "Analyze active NC editor with EGP",
+  "tool.editor.model": "Analyze the active NC editor including unsaved edits with EGP. Returns statistics, line diagnostics and previous results. Use workspace editor tools for corrections, then rerun to compare. Motion time is an estimate.",
   "view.cadcam.title": "CAD/CAM Tools",
   "view.commands.name": "Commands",
   "view.history.name": "Run History",

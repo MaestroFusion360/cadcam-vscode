@@ -12,7 +12,7 @@ the VSIX:
 - `out/preview/webview/<revision>/cad/licenses/` — MLightCAD, data-model,
   mtext-renderer, three-renderer, fontsource and DWG converter notices.
 - `out/preview/webview/<revision>/vendor/` — OCCT, navigation cube,
-  fflate and Lucide notices.
+  fflate, Lucide and VS Code Codicons notices.
 - `out/preview/pdfjs/LICENSE` — PDF.js.
 
 ## Runtime components
@@ -30,7 +30,8 @@ the VSIX:
 | Three.js and Three.js addons (`OrbitControls`, `STLLoader`, NURBS helpers) | 0.186.1 (npm) | MIT |
 | `threejs-navigationcube` | 1.0.0, bundled copy | MIT |
 | `fflate` (ZIP reader for MiniCAD `.cnc` archives) | 0.8.2 | MIT |
-| Lucide icons | inline SVG paths | ISC, with Feather-derived MIT notice |
+| Lucide icons | recipe editor SVG icons | ISC, with Feather-derived MIT notice |
+| VS Code Codicons | 0.0.46-24, https://github.com/microsoft/vscode-codicons | CC-BY-4.0 (font), MIT (stylesheet) |
 | PDF.js (`pdfjs-dist`) | 6.5.438 | Apache-2.0 |
 | Arimo fonts (`@fontsource/arimo`) | 5.3.0 | SIL Open Font License 1.1 |
 | OCCT / `occt-import-js` WASM | bundled copy | LGPL-2.1 (see the bundled OCCT license texts) |

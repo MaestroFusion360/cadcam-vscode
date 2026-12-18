@@ -1,4 +1,4 @@
-# CAD/CAM agent discovery (0.4.0)
+# CAD/CAM agent discovery (0.4.1)
 
 ## What the agent can discover
 

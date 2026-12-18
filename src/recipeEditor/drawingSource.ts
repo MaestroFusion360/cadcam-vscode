@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { t } from '../localization';
+import { resolvePreviewAssets } from '../preview/previewAssets';
 import { readCncDrawing } from '../minicad/zip';
 
 const binarySignature = Buffer.from('AutoCAD Binary DXF\r\n\x1a\0', 'ascii');
@@ -94,10 +95,9 @@ export function decodeDxf(bytes: Buffer) {
 }
 
 async function convertDwg(extensionRoot: string, bytes: Buffer, signal?: AbortSignal) {
-    const preview = path.join(extensionRoot, 'out', 'preview');
-    const revision = (await readFile(path.join(preview, 'webview-revision'), 'utf8')).trim();
-    if (!/^[\da-f]{16}$/.test(revision)) throw new Error(t('The DWG decoder is unavailable.'));
-    const filename = path.join(preview, 'webview', revision, 'cad', 'dwg-to-dxf.mjs');
+    const assets = await resolvePreviewAssets(extensionRoot);
+    if (!assets) throw new Error(t('The DWG decoder is unavailable.'));
+    const filename = path.join(assets, 'cad', 'dwg-to-dxf.mjs');
     signal?.throwIfAborted();
     return new Promise<Buffer>((resolve, reject) => {
         const worker = new Worker(filename, { workerData: Uint8Array.from(bytes).buffer });

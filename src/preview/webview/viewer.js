@@ -20,8 +20,8 @@ const status = byId('status');
 const refresh = byId('refresh');
 const source = byId('source');
 const openNative = byId('open-native');
-const nativeLabel = openNative?.textContent;
-const sourceLabel = source.textContent;
+const nativeLabel = openNative?.getAttribute('aria-label') ?? '';
+const sourceLabel = source.getAttribute('aria-label') ?? '';
 const exports = [byId('export-svg'), byId('export-pdf')].filter(Boolean);
 const textExport = byId('export-txt');
 const language = byId('language');
@@ -53,7 +53,32 @@ let diagnosticsText = '';
 let diagnosticsError = false;
 let sourceLines = [];
 let sourceLinesRequested = false;
+let pendingSeek;
+let lastRevealedLine;
 wireframe?.setAttribute('aria-pressed', 'false');
+
+const isPressed = (control) => control?.getAttribute('aria-pressed') === 'true';
+
+function setControlLabel(control, text) {
+    if (!control || !text) return;
+    control.title = text;
+    control.setAttribute('aria-label', text);
+}
+
+function setTracePosition(value) {
+    if (!tracePosition) return;
+    const max = Number(tracePosition.max) || 0;
+    const min = Number(tracePosition.min) || 0;
+    const next = Math.max(min, Math.min(max, Number.isFinite(value) ? value : max));
+    tracePosition.value = String(next);
+    if (traceCount) traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+}
+
+function focusLine(line) {
+    if (!viewer || !Number.isSafeInteger(line) || line < 1) return;
+    const end = viewer.focusLine?.(line);
+    if (Number.isSafeInteger(end)) setTracePosition(end);
+}
 
 function logError(error) {
     api.postMessage({
@@ -70,8 +95,7 @@ function setViewControls(enabled) {
 function showTraceControls(count) {
     if (!traceControls || !count) return;
     tracePosition.max = String(count);
-    tracePosition.value = tracePosition.max;
-    traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+    setTracePosition(count);
     traceControls.hidden = false;
 }
 
@@ -103,6 +127,7 @@ function showStatus(text = '', isError = false) {
 }
 diagnostics?.addEventListener('click', () => {
     diagnosticsVisible = !diagnosticsVisible;
+    updateStyle();
     showStatus(diagnosticsText, diagnosticsError);
 });
 
@@ -133,7 +158,7 @@ function reportError(error) {
     refresh.title = document.body.dataset.retry;
     refresh.setAttribute('aria-label', refresh.title);
     source.hidden = document.body.dataset.drawingArchive === 'true';
-    source.textContent = document.body.dataset.openSource;
+    setControlLabel(source, document.body.dataset.openSource);
     const text = error?.message || (typeof error === 'string' && error) || defaultError;
     if (format === 'nc') {
         showStatus(text, true);
@@ -149,6 +174,9 @@ function reportError(error) {
 }
 
 function reset() {
+    if (pendingSeek !== undefined) cancelAnimationFrame(pendingSeek);
+    pendingSeek = undefined;
+    lastRevealedLine = undefined;
     selection.reset();
     controller?.abort();
     viewer?.dispose();
@@ -172,7 +200,8 @@ function load() {
     refresh.title = document.body.dataset.refresh;
     refresh.setAttribute('aria-label', refresh.title);
     source.hidden = document.body.dataset.canOpen !== 'true';
-    source.textContent = sourceLabel;
+    setControlLabel(source, sourceLabel);
+    if (automatic) automatic.textContent = automaticLabel;
     sourceLines = [];
     diagnosticEntries = [];
     sourceLinesRequested = false;
@@ -180,11 +209,16 @@ function load() {
     diagnosticsText = '';
     diagnosticsError = false;
     showStatus(loading);
-    api.postMessage({ type: 'load', id: ++current, language: language?.value });
+    api.postMessage({ type: 'load', id: ++current, language: language?.value, arcType: byId('arcType')?.value });
     if (openNative) api.postMessage({ type: 'nativeState', id: current, language: language?.value });
 }
 
 window.addEventListener('message', async ({ data: result }) => {
+    if (result?.type === 'highlightLine') {
+        lastRevealedLine = undefined;
+        focusLine(result.line);
+        return;
+    }
     if (result?.type === 'reload') {
         load();
         return;
@@ -201,7 +235,7 @@ window.addEventListener('message', async ({ data: result }) => {
         if (result.id !== undefined && result.id !== current) return;
         if (openNative) {
             openNative.disabled = !result.available;
-            openNative.title = result.available ? nativeLabel : result.message || nativeLabel;
+            setControlLabel(openNative, result.available ? nativeLabel : result.message || nativeLabel);
         }
         return;
     }
@@ -252,7 +286,9 @@ window.addEventListener('message', async ({ data: result }) => {
             }
             const { traceViewer } = await import('./geometry.js');
             signal.throwIfAborted();
-            viewer = traceViewer(viewport, trace, 'xy', rapid.checked, false, savedView('camera'));
+            viewer = traceViewer(viewport, trace, 'xy', isPressed(rapid), false, savedView('camera'));
+            updateStyle();
+            viewer.dashed?.(isPressed(byId('dashed')));
             showTraceControls(viewer.motionCount);
             setViewControls(true);
             if (!sourceLinesRequested) {
@@ -393,11 +429,47 @@ textExport?.addEventListener('click', () => void exportPdfText());
 byId('fit').addEventListener('click', () => viewer?.fit());
 byId('plus').addEventListener('click', () => viewer?.zoom(1.25));
 byId('minus').addEventListener('click', () => viewer?.zoom(0.8));
+function updateStyle() {
+    if (language) viewer?.style?.(byId('feedColor').value, byId('rapidColor').value, diagnosticsVisible);
+}
+let down;
+viewport.addEventListener('pointerdown', (event) => {
+    down = [event.clientX, event.clientY];
+});
+viewport.addEventListener('click', (event) => {
+    if (!language || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 4) return;
+    const line = viewer?.pick?.(event);
+    if (line) {
+        lastRevealedLine = undefined;
+        focusLine(line);
+        api.postMessage({ type: 'pickLine', line });
+    }
+});
+byId('dashed')?.addEventListener('click', () => {
+    const control = byId('dashed');
+    const enabled = !isPressed(control);
+    control.setAttribute('aria-pressed', String(enabled));
+    viewer?.dashed?.(enabled);
+});
+byId('feedColor')?.addEventListener('input', updateStyle);
+byId('rapidColor')?.addEventListener('input', updateStyle);
+byId('arcType')?.addEventListener('change', load);
 language?.addEventListener('change', load);
-rapid?.addEventListener('change', () => viewer?.showRapid(rapid.checked));
+rapid?.addEventListener('click', () => {
+    const enabled = !isPressed(rapid);
+    rapid.setAttribute('aria-pressed', String(enabled));
+    viewer?.showRapid(enabled);
+});
 tracePosition?.addEventListener('input', () => {
     traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
-    viewer?.seek(tracePosition.valueAsNumber);
+    if (pendingSeek !== undefined) return;
+    pendingSeek = requestAnimationFrame(() => {
+        pendingSeek = undefined;
+        const line = viewer?.seek?.(tracePosition.valueAsNumber);
+        if (format !== 'nc' || !Number.isSafeInteger(line) || line < 1 || line === lastRevealedLine) return;
+        lastRevealedLine = line;
+        api.postMessage({ type: 'revealTraceLine', id: current, line });
+    });
 });
 wireframe?.addEventListener('click', () => {
     showWireframe = !showWireframe;

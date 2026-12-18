@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -7,10 +7,11 @@ import { resolveEgpLanguage } from '../egp';
 import { t } from '../localization';
 import { findMiniCadInstallationAsync } from '../minicadInstallation';
 import { Settings, message, record } from '../model';
+import { resolvePreviewAssets } from './previewAssets';
 import { buildPdf } from './previewExport';
 import { isOptionalPreview, isPreviewExtension, previewFormat, PreviewFormat } from './previewFormats';
-import { previewIcons } from './previewIcons';
-import { launchPreview, resolvePreviewLaunch } from './previewLaunch';
+import { launchPreview, PreviewLanguage, resolvePreviewLaunch } from './previewLaunch';
+import { previewHtml } from './previewHtml';
 import { checkCancelled, runProcess, RunContext } from '../processRunner';
 import { previewTrace, traceLanguage } from './previewTrace';
 import { readCncProject } from '../minicad/zip';
@@ -18,7 +19,7 @@ import { readCncProject } from '../minicad/zip';
 const viewType = 'cadcam.engineeringPreview';
 const ncViewType = 'cadcam.engineeringNcPreview';
 type Format = PreviewFormat;
-type Language = 'auto' | 'fanuc_mill' | 'fanuc_turn';
+type Language = PreviewLanguage;
 type Document = vscode.CustomDocument &
     ({ format: Exclude<Format, 'nc'>; settings?: Settings } | { format: 'nc'; settings: Settings });
 const controllers = new Map([
@@ -39,7 +40,13 @@ function viewTypeFor(uri: vscode.Uri) {
     return isOptionalPreview(uri.fsPath) ? ncViewType : viewType;
 }
 
-async function loadPreview(document: Document & { format: 'nc' }, language: Language, context: RunContext) {
+async function loadPreview(
+    document: Document & { format: 'nc' },
+    language: Language,
+    context: RunContext,
+    arcType?: unknown,
+    buffer?: string,
+) {
     const file = document.uri.fsPath;
     const { settings } = document;
     const temporary = await mkdtemp(path.join(os.tmpdir(), 'cadcam-preview-'));
@@ -47,7 +54,11 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
         const destination = path.join(temporary, 'trace.json');
         const launcher = settings.launchers.egp;
         const cwd = settings.workingDirectory;
-        const traceArgs = ['trace', file, '-o', destination];
+        const input = buffer === undefined ? file : path.join(temporary, 'source' + path.extname(file));
+        if (buffer !== undefined) await writeFile(input, buffer);
+        const traceArgs = ['trace', input, '-o', destination];
+        if (typeof arcType === 'string' && ['auto', 'ijk-relative', 'ijk-absolute', 'radius'].includes(arcType))
+            traceArgs.push('--source-arc-type', arcType);
         const args =
             language === 'auto'
                 ? await resolveEgpLanguage(traceArgs, launcher.cwd ?? cwd)
@@ -81,7 +92,10 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
             throw new Error(t('Choose Milling or Turning to display the machining plane.'));
         }
         const turning = resolved === 'fanuc_turn';
-        const { cutting, rapid, progress, diagnostics, diagnosticEntries, complete } = previewTrace(report, turning);
+        const { cutting, rapid, progress, lines, diagnostics, diagnosticEntries, complete } = previewTrace(
+            report,
+            turning,
+        );
         if (step.exitCode !== 0 && !cutting.byteLength && !rapid.byteLength) {
             throw new Error(t('EGP could not calculate the trajectory. See the CAD/CAM output.'));
         }
@@ -94,6 +108,7 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
                 cutting,
                 rapid,
                 progress,
+                lines,
                 diagnostics,
                 diagnosticEntries,
                 complete: complete && step.exitCode === 0,
@@ -106,7 +121,6 @@ async function loadPreview(document: Document & { format: 'nc' }, language: Lang
     }
 }
 
-type NativeApp = 'egp' | 'minicad';
 function nativeApplication(document: Document) {
     if (document.format === 'nc') return 'egp' as const;
     if (document.format === 'drawing') return 'minicad' as const;
@@ -172,137 +186,6 @@ async function savePreview(document: Document, request: Record<string, unknown>,
     }
     await vscode.workspace.fs.writeFile(destination, exportBytes(format, request.data, document));
     void vscode.window.showInformationMessage(t('Preview exported to {0}.', destination.fsPath));
-}
-
-function escape(value: string) {
-    return value.replace(
-        /[&<>"']/g,
-        (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!,
-    );
-}
-
-function previewHtml(
-    panel: vscode.WebviewPanel,
-    assets: vscode.Uri,
-    pdf: vscode.Uri,
-    document: Document,
-    nativeApp?: NativeApp,
-) {
-    const { webview } = panel;
-    const source = webview.cspSource;
-    const uri = (name: string) => escape(webview.asWebviewUri(vscode.Uri.joinPath(assets, name)).toString());
-    const pdfUri = (name: string) => escape(webview.asWebviewUri(vscode.Uri.joinPath(pdf, name)).toString());
-    const label = (text: string) => escape(t(text));
-    const iconButton = (id: string, text: string, icon: keyof typeof previewIcons, disabled = false) =>
-        `<button type="button" class="icon" id="${id}" aria-label="${label(text)}" title="${label(text)}"${disabled ? ' disabled' : ''}><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${previewIcons[icon].map((d) => `<path d="${d}"/>`).join('')}</svg></button>`;
-    const { format } = document;
-    // The DWG converter evaluates generated JavaScript inside its parser worker.
-    const dwg = path.extname(document.uri.fsPath).toLowerCase() === '.dwg';
-    const evaluation =
-        dwg || format === 'step' ? "'unsafe-eval' 'wasm-unsafe-eval'" : format === 'pdf' ? "'wasm-unsafe-eval'" : '';
-    // MLightCAD creates local style elements and sets styles on its controls at runtime.
-    const styles = format === 'drawing' ? `${source} 'unsafe-inline'` : source;
-    const canOpen = format === 'nc';
-    const drawingArchive = format === 'drawing' && path.extname(document.uri.fsPath).toLowerCase() === '.cnc';
-    const nativeLabel = nativeApp === 'egp' ? 'Open in EGP' : 'Open in MiniCAD';
-    return `<!DOCTYPE html>
-<html lang="${escape(vscode.env.language)}">
-<head>
-    <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${source} ${evaluation}; style-src ${styles}; connect-src ${source} blob:; img-src ${source} blob: data:; font-src ${source} blob: data:; worker-src blob: ${source};">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="stylesheet" href="${uri('viewer.css')}">
-    ${
-        format === 'pdf'
-            ? `<link rel="stylesheet" href="${pdfUri('pdf_viewer.css')}">
-    <link rel="modulepreload" href="${pdfUri('pdf.min.mjs')}">
-    <link rel="modulepreload" href="${pdfUri('pdf_viewer.mjs')}">
-    <link rel="preload" as="fetch" href="${pdfUri('pdf.worker.min.mjs')}" crossorigin>`
-            : ''
-    }
-</head>
-<body data-format="${format}" data-pdf="${escape(webview.asWebviewUri(pdf).toString())}/"
-    data-filename="${escape(path.parse(document.uri.fsPath).name)}" data-source-name="${escape(path.basename(document.uri.fsPath))}" data-can-open="${canOpen}" data-drawing-archive="${drawingArchive}"
-    data-refresh="${label('Refresh')}" data-retry="${label('Retry')}" data-open-source="${label('Open Source')}"
-    data-source-error="${label('Could not read the source file.')}" data-export-error="${label('Could not export the preview: {0}')}"
-    data-view-cube="${label('View cube')}"
-    data-loading="${label('Loading preview…')}" data-error="${label('Could not display the preview.')}"
-    data-empty="${label('EGP reported no movement to display.')}" data-partial="${label('EGP returned an incomplete trajectory.')}"
-    data-dxf-error="${label('Could not read the DXF drawing.')}" data-dwg-error="${label('Could not read the DWG drawing.')}"
-    data-cnc-error="${label('Could not read drawing.dxf from the CNC project.')}"
-    data-cam-empty="${label('This CNC project has no saved toolpaths.')}"
-    data-cam-error="${label('Could not display the saved CNC toolpaths.')}"
-    data-cam-partial="${label('CAM preview is incomplete or contains schematic drilling cycles.')}"
-    data-step-error="${label('Could not read the STEP geometry.')}" data-stl-error="${label('Could not read the STL geometry.')}"
-    data-pdf-empty="${label('The PDF contains no extractable text.')}"
-    data-selection-error="${label('Geometry selection is not available for this preview.')}" data-select-geometry="${label('Select geometry')}"
-    data-select-entity="${label('No drawable entity at this point.')}" data-add-point="${label('Add point')}"
-    data-finish="${label('Finish')}" data-cancel="${label('Cancel')}" data-invalid-point="${label('Enter finite X and Y coordinates.')}"
-    data-hide-errors="${label('Hide errors')}" data-show-errors="${label('Show errors')}">
-    <header class="toolbar" aria-label="${label('Preview controls')}">
-        <div class="group">
-            ${iconButton('refresh', 'Refresh', 'refresh')}
-            <button type="button" id="source"${canOpen ? '' : ' hidden'}>${label('Open Source')}</button>
-            ${
-                nativeApp
-                    ? `<button type="button" id="open-native" disabled aria-label="${label(nativeLabel)}">${label(nativeLabel)}</button>`
-                    : ''
-            }
-        </div>
-        ${
-            format === 'nc'
-                ? `<div class="group">
-            <button type="button" class="icon" id="diagnostics" aria-label="${label('Hide errors')}" title="${label('Hide errors')}" aria-pressed="true" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></button>
-            <select id="language" title="${label('Machining mode')}" aria-label="${label('Machining mode')}"><option value="auto">${label('Auto')}</option><option value="fanuc_mill">${label('Milling')}</option><option value="fanuc_turn">${label('Turning')}</option></select>
-            <label class="rapid" title="${label('Rapid moves')}"><input type="checkbox" id="rapid" aria-label="${label('Rapid moves')}" checked>G0</label>
-        </div>`
-                : ''
-        }
-        ${format === 'step' || format === 'stl' ? `<div class="group view-controls">${iconButton('wireframe', 'Wireframe', 'wireframe', true)}</div>` : ''}
-        ${format === 'drawing' ? `<details id="layers" class="layers" hidden><summary>${label('Layers')}</summary><div id="layer-list" class="layer-list"></div></details>` : ''}
-        ${
-            format === 'pdf'
-                ? `<div id="pagination" class="group pagination" hidden>
-            ${iconButton('previous', 'Previous page', 'previous')}
-            <input id="page" type="number" min="1" step="1" inputmode="numeric" value="1" aria-label="${label('Page')}"><span id="pages"></span>
-            ${iconButton('next', 'Next page', 'next')}
-        </div>`
-                : ''
-        }
-        ${
-            format === 'pdf'
-                ? `<div class="group exports">
-            ${iconButton('export-txt', 'Export TXT', 'fileText', true)}
-        </div>`
-                : `<div class="group exports">
-            ${iconButton('export-svg', 'Export SVG', 'svg', true)}
-            ${iconButton('export-pdf', 'Export PDF', 'pdf', true)}
-        </div>`
-        }
-        <div class="group zoom">
-            ${
-                drawingArchive
-                    ? `<select id="plane" aria-label="${label('View plane')}" title="${label('View plane')}" disabled><option value="xy" selected>XY</option><option value="xz">XZ</option><option value="yz">YZ</option></select>`
-                    : ''
-            }
-            ${iconButton('plus', 'Zoom in', 'plus')}
-            ${iconButton('minus', 'Zoom out', 'minus')}
-            ${iconButton('fit', 'Fit', 'fit')}
-        </div>
-    </header>
-    <main id="viewport" aria-label="${label('Engineering preview')}"></main>
-    <pre id="status" role="status">${label('Loading preview…')}</pre>
-    ${
-        format === 'nc' || drawingArchive
-            ? `<div id="trace-controls" hidden>
-        <input type="range" id="trace-position" min="0" step="1" aria-label="${label('Trajectory position')}" title="${label('Trajectory position')}">
-        <output id="trace-count" for="trace-position"></output>
-    </div>`
-            : ''
-    }
-    <script type="module" src="${uri('viewer.js')}"></script>
-</body>
-</html>`;
 }
 
 export interface PreviewSelectionPoint {
@@ -500,10 +383,10 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         const webview = panel.webview;
         const post = (data: Record<string, unknown>) => (closed ? undefined : webview.postMessage(data));
         const preview = vscode.Uri.joinPath(this.extension, 'out', 'preview');
-        const revision = await readFile(vscode.Uri.joinPath(preview, 'webview-revision').fsPath, 'utf8');
+        const assetPath = await resolvePreviewAssets(this.extension.fsPath);
         if (closed || token.isCancellationRequested) return;
-        if (!/^[a-f0-9]{16}$/.test(revision)) throw new Error(t('Could not display the preview.'));
-        const assets = vscode.Uri.joinPath(preview, 'webview', revision);
+        if (!assetPath) throw new Error(t('Could not display the preview.'));
+        const assets = vscode.Uri.file(assetPath);
         const pdf = vscode.Uri.joinPath(preview, 'pdfjs');
         const documentRoot = vscode.Uri.file(path.dirname(document.uri.fsPath));
         webview.options = {
@@ -528,6 +411,19 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     return undefined;
                 }
             })());
+        let tracedVersion: number | undefined;
+        const matchesTrace = (source: vscode.TextDocument) =>
+            tracedVersion === undefined ? !source.isDirty : source.version === tracedVersion;
+        const cursor = vscode.window.onDidChangeTextEditorSelection((event) => {
+            if (
+                document.format === 'nc' &&
+                event.textEditor.document.uri.toString() === document.uri.toString() &&
+                matchesTrace(event.textEditor.document)
+            ) {
+                void post({ type: 'highlightLine', line: event.textEditor.selection.active.line + 1 });
+            }
+        });
+        panel.onDidDispose(() => cursor.dispose());
         const listener = webview.onDidReceiveMessage(async (request: unknown) => {
             if (closed || !record(request)) return;
             try {
@@ -612,6 +508,37 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     this.output.appendLine(
                         `[${document.format}] ${document.uri.fsPath}\n${request.detail.slice(0, 4096)}`,
                     );
+                } else if (
+                    request.type === 'revealTraceLine' &&
+                    document.format === 'nc' &&
+                    request.id === selection.loadId &&
+                    typeof request.line === 'number' &&
+                    Number.isSafeInteger(request.line) &&
+                    request.line > 0
+                ) {
+                    for (const editor of vscode.window.visibleTextEditors) {
+                        const source = editor.document;
+                        if (source.uri.toString() === key && matchesTrace(source) && request.line <= source.lineCount) {
+                            editor.revealRange(
+                                source.lineAt(request.line - 1).range,
+                                vscode.TextEditorRevealType.InCenter,
+                            );
+                        }
+                    }
+                } else if (
+                    request.type === 'pickLine' &&
+                    document.format === 'nc' &&
+                    typeof request.line === 'number' &&
+                    Number.isSafeInteger(request.line)
+                ) {
+                    const source = await vscode.workspace.openTextDocument(document.uri);
+                    if (!matchesTrace(source) || request.line < 1 || request.line > source.lineCount) return;
+                    const editor =
+                        vscode.window.visibleTextEditors.find((e) => e.document === source) ??
+                        (await vscode.window.showTextDocument(source, vscode.ViewColumn.Beside, true));
+                    const range = source.lineAt(request.line - 1).range;
+                    editor.selection = new vscode.Selection(range.start, range.end);
+                    editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
                 } else if (request.type === 'source') {
                     const extension = path.extname(document.uri.fsPath).toLowerCase();
                     if (document.format === 'nc' || extension === '.dxf') {
@@ -711,11 +638,24 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             }
                             return;
                         }
-                        const content = await loadPreview(document, language, {
-                            signal: active.signal,
-                            log: (text) => this.output.append(text),
-                        });
+                        const source = vscode.workspace.textDocuments.find(
+                            (doc) => doc.uri.toString() === document.uri.toString(),
+                        );
+                        const version = source?.version;
+                        const content = await loadPreview(
+                            document,
+                            language,
+                            {
+                                signal: active.signal,
+                                log: (text) => this.output.append(text),
+                            },
+                            request.arcType,
+                            source?.isDirty ? source.getText() : undefined,
+                        );
                         if (!active.signal.aborted) {
+                            if (source && (source.isClosed || source.version !== version))
+                                throw new Error(t('The program changed during analysis. Run again.'));
+                            tracedVersion = version;
                             await post({
                                 type: 'data',
                                 id: request.id,
@@ -744,7 +684,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         const panels = this.#panels.get(key) ?? new Set();
         panels.add(panel);
         this.#panels.set(key, panels);
-        webview.html = previewHtml(panel, assets, pdf, document, nativeApp);
+        webview.html = previewHtml(webview, assets, pdf, document, nativeApp);
         this.#opening.get(key)?.resolve(panel);
     }
 }

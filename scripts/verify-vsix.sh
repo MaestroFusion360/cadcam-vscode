@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+vsix="${1:?Usage: bash scripts/verify-vsix.sh path/to/extension.vsix}"
+entries="$(unzip -Z1 "$vsix")"
+preview=extension/out/preview
+revision="$(unzip -p "$vsix" "$preview/webview-revision")"
+if [[ ! "$revision" =~ ^[a-f0-9]{16}$ ]]; then
+    printf 'Invalid preview revision: %s\n' "$revision" >&2
+    exit 1
+fi
+
+require_entry() {
+    if ! grep -Fxq "$1" <<< "$entries"; then
+        printf 'Missing VSIX entry: %s\n' "$1" >&2
+        exit 1
+    fi
+}
+
+require_entry extension/out/extension.js
+require_entry extension/out/recipe-editor/app.js
+require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs
+require_entry extension/package.nls.ru.json
+if ! grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"; then
+    printf 'Missing Recipe Editor chunks in VSIX\n' >&2
+    exit 1
+fi
+
+assets="$preview/webview/$revision"
+for file in viewer.js viewer.css preview-worker.js three-view.js cad/cad.js \
+    cad/dwg-to-dxf.mjs cad/libredwg-parser-worker.js cad/libredwg-web.wasm \
+    vendor/occt/occt-import-js.wasm vendor/codicons/codicon.css \
+    vendor/codicons/codicon.ttf vendor/codicons/LICENSE vendor/codicons/LICENSE-CODE; do
+    require_entry "$assets/$file"
+done
+require_entry "$preview/pdfjs/pdf.min.mjs"
+require_entry "$preview/pdfjs/pdf.worker.min.mjs"

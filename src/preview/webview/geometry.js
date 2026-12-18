@@ -174,6 +174,8 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
     }
     return {
         draw,
+        camera,
+        canvas: renderer.domElement,
         setOrientation,
         fit() {
             direction.copy(camera.position).sub(controls.target).normalize();
@@ -330,6 +332,57 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
     if (cuttingLine) group.add(cuttingLine);
     const progress = new Uint32Array(trace.progress ?? 0);
     const motionCount = Math.max(0, progress.length / 2 - 1);
+    const lines = new Uint32Array(trace.lines ?? 0);
+    const paths = [rapidLine, cuttingLine];
+    const byLine = new Map();
+    const warnings = new Set((trace.diagnosticEntries ?? []).map((item) => item.line).filter(Boolean));
+    const base = paths.map((line) => line?.material.color.clone());
+    const warning = new THREE.Color('#ff4141');
+    const selected = new THREE.Color('#ffdd33');
+    let activeLine;
+    let showWarnings = true;
+    function paint(i, partial = false) {
+        const channel = progress[i * 2 + 2] > progress[i * 2] ? 0 : 1;
+        const line = paths[channel];
+        if (!line) return;
+        const attr = line.geometry.attributes.color;
+        const tint =
+            activeLine && lines[i] === activeLine
+                ? selected
+                : showWarnings && warnings.has(lines[i])
+                  ? warning
+                  : base[channel];
+        if (partial) {
+            const start = progress[i * 2 + channel];
+            attr.addUpdateRange(start * 3, (progress[i * 2 + 2 + channel] - start) * 3);
+        }
+        for (let v = progress[i * 2 + channel]; v < progress[i * 2 + 2 + channel]; v++)
+            attr.setXYZ(v, tint.r, tint.g, tint.b);
+    }
+    function repaint() {
+        for (const line of paths) if (line) line.geometry.attributes.color.clearUpdateRanges();
+        for (let i = 0; i < lines.length; i++) paint(i);
+        for (const line of paths) if (line) line.geometry.attributes.color.needsUpdate = true;
+    }
+    if (lines.length) {
+        for (const line of paths)
+            if (line) {
+                line.material.vertexColors = true;
+                line.material.color.set(0xffffff);
+                line.geometry.setAttribute(
+                    'color',
+                    new THREE.BufferAttribute(new Float32Array(line.geometry.attributes.position.count * 3), 3),
+                );
+            }
+        for (let i = 0; i < lines.length; i++) {
+            if (!lines[i]) continue;
+            const prev = byLine.get(lines[i]);
+            if (prev === undefined) byLine.set(lines[i], i);
+            else if (typeof prev === 'number') byLine.set(lines[i], [prev, i]);
+            else prev.push(i);
+        }
+        repaint();
+    }
     let marker;
     if (motionCount) {
         const geometry = new THREE.BufferGeometry();
@@ -343,24 +396,106 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         group.add(marker);
     }
     const view = modelViewer(viewport, group, initialView, fixedPlanes, cameraState);
+    function highlightLine(lineNumber) {
+        if (!lines.length || activeLine === lineNumber) return false;
+        const old = activeLine;
+        activeLine = lineNumber;
+        for (const key of [old, activeLine]) {
+            const indices = byLine.get(key);
+            if (typeof indices === 'number') paint(indices, true);
+            else indices?.forEach((i) => paint(i, true));
+        }
+        for (const line of paths) if (line) line.geometry.attributes.color.needsUpdate = true;
+        return true;
+    }
+    function seekTo(index) {
+        if (!marker) return;
+        const offset = Math.max(0, Math.min(motionCount, index)) * 2;
+        rapidLine?.geometry.setDrawRange(0, progress[offset]);
+        cuttingLine?.geometry.setDrawRange(0, progress[offset + 1]);
+        const isRapid = offset ? progress[offset] > progress[offset - 2] : progress[2] > 0;
+        const line = isRapid ? rapidLine : cuttingLine;
+        point.fromBufferAttribute(
+            line.geometry.attributes.position,
+            offset ? progress[offset + Number(!isRapid)] - 1 : 0,
+        );
+        marker.position.copy(point);
+        marker.visible = true;
+        view.draw();
+        return lines[Math.max(0, offset / 2 - 1)];
+    }
+    function lineEnd(lineNumber) {
+        const indices = byLine.get(lineNumber);
+        if (indices === undefined) return;
+        if (typeof indices === 'number') return indices + 1;
+        return indices[indices.length - 1] + 1;
+    }
+    function locate(event) {
+        if (!lines.length) return;
+        const { camera, canvas } = view;
+        const rect = canvas.getBoundingClientRect();
+        const ray = new THREE.Raycaster();
+        ray.params.Line.threshold = (5 * (camera.top - camera.bottom)) / (camera.zoom * rect.height);
+        ray.setFromCamera(
+            new THREE.Vector2(
+                (2 * (event.clientX - rect.left)) / rect.width - 1,
+                1 - (2 * (event.clientY - rect.top)) / rect.height,
+            ),
+            camera,
+        );
+        const hit = ray.intersectObjects(
+            paths.filter((line) => line?.visible),
+            false,
+        )[0];
+        if (!hit) return;
+        const channel = paths.indexOf(hit.object);
+        let low = 0,
+            high = motionCount;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (progress[mid * 2 + 2 + channel] <= hit.index) low = mid + 1;
+            else high = mid;
+        }
+        return lines[low];
+    }
     return {
         ...view,
         motionCount,
-        seek(index) {
-            if (!marker) return;
-            const offset = Math.max(0, Math.min(motionCount, index)) * 2;
-            rapidLine?.geometry.setDrawRange(0, progress[offset]);
-            cuttingLine?.geometry.setDrawRange(0, progress[offset + 1]);
-            const isRapid = offset ? progress[offset] > progress[offset - 2] : progress[2] > 0;
-            const line = isRapid ? rapidLine : cuttingLine;
-            point.fromBufferAttribute(
-                line.geometry.attributes.position,
-                offset ? progress[offset + Number(!isRapid)] - 1 : 0,
-            );
-            marker.position.copy(point);
-            marker.visible = true;
+        dashed(enabled) {
+            if (!rapidLine) return;
+            const old = rapidLine.material;
+            if (enabled) {
+                if (!rapidLine.geometry.hasAttribute('lineDistance')) rapidLine.computeLineDistances();
+                const unit = bounds.getSize(new THREE.Vector3()).length() / 100;
+                rapidLine.material = new THREE.LineDashedMaterial({
+                    vertexColors: old.vertexColors,
+                    color: old.color,
+                    dashSize: unit,
+                    gapSize: unit * 0.5,
+                });
+            } else
+                rapidLine.material = new THREE.LineBasicMaterial({ vertexColors: old.vertexColors, color: old.color });
+            old.dispose();
             view.draw();
         },
+        style(feed, rapidColor, diagnostics) {
+            if (!lines.length) return;
+            base[0]?.set(rapidColor);
+            base[1]?.set(feed);
+            showWarnings = diagnostics;
+            repaint();
+            view.draw();
+        },
+        focusLine(lineNumber) {
+            if (!lines.length) return;
+            const changed = highlightLine(lineNumber);
+            const end = lineEnd(lineNumber);
+            if (end !== undefined) seekTo(end);
+            else if (changed) view.draw();
+            return end;
+        },
+        pick: locate,
+        seek: seekTo,
         showRapid(value) {
             if (rapidLine) {
                 rapidLine.visible = value;

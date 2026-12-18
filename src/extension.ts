@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { registerNcEditor } from './ncEditor';
 import { activeUri, fileKind } from './activeFile';
 import { commandText } from './commandText';
 import { forAgent } from './agentResult';
@@ -626,6 +627,7 @@ export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     registerTemplateTools(context, requireTrust);
     output = vscode.window.createOutputChannel('CAD/CAM');
+    registerNcEditor(context, requireTrust, output);
     engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
     const workers = new SceneWorkers();
     sceneWorkers = workers;
