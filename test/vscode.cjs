@@ -3,8 +3,9 @@ const { access, mkdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const vscode = require('vscode');
+const { drawingPdf } = require('./pdfFixture.cjs');
 
-async function checkPreviewIcons(extensionUri) {
+async function checkPreviewMarkup(extensionUri) {
     const { resolvePreviewAssets } = require('../out/preview/previewAssets');
     const { previewHtml } = require('../out/preview/previewHtml');
     const assets = vscode.Uri.file(await resolvePreviewAssets(extensionUri.fsPath));
@@ -22,6 +23,8 @@ async function checkPreviewIcons(extensionUri) {
     };
     for (const [file, format, app] of [
         ['sample.nc', 'nc', 'egp'],
+        ['sample.mpf', 'nc', 'egp'],
+        ['sample.h', 'nc', 'egp'],
         ['sample.cnc', 'drawing', 'minicad'],
         ['sample.dwg', 'drawing', 'minicad'],
         ['sample.step', 'step'],
@@ -31,17 +34,27 @@ async function checkPreviewIcons(extensionUri) {
         const html = previewHtml(webview, assets, pdf, { uri: vscode.Uri.joinPath(extensionUri, file), format }, app);
         assert.match(html, /href="[^"]+\/vendor\/codicons\/codicon\.css"/);
         assert.ok(html.includes(`font-src ${source} `));
+        if (format === 'pdf') assert.match(html, /id="export-dxf"[^>]+disabled>DXF</);
+        else assert.doesNotMatch(html, /id="export-dxf"/);
         for (const [, icon] of html.matchAll(/class="codicon codicon-([\w-]+)/g)) {
             assert.ok(css.includes(`.codicon-${icon}:before`), `Missing Codicon ${icon} for ${file}`);
         }
         if (format === 'nc') {
+            assert.match(html, /<\/header>\s+<div id="trace-readout"[\s\S]*?<main id="viewport"/);
+            assert.match(html, /id="kinematics"[^>]+disabled/);
+            assert.match(html, /id="diagnostics-resize"[^>]+role="separator"[^>]+aria-controls="status"/);
+            assert.match(html, /id="trace-tool" for="trace-position"/);
+            assert.deepEqual(
+                [...html.matchAll(/id="trace-([xyzijkf])" for="trace-position"/g)].map(([, axis]) => axis),
+                ['x', 'y', 'z', 'i', 'j', 'k', 'f'],
+            );
             for (const [id, pressed] of [
                 ['rapid', true],
                 ['dashed', false],
             ]) {
                 assert.match(html, new RegExp(`<button[^>]+id="${id}"[^>]+aria-pressed="${pressed}"`));
             }
-        }
+        } else assert.doesNotMatch(html, /id="trace-readout"/);
     }
 }
 
@@ -49,7 +62,7 @@ exports.run = async function () {
     const extension = vscode.extensions.getExtension('MaestroFusion360.cadcam-vscode');
     assert.ok(extension);
     await extension.activate();
-    await checkPreviewIcons(extension.extensionUri);
+    await checkPreviewMarkup(extension.extensionUri);
     const { views, viewsContainers } = extension.packageJSON.contributes;
     const [container] = viewsContainers.activitybar;
     assert.ok(container);
@@ -435,6 +448,44 @@ process.stdout.write(JSON.stringify(report));
             vscode.window.showWarningMessage = showWarningMessage;
         }
     }
+    await writeFile(path.join(root, 'drawing.pdf'), drawingPdf());
+    const inspectedPdf = await tool('cadcam_inspect_pdf', { file: 'drawing.pdf', page: 2 });
+    assert.equal(inspectedPdf.result.text, 'Notes on page two');
+    assert.equal(inspectedPdf.result.pageCount, 2);
+    await assert.rejects(() => tool('cadcam_inspect_pdf', { file: '../outside.pdf' }), /outside|разреш/i);
+    const pdfDxfFile = path.join(root, 'pdf-drawing.dxf');
+    const convertedPdf = await tool('cadcam_convert_pdf_to_dxf', { file: 'drawing.pdf', output: pdfDxfFile, scale: 1 });
+    assert.equal(convertedPdf.output, pdfDxfFile);
+    assert.equal(convertedPdf.geometry.circle, 1);
+    assert.equal(convertedPdf.miniCadInspection.status, 'ok', convertedPdf.miniCadInspection.error);
+    assert.deepEqual(convertedPdf.miniCadInspection.steps[0].args, ['inspect', pdfDxfFile, '--json']);
+    const { savePdfPageAsDxf } = require('../out/preview/engineeringPreview');
+    const previewDxf = path.join(root, 'preview-export.dxf');
+    const originalPdfInput = vscode.window.showInputBox;
+    const originalPdfSave = vscode.window.showSaveDialog;
+    try {
+        vscode.window.showInputBox = async (options) => {
+            assert.equal(options.validateInput('1,5'), undefined);
+            assert.ok(options.validateInput('0'));
+            return '2';
+        };
+        vscode.window.showSaveDialog = async (options) => {
+            assert.equal(path.basename(options.defaultUri.fsPath), 'drawing.dxf');
+            return vscode.Uri.file(previewDxf);
+        };
+        await savePdfPageAsDxf(
+            extension.extensionPath,
+            path.join(root, 'drawing.pdf'),
+            1,
+            new AbortController().signal,
+        );
+        const exported = await readFile(previewDxf, 'utf8');
+        assert.match(exported, /PDF_DIMENSIONS/);
+        assert.match(exported, /\n14\.11\d*\r?\n/);
+    } finally {
+        vscode.window.showInputBox = originalPdfInput;
+        vscode.window.showSaveDialog = originalPdfSave;
+    }
     // Inspect the registered metadata without asking a real model to select a tool.
     const registered = vscode.lm.tools.find(({ name }) => name === 'cadcam_list_commands');
     assert.ok(registered);
@@ -664,5 +715,5 @@ process.stdout.write(JSON.stringify(report));
     if (process.env.CADCAM_TEST_COMPLETION) {
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }
-    console.log(`CAD/CAM extension host passed all ${tested.size} commands and six agent tools.`);
+    console.log(`CAD/CAM extension host passed all ${tested.size} commands and eight agent tools.`);
 };

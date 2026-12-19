@@ -14,6 +14,8 @@ the VSIX:
 - `out/preview/webview/<revision>/vendor/` — OCCT, navigation cube,
   fflate, Lucide and VS Code Codicons notices.
 - `out/preview/pdfjs/LICENSE` — PDF.js.
+- `out/preview/pdfjs/LICENSE-MLightCAD` — MLightCAD PDF inspection routines.
+- `out/preview/pdfjs/LICENSE-OpenType` and `LICENSE-Arimo` — OpenType.js and Arimo for PDF text sizing.
 
 ## Runtime components
 
@@ -21,6 +23,7 @@ the VSIX:
 | --- | --- | --- |
 | MLightCAD `@mlightcad/cad-simple-viewer` | fork `MaestroFusion360/mlightcad` commit `4e2c380d11b2b97282a4b333847002f409fc77a9`, local tarball | MIT |
 | MLightCAD `@mlightcad/cad-svg-plugin` | same fork commit, local tarball | MIT |
+| MLightCAD headless `cad-pdf-plugin` routines | same fork commit, local tarball | MIT |
 | MLightCAD `@mlightcad/three-renderer` | same fork commit, local tarball | MIT |
 | MLightCAD `@mlightcad/data-model` | 1.16.16 (npm) | MIT |
 | MLightCAD `@mlightcad/mtext-renderer` | 0.13.13 (npm) | MIT |
@@ -33,6 +36,7 @@ the VSIX:
 | Lucide icons | recipe editor SVG icons | ISC, with Feather-derived MIT notice |
 | VS Code Codicons | 0.0.46-24, https://github.com/microsoft/vscode-codicons | CC-BY-4.0 (font), MIT (stylesheet) |
 | PDF.js (`pdfjs-dist`) | 6.5.438 | Apache-2.0 |
+| OpenType.js (`opentype.js`) | 2.0.0 | MIT |
 | Arimo fonts (`@fontsource/arimo`) | 5.3.0 | SIL Open Font License 1.1 |
 | OCCT / `occt-import-js` WASM | bundled copy | LGPL-2.1 (see the bundled OCCT license texts) |
 

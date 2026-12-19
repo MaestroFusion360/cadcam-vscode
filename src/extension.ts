@@ -16,6 +16,7 @@ import {
 import { configureApplications, settingsFor, settingsForCommand } from './configuration';
 import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
 import { previewFormat } from './preview/previewFormats';
+import { registerPdfTools } from './preview/pdfTool';
 import { setTranslator, t } from './localization';
 import { EntitySelectionOptions, RecipeCancelled } from './minicad/recipePrompts';
 import { PathField, RunResult, Settings, message, record, strings } from './model';
@@ -627,6 +628,7 @@ export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     registerTemplateTools(context, requireTrust);
     output = vscode.window.createOutputChannel('CAD/CAM');
+    registerPdfTools(context, requireTrust, output);
     registerNcEditor(context, requireTrust, output);
     engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
     const workers = new SceneWorkers();

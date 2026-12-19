@@ -4,7 +4,7 @@
 
 The extension uses VS Code's `contributes.languageModelTools` API; it does not implement its own chat agent or inject a system message into arbitrary chat sessions. See the [VS Code Language Model Tool API](https://code.visualstudio.com/api/extension-guides/ai/tools) and [contribution point reference](https://code.visualstudio.com/api/references/contribution-points#contributes.languageModelTools).
 
-The manifest (`package.json`, `contributes.languageModelTools`, beginning at line 553) declares all five tool IDs, prompt-reference names, tags, `modelDescription`, `inputSchema`, `canBeReferencedInPrompt: true` and `when: isWorkspaceTrusted`. The corresponding model descriptions resolve from `package.nls.json` / `package.nls.ru.json`. These descriptions and schemas are the information VS Code exposes to an agent for tool discovery; tool results are available only after invocation. Whether an individual chat provider forwards every tool or selects a subset is not controlled by this extension.
+The manifest (`package.json`, `contributes.languageModelTools`) declares the tool IDs, prompt-reference names, tags, `modelDescription`, `inputSchema`, `canBeReferencedInPrompt: true` and `when: isWorkspaceTrusted`. The corresponding model descriptions resolve from `package.nls.json` / `package.nls.ru.json`. These descriptions and schemas are the information VS Code exposes to an agent for tool discovery; tool results are available only after invocation. Whether an individual chat provider forwards every tool or selects a subset is not controlled by this extension.
 
 | Tool ID | Prompt reference | Input schema summary |
 | --- | --- | --- |
@@ -13,8 +13,15 @@ The manifest (`package.json`, `contributes.languageModelTools`, beginning at lin
 | `cadcam_list_templates` | `#cadcamListTemplates` | Optional `query`, `tags`, `category` |
 | `cadcam_get_template` | `#cadcamGetTemplate` | Required `id` |
 | `cadcam_expand_template` | `#cadcamExpandTemplate` | Required `id`, optional `values` |
+| `cadcam_analyze_editor` | `#cadcamAnalyzeEditor` | Active NC editor |
+| `cadcam_inspect_pdf` | `#cadcamInspectPdf` | Optional workspace-relative or absolute `file` and one-based `page`. Defaults to the active PDF and page 1. |
+| `cadcam_convert_pdf_to_dxf` | `#cadcamConvertPdfToDxf` | Required new DXF `output` and confirmed `scale`. Optional `file`, `page`, and `inspectInMiniCAD` (defaults to true). |
 
-All five IDs match `onLanguageModelTool` activation events. Implementations are registered by `activate()` in `src/extension.ts` (list/run, lines 736–754) and by `registerTemplateTools()` in `src/templates/tools.ts` (lines 40–42). There is no registration of `docs/template-agent-prompt.md` as instructions, and no runtime code reads it. It was only linked by README and template documentation. Packaging that Markdown file does not install it as system instructions. The relevant workflow guidance is now in the actual localized `modelDescription` values. The optional Markdown instructions have been aligned with those descriptions.
+All tool IDs match `onLanguageModelTool` activation events. Activation registers the command and template tools, the NC editor analyzer and the PDF inspection tool. The localized `modelDescription` values provide runtime guidance. The template agent prompt is available as optional documentation.
+
+PDF inspection reads a single page in a local worker and returns `pageCount` for navigation. It exposes embedded text, positioned labels, paper dimensions, recovered curves and candidate dimensions with their printed labels. A large page can return truncated results or omit dimension matching when the vector drawing exceeds the analysis budget. Use printed dimensions and confirmed drawing scale when creating a CAD recipe. Scans require separate OCR.
+
+For vector drawings, `cadcam_convert_pdf_to_dxf` can write the selected page and run the existing MiniCAD drawing inspection. For example, with a confirmed 1:10 page, call it with `{"file":"drawing.pdf","page":1,"output":"drawing.dxf","scale":10}`. Use the returned DXF path as `inputs.source` for subsequent drawing commands. The conversion retains vector outlines and embedded text. Review clipping, annotation linework, scale and contour handles before planning machining.
 
 The previous list description directed every engineering request to the full catalog. The previous template instructions also required an extra explicit request for a custom recipe. Those are plausible contributors to the reported behavior, not proven causes of the first DeepSeek session. No model's tool choice is guaranteed.
 

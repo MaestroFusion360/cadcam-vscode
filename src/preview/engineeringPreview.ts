@@ -3,10 +3,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { settingsFor } from '../configuration';
-import { resolveEgpLanguage } from '../egp';
+import { listEgpKinematics, resolveEgpLanguage } from '../egp';
 import { t } from '../localization';
 import { findMiniCadInstallationAsync } from '../minicadInstallation';
 import { Settings, message, record } from '../model';
+import { requireNew } from '../destinations';
+import { convertPdfToDxf } from './pdfInspection';
 import { resolvePreviewAssets } from './previewAssets';
 import { buildPdf } from './previewExport';
 import { isOptionalPreview, isPreviewExtension, previewFormat, PreviewFormat } from './previewFormats';
@@ -44,8 +46,7 @@ async function loadPreview(
     document: Document & { format: 'nc' },
     language: Language,
     context: RunContext,
-    arcType?: unknown,
-    buffer?: string,
+    { arcType, buffer, kinematics }: { arcType?: unknown; buffer?: string; kinematics?: string },
 ) {
     const file = document.uri.fsPath;
     const { settings } = document;
@@ -59,6 +60,7 @@ async function loadPreview(
         const traceArgs = ['trace', input, '-o', destination];
         if (typeof arcType === 'string' && ['auto', 'ijk-relative', 'ijk-absolute', 'radius'].includes(arcType))
             traceArgs.push('--source-arc-type', arcType);
+        if (kinematics) traceArgs.push('--kinematics', kinematics);
         const args =
             language === 'auto'
                 ? await resolveEgpLanguage(traceArgs, launcher.cwd ?? cwd)
@@ -92,11 +94,8 @@ async function loadPreview(
             throw new Error(t('Choose Milling or Turning to display the machining plane.'));
         }
         const turning = resolved === 'fanuc_turn';
-        const { cutting, rapid, progress, lines, diagnostics, diagnosticEntries, complete } = previewTrace(
-            report,
-            turning,
-        );
-        if (step.exitCode !== 0 && !cutting.byteLength && !rapid.byteLength) {
+        const trace = previewTrace(report, turning);
+        if (step.exitCode !== 0 && !trace.cutting.byteLength && !trace.rapid.byteLength && !trace.diagnostics.length) {
             throw new Error(t('EGP could not calculate the trajectory. See the CAD/CAM output.'));
         }
         const controller =
@@ -105,13 +104,8 @@ async function loadPreview(
                 : undefined;
         return {
             trace: {
-                cutting,
-                rapid,
-                progress,
-                lines,
-                diagnostics,
-                diagnosticEntries,
-                complete: complete && step.exitCode === 0,
+                ...trace,
+                complete: trace.complete && step.exitCode === 0,
                 controller,
                 language: resolved,
             },
@@ -185,6 +179,37 @@ async function savePreview(document: Document, request: Record<string, unknown>,
         if (path.relative(original, target) === '') throw new Error(t('Choose a different file for the export.'));
     }
     await vscode.workspace.fs.writeFile(destination, exportBytes(format, request.data, document));
+    void vscode.window.showInformationMessage(t('Preview exported to {0}.', destination.fsPath));
+}
+
+export async function savePdfPageAsDxf(extension: string, file: string, page: number, signal: AbortSignal) {
+    const scaleFromInput = (value: string) => Number(value.trim().replace(',', '.'));
+    const validScale = (value: string) => {
+        const scale = scaleFromInput(value);
+        return Number.isFinite(scale) && scale > 0;
+    };
+    const value = await vscode.window.showInputBox({
+        title: t('Export DXF'),
+        prompt: t('Enter the confirmed drawing scale (1 keeps the paper size).'),
+        value: '1',
+        validateInput: (input) => (validScale(input) ? undefined : t('Scale factor must be positive')),
+    });
+    if (value === undefined) return;
+    signal.throwIfAborted();
+    if (!validScale(value)) throw new Error(t('Scale factor must be positive'));
+    const name = `${path.parse(file).name}${page === 1 ? '' : `-p${page}`}.dxf`;
+    const destination = await vscode.window.showSaveDialog({
+        title: t('Export DXF'),
+        defaultUri: vscode.Uri.file(path.join(path.dirname(file), name)),
+        filters: { DXF: ['dxf'] },
+    });
+    if (!destination) return;
+    signal.throwIfAborted();
+    if (destination.scheme !== 'file' || path.extname(destination.fsPath).toLowerCase() !== '.dxf') {
+        throw new Error(t('Choose a new local DXF file.'));
+    }
+    await requireNew({ path: destination.fsPath, kind: 'file' });
+    await convertPdfToDxf(extension, file, destination.fsPath, page, scaleFromInput(value), signal);
     void vscode.window.showInformationMessage(t('Preview exported to {0}.', destination.fsPath));
 }
 
@@ -369,11 +394,15 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     async resolveCustomEditor(document: Document, panel: vscode.WebviewPanel, token: vscode.CancellationToken) {
         let closed = false;
         let controller: AbortController | undefined;
+        const lifetime = new AbortController();
+        let kinematicsProfiles: string[] | undefined;
+        let loadingKinematics = false;
         const key = document.uri.toString();
         const selection: SelectionState = {};
         panel.onDidDispose(() => {
             closed = true;
             controller?.abort();
+            lifetime.abort();
             const panels = this.#panels.get(key);
             panels?.delete(panel);
             if (!panels?.size) this.#panels.delete(key);
@@ -488,7 +517,29 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     (request.format === 'svg' || request.format === 'pdf' || request.format === 'txt')
                         ? request.format
                         : undefined;
-                if (exportFormat && (document.format === 'pdf' ? exportFormat === 'txt' : exportFormat !== 'txt')) {
+                if (
+                    request.type === 'exportPdfDxf' &&
+                    document.format === 'pdf' &&
+                    request.id === selection.loadId &&
+                    typeof request.page === 'number' &&
+                    Number.isSafeInteger(request.page) &&
+                    request.page > 0 &&
+                    controller
+                ) {
+                    const { signal } = controller;
+                    try {
+                        await savePdfPageAsDxf(this.extension.fsPath, document.uri.fsPath, request.page, signal);
+                    } catch (error) {
+                        if (!signal.aborted) {
+                            void vscode.window.showErrorMessage(t('Could not export the preview: {0}', message(error)));
+                        }
+                    } finally {
+                        await post({ type: 'exportDxfDone', id: request.id });
+                    }
+                } else if (
+                    exportFormat &&
+                    (document.format === 'pdf' ? exportFormat === 'txt' : exportFormat !== 'txt')
+                ) {
                     try {
                         await savePreview(document, request, exportFormat);
                     } catch (error) {
@@ -598,10 +649,28 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             message: message(error),
                         });
                     }
+                } else if (request.type === 'kinematicsProfiles' && document.format === 'nc') {
+                    if (loadingKinematics) return;
+                    loadingKinematics = true;
+                    try {
+                        kinematicsProfiles ??= await listEgpKinematics(document.settings, {
+                            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]),
+                            log: (text) => this.output.append(text),
+                        });
+                    } catch (error) {
+                        if (!closed) this.output.appendLine(message(error));
+                    } finally {
+                        loadingKinematics = false;
+                    }
+                    await post({ type: 'kinematicsProfiles', profiles: kinematicsProfiles });
                 } else if (request.type === 'load') {
                     selection.loadId = request.id;
                     selection.ready = undefined;
-                    const language = requestedLanguage(request.language);
+                    const kinematics =
+                        typeof request.kinematics === 'string' && kinematicsProfiles?.includes(request.kinematics)
+                            ? request.kinematics
+                            : undefined;
+                    const language = kinematics ? 'fanuc_mill' : requestedLanguage(request.language);
                     controller?.abort();
                     const active = new AbortController();
                     controller = active;
@@ -649,8 +718,11 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                                 signal: active.signal,
                                 log: (text) => this.output.append(text),
                             },
-                            request.arcType,
-                            source?.isDirty ? source.getText() : undefined,
+                            {
+                                arcType: request.arcType,
+                                buffer: source?.isDirty ? source.getText() : undefined,
+                                kinematics,
+                            },
                         );
                         if (!active.signal.aborted) {
                             if (source && (source.isClosed || source.version !== version))

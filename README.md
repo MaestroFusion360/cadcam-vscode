@@ -37,6 +37,9 @@ In the Explorer, open DXF, DWG, STEP, STP, STL or PDF files directly in the buil
 - In PDF previews, **Ctrl+wheel** (or **Command+wheel** on macOS) zooms around the pointer. The wheel alone scrolls through the document.
 - PDF documentation opens locally in PDF.js with scrolling, selectable text, page navigation and zoom.
 - **Export TXT** (at the end of the left toolbar group, before zoom) extracts the PDF text layer into a `.txt` file. Scanned PDFs without a text layer report that no extractable text was found.
+- **DXF** exports the current PDF page with separate layers for geometry, text, dimensions and symbols. The save flow asks for the drawing scale. Repeated PDF arrowhead outlines are collapsed into single MiniCAD-compatible `SOLID` triangles on `PDF_SYMBOLS`; dimension lines and extension lines go to `PDF_DIMENSIONS`.
+- In VS Code Chat, use **#cadcamInspectPdf** to read a workspace PDF drawing page. It returns embedded text, positioned labels, paper dimensions, samples of recovered circles and arcs, and candidate dimensions with their printed labels. Omit the file to inspect the active PDF and use `page` to navigate. This runs locally. Paper measurements need scale calibration before use as part dimensions. Raster scans require separate OCR.
+- Use **#cadcamConvertPdfToDxf** with a new `output` path and confirmed `scale` to convert a vector PDF page to editable DXF without opening a viewer. The tool passes the result to MiniCAD Inspect Drawing by default. Set `inspectInMiniCAD: false` for DXF-only output. The DXF separates `PDF_GEOMETRY`, `PDF_TEXT`, `PDF_DIMENSIONS` and `PDF_SYMBOLS`. Vector annotations that cannot be identified remain on the geometry layer. Filled regions become outlines, raster images are skipped, and PDF clipping can leave extra linework. Review the DXF and select the intended contours before CAM.
 
 ## CNC project and NC program previews
 
@@ -241,6 +244,10 @@ Use MiniCAD 0.9.38 and EGP 2.9.9 together for cylindrical milling stock.
 Run **CAD/CAM → Analyze active NC editor with EGP** or invoke `cadcam_analyze_editor` with an open source editor. The extension sends the current text to the local EGP CLI in a temporary file with the same extension. Problems shows line diagnostics. The result includes the previous analysis for this open document. Review the changes, edit the NC in the workspace and run again. Times exclude acceleration, tool changes and dwell. A review warning is a reason to inspect the program, not a collision verdict.
 
 Refresh NC Preview after editing. It reads unsaved changes from the open editor. Segment navigation pauses when the editor version changes. With the source open beside Preview, select a line to highlight its repeated movements, click a visible path to reveal its line, or drag the trajectory slider to scroll the source to the current move. Arc Type changes source interpretation. Colours, dashed rapid moves, selection and playback update locally.
+
+Drag the divider above diagnostics to resize the pane, or focus it and use the arrow keys. The **Kinematics** menu lists profiles from the configured EGP CLI. Selecting a profile switches the preview to Milling and recalculates the trace with that profile. Select **Kinematics** again to use EGP's default. The readout next to the trajectory slider shows the tool identifier reported by EGP for the current movement.
+
+The row below the NC Preview toolbar shows the current motion endpoint **X/Y/Z** and arc values **I/J/K** in millimetres. Turning **X** uses the programmed diameter. **F** shows the feed resolved by EGP in the active feed mode, or **Rapid** for a G0 move.
 
 Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. A simulation manifest is passed to `egp.simulate` together with its NC file.
 

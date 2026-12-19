@@ -1,7 +1,39 @@
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { t } from './localization';
-import { message, record } from './model';
+import { message, record, Settings } from './model';
+import { runProcess, RunContext } from './processRunner';
+
+export async function listEgpKinematics(settings: Settings, context: RunContext): Promise<string[]> {
+    const result = await runProcess(
+        settings.launchers.egp,
+        ['catalog', '--resource', 'kinematics', '--action', 'list'],
+        settings.workingDirectory,
+        context,
+    );
+    if (result.exitCode !== 0) {
+        throw new Error(t('Could not load EGP kinematics profiles.'));
+    }
+    let profiles: unknown;
+    try {
+        profiles = JSON.parse(result.stdout);
+    } catch (error) {
+        throw new Error(t('Could not load EGP kinematics profiles.'), { cause: error });
+    }
+    if (!Array.isArray(profiles)) throw new Error(t('Could not load EGP kinematics profiles.'));
+    return [
+        ...new Set(
+            profiles.filter(
+                (item): item is string =>
+                    typeof item === 'string' &&
+                    item.length <= 128 &&
+                    item.trim() === item &&
+                    item.length > 0 &&
+                    !item.startsWith('-'),
+            ),
+        ),
+    ];
+}
 
 export async function manifestLanguage(filename: string) {
     let data: unknown;

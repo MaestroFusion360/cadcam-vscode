@@ -155,6 +155,8 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
     assert.deepEqual(
         tools.map(({ name }) => name),
         [
+            'cadcam_inspect_pdf',
+            'cadcam_convert_pdf_to_dxf',
             'cadcam_list_commands',
             'cadcam_analyze_editor',
             'cadcam_run_command',
@@ -171,7 +173,7 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
         assert.ok(english[key]);
         assert.ok(russianManifest[key]);
     }
-    const [list] = tools;
+    const list = tools.find(({ name }) => name === 'cadcam_list_commands');
     for (const field of ['workflow', 'query', 'commandIds', 'recipeFormat']) {
         const key = list.inputSchema.properties[field].description.slice(1, -1);
         assert.ok(english[key] && russianManifest[key]);

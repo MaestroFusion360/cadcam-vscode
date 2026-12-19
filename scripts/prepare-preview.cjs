@@ -169,9 +169,24 @@ async function prepare() {
         cpSync(path.join(pdfjs, 'legacy', 'web', name), path.join(target, name), { recursive: true });
     }
     copyFileSync(path.join(pdfjs, 'LICENSE'), path.join(target, 'LICENSE'));
+    copyFileSync(dependency('@mlightcad/cad-pdf-plugin-headless', 'LICENSE'), path.join(target, 'LICENSE-MLightCAD'));
+    copyFileSync(dependency('opentype.js', 'LICENSE'), path.join(target, 'LICENSE-OpenType'));
+    copyFileSync(dependency('@fontsource/arimo', 'LICENSE'), path.join(target, 'LICENSE-Arimo'));
+    for (const subset of ['latin', 'cyrillic']) {
+        const font = `arimo-${subset}-400-normal.woff`;
+        copyFileSync(dependency('@fontsource/arimo', 'files', font), path.join(target, font));
+    }
     for (const name of ['cmaps', 'iccs', 'standard_fonts', 'wasm']) {
         cpSync(path.join(pdfjs, name), path.join(target, name), { recursive: true });
     }
+    await build({
+        entryPoints: [path.join(root, 'src', 'preview', 'pdf-inspection.mjs')],
+        outfile: path.join(target, 'inspect.mjs'),
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        target: 'node22',
+    });
 }
 
 async function prepareTemplateGeometry() {

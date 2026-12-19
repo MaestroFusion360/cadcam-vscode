@@ -160,6 +160,11 @@ export function previewTrace(report: unknown, turning?: boolean) {
     const rapid: number[] = [];
     const progress = new Uint32Array((report.motions.length + 1) * 2);
     const lines = new Uint32Array(report.motions.length);
+    const toolIndices = new Uint32Array(report.motions.length);
+    // Per-motion I, J, K and modal feed. Missing values are NaN.
+    const motionValues = new Float64Array(report.motions.length * 4);
+    const tools = [''];
+    const toolIds = new Map<string, number>();
     let motionIndex = 0;
     const findings = [report.diagnostics, report.review].flatMap((items) => (Array.isArray(items) ? items : []));
     const diagnosticEntries = findings
@@ -203,6 +208,26 @@ export function previewTrace(report: unknown, turning?: boolean) {
         if (finite(motion.source_block) && Number.isSafeInteger(motion.source_block) && motion.source_block >= 0) {
             lines[motionIndex] = motion.source_block + 1;
         }
+        if (typeof motion.tool === 'string' && motion.tool.length <= 128 && motion.tool.trim()) {
+            let id = toolIds.get(motion.tool);
+            if (id === undefined) {
+                id = tools.length;
+                toolIds.set(motion.tool, id);
+                tools.push(motion.tool);
+            }
+            toolIndices[motionIndex] = id;
+        }
+        const { j } = motion;
+        let { i, k } = motion;
+        if (language === 'fanuc_turn' && record(motion.arc) && motion.arc.plane === 18 && point(motion.arc.center)) {
+            i = (motion.arc.center[0] - start[0]) / scale;
+            k = motion.arc.center[2] - start[2];
+        }
+        const valueOffset = motionIndex * 4;
+        motionValues[valueOffset] = isArc && finite(i) ? i : NaN;
+        motionValues[valueOffset + 1] = isArc && finite(j) ? j : NaN;
+        motionValues[valueOffset + 2] = isArc && finite(k) ? k : NaN;
+        motionValues[valueOffset + 3] = finite(motion.feed) ? motion.feed : NaN;
         motionIndex++;
         progress[motionIndex * 2] = rapid.length / 3;
         progress[motionIndex * 2 + 1] = cutting.length / 3;
@@ -212,6 +237,10 @@ export function previewTrace(report: unknown, turning?: boolean) {
         rapid: new Float64Array(rapid).buffer,
         progress: progress.buffer,
         lines: lines.buffer,
+        tools,
+        toolIndices: toolIndices.buffer,
+        motionValues: motionValues.buffer,
+        turningAxes: turning === true,
         diagnostics,
         diagnosticEntries,
         complete: report.ok !== false && report.complete !== false,

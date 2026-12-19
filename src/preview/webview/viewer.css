@@ -43,8 +43,12 @@ body {
     border-inline-start: 1px solid var(--vscode-editorGroup-border, var(--vscode-panel-border, transparent));
 }
 
-.zoom {
+.toolbar .group.zoom {
     margin-inline-start: auto;
+}
+
+#kinematics {
+    max-width: 13em;
 }
 
 button {
@@ -95,6 +99,13 @@ button:disabled {
 
 .toolbar button.icon:disabled {
     background: transparent;
+}
+
+.toolbar button.export-format {
+    width: auto;
+    min-width: 28px;
+    padding-inline: 4px;
+    font-size: 11px;
 }
 
 .toolbar .codicon {
@@ -350,6 +361,7 @@ select:focus-visible {
 }
 
 #status {
+    box-sizing: border-box;
     flex: none;
     max-height: 26vh;
     overflow: auto;
@@ -361,19 +373,93 @@ select:focus-visible {
     font: var(--vscode-editor-font-size) var(--vscode-editor-font-family);
 }
 
+#status[data-resized] {
+    max-height: 65vh;
+}
+
+#diagnostics-resize {
+    display: grid;
+    place-items: center;
+    flex: none;
+    height: 7px;
+    cursor: ns-resize;
+    touch-action: none;
+    background: linear-gradient(var(--vscode-panel-border, transparent), var(--vscode-panel-border, transparent))
+        center / 100% 1px no-repeat;
+}
+
+#diagnostics-resize[hidden] {
+    display: none;
+}
+
+#diagnostics-resize::after {
+    width: 24px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--vscode-descriptionForeground, currentColor);
+    content: '';
+}
+
+#diagnostics-resize:hover,
+#diagnostics-resize:focus-visible {
+    background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+#active-tool {
+    max-width: 35%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 #status.error {
     color: var(--vscode-errorForeground);
 }
 
 #trace-controls:not([hidden]) {
     flex: none;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 28px;
+    display: grid;
+    gap: 4px;
     padding: 3px 12px;
     border-top: 1px solid var(--vscode-panel-border, transparent);
     font-variant-numeric: tabular-nums;
+}
+
+.trace-slider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 22px;
+}
+
+.trace-readout {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12ch), 1fr));
+    gap: 4px 8px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.trace-readout label {
+    display: grid;
+    grid-template-columns: 2ch minmax(0, 1fr);
+    align-items: center;
+    gap: 4px;
+}
+
+.trace-readout output {
+    min-height: 22px;
+    box-sizing: border-box;
+    padding: 2px 6px;
+    overflow: hidden;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
+    border-radius: var(--cadcam-control-radius);
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font-family: var(--vscode-editor-font-family, monospace);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 #trace-position {

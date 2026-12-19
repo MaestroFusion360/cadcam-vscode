@@ -56,6 +56,7 @@ export function previewHtml(
     data-refresh="${label('Refresh')}" data-retry="${label('Retry')}" data-open-source="${label('Open Source')}"
     data-source-error="${label('Could not read the source file.')}" data-export-error="${label('Could not export the preview: {0}')}"
     data-view-cube="${label('View cube')}"
+    data-kinematics-unavailable="${label('EGP kinematics profiles are unavailable. Refresh to retry.')}"
     data-loading="${label('Loading preview…')}" data-error="${label('Could not display the preview.')}"
     data-empty="${label('EGP reported no movement to display.')}" data-partial="${label('EGP returned an incomplete trajectory.')}"
     data-dxf-error="${label('Could not read the DXF drawing.')}" data-dwg-error="${label('Could not read the DWG drawing.')}"
@@ -81,6 +82,7 @@ export function previewHtml(
             <button type="button" class="icon" id="diagnostics" aria-label="${label('Hide errors')}" title="${label('Hide errors')}" aria-pressed="true" hidden><span class="codicon codicon-info" aria-hidden="true"></span></button>
             <span class="select"><select id="language" title="${label('Machining mode')}" aria-label="${label('Machining mode')}"><option value="auto">${label('Auto')}</option><option value="fanuc_mill">${label('Milling')}</option><option value="fanuc_turn">${label('Turning')}</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>
             <span class="select"><select id="arcType" aria-label="${label('Arc type (EGP)')}" title="${label('Arc type (EGP)')}"><option value="">${label('Auto')}</option><option value="ijk-relative">IJK REL</option><option value="ijk-absolute">IJK ABS</option><option value="radius">R</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>
+            <span class="select"><select id="kinematics" aria-label="${label('Kinematics profile')}" title="${label('Kinematics profile')}" disabled><option value="">${label('Kinematics')}</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>
         </div>
         <div class="group">
             <button type="button" class="icon" id="rapid" aria-label="${label('Rapid moves (G0)')}" title="${label('Rapid moves (G0)')}" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l8-8M8 3h5v5M2 9l4-4M7 14l4-4"/></svg></button>
@@ -105,30 +107,42 @@ export function previewHtml(
             format === 'pdf'
                 ? `<div class="group exports">
             ${iconButton('export-txt', 'Export TXT', 'file-text', true)}
+            <button type="button" class="icon export-format" id="export-dxf" aria-label="${label('Export DXF')}" title="${label('Export DXF')}" disabled>DXF</button>
         </div>`
                 : `<div class="group exports">
             ${iconButton('export-svg', 'Export SVG', 'file-media', true)}
             ${iconButton('export-pdf', 'Export PDF', 'file-pdf', true)}
         </div>`
         }
+        ${
+            drawingArchive
+                ? `<div class="group"><span class="select"><select id="plane" aria-label="${label('View plane')}" title="${label('View plane')}" disabled><option value="xy" selected>XY</option><option value="xz">XZ</option><option value="yz">YZ</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span></div>`
+                : ''
+        }
         <div class="group zoom">
-            ${
-                drawingArchive
-                    ? `<span class="select"><select id="plane" aria-label="${label('View plane')}" title="${label('View plane')}" disabled><option value="xy" selected>XY</option><option value="xz">XZ</option><option value="yz">YZ</option></select><span class="codicon codicon-chevron-down" aria-hidden="true"></span></span>`
-                    : ''
-            }
             ${iconButton('plus', 'Zoom in', 'zoom-in')}
             ${iconButton('minus', 'Zoom out', 'zoom-out')}
             ${iconButton('fit', 'Fit', 'screen-full')}
         </div>
     </header>
+    ${
+        format === 'nc'
+            ? `<div id="trace-readout" class="trace-readout" aria-label="${label('Motion values')}" role="group">
+        ${['X', 'Y', 'Z', 'I', 'J', 'K', 'F'].map((axis) => `<label>${axis}: <output id="trace-${axis.toLowerCase()}" for="trace-position" aria-live="off"></output></label>`).join('')}
+    </div>`
+            : ''
+    }
     <main id="viewport" aria-label="${label('Engineering preview')}"></main>
+    ${format === 'nc' ? `<div id="diagnostics-resize" role="separator" aria-controls="status" aria-orientation="horizontal" aria-label="${label('Resize diagnostics panel')}" tabindex="0" hidden></div>` : ''}
     <pre id="status" role="status">${label('Loading preview…')}</pre>
     ${
         format === 'nc' || drawingArchive
             ? `<div id="trace-controls" hidden>
-        <input type="range" id="trace-position" min="0" step="1" aria-label="${label('Trajectory position')}" title="${label('Trajectory position')}">
-        <output id="trace-count" for="trace-position"></output>
+        <div class="trace-slider">
+            <input type="range" id="trace-position" min="0" step="1" aria-label="${label('Trajectory position')}" title="${label('Trajectory position')}">
+            <output id="trace-count" for="trace-position"></output>
+            ${format === 'nc' ? `<span id="active-tool" title="${label('Active tool')}">${label('Tool')}: <output id="trace-tool" for="trace-position" aria-live="off"></output></span>` : ''}
+        </div>
     </div>`
             : ''
     }

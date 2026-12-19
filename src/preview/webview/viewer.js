@@ -1,5 +1,7 @@
 import { drawingSelection } from './drawing-selection.js';
+import { diagnosticsResize } from './diagnostics-resize.js';
 import { encodeJpeg } from './raster.js';
+import { traceReadout } from './trace-readout.js';
 import { readPreviewResource } from './worker-task.js';
 
 const api = acquireVsCodeApi();
@@ -24,9 +26,13 @@ const nativeLabel = openNative?.getAttribute('aria-label') ?? '';
 const sourceLabel = source.getAttribute('aria-label') ?? '';
 const exports = [byId('export-svg'), byId('export-pdf')].filter(Boolean);
 const textExport = byId('export-txt');
+const dxfExport = byId('export-dxf');
 const language = byId('language');
 const automatic = language?.options[0];
 const automaticLabel = automatic?.textContent;
+const kinematics = byId('kinematics');
+const kinematicsLabel = kinematics?.getAttribute('aria-label');
+let profilesPending = false;
 const rapid = byId('rapid');
 const diagnostics = byId('diagnostics');
 const layers = byId('layers');
@@ -36,6 +42,23 @@ const plane = byId('plane');
 const traceControls = byId('trace-controls');
 const tracePosition = byId('trace-position');
 const traceCount = byId('trace-count');
+const traceTool = byId('trace-tool');
+const traceFields = traceTool ? ['x', 'y', 'z', 'i', 'j', 'k', 'f'].map((axis) => byId(`trace-${axis}`)) : [];
+const traceNumber = new Intl.NumberFormat('en', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 3,
+    useGrouping: false,
+});
+const diagnosticsHandle = byId('diagnostics-resize');
+const showDiagnosticsHandle = diagnosticsHandle
+    ? diagnosticsResize(
+          diagnosticsHandle,
+          status,
+          [document.querySelector('.toolbar'), byId('trace-readout'), traceControls],
+          state,
+          () => api.setState(state),
+      )
+    : undefined;
 const pdfControls = {
     group: byId('pagination'),
     next: byId('next'),
@@ -55,6 +78,7 @@ let sourceLines = [];
 let sourceLinesRequested = false;
 let pendingSeek;
 let lastRevealedLine;
+let readMotion;
 wireframe?.setAttribute('aria-pressed', 'false');
 
 const isPressed = (control) => control?.getAttribute('aria-pressed') === 'true';
@@ -71,7 +95,24 @@ function setTracePosition(value) {
     const min = Number(tracePosition.min) || 0;
     const next = Math.max(min, Math.min(max, Number.isFinite(value) ? value : max));
     tracePosition.value = String(next);
+    updateTracePosition();
+}
+
+function updateTracePosition() {
     if (traceCount) traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+    if (!readMotion) return;
+    const { xyz, values, rapid, tool } = readMotion(tracePosition.valueAsNumber);
+    const fields = [...xyz, ...values].map((value) =>
+        Number.isFinite(value) ? traceNumber.format(Math.abs(value) < 0.0005 ? 0 : value) : '',
+    );
+    if (rapid) fields[6] = 'Rapid';
+    for (const [index, field] of traceFields.entries()) {
+        const value = fields[index] ?? '';
+        if (field.value !== value) field.value = value;
+    }
+    const label = tool || '—';
+    if (traceTool.value !== label) traceTool.value = label;
+    traceTool.title = tool || '';
 }
 
 function focusLine(line) {
@@ -123,6 +164,7 @@ function showStatus(text = '', isError = false) {
     status.textContent = formatted;
     status.hidden = !formatted || !diagnosticsVisible;
     status.classList.toggle('error', isError);
+    showDiagnosticsHandle?.(!status.hidden && text !== loading);
     updateDiagnosticsButton();
 }
 diagnostics?.addEventListener('click', () => {
@@ -153,6 +195,7 @@ function reportError(error) {
     viewer = undefined;
     for (const button of exports) button.disabled = true;
     if (textExport) textExport.disabled = true;
+    if (dxfExport) dxfExport.disabled = true;
     setViewControls(false);
     if (traceControls) traceControls.hidden = true;
     refresh.title = document.body.dataset.retry;
@@ -181,6 +224,8 @@ function reset() {
     controller?.abort();
     viewer?.dispose();
     viewer = undefined;
+    readMotion = undefined;
+    for (const field of traceFields) field.value = '';
     effectiveLanguage = undefined;
     setViewControls(false);
     if (traceControls) traceControls.hidden = true;
@@ -191,6 +236,7 @@ function reset() {
     }
     for (const button of exports) button.disabled = true;
     if (textExport) textExport.disabled = true;
+    if (dxfExport) dxfExport.disabled = true;
     viewport.replaceChildren();
 }
 
@@ -209,11 +255,29 @@ function load() {
     diagnosticsText = '';
     diagnosticsError = false;
     showStatus(loading);
-    api.postMessage({ type: 'load', id: ++current, language: language?.value, arcType: byId('arcType')?.value });
+    if (kinematics && kinematics.options.length === 1 && !profilesPending && language.value !== 'fanuc_turn') {
+        profilesPending = true;
+        api.postMessage({ type: 'kinematicsProfiles' });
+    }
+    api.postMessage({
+        type: 'load',
+        id: ++current,
+        language: language?.value,
+        arcType: byId('arcType')?.value,
+        kinematics: kinematics?.value,
+    });
     if (openNative) api.postMessage({ type: 'nativeState', id: current, language: language?.value });
 }
 
 window.addEventListener('message', async ({ data: result }) => {
+    if (result?.type === 'kinematicsProfiles' && kinematics) {
+        profilesPending = false;
+        for (const profile of result.profiles ?? []) kinematics.add(new Option(profile, profile));
+        kinematics.disabled = kinematics.options.length === 1 || language.value === 'fanuc_turn';
+        kinematics.title =
+            kinematics.options.length > 1 ? kinematicsLabel : document.body.dataset.kinematicsUnavailable;
+        return;
+    }
     if (result?.type === 'highlightLine') {
         lastRevealedLine = undefined;
         focusLine(result.line);
@@ -240,6 +304,10 @@ window.addEventListener('message', async ({ data: result }) => {
         return;
     }
     if (result?.id !== current) return;
+    if (result.type === 'exportDxfDone') {
+        dxfExport.disabled = !viewer;
+        return;
+    }
     if (result.type === 'exportDone') {
         for (const button of exports) button.disabled = !viewer;
         if (textExport) textExport.disabled = !viewer;
@@ -287,6 +355,7 @@ window.addEventListener('message', async ({ data: result }) => {
             const { traceViewer } = await import('./geometry.js');
             signal.throwIfAborted();
             viewer = traceViewer(viewport, trace, 'xy', isPressed(rapid), false, savedView('camera'));
+            readMotion = traceReadout(trace);
             updateStyle();
             viewer.dashed?.(isPressed(byId('dashed')));
             showTraceControls(viewer.motionCount);
@@ -360,6 +429,7 @@ window.addEventListener('message', async ({ data: result }) => {
             if (signal.aborted) return pageViewer.dispose();
             viewer = pageViewer;
             if (textExport) textExport.disabled = false;
+            if (dxfExport) dxfExport.disabled = false;
         }
         showTraceControls(viewer.motionCount);
         showStatus(viewer.notice, Boolean(viewer.traceError));
@@ -426,6 +496,12 @@ openNative?.addEventListener('click', () =>
 byId('export-svg')?.addEventListener('click', () => void exportPreview('svg'));
 byId('export-pdf')?.addEventListener('click', () => void exportPreview('pdf'));
 textExport?.addEventListener('click', () => void exportPdfText());
+dxfExport?.addEventListener('click', () => {
+    const page = viewer?.pageNumber;
+    if (!Number.isSafeInteger(page) || page < 1) return;
+    dxfExport.disabled = true;
+    api.postMessage({ type: 'exportPdfDxf', id: current, page });
+});
 byId('fit').addEventListener('click', () => viewer?.fit());
 byId('plus').addEventListener('click', () => viewer?.zoom(1.25));
 byId('minus').addEventListener('click', () => viewer?.zoom(0.8));
@@ -454,14 +530,22 @@ byId('dashed')?.addEventListener('click', () => {
 byId('feedColor')?.addEventListener('input', updateStyle);
 byId('rapidColor')?.addEventListener('input', updateStyle);
 byId('arcType')?.addEventListener('change', load);
-language?.addEventListener('change', load);
+language?.addEventListener('change', () => {
+    kinematics.value = '';
+    kinematics.disabled = kinematics.options.length === 1 || language.value === 'fanuc_turn';
+    load();
+});
+kinematics?.addEventListener('change', () => {
+    if (kinematics.value) language.value = 'fanuc_mill';
+    load();
+});
 rapid?.addEventListener('click', () => {
     const enabled = !isPressed(rapid);
     rapid.setAttribute('aria-pressed', String(enabled));
     viewer?.showRapid(enabled);
 });
 tracePosition?.addEventListener('input', () => {
-    traceCount.value = `${tracePosition.value} / ${tracePosition.max}`;
+    updateTracePosition();
     if (pendingSeek !== undefined) return;
     pendingSeek = requestAnimationFrame(() => {
         pendingSeek = undefined;

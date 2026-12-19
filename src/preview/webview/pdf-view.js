@@ -204,6 +204,9 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
                 if (factor > 1) viewer.increaseScale();
                 else viewer.decreaseScale();
             },
+            get pageNumber() {
+                return viewer.currentPageNumber;
+            },
             exportText,
             dispose,
         };

@@ -10,6 +10,10 @@ const { createCommands } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { loadPresets, parsePresets } = require('../out/presets');
 const { previewTrace } = require('../out/preview/previewTrace');
+const { listEgpKinematics } = require('../out/egp');
+const { convertPdfToDxf, inspectPdf } = require('../out/preview/pdfInspection');
+const { drawingPdf } = require('./pdfFixture.cjs');
+const { runProcess } = require('../out/processRunner');
 
 const project = path.resolve(__dirname, '..');
 const fixtures = path.join(project, 'examples');
@@ -68,8 +72,168 @@ const context = (controller = new AbortController()) => ({
     log() {},
 });
 
-test('engineering preview preserves resolved EGP helices and physical lathe coordinates', () => {
-    const report = previewTrace({
+test('agent PDF inspection extracts native text and recovers CAD vectors by page', async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-pdf-test-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'drawing.pdf');
+    await writeFile(file, drawingPdf());
+    const signal = new AbortController().signal;
+    const first = await inspectPdf(project, file, 1, signal);
+    assert.equal(first.pageCount, 2);
+    assert.match(first.text, /Bracket drawing/);
+    assert.deepEqual(first.paperSizeMm, [105.833, 105.833]);
+    assert.ok(first.positionedText.some(({ text }) => text === '40'));
+    assert.ok(first.dimensionCandidates.some(({ kind, printedLabel }) => kind === 'linear' && printedLabel === '40'));
+    assert.ok(first.vectorPaths >= 4);
+    assert.ok(
+        first.recoveredCurves.some(({ kind, radiusMm }) => kind === 'circle' && Math.abs(radiusMm - 7.056) < 0.02),
+    );
+    const second = await inspectPdf(project, file, 2, signal);
+    assert.equal(second.text, 'Notes on page two');
+    assert.equal(second.vectorPaths, 0);
+    assert.deepEqual(await inspectPdf(project, file, 3, signal), { pageCount: 2 });
+    const output = path.join(root, 'drawing.dxf');
+    const converted = await convertPdfToDxf(project, file, output, 1, 2, signal);
+    assert.equal(converted.geometry.circle, 1);
+    assert.equal(converted.textEntities, 2);
+    for (const layer of ['PDF_GEOMETRY', 'PDF_TEXT', 'PDF_DIMENSIONS', 'PDF_SYMBOLS']) {
+        assert.ok(converted.layerCounts[layer] > 0, `Expected exported entities in ${layer}`);
+    }
+    const dxf = await readFile(output, 'utf8');
+    assert.match(dxf, /\nCIRCLE\r?\n/);
+    assert.match(dxf, /\n14\.11\d*\r?\n/);
+    assert.match(dxf, /Bracket drawing/);
+    const textMetrics = /\n40\r?\n([\d.]+)\r?\n1\r?\n40\r?\n50\r?\n0\r?\n41\r?\n([\d.]+)/.exec(dxf);
+    assert.ok(textMetrics, 'Expected DXF height and width factor for the dimension label');
+    assert.ok(
+        Number(textMetrics[1]) < (8 * 25.4 * converted.scale) / 72,
+        'DXF text height must use capital-height units',
+    );
+    assert.ok(Number(textMetrics[2]) > 0 && Number(textMetrics[2]) !== 1, 'Expected fitted PDF run width');
+    if (process.env.CADCAM_MINICAD_LAUNCHER) {
+        const launcher = JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER);
+        const opened = await runProcess(launcher, ['inspect', output, '--json'], root, context());
+        assert.equal(opened.exitCode, 0, opened.stdout || opened.stderr);
+        assert.equal(opened.report.insunits, 4);
+        assert.equal(opened.report.types.CIRCLE, 1);
+        assert.deepEqual(opened.report.audit, []);
+        const layers = Object.fromEntries(opened.report.layers.map(({ name, types }) => [name, types]));
+        assert.equal(layers.PDF_GEOMETRY.CIRCLE, 1);
+        assert.equal(layers.PDF_TEXT.TEXT, 1);
+        assert.equal(layers.PDF_DIMENSIONS.TEXT, 1);
+        assert.equal(layers.PDF_SYMBOLS.LWPOLYLINE, 2);
+    }
+    await assert.rejects(() => convertPdfToDxf(project, file, output, 1, 2, signal), { code: 'EEXIST' });
+    await assert.rejects(
+        () => convertPdfToDxf(project, file, path.join(root, 'empty.dxf'), 2, 1, signal),
+        /no convertible vector/,
+    );
+});
+
+test('PDF layering normalizes overlapping arrowhead fills and keeps dimension lines on their layer', async () => {
+    const { splitPdfLayers, isPdfSymbol } = await import('../src/preview/pdf-dxf-layers.mjs');
+    const solid = (points) => ({ points, filled: true, stroked: true });
+    const line = (from, to) => ({ points: [from, to, from], filled: undefined });
+    const content = {
+        subpaths: [
+            solid([
+                { x: 5, y: 0 },
+                { x: 4, y: 0.6 },
+                { x: 0, y: 1 },
+                { x: 0, y: 0 },
+                { x: 0, y: -1 },
+                { x: 4, y: -0.6 },
+                { x: 5, y: 0 },
+            ]),
+            solid([
+                { x: 5, y: 0 },
+                { x: 0.5, y: 0.5 },
+                { x: 1, y: 0 },
+                { x: 5, y: 0 },
+            ]),
+            solid([
+                { x: 5, y: 0 },
+                { x: 0.5, y: -0.5 },
+                { x: 1, y: 0 },
+                { x: 5, y: 0 },
+            ]),
+            line({ x: 1, y: 0 }, { x: 4, y: 0 }),
+            line({ x: -5, y: 0 }, { x: 5, y: 0 }),
+            line({ x: -5, y: 0 }, { x: -5, y: 3 }),
+        ],
+    };
+    const labels = [
+        { text: '50', position: { x: 0, y: 1 }, width: 2, height: 1, rotation: 0 },
+        { text: '≤', position: { x: 0, y: 2 }, width: 1, height: 1, rotation: 0 },
+    ];
+    const candidates = [
+        {
+            text: { id: 'text-0', height: 1 },
+            consumed: ['text-0'],
+            extensionIds: [5],
+            rotation: 0,
+            dimLinePoint: { x: -5, y: 0 },
+            measured: 10,
+            arrowSize: 2,
+        },
+    ];
+    const result = splitPdfLayers(content, labels, candidates);
+    assert.equal(result.arrows.length, 1);
+    assert.equal(result.arrows[0].layerName, 'PDF_SYMBOLS');
+    assert.deepEqual(
+        result.subpaths.map(({ layerName }) => layerName),
+        ['PDF_DIMENSIONS', 'PDF_DIMENSIONS'],
+    );
+    assert.deepEqual(
+        result.labels.map(({ layerName }) => layerName),
+        ['PDF_DIMENSIONS', 'PDF_SYMBOLS'],
+    );
+    const [tip, left, right] = result.arrows[0].points;
+    assert.ok(Math.abs(tip.x - 5) < 1e-6 && Math.abs(tip.y) < 1e-6);
+    const length = Math.hypot(tip.x - (left.x + right.x) / 2, tip.y - (left.y + right.y) / 2);
+    const width = Math.hypot(left.x - right.x, left.y - right.y);
+    assert.ok(Math.abs(length - 5) < 1e-6, 'Arrow keeps its detected tip and length');
+    assert.ok(Math.abs(width - length / 3) < 1e-6, 'Arrow uses MiniCAD arrowWidth = arrowSize / 3');
+    assert.equal(isPdfSymbol('≤'), true);
+    assert.equal(isPdfSymbol('±'), true);
+    assert.equal(isPdfSymbol('± 0,1'), false);
+});
+
+test('engineering preview reads the existing EGP kinematics catalog', async (t) => {
+    const { root, settings } = await workspace(t);
+    const script = path.join(root, 'kinematics.cjs');
+    await writeFile(
+        script,
+        `const assert = require('node:assert/strict');
+assert.deepEqual(process.argv.slice(2), ['catalog', '--resource', 'kinematics', '--action', 'list']);
+console.log(JSON.stringify(['5ax_table_ac', '4ax_head_a', '5ax_table_ac', null, '--help']));`,
+    );
+    settings.launchers.egp.args = [script];
+    assert.deepEqual(await listEgpKinematics(settings, context()), ['5ax_table_ac', '4ax_head_a']);
+});
+
+test('engineering preview keeps EGP tool identifiers aligned with logical movements', () => {
+    const tools = [null, 'T1', 'T1', 'T0202', null, 'T1'];
+    const trace = previewTrace({
+        language: 'fanuc_mill',
+        motions: tools.map((tool, i) => ({
+            move: i % 2,
+            x_scale: 1,
+            start_x: i,
+            start_y: 0,
+            start_z: 0,
+            end_x: i + 1,
+            end_y: 0,
+            end_z: 0,
+            tool,
+        })),
+    });
+    assert.deepEqual(trace.tools, ['', 'T1', 'T0202']);
+    assert.deepEqual([...new Uint32Array(trace.toolIndices)], [0, 1, 1, 2, 0, 1]);
+});
+
+test('engineering preview preserves resolved EGP helices and physical lathe coordinates', async () => {
+    const source = {
         ok: false,
         complete: false,
         diagnostics: [{ line: 7, message: 'Unsupported operation' }],
@@ -84,6 +248,7 @@ test('engineering preview preserves resolved EGP helices and physical lathe coor
                 end_y: 0,
                 end_z: -10,
                 x_scale: 0.5,
+                feed: 0.2,
                 arc: { center: [0, 0, 0], radius: 10, plane: 18, sweep: Math.PI / 2, clockwise: true },
             },
             {
@@ -98,7 +263,8 @@ test('engineering preview preserves resolved EGP helices and physical lathe coor
                 arc: { center: [0, 0, 0], radius: 10, plane: 17, sweep: Math.PI * 2, clockwise: false },
             },
         ],
-    });
+    };
+    const report = previewTrace(source);
     assert.deepEqual([...new Float64Array(report.rapid)], [0, 0, 0, 10, 0, 0]);
     const cut = new Float64Array(report.cutting);
     const vertices = Array.from({ length: cut.length / 3 }, (_, index) => cut.slice(index * 3, index * 3 + 3));
@@ -107,6 +273,15 @@ test('engineering preview preserves resolved EGP helices and physical lathe coor
     assert.deepEqual([...cut.slice(-3)], [10, 0, -4]);
     assert.equal(report.complete, false);
     assert.deepEqual(report.diagnostics, ['Line 7: Unsupported operation']);
+    const { traceReadout } = await import('../src/preview/webview/trace-readout.js');
+    assert.deepEqual([...new Float64Array(report.motionValues).slice(4, 8)], [-20, NaN, 0, 0.2]);
+    const turningReadout = traceReadout(previewTrace(source, true));
+    assert.deepEqual(turningReadout(0).xyz, [0, 0, 0]);
+    assert.deepEqual(turningReadout(1).xyz, [20, 0, 0]);
+    assert.equal(turningReadout(1).rapid, true);
+    assert.deepEqual(turningReadout(2).xyz, [0, 0, -10]);
+    assert.equal(turningReadout(2).rapid, false);
+    assert.deepEqual([...turningReadout(2).values], [-20, NaN, 0, 0.2]);
 });
 
 test('passes each argument unchanged and returns stdout JSON and output paths', async (t) => {

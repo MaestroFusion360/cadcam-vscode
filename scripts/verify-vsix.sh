@@ -35,3 +35,9 @@ for file in viewer.js viewer.css preview-worker.js three-view.js cad/cad.js \
 done
 require_entry "$preview/pdfjs/pdf.min.mjs"
 require_entry "$preview/pdfjs/pdf.worker.min.mjs"
+require_entry "$preview/pdfjs/inspect.mjs"
+require_entry "$preview/pdfjs/LICENSE-MLightCAD"
+require_entry "$preview/pdfjs/LICENSE-OpenType"
+require_entry "$preview/pdfjs/LICENSE-Arimo"
+require_entry "$preview/pdfjs/arimo-latin-400-normal.woff"
+require_entry "$preview/pdfjs/arimo-cyrillic-400-normal.woff"
