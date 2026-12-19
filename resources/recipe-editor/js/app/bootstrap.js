@@ -4,10 +4,26 @@ import { bindFocusTooltips } from '../ui/focus-tooltips.js';
 
 const start = {
     drawing: async () => {
+        const { loadFonts } = await import('../../drawing-editor/rendering/fonts.js');
         const { startDrawingEditor } = await import('../../drawing-editor/vscode/editor-adapter.js');
         /** @type {import('../core/messages.js').DrawingBridge} */
         const bridge = createWebviewBridge();
-        startDrawingEditor(bridge);
+        // Process load and open-finished in order while fetching only the requested faces.
+        let pending = Promise.resolve();
+        startDrawingEditor({
+            ...bridge,
+            onMessage(receive) {
+                bridge.onMessage((message) => {
+                    pending = pending
+                        .then(async () => {
+                            if (message.type === 'loaded')
+                                await loadFonts(message.drawing ?? JSON.stringify(message.document));
+                            receive(message);
+                        })
+                        .catch((error) => console.error(error));
+                });
+            },
+        });
         bridge.post({ type: 'ready' });
     },
     scene: async () => {

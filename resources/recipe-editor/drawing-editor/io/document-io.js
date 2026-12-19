@@ -115,7 +115,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         for (const record of source.entities.filter(isModelEntity)) {
             const layer = tagValue(record.tags, 8)?.trim() || '0';
             layers[layer] ??= { ...defaultLayer };
-            const shape = reader.readShape(record);
+            const shape = reader.readShape(record, source.textStyles);
             if (shape) {
                 documentEntities.push({ ...shape, id: record.id, layer });
             } else {

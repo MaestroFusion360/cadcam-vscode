@@ -1,0 +1,202 @@
+// @ts-check
+/** @import { CommandSession, DrawingCommands, DrawingStore, EntityGeometry, Measurements, Viewport } from '../types.js' */
+import { element } from '../../js/core/dom.js';
+import { errorMessage, runSafely } from '../../js/core/errors.js';
+import { L } from '../i18n.js';
+
+const MENU_ID = 'canvas-context-menu';
+
+/**
+ * @typedef {{ label: string, shortcut?: string, checked?: boolean, disabled?: boolean, action?: () => void }} MenuItem
+ * @typedef {MenuItem | { separator: true }} MenuEntry
+ */
+
+/**
+ * Builds the canvas context menu from the current editor state.
+ *
+ * @param {object} deps
+ * @param {DrawingStore} deps.store
+ * @param {CommandSession} deps.session
+ * @param {DrawingCommands} deps.commands
+ * @param {(point: import("../../types.js").Point2) => import("../types.js").DrawingHit | null} deps.hit
+ * @param {() => boolean} deps.hasClipboard
+ * @param {() => void} deps.copySelection
+ * @param {() => void} deps.pasteSelection
+ * @param {() => void} deps.toggleGrid
+ * @param {() => void} deps.refresh
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {(entity: import("../types.js").DrawingEntity) => void} deps.openText
+ * @param {(entity: import("../types.js").DrawingEntity) => void} deps.openTolerance
+ */
+export function createCanvasContextMenu({
+    store,
+    session,
+    commands,
+    hit,
+    hasClipboard,
+    copySelection,
+    pasteSelection,
+    toggleGrid,
+    refresh,
+    tell,
+    openText,
+    openTolerance,
+}) {
+    const host = typeof document !== 'undefined' ? document.body : undefined;
+    if (!host) return { open: () => {}, close: () => {} };
+    const menu = document.createElement('div');
+    menu.id = MENU_ID;
+    menu.className = 'canvas-menu';
+    menu.setAttribute('role', 'menu');
+    menu.hidden = true;
+    host.append(menu);
+    let open = false;
+    let previousFocus = null;
+
+    const item = (label, action, options = {}) => ({ label: L(label), action, ...options });
+
+    /** @returns {MenuEntry[]} */
+    function entries() {
+        const selection = store.selectedEntities();
+        const single = selection.length === 1 ? selection[0] : undefined;
+        const edit =
+            single?.kind === 'dimension'
+                ? () => openTolerance(single)
+                : single?.kind === 'text' || single?.kind === 'leader'
+                  ? () => openText(single)
+                  : undefined;
+        return [
+            item('Undo', () => store.travel(true), { shortcut: 'Ctrl+Z', disabled: !store.canUndo() }),
+            item('Redo', () => store.travel(false), { shortcut: 'Ctrl+Y', disabled: !store.canRedo() }),
+            { separator: true },
+            item(
+                'Cut',
+                () => {
+                    copySelection();
+                    commands.activate('Delete');
+                },
+                { disabled: !selection.length },
+            ),
+            item('Copy', copySelection, { shortcut: 'Ctrl+C', disabled: !selection.length }),
+            item('Paste', pasteSelection, { shortcut: 'Ctrl+V', disabled: !hasClipboard() }),
+            item('Delete', () => commands.activate('Delete'), { shortcut: 'Del', disabled: !selection.length }),
+            item('Edit', edit, { disabled: !edit }),
+            { separator: true },
+            item('Grid', toggleGrid, { checked: element('grid').checked }),
+        ];
+    }
+
+    function focusable() {
+        const buttons = [...menu.children].filter((child) => child.tagName === 'BUTTON');
+        return /** @type {HTMLButtonElement[]} */ (
+            buttons.filter((child) => !(/** @type {HTMLButtonElement} */ (child).disabled))
+        );
+    }
+
+    function focusItem(position) {
+        const buttons = focusable();
+        if (!buttons.length) return;
+        buttons[(position + buttons.length) % buttons.length].focus();
+    }
+
+    function close({ restoreFocus = false } = {}) {
+        if (!open) return;
+        open = false;
+        menu.hidden = true;
+        menu.replaceChildren();
+        if (restoreFocus) previousFocus?.focus?.();
+    }
+
+    function openAt(clientX, clientY, worldPoint, additive = false) {
+        const found = session.mode === 'Select' ? hit(worldPoint) : null;
+        if (found && store.editable(found.entity) && !store.selection.has(found.entity.id)) {
+            if (additive) store.selection.add(found.entity.id);
+            else store.setSelection([found.entity.id]);
+            refresh();
+        }
+        previousFocus = document.activeElement;
+        menu.replaceChildren();
+        for (const entry of entries()) {
+            if ('separator' in entry) {
+                const separator = document.createElement('div');
+                separator.className = 'canvas-menu-separator';
+                separator.setAttribute('role', 'separator');
+                menu.append(separator);
+                continue;
+            }
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'canvas-menu-item';
+            button.setAttribute('role', entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+            if (entry.checked !== undefined) button.setAttribute('aria-checked', String(entry.checked));
+            button.disabled = Boolean(entry.disabled);
+            button.tabIndex = -1;
+            const check = document.createElement('span');
+            check.className = 'menu-check';
+            check.textContent = entry.checked ? '\u2713' : '';
+            const label = document.createElement('span');
+            label.className = 'menu-label';
+            label.textContent = entry.label;
+            button.append(check, label);
+            if (entry.shortcut) {
+                const shortcut = document.createElement('span');
+                shortcut.className = 'menu-shortcut';
+                shortcut.textContent = entry.shortcut;
+                button.append(shortcut);
+            }
+            button.addEventListener('click', () => {
+                close();
+                runSafely(
+                    () => entry.action?.(),
+                    (error) => tell(errorMessage(error), true),
+                );
+            });
+            menu.append(button);
+        }
+        menu.hidden = false;
+        const width = menu.offsetWidth || 190;
+        const height = menu.offsetHeight || 0;
+        const viewportWidth = globalThis.window?.innerWidth || 1024;
+        const viewportHeight = globalThis.window?.innerHeight || 768;
+        const left = Math.max(4, Math.min(clientX, viewportWidth - width - 4));
+        const top = Math.max(4, Math.min(clientY, viewportHeight - height - 4));
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        open = true;
+        focusItem(0);
+    }
+
+    menu.addEventListener('keydown', (event) => {
+        const buttons = focusable();
+        const index = buttons.findIndex((button) => button === document.activeElement);
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            close({ restoreFocus: true });
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            focusItem(index + (event.key === 'ArrowDown' ? 1 : -1));
+        } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            focusItem(event.key === 'Home' ? 0 : buttons.length - 1);
+        } else if (event.key === 'Tab') {
+            event.preventDefault();
+            close({ restoreFocus: true });
+        }
+    });
+
+    document.addEventListener?.('pointerdown', (event) => {
+        if (open && !menu.contains(/** @type {Node} */ (event.target))) close();
+    });
+    document.addEventListener?.('keydown', (event) => {
+        if (open && event.key === 'Escape') {
+            event.preventDefault();
+            close({ restoreFocus: true });
+        }
+    });
+    globalThis.window?.addEventListener?.('resize', () => close());
+
+    return {
+        open: (clientX, clientY, worldPoint, additive = false) => openAt(clientX, clientY, worldPoint, additive),
+        close,
+    };
+}

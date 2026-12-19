@@ -47,6 +47,41 @@ export function bindEditorControls({
 }) {
     let clipboard = null;
     const safely = (action) => runSafely(action, (error) => tell(errorMessage(error), true));
+    const selectAll = () => {
+        store.setSelection(
+            store
+                .entities()
+                .filter(store.visible)
+                .map((entity) => entity.id),
+        );
+        refresh();
+    };
+    const clearSelection = () => {
+        store.clearSelection();
+        refresh();
+    };
+    const copySelection = () => {
+        clipboard = clone(store.selectedEntities());
+        tell(template('Copied {0} entities', clipboard.length));
+    };
+    const pasteSelection = () =>
+        safely(() => {
+            if (!clipboard?.length) return;
+            const bounds = entities.unionBounds(clipboard);
+            const target = pointer.mouse || [0, 0];
+            const delta = sub(target, bounds.slice(0, 2));
+            store.change(() => {
+                store.clearSelection();
+                clipboard.forEach((entity) =>
+                    store.selection.add(
+                        store.put(
+                            entities.transform(entity, (point) => add(point, delta)),
+                            store.document.layers[entity.layer] ? entity.layer : layersPanel.getActiveLayer(),
+                        ).id,
+                    ),
+                );
+            });
+        });
 
     element('export').onclick = () =>
         safely(() => {
@@ -57,19 +92,8 @@ export function bindEditorControls({
     element('undo').onclick = () => store.travel(true);
     element('redo').onclick = () => store.travel(false);
     element('fit').onclick = fit;
-    element('all').onclick = () => {
-        store.setSelection(
-            store
-                .entities()
-                .filter(store.visible)
-                .map((entity) => entity.id),
-        );
-        refresh();
-    };
-    element('none').onclick = () => {
-        store.clearSelection();
-        refresh();
-    };
+    element('all').onclick = selectAll;
+    element('none').onclick = clearSelection;
     element('select').onclick = () => commands.activate('Select');
     element('addLayer').onclick = () =>
         safely(() => {
@@ -91,7 +115,10 @@ export function bindEditorControls({
             });
         });
     element('layerSelect').onchange = ({ target }) => {
-        if (target && 'value' in target && typeof target.value === 'string') layersPanel.setActiveLayer(target.value);
+        if (target && 'value' in target && typeof target.value === 'string') {
+            layersPanel.setActiveLayer(target.value);
+            refresh();
+        }
     };
     element('assignLayer').onclick = () =>
         safely(() => {
@@ -99,9 +126,15 @@ export function bindEditorControls({
             if (store.document.layers[layer]?.locked) throw Error(L('Layer is locked'));
             store.change(() => store.selectedEntities().forEach((entity) => (entity.layer = layer)));
         });
-    element('grid').onchange = element('gridStep').onchange = () => {
+    const gridChanged = () => {
         snap.refreshPointer();
         render();
+    };
+    element('grid').onchange = element('gridStep').onchange = gridChanged;
+    const toggleGrid = () => {
+        const grid = element('grid');
+        grid.checked = !grid.checked;
+        gridChanged();
     };
     element('drawing-units').onchange = ({ target }) => {
         if (target && 'value' in target && typeof target.value === 'string') measurements.setDisplayUnit(target.value);
@@ -121,6 +154,13 @@ export function bindEditorControls({
         'sweep',
         'rotate-items',
         'value',
+        'dimension-arrow-size',
+        'dimension-arrow-width',
+        'dimension-extension-offset',
+        'dimension-extension-overshoot',
+        'dimension-text-gap',
+        'dimension-decimals',
+        'dimension-trim-zeros',
     ])
         element(id).addEventListener('input', render);
     element('apply').onclick = () => commands.complete();
@@ -143,26 +183,15 @@ export function bindEditorControls({
         commands.pick(coordinate.relative ? add(session.points.at(-1) || [0, 0], point) : point);
         coordinateField.value = '';
     });
-    element('copySel').onclick = () => {
-        clipboard = clone(store.selectedEntities());
-        tell(template('Copied {0} entities', clipboard.length));
+    element('copySel').onclick = copySelection;
+    element('pasteSel').onclick = pasteSelection;
+
+    return {
+        clearSelection,
+        copySelection,
+        hasClipboard: () => Boolean(clipboard?.length),
+        pasteSelection,
+        selectAll,
+        toggleGrid,
     };
-    element('pasteSel').onclick = () =>
-        safely(() => {
-            if (!clipboard?.length) return;
-            const bounds = entities.unionBounds(clipboard);
-            const target = pointer.mouse || [0, 0];
-            const delta = sub(target, bounds.slice(0, 2));
-            store.change(() => {
-                store.clearSelection();
-                clipboard.forEach((entity) =>
-                    store.selection.add(
-                        store.put(
-                            entities.transform(entity, (point) => add(point, delta)),
-                            store.document.layers[entity.layer] ? entity.layer : layersPanel.getActiveLayer(),
-                        ).id,
-                    ),
-                );
-            });
-        });
 }

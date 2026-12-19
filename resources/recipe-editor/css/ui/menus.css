@@ -1,0 +1,63 @@
+.canvas-menu {
+    position: fixed;
+    z-index: 60;
+    min-width: 190px;
+    max-width: min(280px, calc(100vw - 8px));
+    padding: 4px;
+    border: 1px solid var(--recipe-border-strong);
+    border-radius: 4px;
+    background: var(--recipe-panel);
+    color: var(--recipe-foreground);
+    box-shadow: var(--recipe-menu-shadow);
+    font: 12px Arial, sans-serif;
+}
+
+.canvas-menu[hidden] {
+    display: none;
+}
+
+.canvas-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 26px;
+    padding: 3px 8px;
+    border: 0;
+    border-radius: var(--recipe-radius);
+    background: transparent;
+    color: var(--recipe-foreground);
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.canvas-menu-item:hover:not(:disabled),
+.canvas-menu-item:focus-visible {
+    background: var(--recipe-hover);
+    outline: none;
+}
+
+.canvas-menu-item:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.canvas-menu-item .menu-check {
+    width: 12px;
+    color: var(--recipe-accent);
+    font-size: 11px;
+    text-align: center;
+}
+
+.canvas-menu-item .menu-shortcut {
+    margin-left: auto;
+    color: var(--recipe-muted);
+    font-size: 11px;
+}
+
+.canvas-menu-separator {
+    height: 1px;
+    margin: 4px 2px;
+    background: var(--recipe-border);
+}

@@ -14,6 +14,7 @@
 
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
+import { gostText } from '../geometry/gost.js';
 import { wrapText } from '../geometry/text.js';
 import { clone, clamp, rotate, to3d, vectorAngle } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
@@ -180,7 +181,11 @@ export function createEntityGeometry({ measureLine }) {
      * @param {{ text?: string, width?: number, height?: number }} entity
      */
     function textLines(entity) {
-        return wrapText(entity.text, entity.width, (line) => measureLine(line, entity.height));
+        return wrapText(
+            entity.text,
+            entity.width,
+            (line) => gostText({ ...entity, text: line })?.width ?? measureLine(line, entity.height),
+        );
     }
 
     /**
@@ -189,13 +194,15 @@ export function createEntityGeometry({ measureLine }) {
     function textBox(entity) {
         const height = entity.height || 3;
         const lines = textLines(entity);
-        const width = entity.width || Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
+        const gost = gostText(entity);
+        const width =
+            entity.width || gost?.width || Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
         const boxHeight = lines.length * height * 1.25;
         const dx = entity.width ? 0 : entity.align === 'center' ? -width / 2 : entity.align === 'right' ? -width : 0;
         const top = entity.top ? 0 : height;
         return [
-            [dx, top],
-            [dx + width, top],
+            [dx + (gost?.shear ?? 0) * top, top],
+            [dx + width + (gost?.shear ?? 0) * top, top],
             [dx + width, top - boxHeight],
             [dx, top - boxHeight],
         ].map((point) => add(entity.p, rotate(point, entity.angle || 0)));
@@ -394,6 +401,9 @@ export function createEntityGeometry({ measureLine }) {
         if (result.arrowLength) result.arrowLength *= scale;
         if (result.arrowSize) result.arrowSize *= scale;
         if (result.arrowWidth) result.arrowWidth *= scale;
+        if (result.extensionOffset) result.extensionOffset *= scale;
+        if (result.extensionOvershoot) result.extensionOvershoot *= scale;
+        if (result.textGap) result.textGap *= scale;
         if (result.width) result.width *= scale;
         if (result.kind === 'text' || result.kind === 'hatch' || result.kind === 'leader') {
             const direction = rotate([1, 0], entity.angle || 0);

@@ -36,6 +36,7 @@ const PARAMETER_MODES = {
     'trim-both-field': ['Trim'],
     'rotate-items-field': ['Circular Array'],
     closePoly: ['Polyline'],
+    'dimension-style-fields': ['Dimension', 'Horizontal dimension', 'Vertical dimension'],
     'tolerance-setup': ['Dimension', 'Horizontal dimension', 'Vertical dimension'],
     apply: ['Polyline', 'Spline', 'Join', 'Rotate', 'Scale', 'Rectangular Array', 'Circular Array'],
 };

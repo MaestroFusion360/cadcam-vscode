@@ -278,6 +278,13 @@ async function collect(destination: Destination): Promise<string[]> {
     ];
 }
 
+async function fileRevision(filename: string): Promise<string | undefined> {
+    const info = await stat(filename, { bigint: true }).catch(() => undefined);
+    if (info?.isFile()) {
+        return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+    }
+}
+
 function failure(step: StepResult) {
     const details =
         record(step.report) && typeof step.report.error === 'string'
@@ -417,6 +424,18 @@ export async function execute(
             }
             await observer?.beforeJob?.(job, context.signal);
             checkCancelled(context.signal);
+            const previousRevisions = new Map<string, string>();
+            if (job.overwrite) {
+                for (const output of outputs) {
+                    if (output.kind !== 'file') continue;
+                    const revision = await fileRevision(output.path);
+                    if (revision !== undefined) previousRevisions.set(output.path, revision);
+                }
+            }
+            const unchanged = async (filename: string) => {
+                const previous = previousRevisions.get(filename);
+                return previous !== undefined && previous === (await fileRevision(filename));
+            };
             let jobFiles: string[] = [];
             const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation') => {
                 const details =
@@ -481,12 +500,20 @@ export async function execute(
                         continue;
                     }
                     const info = await stat(output.path).catch(() => undefined);
-                    if (!info || (output.kind === 'directory' ? !info.isDirectory() : !info.isFile())) {
+                    if (
+                        !info ||
+                        (output.kind === 'directory' ? !info.isDirectory() : !info.isFile()) ||
+                        (await unchanged(output.path))
+                    ) {
                         throw new Error(t('The CLI finished without creating the expected result: {0}', output.path));
                     }
                 }
             } finally {
-                jobFiles = (await Promise.all(outputs.map(collect))).flat();
+                jobFiles = (
+                    await Promise.all(
+                        outputs.map(async (output) => ((await unchanged(output.path)) ? [] : collect(output))),
+                    )
+                ).flat();
                 result.files.push(...jobFiles.filter((file) => !result.files.includes(file)));
                 for (const file of jobFiles) {
                     context.log(`[output] ${file}\n`);

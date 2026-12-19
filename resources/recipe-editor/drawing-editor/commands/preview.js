@@ -78,6 +78,28 @@ export function createPreviewPainter({
             context.setLineDash([6, 4]);
             context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
             context.restore();
+            if (session.textDraft) {
+                const text = element('text-content').value;
+                const height = measurements.lengthField('text-height');
+                const align = element('text-alignment').value;
+                if (height > 0 && text)
+                    renderer.draw(
+                        {
+                            kind: 'text',
+                            p,
+                            width,
+                            text,
+                            height,
+                            align,
+                            top: true,
+                            attachment: align === 'center' ? 2 : align === 'right' ? 3 : 1,
+                            angle: G.radians(Number(element('text-angle').value)),
+                            gostFont: element('text-font').value,
+                        },
+                        false,
+                        true,
+                    );
+            }
             return;
         }
         if (!mouse) return;

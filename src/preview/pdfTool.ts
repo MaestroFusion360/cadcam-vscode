@@ -5,6 +5,7 @@ import { activeUri } from '../activeFile';
 import { forAgent } from '../agentResult';
 import { settingsForCommand } from '../configuration';
 import { assertWithinRoots, requireNew } from '../destinations';
+import { drawingFontPaths } from '../drawingFonts';
 import { t } from '../localization';
 import { message } from '../model';
 import { runProcess } from '../processRunner';
@@ -75,7 +76,18 @@ export function registerPdfTools(
                 await assertWithinRoots(roots, [output]);
                 await requireNew({ path: output, kind: 'file' });
                 const conversion = await cancellable(token, (signal) =>
-                    convertPdfToDxf(context.extensionUri.fsPath, source, output, page, input.scale, signal),
+                    convertPdfToDxf(
+                        context.extensionUri.fsPath,
+                        source,
+                        output,
+                        page,
+                        input.scale,
+                        signal,
+                        vscode.workspace
+                            .getConfiguration('cadcam.pdf', vscode.Uri.file(source))
+                            .get<boolean>('gostStrokes', false),
+                        drawingFontPaths(context.extensionUri, vscode.Uri.file(source)),
+                    ),
                 );
                 if (input.inspectInMiniCAD === false || token.isCancellationRequested) return result(conversion);
                 try {

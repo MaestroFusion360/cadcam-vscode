@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -54,7 +54,7 @@
     "format:check": "prettier --check src test scripts/prepare-preview.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
     "lint": "eslint src test scripts/prepare-preview.cjs resources/recipe-editor --max-warnings 0",
     "lint:fix": "eslint src test scripts/prepare-preview.cjs resources/recipe-editor --fix",
-    "test": "npm run compile && node --test test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs test/drawingPort.test.cjs test/drawingRender.test.cjs test/drawingVscode.test.cjs test/drawingLocalization.test.cjs test/sceneEditor.test.cjs test/templates.test.cjs",
+    "test": "npm run compile && node --test test/engineeringPreview.test.cjs test/workflow.test.cjs test/catalog.test.cjs test/sidebar.test.cjs test/minicadRecipes.test.cjs test/recipeGeometry.test.cjs test/drawingPort.test.cjs test/drawingRender.test.cjs test/drawingVscode.test.cjs test/drawingLocalization.test.cjs test/drawingUi.test.cjs test/sceneEditor.test.cjs test/templates.test.cjs",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true })\" && npm run compile"
@@ -69,6 +69,7 @@
     "@mlightcad/libredwg-converter": "3.16.16",
     "@mlightcad/libredwg-web": "0.9.10",
     "@mlightcad/mtext-renderer": "0.13.13",
+    "@mlightcad/shx-parser": "1.4.6",
     "@types/node": "^22.0.0",
     "@types/three": "0.186.0",
     "@types/vscode": "1.100.0",
@@ -492,6 +493,17 @@
     "configuration": {
       "title": "%extension.displayName%",
       "properties": {
+        "cadcam.pdf.gostStrokes": {
+          "type": "boolean",
+          "default": false,
+          "description": "%pdf.gostStrokes%"
+        },
+        "cadcam.fontsPath": {
+          "type": "string",
+          "scope": "resource",
+          "default": "",
+          "description": "%setting.fontsPath%"
+        },
         "cadcam.minicad.cliPath": {
           "type": ["string", "object"],
           "properties": {

@@ -1,3 +1,4 @@
+export { loadDrawingFonts } from '../../../resources/recipe-editor/drawing-editor/geometry/font-programs.js';
 export {
     AcApDocManager,
     AcApOpenViewMode,

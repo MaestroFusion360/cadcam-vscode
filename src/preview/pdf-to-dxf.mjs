@@ -1,3 +1,4 @@
+import { gostLayout, loadGostFont } from './pdf-gost.mjs';
 import { buildPdfImportShapes, resolveAcApPdfImportOptions } from '@mlightcad/cad-pdf-plugin-headless';
 import {
     AcDbArc,
@@ -56,16 +57,16 @@ function drawingEntity(shape) {
     }
 }
 
-export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, scale, fontObjects) {
+export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, scale, fontObjects, fontDirectories = []) {
     const options = resolveAcApPdfImportOptions({ scale });
     const { items, stats } = buildPdfImportShapes({ subpaths }, options);
     if (!items.length && !arrows.length) return undefined;
     const db = new AcDbDatabase();
     db.createDefaultData();
     db.insunits = 4;
-    const textStyle = 'PDF_TEXT';
+    const styles = new Set();
     const measure = labels.length ? await pdfTextMetrics(fontObjects, labels) : undefined;
-    if (measure) db.tables.textStyleTable.add(new AcDbTextStyleTableRecord({ name: textStyle, font: 'Arial' }));
+
     const layerCounts = Object.fromEntries(Object.values(pdfLayers).map((layer) => [layer, 0]));
     for (const name of Object.keys(layerCounts)) db.tables.layerTable.add(new AcDbLayerTableRecord({ name }));
     const geometry = items.map(({ shape, layerName }) => {
@@ -73,8 +74,11 @@ export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, sca
         entity.layer = layerName;
         return entity;
     });
-    const text = labels.flatMap((run) => {
-        if (!(run.height > 0) || !run.text.trim()) return [];
+    const fonts = new Map();
+    const strokes = [];
+    const text = [];
+    for (const run of labels) {
+        if (!(run.height > 0) || !run.text.trim()) continue;
         const label = new AcDbText();
         const { height, widthFactor } = measure(run, scale);
         label.textString = run.text;
@@ -82,10 +86,44 @@ export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, sca
         label.height = height;
         if (Number.isFinite(widthFactor) && widthFactor > 0) label.widthFactor = widthFactor;
         label.rotation = run.rotation;
-        label.styleName = textStyle;
+        const source = run.fontId && fontObjects.has(run.fontId) ? fontObjects.get(run.fontId)?.name : '';
+        const gost = /^(?:[A-Z]{6}\+)?GOSTT?ype([AB])U?$/i.exec(source?.replaceAll(' ', ''));
+        const style = gost ? 'GOST_' + gost[1].toUpperCase() + 'U' : 'PDF_TEXT';
+        if (gost) {
+            // KOMPAS unifonts use U+2205 for the technical diameter sign.
+            label.textString = run.text.replaceAll('\u2300', '\u2205');
+            if (!fonts.has(style)) fonts.set(style, await loadGostFont(style, fontDirectories));
+            if (content.gostStrokes && !fonts.get(style)) throw new Error('Missing local font: ' + style + '.shx');
+            label.oblique = content.textOblique ?? 0;
+            const layout = gostLayout(
+                fonts.get(style),
+                { ...run, text: label.textString },
+                height,
+                scale,
+                label.oblique,
+                content.gostStrokes,
+            );
+            if (layout?.lines?.length) {
+                for (const vertices of layout.lines) {
+                    const stroke = drawingEntity({ kind: 'polyline', vertices, closed: false });
+                    stroke.layer = run.layerName;
+                    strokes.push(stroke);
+                }
+                continue;
+            }
+            label.widthFactor = layout?.widthFactor ?? run.widthFactor ?? 1;
+        }
+        if (!styles.has(style)) {
+            db.tables.textStyleTable.add(
+                new AcDbTextStyleTableRecord({ name: style, font: gost ? style + '.shx' : 'Arial' }),
+            );
+            styles.add(style);
+        }
+        label.styleName = style;
         label.layer = run.layerName;
-        return [label];
-    });
+        text.push(label);
+    }
+    for (const font of fonts.values()) font?.release();
     // PDF draws one arrowhead as an outline plus two halves in many exporters.
     // MiniCAD understands one SOLID triangle, so the original paths are removed.
     const arrowEntities = arrows.map((arrow) => {
@@ -95,7 +133,7 @@ export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, sca
         solid.layer = arrow.layerName;
         return solid;
     });
-    const entities = [...geometry, ...text, ...arrowEntities];
+    const entities = [...geometry, ...strokes, ...text, ...arrowEntities];
     for (const entity of entities) {
         const opacity = entity.transparency;
         opacity.alpha = 255;
@@ -106,9 +144,13 @@ export async function pdfPageDxf(content, { subpaths, labels, arrows = [] }, sca
     // MiniCAD's DXF reader expects each header variable to carry a value.
     const dxf = db.dxfOut(undefined, 12, 'AC1021', { format: 'ascii' });
     return {
-        dxf: dxf.replace(/^9\r?\n\$UCS(?:BASE|NAME)\r?\n(?=9\r?\n)/gm, ''),
+        // The data model strips extensions from normal STYLE font names.
+        dxf: dxf
+            .replace(/^3(\r?\n)(GOST_[AB]U)(?=\r?\n0\r?\n(?:STYLE|ENDTAB)\r?$)/gm, '3$1$2.shx')
+            .replace(/^9\r?\n\$UCS(?:BASE|NAME)\r?\n(?=9\r?\n)/gm, ''),
         geometry: stats,
         textEntities: text.length,
+        textStrokes: strokes.length,
         normalizedArrows: arrowEntities.length,
         layerCounts,
         rasterImagesIgnored: content.images?.length ?? 0,

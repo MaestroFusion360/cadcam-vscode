@@ -67,6 +67,7 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
     const { panel, html, post, resource } = await createRecipeWebview(extension, title, {
         editor: 'drawing',
         mode: options.mode,
+        fontResource: options.source ? vscode.Uri.file(options.source) : undefined,
         resources: native ? [native.root] : [],
     });
 

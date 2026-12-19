@@ -1,29 +1,57 @@
 .toolTitle {
-    font-weight: 600;
-    font-size: 12px;
+    margin: 8px 0 4px;
     color: var(--recipe-muted);
-    margin: 4px 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
 }
 
 .toolGrid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
 }
 
 .toolGrid button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-width: 0;
-    height: 36px;
-    padding: 4px;
+    height: 32px;
+    padding: 3px;
+}
+
+.toolGrid button:hover:not(:disabled) {
+    border-color: var(--recipe-border-strong);
+}
+
+.toolGrid button.active,
+.toolGrid button[aria-pressed='true'] {
+    border-color: var(--recipe-accent);
+    background: var(--recipe-active);
+}
+
+.toolGrid button.active:hover:not(:disabled),
+.toolGrid button[aria-pressed='true']:hover:not(:disabled) {
+    background: var(--recipe-active-hover);
 }
 
 .toolGrid img {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
+}
+
+#snap-tools button[aria-pressed='false'] {
+    opacity: 0.55;
+}
+
+#snap-tools button[aria-pressed='false']:hover:not(:disabled) {
+    opacity: 0.85;
 }
 
 @media (max-width: 850px) {
     .toolGrid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }

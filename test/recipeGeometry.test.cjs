@@ -24,7 +24,11 @@ test('recipe WebViews share one entry and render mode-specific controls in their
     const compiled = require.resolve('../out/recipeEditor/webview');
     const exports = {};
     vm.compileFunction(readFileSync(compiled, 'utf8'), ['exports', 'require'])(exports, (name) =>
-        name === 'vscode' ? vscode : require(name),
+        name === 'vscode'
+            ? vscode
+            : name === '../drawingFonts'
+              ? { drawingFontDirectories: () => [], drawingFontPaths: () => [], drawingFontUrls: async () => '' }
+              : require(name),
     );
     const extension = uri(path.resolve(__dirname, '..'));
     const layout = async (options) => {
@@ -51,7 +55,11 @@ test('recipe WebViews share one entry and render mode-specific controls in their
 
     for (const mode of ['create', 'edit']) {
         const html = await layout({ editor: 'drawing', mode });
-        assert.match(html, /id="object-snaps"[\s\S]*id="grid-toggle"[\s\S]*id="grid-step-field"/);
+        assert.match(
+            html,
+            /id="properties"[\s\S]*id="grid-toggle"[\s\S]*id="grid-step-field"[\s\S]*id="drawing-units"/,
+        );
+        assert.match(html, /id="left-splitter"[^>]*>[\s\S]*id="drawing-stage"[\s\S]*id="right-splitter"/);
         assert.match(html, /id="coordinate-field"[^>]*>[^\n]*id="coordinate"/);
         assert.match(html, /id="parameter-status"[^>]*>[^\n]*id="status"/);
         assert.doesNotMatch(html, /id="command-bar"/);

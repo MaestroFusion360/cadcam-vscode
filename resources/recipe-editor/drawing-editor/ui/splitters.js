@@ -1,0 +1,196 @@
+// @ts-check
+import { element } from '../../js/core/dom.js';
+
+const STORAGE_KEY = 'cadcam.drawing.layout';
+const MIN_LEFT = 148;
+const MIN_RIGHT = 196;
+const MIN_CANVAS = 220;
+const SPLITTER = 6;
+const STEP = 16;
+
+/** @typedef {{ left?: number | null, right?: number | null }} LayoutWidths */
+
+function load() {
+    try {
+        const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+        if (!raw) return {};
+        const value = JSON.parse(raw);
+        const width = (item) => (typeof item === 'number' && Number.isFinite(item) && item > 0 ? item : undefined);
+        return {
+            ...(width(value?.left) !== undefined ? { left: width(value.left) } : {}),
+            ...(width(value?.right) !== undefined ? { right: width(value.right) } : {}),
+        };
+    } catch {
+        return {};
+    }
+}
+
+/** @param {LayoutWidths} state */
+function save(state) {
+    try {
+        const stored = {};
+        if (state.left != null) stored.left = state.left;
+        if (state.right != null) stored.right = state.right;
+        if (!Object.keys(stored).length) globalThis.localStorage?.removeItem(STORAGE_KEY);
+        else globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+        /* The layout still works for this session. */
+    }
+}
+
+/**
+ * Makes the two panel gaps draggable and remembers their widths.
+ *
+ * @param {object} [deps]
+ * @param {string} [deps.workspaceId]
+ * @param {string} [deps.leftPanelId]
+ * @param {string} [deps.rightPanelId]
+ * @param {string} [deps.leftHandleId]
+ * @param {string} [deps.rightHandleId]
+ */
+export function bindSplitters({
+    workspaceId = 'recipe-workspace',
+    leftPanelId = 'recipe-left-panel',
+    rightPanelId = 'recipe-right-panel',
+    leftHandleId = 'left-splitter',
+    rightHandleId = 'right-splitter',
+} = {}) {
+    const workspace = element(workspaceId);
+    const leftPanel = element(leftPanelId);
+    const rightPanel = element(rightPanelId);
+    const leftHandle = element(leftHandleId);
+    const rightHandle = element(rightHandleId);
+    if (!workspace || !leftPanel || !rightPanel || !leftHandle || !rightHandle)
+        return { reset: () => {}, left: () => undefined, right: () => undefined };
+
+    /** @type {LayoutWidths} */
+    const state = load();
+    if (!Object.keys(state).length) {
+        state.left = null;
+        state.right = null;
+    }
+
+    const measure = (node) => {
+        const rect = node.getBoundingClientRect?.();
+        return rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 0;
+    };
+    const workspaceWidth = () => {
+        const rect = workspace.getBoundingClientRect?.();
+        return rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : Number(workspace.clientWidth) || 0;
+    };
+    const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(value, Math.max(minimum, maximum)));
+
+    function css(node, name, value) {
+        if (!node?.style) return;
+        if (value == null) node.style.removeProperty?.(name);
+        else node.style.setProperty?.(name, `${Math.round(value)}px`);
+    }
+
+    function fit() {
+        const total = workspaceWidth();
+        const available = total - 2 * SPLITTER - MIN_CANVAS;
+        let left = state.left ?? null;
+        let right = state.right ?? null;
+        if (total > 0 && left != null && right != null && left + right > available) {
+            const excess = left + right - available;
+            const leftRoom = Math.max(0, left - MIN_LEFT);
+            const rightRoom = Math.max(0, right - MIN_RIGHT);
+            const room = leftRoom + rightRoom;
+            if (room > 0) {
+                left -= (excess * leftRoom) / room;
+                right -= (excess * rightRoom) / room;
+            }
+        }
+        if (total > 0 && left != null) left = clamp(left, MIN_LEFT, available - (right ?? MIN_RIGHT));
+        if (total > 0 && right != null) right = clamp(right, MIN_RIGHT, available - (left ?? MIN_LEFT));
+        css(workspace, '--recipe-left-width', left);
+        css(workspace, '--recipe-right-width', right);
+        if (left != null) leftHandle.setAttribute?.('aria-valuenow', String(Math.round(left)));
+        if (right != null) rightHandle.setAttribute?.('aria-valuenow', String(Math.round(right)));
+    }
+
+    function bounds(side) {
+        const total = workspaceWidth();
+        const other =
+            side === 'left'
+                ? (state.right ?? (measure(rightPanel) || MIN_RIGHT))
+                : (state.left ?? (measure(leftPanel) || MIN_LEFT));
+        const available = total - 2 * SPLITTER - MIN_CANVAS - other;
+        return side === 'left' ? [MIN_LEFT, available] : [MIN_RIGHT, available];
+    }
+
+    function resize(side, value) {
+        const [minimum, maximum] = bounds(side);
+        const next = clamp(value, minimum, maximum);
+        if (side === 'left') state.left = next;
+        else state.right = next;
+        fit();
+        save(state);
+    }
+
+    function drag(handle, side) {
+        let active = null;
+        handle.addEventListener('pointerdown', (event) => {
+            if (event.button !== undefined && event.button !== 0) return;
+            event.preventDefault?.();
+            state.left = Math.round(measure(leftPanel)) || state.left || null;
+            state.right = Math.round(measure(rightPanel)) || state.right || null;
+            active = {
+                pointerId: event.pointerId,
+                x: event.clientX ?? 0,
+                initial: side === 'left' ? state.left : state.right,
+            };
+            handle.setPointerCapture?.(event.pointerId);
+            handle.classList?.toggle('dragging', true);
+        });
+        handle.addEventListener('pointermove', (event) => {
+            if (!active || (event.pointerId !== undefined && event.pointerId !== active.pointerId)) return;
+            const delta = (event.clientX ?? 0) - active.x;
+            const start = active.initial ?? (side === 'left' ? state.left : state.right) ?? 0;
+            resize(side, side === 'left' ? start + delta : start - delta);
+        });
+        const stop = (event) => {
+            if (!active) return;
+            active = null;
+            handle.releasePointerCapture?.(event.pointerId);
+            handle.classList?.toggle('dragging', false);
+        };
+        handle.addEventListener('pointerup', stop);
+        handle.addEventListener('pointercancel', stop);
+        handle.addEventListener('dblclick', () => {
+            if (side === 'left') state.left = null;
+            else state.right = null;
+            fit();
+            save(state);
+        });
+        handle.addEventListener('keydown', (event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault?.();
+            state.left = Math.round(measure(leftPanel)) || state.left || null;
+            state.right = Math.round(measure(rightPanel)) || state.right || null;
+            const current = side === 'left' ? (state.left ?? 0) : (state.right ?? 0);
+            const delta = event.key === 'ArrowLeft' ? -STEP : STEP;
+            resize(side, side === 'left' ? current + delta : current - delta);
+        });
+    }
+
+    drag(leftHandle, 'left');
+    drag(rightHandle, 'right');
+    if (typeof globalThis.ResizeObserver === 'function') {
+        new globalThis.ResizeObserver(fit).observe(workspace);
+    } else {
+        globalThis.window?.addEventListener?.('resize', fit);
+    }
+    fit();
+
+    return {
+        reset: () => {
+            state.left = null;
+            state.right = null;
+            fit();
+            save(state);
+        },
+        left: () => state.left,
+        right: () => state.right,
+    };
+}

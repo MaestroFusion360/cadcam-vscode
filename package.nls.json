@@ -1,4 +1,5 @@
 {
+  "pdf.gostStrokes": "Export GOST lettering as strokes for viewers without SHX fonts. The lettering becomes polylines and cannot be edited as text.",
   "tool.pdf.convert.name": "Convert PDF Drawing to DXF",
   "tool.pdf.convert.user": "Recover editable vector geometry from a PDF page and inspect the resulting DXF with MiniCAD.",
   "tool.pdf.convert.model": "Convert one vector PDF page to a new DXF without opening a viewer. Requires explicit scale: 1 uses the printed paper size, 10 enlarges a verified 1:10 drawing tenfold. Preserves vector outlines and embedded text. Raster images are skipped and the tool does not trace scans. By default passes the new DXF to MiniCAD Inspect Drawing. Confirm the scale and select machining contours before using the DXF for CAM.",
@@ -83,6 +84,7 @@
   "setting.workingDirectory": "Default CLI working directory, relative to the workspace folder.",
   "setting.outputDirectory": "Default output directory, relative to the workspace folder. Leave empty to use the current working directory.",
   "setting.presetsPath": "Optional presets JSON file, relative to the workspace folder.",
+  "setting.fontsPath": "Folder with GOST SHX or LibreCAD LFF drawing fonts, relative to the workspace folder. Leave empty to use the extension's bundled fonts. Supports ${workspaceFolder}.",
   "tool.list.name": "List CAD/CAM commands",
   "tool.list.user": "Find CAD/CAM commands, targeted workflow schemas, or the complete legacy catalog.",
   "tool.list.model": "Use CAD/CAM Tools for engineering requests even without tool names: DXF/DWG drawings, machining, drilling, milling, pockets, NC/FANUC/G-code, CAD and 3D. For an existing drawing to CAM/NC, call this tool with workflow=\"drawing-cam\" FIRST: it returns the exact inspection (geometry/handles), CAM recipe, generation and postprocessing requests. Inspect the actual drawing before selecting operations; use a custom version 1 recipe if no template matches. For a NEW part, first call cadcam_list_templates, then use this catalog if needed. Do not substitute shell/Python for CAD/CAM Tools. For other tasks use query for a compact command index, commandIds for exact schemas, recipeFormat for just one recipe contract. app and subcommand expand native commands. Omit all filters only when the full legacy catalog is needed.",

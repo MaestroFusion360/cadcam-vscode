@@ -9,8 +9,10 @@ export function createCommandSession() {
     let picks = [];
     /** @type {import("../types.js").TextDraft | undefined} */
     let textDraft;
-    /** @type {import("../types.js").DimensionTolerance | undefined} */
+    /** @type {import("../types.js").DimensionTolerance & {override?: string, annotation?: import("../types.js").Annotation} | undefined} */
     let dimensionOptions;
+    /** @type {import("../types.js").DimensionStyle | undefined} */
+    let dimensionStyle;
     /** @type {number | undefined} */
     let toleranceTarget;
 
@@ -19,10 +21,19 @@ export function createCommandSession() {
             return dimensionOptions;
         },
         /**
-         * @param {import("../types.js").DimensionTolerance | undefined} value
+         * @param {import("../types.js").DimensionTolerance & {override?: string, annotation?: import("../types.js").Annotation} | undefined} value
          */
         set dimensionOptions(value) {
             dimensionOptions = value;
+        },
+        get dimensionStyle() {
+            return dimensionStyle;
+        },
+        /**
+         * @param {import("../types.js").DimensionStyle | undefined} value
+         */
+        set dimensionStyle(value) {
+            dimensionStyle = value;
         },
         get mode() {
             return mode;

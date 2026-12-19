@@ -5,7 +5,40 @@ import { annotationData } from '../document/annotation-data.js';
 import { encodeMText } from './text.js';
 
 // MiniCAD app/ui/settings/annotation_defaults.py and app/ui/operations/dimensions.py.
-export const dimensionDefaults = { height: 5, arrowSize: 1.25, arrowWidth: 1.25 / 3, decimals: 2 };
+export const dimensionDefaults = {
+    height: 5,
+    arrowSize: 2.5,
+    arrowWidth: 2.5 / 3,
+    decimals: 2,
+    trimZeros: true,
+};
+
+/**
+ * Resolve style values without changing the measured geometry. Missing or
+ * malformed optional values fall back to the classic height-relative offsets.
+ *
+ * @param {Partial<import("../types.js").DimensionStyle>} [entity]
+ */
+export function dimensionStyleValues(entity = {}) {
+    const height = Number(entity.height) > 0 ? Number(entity.height) : dimensionDefaults.height;
+    const arrowSize = Number(entity.arrowSize) > 0 ? Number(entity.arrowSize) : dimensionDefaults.arrowSize;
+    const arrowWidth = Number(entity.arrowWidth) > 0 ? Number(entity.arrowWidth) : arrowSize / 3;
+    const offset = (value, fallback) => (Number.isFinite(value) && value >= 0 ? value : fallback);
+    const decimals =
+        Number.isInteger(entity.decimals) && entity.decimals >= 0 && entity.decimals <= 8
+            ? entity.decimals
+            : dimensionDefaults.decimals;
+    return {
+        height,
+        arrowSize,
+        arrowWidth,
+        extensionOffset: offset(entity.extensionOffset, height * 0.25),
+        extensionOvershoot: offset(entity.extensionOvershoot, height * 0.5),
+        textGap: offset(entity.textGap, height * 0.25),
+        decimals,
+        trimZeros: entity.trimZeros !== false,
+    };
+}
 
 /**
  * @param {string} format
@@ -50,14 +83,33 @@ export function linearDimensionFromDxf(tags, value) {
     const arrowSize = options.get(41);
     const decimals = options.get(271);
     if (!(height > 0) || !(arrowSize > 0) || !(decimals >= 0 && decimals <= 8 && Number.isInteger(decimals))) return;
-    if (
-        !native &&
-        (options.get(42) !== height * 0.25 ||
-            options.get(44) !== height * 0.5 ||
-            options.get(147) !== height * 0.25 ||
-            options.get(78) !== 8)
-    )
-        return;
+    const dimzin = options.get(78);
+    if (dimzin !== undefined && (!Number.isInteger(dimzin) || dimzin < 0)) return;
+    const option = (code, fallback) => {
+        const raw = options.get(code);
+        if (raw === undefined) return fallback;
+        if (!Number.isFinite(raw) || raw < 0) throw Error(L('Invalid dimension style'));
+        return raw;
+    };
+    const nativeValue = (key, fallback) => {
+        const source = native?.[key];
+        if (source === undefined || source === null || source === '') return fallback;
+        const raw = Number(source);
+        return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
+    };
+    const extensionOffset = native
+        ? nativeValue('extension_offset', option(42, height * 0.25))
+        : option(42, height * 0.25);
+    const extensionOvershoot = native
+        ? nativeValue('extension_overshoot', option(44, height * 0.5))
+        : option(44, height * 0.5);
+    const textGap = native ? nativeValue('text_gap', option(147, height * 0.25)) : option(147, height * 0.25);
+    const trimZeros =
+        native && typeof native.trim_zeros === 'boolean'
+            ? native.trim_zeros
+            : dimzin === undefined
+              ? true
+              : Boolean(dimzin & 8);
     /**
      * @param {number} code
      * @returns {import("../../types.js").Point2}
@@ -78,7 +130,11 @@ export function linearDimensionFromDxf(tags, value) {
         height,
         arrowSize,
         arrowWidth: Number(native?.arrow_width) || arrowSize / 3,
+        extensionOffset,
+        extensionOvershoot,
+        textGap,
         decimals,
+        trimZeros,
         dim: flag === 33 ? 'aligned' : rotation === 90 ? 'vertical' : 'horizontal',
         ...(label && label !== '<>' ? { override: label } : {}),
         ...(native
@@ -105,7 +161,10 @@ const symbols = (value) =>
                 '%%p': '\u00b1',
             })[code.toLowerCase()],
     );
-const numberText = (value, decimals) => Number(value.toFixed(decimals)).toString();
+const numberText = (value, decimals, trimZeros = true) => {
+    const text = value.toFixed(decimals);
+    return trimZeros ? Number(text).toString() : text;
+};
 
 export function dimensionLabel(entity, measured) {
     const source = entity.annotation ?? {};
@@ -113,33 +172,42 @@ export function dimensionLabel(entity, measured) {
         source.numeric_override && Number.isFinite(Number(entity.override)) && entity.override
             ? Number(entity.override)
             : measured * (Number(source.dimlfac) || 1);
-    const decimals = entity.decimals ?? dimensionDefaults.decimals;
+    const { decimals, trimZeros } = dimensionStyleValues(entity);
     const symbol = symbols(source.symbol);
-    const fit = source.show_fit && source.fit ? ' ' + source.fit : '';
+    const fit = source.show_fit !== false && source.fit ? ' ' + source.fit : '';
     let body =
         symbol +
-        symbols(entity.override?.replaceAll('<>', numberText(nominal, decimals)) || numberText(nominal, decimals)) +
+        symbols(
+            (!source.numeric_override && entity.override?.replaceAll('<>', numberText(nominal, decimals, trimZeros))) ||
+                numberText(nominal, decimals, trimZeros),
+        ) +
         fit;
     const { format, upper, lower } = entity.tolerance ?? dimensionTolerance('none');
     const precision = Math.max(decimals, Number(source.tolerance_decimals) || 4);
     const scale = Number(source.tolerance_scale) || 0.7;
     let top = '',
         bottom = '';
-    if (format === 'symmetric' && upper) body += ' \u00b1' + numberText(upper, precision);
+    if (format === 'symmetric' && upper) body += ' \u00b1' + numberText(upper, precision, trimZeros);
     if (format === 'deviations') {
-        const signed = (value) => (value ? (value > 0 ? '+' : '') + numberText(value, precision) : '');
+        const signed = (value) =>
+            Number(value.toFixed(precision)) ? (value > 0 ? '+' : '') + numberText(value, precision, trimZeros) : '';
         top = signed(upper);
         bottom = signed(lower);
     }
     if (format === 'limits') {
-        [top, bottom] = [upper, lower].map((delta) => symbol + numberText(nominal + delta, precision));
+        [top, bottom] = [upper, lower].map((delta) => symbol + numberText(nominal + delta, decimals, trimZeros));
         body = '';
     }
-    const before = symbols(source.before ?? source.prefix) + (source.parentheses ? '(' : '');
-    const after = [format === 'limits' ? fit.trim() : '', symbols(source.unit), symbols(source.after ?? source.suffix)]
+    const wrap = source.parentheses && !(body.startsWith('(') && body.endsWith(')'));
+    const before = (wrap ? '(' : '') + symbols(source.before ?? source.prefix);
+    const after = [
+        format === 'limits' ? fit.trim() : '',
+        symbols(source.unit),
+        symbols(source.after ?? source.suffix_text ?? (source.unit ? '' : source.suffix)),
+    ]
         .filter(Boolean)
         .join(' ');
-    const end = (after ? ' ' + after : '') + (source.parentheses ? ')' : '');
+    const end = (after && !/^[\u00b0\u2032\u2033]/.test(after) ? ' ' : '') + after + (wrap ? ')' : '');
     const below = symbols(source.below).replace(/\\P/g, '\n');
     const stack = top || bottom ? { top, bottom, scale, end } : undefined;
     const text = before + body + (stack ? '' : end);
@@ -158,7 +226,8 @@ export function dimensionLabel(entity, measured) {
 export function dimensionParts(entity) {
     const { add, sub, mul, dot } = G;
     const { a, b, p, dim } = entity;
-    const { height, arrowSize, arrowWidth } = { ...dimensionDefaults, ...entity };
+    const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
+        dimensionStyleValues(entity);
     const axis = dim === 'horizontal' ? [1, 0] : dim === 'vertical' ? [0, 1] : G.unit(sub(b, a));
     const normal = [-axis[1], axis[0]];
     const d = dot(sub(p, a), normal);
@@ -167,10 +236,9 @@ export function dimensionParts(entity) {
     const b1 = add(b, mul(normal, bOffset));
     const measured = dot(sub(b1, a1), axis);
     const direction = mul(axis, Math.sign(measured) || 1);
-    const gap = height * 0.25;
     const extension = (start, end, offset) => {
         const side = Math.sign(offset) || 1;
-        return [add(start, mul(normal, side * gap)), add(end, mul(normal, side * height * 0.5))];
+        return [add(start, mul(normal, side * extensionOffset)), add(end, mul(normal, side * extensionOvershoot))];
     };
     const arrow = (tip, sign) => {
         const base = add(tip, mul(direction, sign * arrowSize));
@@ -190,7 +258,7 @@ export function dimensionParts(entity) {
         arrows: [arrow(a1, 1), arrow(b1, -1)],
         text: {
             kind: 'text',
-            p: entity.textPosition ?? add(mul(add(a1, b1), 0.5), mul(normal, gap * textSide)),
+            p: entity.textPosition ?? add(mul(add(a1, b1), 0.5), mul(normal, textGap * textSide)),
             ...dimensionLabel(entity, Math.abs(measured)),
             height,
             angle: entity.textAngle ?? textAngle,

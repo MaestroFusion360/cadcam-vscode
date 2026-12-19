@@ -18,9 +18,14 @@ textarea {
     color: inherit;
 }
 
+dialog {
+    font: inherit;
+    color-scheme: dark;
+}
+
 button {
     border: 1px solid var(--recipe-border);
-    border-radius: 3px;
+    border-radius: var(--recipe-radius);
     padding: 4px 8px;
     cursor: pointer;
 }
@@ -39,18 +44,108 @@ button:disabled {
     outline-offset: 1px;
 }
 
+.recipe-shell input[type='checkbox'] {
+    appearance: none;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--recipe-input-border);
+    border-radius: 2px;
+    background-color: var(--recipe-input);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 11px 11px;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.recipe-shell input[type='checkbox']:hover:not(:disabled) {
+    border-color: var(--recipe-accent);
+}
+
+.recipe-shell input[type='checkbox']:checked {
+    border-color: var(--recipe-accent);
+    background-color: var(--recipe-accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5 6.5 12 13 4.5' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.recipe-shell input[type='checkbox']:indeterminate {
+    border-color: var(--recipe-accent);
+    background-color: var(--recipe-accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.recipe-shell input[type='checkbox']:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.recipe-shell label:has(> input[type='checkbox']) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
+
+.recipe-shell
+    :is(input:not([type='checkbox'], [type='color']), select, textarea):disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.recipe-shell * {
+    scrollbar-color: var(--recipe-border) transparent;
+    scrollbar-width: thin;
+}
+
+.recipe-shell ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+}
+
+.recipe-shell ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 5px;
+    background: var(--recipe-border);
+    background-clip: padding-box;
+}
+
+.recipe-shell ::-webkit-scrollbar-thumb:hover {
+    background: var(--recipe-border-strong);
+    background-clip: padding-box;
+}
+
+.recipe-shell ::-webkit-scrollbar-track,
+.recipe-shell ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
 [data-editor='drawing'] {
     --recipe-disabled-opacity: 0.35;
 }
 
 [data-editor='drawing'] :is(input, textarea) {
     background: var(--recipe-input);
-    border: 1px solid #444d5b;
-    border-radius: 3px;
+    border: 1px solid var(--recipe-input-border);
+    border-radius: var(--recipe-radius);
 }
 
-[data-editor='drawing'] button:hover {
+[data-editor='drawing'] input:not([type='checkbox'], [type='color']),
+[data-editor='drawing'] select {
+    height: var(--recipe-control-height);
+    padding: 2px 6px;
+    font-size: 12px;
+}
+
+[data-editor='drawing'] button:hover:not(:disabled) {
     background: var(--recipe-hover);
+}
+
+.dialog-backdrop,
+dialog::backdrop {
+    background: rgb(8 10 14 / 62%);
 }
 
 .recipe-stage {

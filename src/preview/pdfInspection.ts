@@ -12,6 +12,8 @@ export async function inspectPdf(
     page: number,
     signal: AbortSignal,
     scale?: number,
+    gostStrokes = false,
+    fontDirectories: readonly string[] = [],
 ) {
     signal.throwIfAborted();
     const handle = await open(file, 'r');
@@ -41,7 +43,7 @@ export async function inspectPdf(
     signal.throwIfAborted();
     return new Promise<unknown>((resolve, reject) => {
         const worker = new Worker(path.join(extensionRoot, 'out', 'preview', 'pdfjs', 'inspect.mjs'), {
-            workerData: { data: data.buffer, page, scale },
+            workerData: { data: data.buffer, page, scale, gostStrokes, fontDirectories },
             transferList: [data.buffer],
             resourceLimits: { maxOldGenerationSizeMb: 256 },
         });
@@ -70,8 +72,10 @@ export async function convertPdfToDxf(
     page: number,
     scale: number,
     signal: AbortSignal,
+    gostStrokes = false,
+    fontDirectories: readonly string[] = [],
 ) {
-    const result = await inspectPdf(extensionRoot, file, page, signal, scale);
+    const result = await inspectPdf(extensionRoot, file, page, signal, scale, gostStrokes, fontDirectories);
     if (record(result) && typeof result.pageCount === 'number' && page > result.pageCount) {
         throw new Error(t('PDF page {0} is outside the document, which has {1} pages.', page, result.pageCount));
     }

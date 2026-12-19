@@ -1,4 +1,7 @@
 export const pdfLayers = {
+    frame: 'PDF_FRAME',
+    title: 'PDF_TITLE_BLOCK',
+    axes: 'PDF_CENTERLINES',
     geometry: 'PDF_GEOMETRY',
     text: 'PDF_TEXT',
     dimensions: 'PDF_DIMENSIONS',
@@ -218,6 +221,135 @@ function dimensionLines(content, candidates, removed, dimensionPaths) {
     }
 }
 
+// Sheet coordinates are in millimetres before the model scale is applied.
+function sheetLayout(lines, page) {
+    if (!page) return;
+    const { width, height } = page;
+    const near = (a, b) => Math.abs(a - b) < 1;
+    // ESKD form 1 has a 185 x 55 mm title block against the lower right border.
+    const top = lines.find(
+        ({ minX, maxX, minY, maxY }) =>
+            near(maxX - minX, 185) && near(maxX, width - 5) && near(minY, 60) && minY === maxY,
+    );
+    if (!top) return;
+    const right = lines.find(
+        ({ minX, maxX, minY, maxY }) =>
+            near(maxX, top.maxX) && minX === maxX && near(minY, 5) && near(maxY, height - 5),
+    );
+    if (!right) return;
+    const insideTitle = ({ minX, minY, maxX, maxY }) =>
+        (minX >= top.minX - 0.5 && maxY <= top.maxY + 0.5) ||
+        maxX <= 21 ||
+        maxY <= right.minY + 0.5 ||
+        (maxX <= 92 && minY >= right.maxY - 15);
+    return {
+        insideTitle,
+        isBorder: (box) =>
+            (box.maxX - box.minX >= width - 27 && (box.maxY < 7 || box.minY > height - 7)) ||
+            (box.maxY - box.minY >= height - 12 && (box.maxX < 22 || box.minX > width - 7)),
+    };
+}
+
+function centerlines(lines) {
+    const groups = new Map();
+    for (const line of lines) {
+        const { minX, maxX, minY, maxY } = line;
+        const horizontal = minY === maxY;
+        if (!horizontal && minX !== maxX) continue;
+        const key = [horizontal, horizontal ? minY : minX, line.width].join('/');
+        if (!groups.has(key)) groups.set(key, []);
+        const start = horizontal ? minX : minY;
+        const end = horizontal ? maxX : maxY;
+        groups.get(key).push({ id: line.id, start, end, length: end - start });
+    }
+    const ids = new Set();
+    for (const group of groups.values()) {
+        group.sort((a, b) => a.start - b.start);
+        // Long dash, short dash, long dash with similar gaps.
+        for (let i = 2; i < group.length; i++) {
+            const [a, b, c] = group.slice(i - 2, i + 1);
+            const gap = b.start - a.end;
+            if (
+                gap > 0 &&
+                gap < 4 &&
+                Math.abs(c.start - b.end - gap) < 0.3 &&
+                b.length > 0 &&
+                Math.min(a.length, c.length) > 2 * b.length
+            ) {
+                for (const line of [a, b, c]) ids.add(line.id);
+            }
+        }
+    }
+    return ids;
+}
+
+function drawingLayers(content, labels, dimensionLabels, arrows, removed, dimensions) {
+    const lines = [];
+    content.subpaths.forEach((path, id) => {
+        if (!removed.has(id) && !path.filled && path.points.length <= 3 && uniquePoints(path.points).length === 2)
+            lines.push({ ...bounds(path.points), id, width: path.lineWidth });
+    });
+    const sheet = sheetLayout(lines, content.paperSize);
+    const axes = centerlines(lines);
+    const layers = new Map();
+    const elbows = [];
+    const tips = arrows.map(({ points }) => points[0]);
+    const touches = (points, anchors) => points.some((p) => anchors.some((q) => distance(p, q) < 0.1));
+    for (const line of lines) {
+        const { id } = line;
+        const { points } = content.subpaths[id];
+        if (sheet?.isBorder(line)) layers.set(id, pdfLayers.frame);
+        else if (sheet?.insideTitle(line)) layers.set(id, pdfLayers.title);
+        else if (axes.has(id)) layers.set(id, pdfLayers.axes);
+        else if (line.width <= 0.35 && touches(points, tips)) {
+            dimensions.add(id);
+            if (line.minX !== line.maxX && line.minY !== line.maxY) elbows.push(...points);
+        }
+    }
+    for (const line of lines) {
+        if (line.width <= 0.35 && line.minY === line.maxY && touches(content.subpaths[line.id].points, elbows))
+            dimensions.add(line.id);
+    }
+    for (const [id, path] of content.subpaths.entries()) {
+        if (!path.filled || path.fillColor !== '#ffffff' || path.color !== '#ffffff' || path.points.length > 6)
+            continue;
+        const box = bounds(path.points);
+        const corners = uniquePoints(path.points);
+        if (
+            corners.length !== 4 ||
+            !corners.every(({ x, y }) => (x === box.minX || x === box.maxX) && (y === box.minY || y === box.maxY))
+        )
+            continue;
+        const page = content.paperSize;
+        if (
+            page &&
+            Math.abs(box.minX) < 0.1 &&
+            Math.abs(box.minY) < 0.1 &&
+            Math.abs(box.maxX - page.width) < 0.1 &&
+            Math.abs(box.maxY - page.height) < 0.1
+        ) {
+            removed.add(id);
+            continue;
+        }
+        // White knockout behind a dimension. Keep enclosed strokes such as the square sign.
+        if (
+            labels.some(
+                ({ position: { x, y }, height }, index) =>
+                    dimensionLabels.has(index) &&
+                    box.maxY - box.minY < 2 * height &&
+                    x >= box.minX - 0.1 &&
+                    x <= box.maxX &&
+                    y >= box.minY &&
+                    y <= box.maxY,
+            )
+        ) {
+            removed.add(id);
+            for (const line of lines) if (contains(box, line, 0.05)) layers.set(line.id, pdfLayers.symbols);
+        }
+    }
+    return { layers, sheet };
+}
+
 export function splitPdfLayers(content, labels, candidates) {
     const { arrows, removed } = arrowClusters(content, labels, candidates);
     const dimensionPaths = new Set();
@@ -261,6 +393,7 @@ export function splitPdfLayers(content, labels, candidates) {
         }
     }
 
+    const { layers, sheet } = drawingLayers(content, labels, dimensionLabels, arrows, removed, dimensionPaths);
     return {
         subpaths: content.subpaths.flatMap((path, index) =>
             removed.has(index)
@@ -268,21 +401,25 @@ export function splitPdfLayers(content, labels, candidates) {
                 : [
                       {
                           ...path,
-                          layerName: dimensionPaths.has(index)
-                              ? path.filled
-                                  ? pdfLayers.symbols
-                                  : pdfLayers.dimensions
-                              : pdfLayers.geometry,
+                          layerName:
+                              layers.get(index) ??
+                              (dimensionPaths.has(index)
+                                  ? path.filled
+                                      ? pdfLayers.symbols
+                                      : pdfLayers.dimensions
+                                  : pdfLayers.geometry),
                       },
                   ],
         ),
         labels: labels.map((run, index) => ({
             ...run,
-            layerName: isPdfSymbol(run.text)
-                ? pdfLayers.symbols
-                : dimensionLabels.has(index)
-                  ? pdfLayers.dimensions
-                  : pdfLayers.text,
+            layerName: sheet?.insideTitle(bounds([run.position]))
+                ? pdfLayers.title
+                : isPdfSymbol(run.text)
+                  ? pdfLayers.symbols
+                  : dimensionLabels.has(index)
+                    ? pdfLayers.dimensions
+                    : pdfLayers.text,
         })),
         arrows,
     };

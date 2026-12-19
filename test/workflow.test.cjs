@@ -72,6 +72,21 @@ const context = (controller = new AbortController()) => ({
     log() {},
 });
 
+test('overwrite fails when the CLI leaves an existing DXF untouched', async (t) => {
+    const { root, settings } = await workspace(t);
+    const output = path.join(root, 'part.dxf');
+    await writeFile(output, 'previous output');
+    const job = rawJob('minicad', ['cad', 'apply', '--overwrite', '--output=part.dxf', '--', 'source.dxf'], settings);
+
+    const result = await execute([job], settings, context());
+
+    assert.equal(result.steps[0].exitCode, 0);
+    assert.equal(result.status, 'error');
+    assert.match(result.error, /part\.dxf/);
+    assert.deepEqual(result.files, []);
+    assert.equal(await readFile(output, 'utf8'), 'previous output');
+});
+
 test('agent PDF inspection extracts native text and recovers CAD vectors by page', async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-pdf-test-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -1730,3 +1745,156 @@ test(
         assert.ok(trace.complete && trace.cutting.byteLength && new Uint32Array(trace.lines).some(Boolean));
     },
 );
+
+test('PDF export separates ESKD sheet details and dash-dot axes before model scaling', async () => {
+    const { splitPdfLayers } = await import('../src/preview/pdf-dxf-layers.mjs');
+    const line = (x, y, u, v) => ({
+        points: [
+            { x, y },
+            { x: u, y: v },
+        ],
+        lineWidth: 0.18,
+    });
+    const mask = {
+        filled: true,
+        fillColor: '#ffffff',
+        color: '#ffffff',
+        points: [
+            { x: 50, y: 90 },
+            { x: 70, y: 90 },
+            { x: 70, y: 97 },
+            { x: 50, y: 97 },
+            { x: 50, y: 90 },
+        ],
+    };
+    const content = {
+        paperSize: { width: 210, height: 297 },
+        subpaths: [
+            line(20, 60, 205, 60),
+            line(205, 5, 205, 292),
+            line(80, 5, 80, 60),
+            line(40, 100, 48, 100),
+            line(49, 100, 50, 100),
+            line(51, 100, 59, 100),
+            line(50, 150, 70, 150),
+            mask,
+            { ...mask, color: '#000000' },
+        ],
+    };
+    const labels = [
+        { text: 'R10', position: { x: 52, y: 91 }, height: 5, rotation: 0 },
+        { text: '1', position: { x: 180, y: 22 }, height: 3, rotation: 0 },
+    ];
+    const result = splitPdfLayers(content, labels, []);
+    assert.deepEqual(
+        result.subpaths.map((p) => p.layerName),
+        [
+            'PDF_TITLE_BLOCK',
+            'PDF_FRAME',
+            'PDF_TITLE_BLOCK',
+            'PDF_CENTERLINES',
+            'PDF_CENTERLINES',
+            'PDF_CENTERLINES',
+            'PDF_GEOMETRY',
+            'PDF_GEOMETRY',
+        ],
+    );
+    assert.deepEqual(
+        result.labels.map((p) => p.layerName),
+        ['PDF_DIMENSIONS', 'PDF_TITLE_BLOCK'],
+    );
+    assert.equal(
+        splitPdfLayers({ ...content, paperSize: undefined }, labels, []).subpaths[0].layerName,
+        'PDF_GEOMETRY',
+    );
+});
+
+test('custom drawing font folder overrides bundled files and keeps bundled fallback', async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam fonts '));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const custom = path.join(root, 'custom-fonts');
+    const bundled = path.join(project, 'resources', 'fonts');
+    await mkdir(custom);
+    await writeFile(path.join(custom, 'lc_opengost-ar.lff'), await readFile(path.join(bundled, 'lc_opengost-ar.lff')));
+    await writeFile(path.join(custom, 'ignore.txt'), 'not a font');
+    const config = {
+        get: (key) => (key === 'fontsPath' ? '${workspaceFolder}/custom-fonts' : undefined),
+    };
+    const file = (fsPath) => ({ fsPath, toString: () => fsPath });
+    const workspaceFolder = { uri: file(root) };
+    const vscode = {
+        Uri: { file, joinPath: (base, ...names) => file(path.join(base.fsPath, ...names)) },
+        workspace: {
+            getConfiguration: () => config,
+            getWorkspaceFolder: () => workspaceFolder,
+            workspaceFolders: [workspaceFolder],
+        },
+    };
+    const Module = require('node:module');
+    const load = Module._load;
+    Module._load = function (name, ...args) {
+        return name === 'vscode' ? vscode : load.call(this, name, ...args);
+    };
+    let fonts;
+    try {
+        fonts = require('../out/drawingFonts');
+    } finally {
+        Module._load = load;
+    }
+    const extension = file(project);
+    const directories = fonts.drawingFontDirectories(extension, file(path.join(root, 'drawing.dxf')));
+    assert.deepEqual(
+        directories.map((directory) => directory.fsPath),
+        [custom, bundled],
+    );
+    const urls = JSON.parse(
+        decodeURIComponent(await fonts.drawingFontUrls({ asWebviewUri: (uri) => uri.toString() }, directories)),
+    );
+    const fontsByName = new Map(urls);
+    assert.equal(fontsByName.get('lc_opengost-ar.lff'), path.join(custom, 'lc_opengost-ar.lff'));
+    assert.equal(fontsByName.get('lc_opengost-br.lff'), path.join(bundled, 'lc_opengost-br.lff'));
+    assert.ok(!fontsByName.has('ignore.txt'));
+});
+
+test('PDF GOST font loading uses a custom folder and tolerates missing folders', async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam fonts '));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const custom = path.join(root, 'custom-fonts');
+    await mkdir(custom);
+    await writeFile(
+        path.join(custom, 'lc_opengost-ar.lff'),
+        await readFile(path.join(project, 'resources', 'fonts', 'lc_opengost-ar.lff')),
+    );
+    const { loadGostFont } = await import('../src/preview/pdf-gost.mjs');
+    const font = await loadGostFont('GOST_AU', [custom]);
+    assert.ok(font);
+    try {
+        assert.ok(font.getCharShape(65, 1));
+    } finally {
+        font.release();
+    }
+    assert.equal(await loadGostFont('GOST_AU', [path.join(root, 'missing')]), undefined);
+});
+
+test('PDF export and preview share the packaged GOST fonts for diameter and tolerance glyphs', async () => {
+    const { ShxFont } = await import('@mlightcad/shx-parser');
+    const { gostLayout } = await import('../src/preview/pdf-gost.mjs');
+    const { libreCadFont } = await import('../resources/recipe-editor/drawing-editor/geometry/lff.js');
+    const { fontAliases } = await import('../resources/recipe-editor/drawing-editor/geometry/font-programs.js');
+    for (const type of ['a', 'b']) {
+        const name = 'lc_opengost-' + type + 'r.lff';
+        const shx = 'gost_' + type + 'u.shx';
+        assert.ok(fontAliases(name, new Set()).includes(shx));
+        assert.ok(!fontAliases(name, new Set([shx])).includes(shx));
+        const font = new ShxFont(libreCadFont(await readFile(path.join(project, 'resources/fonts', name))));
+        try {
+            const run = { text: '\u220530\u00b10,1', width: 20, rotation: 0, position: { x: 0, y: 0 } };
+            assert.ok(gostLayout(font, run, 5, 1, 0, false).widthFactor > 0);
+            const { lines } = gostLayout(font, run, 5, 1, 0, true);
+            assert.ok(lines.length >= run.text.length);
+            assert.ok(lines.flat().every(({ x, y }) => x >= 0 && x <= 20 && Number.isFinite(y)));
+        } finally {
+            font.release();
+        }
+    }
+});

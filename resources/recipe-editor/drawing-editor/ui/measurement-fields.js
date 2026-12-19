@@ -25,6 +25,11 @@ const LENGTH_FIELD_IDS = /** @type {const} */ ([
     'leader-width',
     'tolerance-upper',
     'tolerance-lower',
+    'dimension-arrow-size',
+    'dimension-arrow-width',
+    'dimension-extension-offset',
+    'dimension-extension-overshoot',
+    'dimension-text-gap',
 ]);
 
 // Converts between the document's model units and the unit shown in the

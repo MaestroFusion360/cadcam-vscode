@@ -5,7 +5,6 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
 import { magnitude } from '../../js/core/math.js';
-import { dimensionDefaults } from '../geometry/dimension.js';
 import { leaderPlacement } from '../geometry/leader.js';
 import { textArea } from '../geometry/text.js';
 import { L, template } from '../i18n.js';
@@ -26,6 +25,8 @@ const EDIT_MODES = new Set([
 ]);
 
 const TWO_POINT_DISTANCE_COMMANDS = new Set(['Measure']);
+
+const isDimensionMode = (mode) => mode === 'Dimension' || mode.includes('dimension');
 
 // Runs the interactive command state machine: activation, point picking,
 // completion and cancellation. Geometry and document work lives in dedicated
@@ -130,6 +131,13 @@ export function createCommandController({
     function cancel() {
         if (element('text-dialog').open) element('text-dialog').close();
         if (element('tolerance-dialog').open) element('tolerance-dialog').close();
+        if (isDimensionMode(session.mode)) {
+            try {
+                session.dimensionStyle = inputs.dimensionStyle();
+            } catch {
+                /* Keep the last valid style. */
+            }
+        }
         session.reset();
         pointer.setDrag(null);
         updateTool();
@@ -147,11 +155,20 @@ export function createCommandController({
             return;
         }
         if (session.mode !== nextMode) {
+            const wasDimension = isDimensionMode(session.mode);
+            const nextDimension = isDimensionMode(nextMode);
+            if (wasDimension && !nextDimension) {
+                try {
+                    session.dimensionStyle = inputs.dimensionStyle();
+                } catch {
+                    /* Keep the last valid style. */
+                }
+            }
             session.mode = nextMode;
             session.resetPoints();
             session.setPicks([]);
-            if (nextMode === 'Dimension' || nextMode.includes('dimension')) {
-                measurements.setLengthField('value', measurements.mmToModel(dimensionDefaults.height));
+            if (nextDimension) {
+                if (!wasDimension) inputs.setDimensionStyle(session.dimensionStyle);
                 session.dimensionOptions = undefined;
             }
             if (

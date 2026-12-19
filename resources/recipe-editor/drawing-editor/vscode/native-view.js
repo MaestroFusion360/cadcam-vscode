@@ -79,6 +79,10 @@ export function createNativeDrawingView(host, onReady) {
             if (!originals.has(id)) native.add(handle);
         }
         for (const entity of document.entities) {
+            // Keep text on the editable canvas. It applies the TEXT entity's
+            // width factor and group-51 oblique angle, matching the text dialog
+            // and MiniCAD; the native layer only draws the surrounding geometry.
+            if (entity.kind === 'text') continue;
             const handle = handles.get(entity.id);
             if (
                 !rendered.has(handle) ||

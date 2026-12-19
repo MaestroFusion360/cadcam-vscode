@@ -192,6 +192,11 @@ export async function drawingViewer(viewport, bytes, signal, sourceName, cameraS
         pending = (async () => {
             await fontManager.cacheFont(latin, 'arimo-latin.woff', ['arial', 'txt']);
             await fontManager.cacheFont(cyrillic, 'arimo-cyrillic.woff');
+            await engine.loadDrawingFonts(
+                (data, name, aliases) => fontManager.cacheFont(data, name, aliases),
+                signal,
+                dwg ? undefined : new TextDecoder().decode(bytes).toLowerCase(),
+            );
             signal.throwIfAborted();
             const opened = await manager.openDocument(sourceName, bytes, {
                 mode: AcEdOpenMode.Read,

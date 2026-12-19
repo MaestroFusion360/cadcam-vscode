@@ -1,25 +1,116 @@
-.layer {
+#layers {
     display: flex;
-    gap: 4px;
+    flex-direction: column;
+    gap: 1px;
+    max-height: clamp(168px, 34vh, 300px);
+    margin: 4px 0 8px;
+    padding: 3px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border: 1px solid var(--recipe-border);
+    border-radius: var(--recipe-radius-large);
+    background: var(--recipe-status-bg);
+}
+
+.layer {
+    display: grid;
+    grid-template-columns: 14px 14px 20px minmax(0, 1fr);
+    flex: 0 0 auto;
+    gap: 6px;
     align-items: center;
-    margin: 4px 0;
+    min-height: var(--recipe-row-height, 26px);
+    margin: 0;
+    padding: 2px 5px;
+    border-left: 2px solid transparent;
+    border-radius: var(--recipe-radius);
+    color: var(--recipe-muted);
+}
+
+.layer:hover {
+    background: var(--recipe-hover);
+}
+
+.layer.layerActive {
+    border-left-color: var(--recipe-accent);
+    background: var(--recipe-selected);
+}
+
+.layer.layerActive:hover {
+    background: #36546b;
 }
 
 .layer input[type='color'] {
-    width: 24px;
-    height: 22px;
-    padding: 1px;
-}
-
-.layer button {
-    flex: 1;
-    text-align: left;
+    flex: 0 0 20px;
+    width: 20px;
+    height: 18px;
+    padding: 0;
     overflow: hidden;
+    border: 1px solid var(--recipe-border);
+    border-radius: var(--recipe-radius);
+    background: transparent;
+    cursor: pointer;
 }
 
-.layerActive {
-    color: #8ed6ff;
-    background: #344b61;
+.layer input[type='color']:hover:not(:disabled) {
+    border-color: var(--recipe-accent);
+}
+
+.layer input[type='color']:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.layer input[type='color']::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.layer input[type='color']::-webkit-color-swatch {
+    border: 0;
+    border-radius: 2px;
+}
+
+#layers .layer button {
+    min-width: 0;
+    height: 22px;
+    padding: 0 4px;
+    overflow: hidden;
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    line-height: 22px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: transparent;
+    border: 0;
+    border-radius: var(--recipe-radius);
+    cursor: pointer;
+}
+
+#layers .layer button:hover:not(:disabled) {
+    background: rgb(255 255 255 / 7%);
+}
+
+#layers .layer button.layerActive {
+    color: #fff;
+    font-weight: 600;
+    background: transparent;
+}
+
+.layer.layerHidden button {
+    color: var(--recipe-muted);
+    font-style: italic;
+}
+
+.layer.layerHidden input[type='color'] {
+    opacity: 0.55;
+}
+
+.layer.layerLocked button {
+    color: var(--recipe-muted);
+}
+
+.layer.layerActive.layerLocked button {
+    color: #fff;
 }
 
 .item-list {

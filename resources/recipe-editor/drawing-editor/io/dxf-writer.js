@@ -2,7 +2,7 @@
 /** @import { DrawingStore, EntityGeometry } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
-import { dimensionDefaults, dimensionParts, dimensionTolerance } from '../geometry/dimension.js';
+import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults } from '../geometry/leader.js';
 import { encodeMText } from '../geometry/text.js';
 import { rotate } from '../../js/core/math.js';
@@ -58,6 +58,7 @@ export function createDxfWriter({ store, entities }) {
                         SOLID: 'AcDbTrace',
                         ELLIPSE: 'AcDbEllipse',
                         SPLINE: 'AcDbSpline',
+                        TEXT: 'AcDbText',
                         MTEXT: 'AcDbMText',
                         HATCH: 'AcDbHatch',
                         DIMENSION: 'AcDbDimension',
@@ -109,7 +110,22 @@ export function createDxfWriter({ store, entities }) {
                 knots.forEach((knot) => pair(40, knot));
                 entity.points.forEach((point) => xy(10, point));
             } else if (entity.kind === 'text') {
+                if (entity.gostFont && entity.attachment === undefined && !/[\r\n]/.test(entity.text)) {
+                    start('TEXT', layer, owner);
+                    xy(10, entity.p);
+                    pairs(
+                        [40, entity.height],
+                        [1, entity.text],
+                        [7, entity.textStyle || entity.gostFont],
+                        [41, entity.widthFactor ?? 1],
+                        [50, degrees(entity.angle || 0)],
+                        [51, degrees(entity.oblique || 0)],
+                        [100, 'AcDbText'],
+                    );
+                    return;
+                }
                 start('MTEXT', layer, owner);
+                if (entity.gostFont) pair(7, entity.textStyle || entity.gostFont);
                 const alignment = entity.align === 'center' ? 2 : entity.align === 'right' ? 3 : 1;
                 const offset = ((entity.width || 0) * (alignment - 1)) / 2;
                 xy(10, add(entity.p, rotate([offset, 0], entity.angle || 0)));
@@ -126,7 +142,16 @@ export function createDxfWriter({ store, entities }) {
                 pair(1, characters.slice(index).join(''));
             } else if (entity.kind === 'dimension') {
                 const { name, parts } = blocks.get(entity);
-                const { height, arrowSize, decimals } = { ...dimensionDefaults, ...entity };
+                const {
+                    height,
+                    arrowSize,
+                    arrowWidth,
+                    extensionOffset,
+                    extensionOvershoot,
+                    textGap,
+                    decimals,
+                    trimZeros,
+                } = dimensionStyleValues(entity);
                 const tolerance = entity.tolerance ?? dimensionTolerance('none');
                 const aligned = entity.dim === 'aligned';
                 start('DIMENSION', layer);
@@ -154,9 +179,9 @@ export function createDxfWriter({ store, entities }) {
                 for (const [code, value] of [
                     [140, height],
                     [41, arrowSize],
-                    [42, height * 0.25],
-                    [44, height * 0.5],
-                    [147, height * 0.25],
+                    [42, extensionOffset],
+                    [44, extensionOvershoot],
+                    [147, textGap],
                     [144, dimensionFactor(entity)],
                     [47, tolerance.upper],
                     [48, -tolerance.lower],
@@ -168,7 +193,7 @@ export function createDxfWriter({ store, entities }) {
                     [1070, 271],
                     [1070, decimals],
                     [1070, 78],
-                    [1070, 8],
+                    [1070, trimZeros ? 8 : 0],
                     [1070, 71],
                     [1070, 0],
                     [1070, 72],
@@ -183,7 +208,11 @@ export function createDxfWriter({ store, entities }) {
                         decimals,
                         height,
                         arrow_size: arrowSize,
-                        arrow_width: entity.arrowWidth ?? dimensionDefaults.arrowWidth,
+                        arrow_width: arrowWidth,
+                        extension_offset: extensionOffset,
+                        extension_overshoot: extensionOvershoot,
+                        text_gap: textGap,
+                        trim_zeros: trimZeros,
                         override: entity.override ?? '',
                         tolerance_decimals: source.tolerance_decimals ?? 4,
                     }),
@@ -300,6 +329,33 @@ export function createDxfWriter({ store, entities }) {
             );
         }
         pairs([0, 'ENDTAB']);
+        const fonts = new Map();
+        for (const entity of list) {
+            if (entity.kind === 'text' && entity.gostFont)
+                fonts.set(entity.textStyle || entity.gostFont, entity.gostFont);
+        }
+        if (fonts.size) {
+            pairs([0, 'TABLE'], [2, 'STYLE'], [5, '84'], [330, '0'], [100, 'AcDbSymbolTable'], [70, fonts.size]);
+            for (const [style, font] of fonts) {
+                pairs(
+                    [0, 'STYLE'],
+                    [5, (handle++).toString(16).toUpperCase()],
+                    [330, '84'],
+                    [100, 'AcDbSymbolTableRecord'],
+                    [100, 'AcDbTextStyleTableRecord'],
+                    [2, style],
+                    [70, 0],
+                    [40, 0],
+                    [41, 1],
+                    [50, 0],
+                    [71, 0],
+                    [42, 0],
+                    [3, /^GOST_[AB]U$/i.test(font) ? font + '.shx' : font],
+                    [4, ''],
+                );
+            }
+            pairs([0, 'ENDTAB']);
+        }
         if (blocks.size) {
             pairs(
                 [0, 'TABLE'],

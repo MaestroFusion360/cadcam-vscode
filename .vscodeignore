@@ -6,6 +6,10 @@ node_modules/**
 src/**
 vendor/**
 resources/preview/**
+resources/fonts/**
+!resources/fonts/lc_opengost-ar.lff
+!resources/fonts/lc_opengost-br.lff
+!resources/fonts/OFL.txt
 resources/recipe-editor/**/*.js
 resources/recipe-editor/**/*.d.ts
 test/**

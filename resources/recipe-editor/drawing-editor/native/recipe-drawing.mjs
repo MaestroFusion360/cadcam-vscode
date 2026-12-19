@@ -1,4 +1,4 @@
-﻿// @ts-check
+// @ts-check
 
 /** @typedef {import('../../types.js').Point2} Point2 */
 /** @typedef {import('../../types.js').Bounds2} Bounds2 */
@@ -284,9 +284,9 @@ export async function createRecipeDrawing(host, uri, options = {}) {
         simpleUi: false,
         webworkerFileUrls: {},
     });
+    const fonts = engine.FontManager.instance;
     try {
         engine.AcTrMTextRenderer.getInstance().setMeshGlyphInstancing(false);
-        const fonts = engine.FontManager.instance;
         fonts.enableFontCache = false;
         fonts.setDefaultFonts(['arimo-latin', 'arimo-cyrillic']);
         fonts.setSymbolFonts(['arimo-latin']);
@@ -301,7 +301,8 @@ export async function createRecipeDrawing(host, uri, options = {}) {
         unit,
         roots = new Map(),
         entities = [],
-        layers = new Map();
+        layers = new Map(),
+        loadedDrawingFonts = new Set();
     let hidden = new Set(),
         highlighted = new Set(),
         cameraKey = '',
@@ -317,6 +318,16 @@ export async function createRecipeDrawing(host, uri, options = {}) {
             const color = getComputedStyle(document.body).getPropertyValue('--vscode-editor-background').trim();
             const background =
                 options.background ?? (/^#[\da-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0x1e1e1e);
+            // The native layer owns unchanged imported entities. Load the same
+            // GOST SHX/LFF fonts as the preview and text dialog before opening
+            // the DXF, so imported text keeps its font, width and slant.
+            const dxfText = typeof data === 'string' ? data : new TextDecoder().decode(data);
+            await engine.loadDrawingFonts(
+                (fontData, name, aliases) => fonts.cacheFont(fontData, name, aliases),
+                undefined,
+                dxfText.toLowerCase(),
+                loadedDrawingFonts,
+            );
             if (
                 !(await manager.openDocument('drawing.dxf', typeof data === 'string' ? bytes(data) : data, {
                     mode: engine.AcEdOpenMode.Read,

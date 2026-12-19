@@ -27,6 +27,8 @@ import { createToolPanel } from './ui/tool-panel.js';
 import { createLayersPanel } from './ui/layers-panel.js';
 import { createEditorView } from './ui/editor-view.js';
 import { createInspector } from './document/inspect.js';
+import { createCanvasContextMenu } from './ui/context-menu.js';
+import { bindSplitters } from './ui/splitters.js';
 import { bindCanvas } from './input/canvas.js';
 import { bindKeyboard } from './input/keyboard.js';
 import { bindEditorControls } from './input/controls.js';
@@ -47,6 +49,7 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
     let invalidateSnap = () => {};
     let commands;
     let snapController;
+    let contextMenu;
 
     const entities = createEntityGeometry({
         measureLine(text, height) {
@@ -118,6 +121,7 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
         finish,
     });
     const annotations = createAnnotationDialogs({
+        inputs,
         store,
         session,
         measurements,
@@ -234,8 +238,10 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
         render: () => render(),
         refresh: () => refresh(),
         tell,
+        onContextMenu: (clientX, clientY, worldPoint, additive) =>
+            contextMenu?.open(clientX, clientY, worldPoint, additive),
     });
-    bindEditorControls({
+    const controls = bindEditorControls({
         store,
         session,
         commands,
@@ -254,10 +260,25 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
             else if (!store.dirty || confirm(L('Discard unsaved changes?'))) newDrawing();
         },
     });
+    contextMenu = createCanvasContextMenu({
+        store,
+        session,
+        commands,
+        hit,
+        hasClipboard: controls.hasClipboard,
+        copySelection: controls.copySelection,
+        pasteSelection: controls.pasteSelection,
+        toggleGrid: controls.toggleGrid,
+        refresh: () => refresh(),
+        tell,
+        openText: annotations.openText,
+        openTolerance: annotations.openTolerance,
+    });
     bindKeyboard({ session, store, commands, setSnap: (kind) => snapController.setSnap(kind), tell });
     toolbar.render();
     snapController.setSnap('All');
     new ResizeObserver(viewport.resize).observe(canvas);
+    bindSplitters();
     refresh();
     commands.updateTool();
 

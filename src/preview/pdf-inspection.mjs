@@ -101,6 +101,26 @@ function inspectVectors(content) {
     return { report, labels, candidates };
 }
 
+// Merged runs lose the shear of the PDF text matrix. Only restore it when
+// the whole page agrees, since a run can span multiple matrices.
+function uniformTextOblique(operators, ops) {
+    let angle;
+    for (const [index, op] of operators.fnArray.entries()) {
+        if (op !== ops.setTextMatrix) continue;
+        const args = operators.argsArray[index];
+        const [a, b, c, d] = args.length === 1 ? args[0] : args;
+        const skew = Math.atan2(a * c + b * d, a * a + b * b);
+        if (
+            !Number.isFinite(skew) ||
+            Math.abs(skew) > Math.PI / 3 ||
+            (angle !== undefined && Math.abs(angle - skew) > 0.001)
+        )
+            return 0;
+        angle = skew;
+    }
+    return angle;
+}
+
 async function inspectPdf(data, number, scale) {
     const pdfjs = await import(resource('pdf.min.mjs'));
     pdfjs.GlobalWorkerOptions.workerSrc = resource('pdf.worker.min.mjs');
@@ -129,8 +149,11 @@ async function inspectPdf(data, number, scale) {
         const { report, labels, candidates } = inspectVectors(vectors);
         if (scale !== undefined) {
             const { pdfPageDxf } = await import('./pdf-to-dxf.mjs');
+            vectors.gostStrokes = workerData.gostStrokes === true;
+            vectors.textOblique = uniformTextOblique(operators, pdfjs.OPS);
+            vectors.paperSize = { width: viewport.width * PDF_PT_TO_MM, height: viewport.height * PDF_PT_TO_MM };
             const layers = splitPdfLayers(vectors, labels, candidates);
-            const conversion = await pdfPageDxf(vectors, layers, scale, page.commonObjs);
+            const conversion = await pdfPageDxf(vectors, layers, scale, page.commonObjs, workerData.fontDirectories);
             return { pageCount: pdf.numPages, page: number, conversion };
         }
         const text = (await page.getTextContent()).items

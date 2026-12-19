@@ -22,6 +22,7 @@ const { dist } = G;
  * @param {() => void} deps.render
  * @param {() => void} deps.refresh
  * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {(clientX: number, clientY: number, worldPoint: Point2, additive?: boolean) => void} [deps.onContextMenu]
  */
 export function bindCanvas({
     canvas,
@@ -37,14 +38,28 @@ export function bindCanvas({
     render,
     refresh,
     tell,
+    onContextMenu,
 }) {
+    let rightPress = null;
+
     canvas.addEventListener('pointerdown', (event) => {
         canvas.focus();
         const position = viewport.canvasPoint(event);
-        if (event.button === 1 || event.button === 2) {
+        if (event.button === 1) {
             pointer.setDrag({ type: 'pan', start: position, origin: [viewport.ox, viewport.oy] });
             canvas.setPointerCapture(event.pointerId);
             event.preventDefault();
+            return;
+        }
+        if (event.button === 2) {
+            event.preventDefault();
+            rightPress = {
+                start: position,
+                origin: [viewport.ox, viewport.oy],
+                pointerId: event.pointerId,
+                panning: false,
+            };
+            canvas.setPointerCapture?.(event.pointerId);
             return;
         }
         if (event.button !== 0) return;
@@ -69,6 +84,10 @@ export function bindCanvas({
 
     canvas.addEventListener('pointermove', (event) => {
         const position = viewport.canvasPoint(event);
+        if (rightPress && !rightPress.panning && dist(position, rightPress.start) >= 4) {
+            rightPress.panning = true;
+            pointer.setDrag({ type: 'pan', start: rightPress.start, origin: rightPress.origin });
+        }
         const drag = pointer.drag;
         if (drag?.type === 'pan')
             viewport.setOffset(
@@ -84,6 +103,23 @@ export function bindCanvas({
     });
 
     canvas.addEventListener('pointerup', (event) => {
+        const right = rightPress;
+        if (right) {
+            rightPress = null;
+            if (!right.panning) {
+                const position = viewport.canvasPoint(event);
+                pointer.setDrag(null);
+                event.preventDefault?.();
+                onContextMenu?.(
+                    event.clientX ?? right.start[0],
+                    event.clientY ?? right.start[1],
+                    viewport.world(position),
+                    Boolean(event.shiftKey || event.ctrlKey),
+                );
+                render();
+                return;
+            }
+        }
         const drag = pointer.drag;
         if (!drag) return;
         const position = viewport.canvasPoint(event);
@@ -124,6 +160,7 @@ export function bindCanvas({
     });
 
     canvas.addEventListener('pointercancel', () => {
+        rightPress = null;
         pointer.setDrag(null);
         render();
     });
@@ -144,5 +181,14 @@ export function bindCanvas({
 
     canvas.addEventListener('dblclick', () => {
         if (VARIABLE_POINT_COMMANDS.has(session.mode)) commands.complete();
+    });
+
+    canvas.addEventListener('keydown', (event) => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        const point = pointer.mouse ?? viewport.world([viewport.width / 2, viewport.height / 2]);
+        const screenPoint = viewport.screen(point);
+        const rect = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+        onContextMenu?.(rect.left + screenPoint[0], rect.top + screenPoint[1], point, false);
     });
 }

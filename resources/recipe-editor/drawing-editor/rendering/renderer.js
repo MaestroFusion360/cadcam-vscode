@@ -1,8 +1,10 @@
+import { strokeRun } from './fonts.js';
 // @ts-check
 /** @import { DrawingStore, EntityGeometry, NativeView, Viewport } from '../types.js' */
 
 /** @typedef {import('../types.js').RenderInput} RenderInput */
 
+import { gostText } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
@@ -78,11 +80,24 @@ export function createRenderer({
     }
 
     function textDraw(entity) {
-        const lines = entities.textLines(entity);
+        const lines = entities.textLines(entity).map((line) => line.replace(/%%c|[\u2300\u2205]/gi, '\u00d8'));
         const offset = (entity.width || 0) * (entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0);
         context.save();
         context.translate(...screen(entity.p));
         context.rotate(-(entity.angle || 0));
+        const runs = entity.gostFont && lines.map((text) => gostText({ ...entity, text }));
+        if (runs && runs.every(Boolean)) {
+            const align = entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0;
+            const row = Math.floor(((entity.attachment ?? 7) - 1) / 3);
+            const first = (1 - row / 2) * entity.height - (row / 2) * (runs.length - 1) * entity.height * 1.25;
+            context.beginPath();
+            for (const [line, run] of runs.entries()) {
+                strokeRun(context, run, viewport.zoom, offset - align * run.width, first + line * entity.height * 1.25);
+            }
+            context.stroke();
+            context.restore();
+            return;
+        }
         context.font = `${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
         context.fillStyle = context.strokeStyle;
         context.textAlign = entity.align || 'left';

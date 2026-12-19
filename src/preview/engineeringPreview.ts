@@ -1,3 +1,4 @@
+import { drawingFontDirectories, drawingFontPaths, drawingFontUrls } from '../drawingFonts';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -209,7 +210,16 @@ export async function savePdfPageAsDxf(extension: string, file: string, page: nu
         throw new Error(t('Choose a new local DXF file.'));
     }
     await requireNew({ path: destination.fsPath, kind: 'file' });
-    await convertPdfToDxf(extension, file, destination.fsPath, page, scaleFromInput(value), signal);
+    await convertPdfToDxf(
+        extension,
+        file,
+        destination.fsPath,
+        page,
+        scaleFromInput(value),
+        signal,
+        vscode.workspace.getConfiguration('cadcam.pdf', vscode.Uri.file(file)).get<boolean>('gostStrokes', false),
+        drawingFontPaths(vscode.Uri.file(extension), vscode.Uri.file(file)),
+    );
     void vscode.window.showInformationMessage(t('Preview exported to {0}.', destination.fsPath));
 }
 
@@ -253,13 +263,18 @@ interface SelectionState {
     pending?: PendingSelection;
 }
 
+type Opening = {
+    panel: Promise<vscode.WebviewPanel>;
+    resolve: (panel: vscode.WebviewPanel) => void;
+    expired: boolean;
+};
+
 export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<Document> {
-    readonly #settings = new Map<string, Settings>();
+    readonly #queues = new Map<string, Promise<void>>();
+    readonly #active = new Map<string, { settings?: Settings; opening?: Opening }>();
     readonly #panels = new Map<string, Set<vscode.WebviewPanel>>();
-    readonly #opening = new Map<
-        string,
-        { panel: Promise<vscode.WebviewPanel>; resolve: (panel: vscode.WebviewPanel) => void }
-    >();
+    readonly #opening = new Map<string, Opening>();
+    readonly #owners = new WeakMap<Document, Opening>();
     readonly #selectionStates = new WeakMap<vscode.WebviewPanel, SelectionState>();
     #selectionId = 0;
 
@@ -278,6 +293,40 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     }
 
     async open(uri: vscode.Uri, settings?: Settings, viewColumn = vscode.ViewColumn.Active, refresh = false) {
+        return this.#open(uri, settings, viewColumn, refresh);
+    }
+
+    async #open(
+        uri: vscode.Uri,
+        settings: Settings | undefined,
+        viewColumn: vscode.ViewColumn,
+        refresh: boolean,
+        opening?: Opening,
+    ) {
+        // VS Code only passes the URI to openCustomDocument. Keep the command's
+        // slot until openWith settles, even if a selection waiter times out.
+        const key = uri.toString();
+        const previous = this.#queues.get(key);
+        let release!: () => void;
+        const slot = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        this.#queues.set(key, slot);
+        try {
+            if (previous) await previous;
+            if (opening?.expired) return;
+            const existing = opening && this.#existingPanel(key);
+            if (opening && existing) return opening.resolve(existing);
+            this.#active.set(key, { settings, opening });
+            await this.#executeOpen(uri, viewColumn, refresh);
+        } finally {
+            this.#active.delete(key);
+            if (this.#queues.get(key) === slot) this.#queues.delete(key);
+            release();
+        }
+    }
+
+    async #executeOpen(uri: vscode.Uri, viewColumn: vscode.ViewColumn, refresh: boolean) {
         this.requireTrust();
         if (!supportsEngineeringPreview(uri)) {
             throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
@@ -292,15 +341,10 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             }
             return;
         }
-        if (settings) this.#settings.set(uri.toString(), settings);
-        try {
-            await vscode.commands.executeCommand('vscode.openWith', uri, viewTypeFor(uri), {
-                viewColumn,
-                preview: !refresh,
-            });
-        } finally {
-            if (settings) this.#settings.delete(uri.toString());
-        }
+        await vscode.commands.executeCommand('vscode.openWith', uri, viewTypeFor(uri), {
+            viewColumn,
+            preview: !refresh,
+        });
     }
 
     async select(uri: vscode.Uri, options: PreviewSelectionOptions): Promise<PreviewSelection | null | undefined> {
@@ -357,27 +401,39 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         }
     }
 
+    #existingPanel(key: string) {
+        const panels = [...(this.#panels.get(key) ?? [])];
+        return panels.find((panel) => panel.active) ?? panels.find((panel) => panel.visible) ?? panels.at(-1);
+    }
+
     async #panel(uri: vscode.Uri) {
         const key = uri.toString();
-        const panels = [...(this.#panels.get(key) ?? [])];
-        const existing = panels.find((panel) => panel.active) ?? panels.find((panel) => panel.visible) ?? panels.at(-1);
+        const existing = this.#existingPanel(key);
         if (existing) return existing;
         const opening = this.#opening.get(key);
         if (opening) return opening.panel;
         let resolvePanel!: (panel: vscode.WebviewPanel) => void;
         let timer: ReturnType<typeof setTimeout>;
-        const panel = new Promise<vscode.WebviewPanel>((resolve, reject) => {
+        const ready = new Promise<vscode.WebviewPanel>((resolve) => {
             resolvePanel = resolve;
+        });
+        const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error(t('Could not open the drawing preview.'))), 15000);
         });
-        this.#opening.set(key, { panel, resolve: resolvePanel });
-        // The resolver and the open command can fail independently.
+        const attempt: Opening = { panel: ready, resolve: resolvePanel, expired: false };
+        const command = Promise.resolve().then(() =>
+            this.#open(uri, undefined, vscode.ViewColumn.Active, false, attempt),
+        );
+        attempt.panel = Promise.race([timeout, Promise.all([ready, command]).then(([panel]) => panel)]);
+        this.#opening.set(key, attempt);
         try {
-            const [opened] = await Promise.all([panel, this.open(uri)]);
-            return opened;
+            return await attempt.panel;
+        } catch (error) {
+            attempt.expired = true;
+            throw error;
         } finally {
             clearTimeout(timer!);
-            this.#opening.delete(key);
+            if (this.#opening.get(key) === attempt) this.#opening.delete(key);
         }
     }
 
@@ -385,13 +441,20 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         this.requireTrust();
         if (!supportsEngineeringPreview(uri)) throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
         const format = previewFormat(uri.fsPath);
-        const document = { uri, dispose() {} };
-        const settings = this.#settings.get(uri.toString());
-        if (format !== 'nc') return { ...document, format, settings };
-        return { ...document, format, settings: settings ?? settingsFor(uri, false, {}) };
+        const request = this.#active.get(uri.toString());
+        const settings = request?.settings;
+        const document: Document =
+            format === 'nc'
+                ? { uri, dispose() {}, format, settings: settings ?? settingsFor(uri, false, {}) }
+                : { uri, dispose() {}, format, settings };
+        if (request?.opening) this.#owners.set(document, request.opening);
+        return document;
     }
 
     async resolveCustomEditor(document: Document, panel: vscode.WebviewPanel, token: vscode.CancellationToken) {
+        // Bind before the first await. A later selection may already have replaced this one.
+        const owner = this.#owners.get(document);
+        this.#owners.delete(document);
         let closed = false;
         let controller: AbortController | undefined;
         const lifetime = new AbortController();
@@ -417,11 +480,13 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         if (!assetPath) throw new Error(t('Could not display the preview.'));
         const assets = vscode.Uri.file(assetPath);
         const pdf = vscode.Uri.joinPath(preview, 'pdfjs');
+        const fonts = drawingFontDirectories(this.extension, document.uri);
         const documentRoot = vscode.Uri.file(path.dirname(document.uri.fsPath));
         webview.options = {
             enableScripts: true,
             localResourceRoots: [
                 assets,
+                ...(document.format === 'drawing' ? fonts : []),
                 ...(document.format === 'pdf' ? [pdf] : []),
                 ...(document.format === 'nc' ? [] : [documentRoot]),
             ],
@@ -639,7 +704,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     }
                     try {
                         await launchPreview(resolved, settings, {
-                            signal: new AbortController().signal,
+                            signal: lifetime.signal,
                             log: (text) => this.output.append(text),
                         });
                     } catch (error) {
@@ -752,11 +817,17 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             }
         });
         panel.onDidDispose(() => listener.dispose());
+        const fontUrls = document.format === 'drawing' ? await drawingFontUrls(webview, fonts) : '';
+        if (closed || token.isCancellationRequested) return;
+        if (owner?.expired) {
+            panel.dispose();
+            return;
+        }
         this.#selectionStates.set(panel, selection);
         const panels = this.#panels.get(key) ?? new Set();
         panels.add(panel);
         this.#panels.set(key, panels);
-        webview.html = previewHtml(webview, assets, pdf, document, nativeApp);
-        this.#opening.get(key)?.resolve(panel);
+        webview.html = previewHtml(webview, assets, pdf, document, nativeApp, fontUrls);
+        owner?.resolve(panel);
     }
 }

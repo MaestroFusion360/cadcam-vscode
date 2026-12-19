@@ -2,15 +2,16 @@
 .annotation-dialog {
     color: inherit;
     background: var(--recipe-panel);
-    border: 1px solid #444d5b;
-    border-radius: 5px;
+    border: 1px solid var(--recipe-border-strong);
+    border-radius: var(--recipe-radius-large);
+    box-shadow: var(--recipe-menu-shadow);
     padding: 16px;
-    width: min(390px, calc(100vw - 32px));
+    width: min(650px, calc(100vw - 32px));
 }
 
 #text-dialog::backdrop,
 .annotation-dialog::backdrop {
-    background: #10131880;
+    background: rgb(8 10 14 / 62%);
 }
 
 #text-dialog h2,
@@ -19,10 +20,17 @@
     margin: 0 0 12px;
 }
 
+#text-dialog form > label {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--recipe-muted);
+    font-size: 12px;
+}
+
 #text-content {
     display: block;
     width: 100%;
-    margin: 4px 0 10px;
+    margin: 0 0 10px;
     padding: 6px;
     resize: vertical;
 }
@@ -35,7 +43,8 @@
 }
 
 .dialog-error {
-    color: #ff9a94;
+    margin: 8px 0 0;
+    color: var(--recipe-error);
 }
 
 .dialog-error:empty {
@@ -43,6 +52,7 @@
 }
 
 #text-insert {
+    color: #fff;
     background: var(--recipe-active);
     border-color: var(--recipe-accent);
 }
@@ -64,7 +74,7 @@
     display: flex;
     flex-direction: column;
     border: 1px solid var(--recipe-border);
-    border-radius: 4px;
+    border-radius: var(--recipe-radius);
     background: var(--recipe-panel);
 }
 
@@ -96,3 +106,70 @@
 .confirm-card > footer button {
     flex: 0 0 auto;
 }
+
+/* Give font names the remaining dialog width: the generic field label would
+   otherwise absorb it and leave the select at its 105 px default. */
+#text-font-field label {
+    flex: 0 0 auto;
+}
+#text-font-field select {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+#text-font-preview {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1100 / 164;
+    background: #181c22;
+    border: 1px solid var(--recipe-border);
+    border-radius: var(--recipe-radius);
+}
+#text-font-field[hidden],
+#text-font-preview[hidden] {
+    display: none;
+}
+
+.annotation-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+    gap: 6px 20px;
+}
+.annotation-grid .field {
+    margin: 3px 0;
+    justify-content: space-between;
+}
+.annotation-grid .field input, .annotation-grid .field select {
+    width: 52%;
+    min-width: 0;
+}
+.annotation-grid .field > label { flex: 1; }
+.annotation-grid .dimension-property-grid { gap: 9px; }
+.symbol-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin: 8px 0;
+}
+.symbol-bar button { min-width: 26px; font-size: 15px; padding: 2px 6px; }
+#text-content { min-height: 100px; font: 16px/1.45 Arial, sans-serif; }
+#dimension-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    min-height: 86px;
+    padding: 12px;
+    background: var(--recipe-background, #181c22);
+    color: var(--recipe-foreground);
+    border: 1px solid var(--recipe-border);
+    border-radius: var(--recipe-radius);
+    font: 26px/1.15 Arial, sans-serif;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+#dimension-preview small { width: 100%; text-align: center; }
+.dimension-stack { font-size: 70%; }
+#tolerance-form button[type=submit] { background: var(--recipe-active); color: white; }
+.text-actions { border-top: 1px solid var(--recipe-border); padding-top: 12px; }
+.text-actions button { min-width: 78px; }

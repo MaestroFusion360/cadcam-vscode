@@ -37,6 +37,13 @@
  * @property {HTMLInputElement} copy
  * @property {HTMLButtonElement} copy-json
  * @property {HTMLInputElement} count
+ * @property {HTMLInputElement} dimension-arrow-size
+ * @property {HTMLInputElement} dimension-arrow-width
+ * @property {HTMLInputElement} dimension-decimals
+ * @property {HTMLInputElement} dimension-extension-offset
+ * @property {HTMLInputElement} dimension-extension-overshoot
+ * @property {HTMLInputElement} dimension-text-gap
+ * @property {HTMLInputElement} dimension-trim-zeros
  * @property {HTMLSelectElement} drawing-units
  * @property {HTMLInputElement} grid
  * @property {HTMLInputElement} gridStep
@@ -58,6 +65,8 @@
  * @property {HTMLInputElement} sweep
  * @property {HTMLButtonElement} tab-button-json
  * @property {HTMLButtonElement} tab-button-params
+ * @property {HTMLSelectElement} text-font
+ * @property {HTMLCanvasElement} text-font-preview
  * @property {HTMLSelectElement} text-alignment
  * @property {HTMLInputElement} text-angle
  * @property {HTMLButtonElement} text-cancel
@@ -66,6 +75,10 @@
  * @property {HTMLButtonElement} measure
  * @property {HTMLDialogElement} text-dialog
  * @property {HTMLFormElement} text-form
+ * @property {HTMLInputElement} dim-before
+ * @property {HTMLInputElement} dim-after
+ * @property {HTMLInputElement} dim-below
+ * @property {HTMLInputElement} dim-value
  * @property {HTMLInputElement} text-height
  * @property {HTMLButtonElement} text-insert
  * @property {HTMLCanvasElement} three-canvas

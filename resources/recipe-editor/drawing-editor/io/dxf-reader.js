@@ -1,5 +1,6 @@
 // @ts-check
 /** @import { EntityGeometry } from '../types.js' */
+import { hasStrokeFont } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
@@ -22,7 +23,7 @@ export function createDxfReader({ entities }) {
      * @param {import("../types.js").DxfRecord} record
      * @returns {import("../types.js").Shape | undefined}
      */
-    function dxfShape(record) {
+    function dxfShape(record, textStyles = new Map()) {
         const type = record.type;
         const tags = record.tags;
         /** @type {<T>(code: number, fallback?: T) => string | T | undefined} */
@@ -119,7 +120,25 @@ export function createDxfReader({ entities }) {
             const alignment = mod(attachment - 1, 3);
             const width = attachment <= 3 ? num(41) : 0;
             const rotation = radians(num(50));
+            const textStyle = String(get(7, '')).trim();
+            const style = textStyle.toUpperCase();
+            const definition = textStyles.get(style);
+            const font = (definition?.font || style)
+                .split(/[\\/]/)
+                .at(-1)
+                .toUpperCase()
+                .replace(/\.SHX$/, '');
+            const gost = /^GOST_[AB]U$/.test(font) || /\.LFF$/.test(font) || hasStrokeFont(font);
             entity = {
+                ...(gost
+                    ? {
+                          gostFont: /^GOST_[AB]U$/.test(font) ? font : definition?.font || textStyle,
+                          ...(type === 'MTEXT' ? { attachment } : {}),
+                          textStyle,
+                          widthFactor: type === 'TEXT' ? num(41, 1) : (definition?.width ?? 1),
+                          oblique: radians(num(51, definition?.oblique ?? 0)),
+                      }
+                    : {}),
                 kind: 'text',
                 p: sub(point(10), rotate([(width * alignment) / 2, 0], rotation)),
                 width,
@@ -191,9 +210,9 @@ export function createDxfReader({ entities }) {
     /**
      * @param {import("../types.js").DxfRecord} record
      */
-    function readShape(record) {
+    function readShape(record, textStyles = new Map()) {
         try {
-            return dxfShape(record);
+            return dxfShape(record, textStyles);
         } catch {
             // Keep malformed or unsupported geometry in the source DXF.
             return undefined;
@@ -258,7 +277,10 @@ export function createDxfReader({ entities }) {
                 paths.push([10, 11, 13, 12, 10].map((code) => project(point(code))));
                 return;
             }
-            const shape = readShape(type === 'ATTRIB' || type === 'ATTDEF' ? { ...item, type: 'TEXT' } : item);
+            const shape = readShape(
+                type === 'ATTRIB' || type === 'ATTDEF' ? { ...item, type: 'TEXT' } : item,
+                source.textStyles,
+            );
             if (!shape) return;
             if (shape.kind === 'text') {
                 const origin = project(shape.p);

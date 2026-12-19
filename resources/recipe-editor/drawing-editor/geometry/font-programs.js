@@ -1,0 +1,39 @@
+import { libreCadFont } from './lff.js';
+
+export function fontAliases(filename, available) {
+    const base = filename.replace(/\.(shx|lff)$/i, '').toLowerCase();
+    const aliases = [base, filename.toLowerCase()];
+    const type = /^(?:gost_([ab])u|lc_opengost-([ab])r)$/.exec(base);
+    if (type) {
+        const letter = type[1] || type[2];
+        const gost = 'gost_' + letter + 'u';
+        if (type[1] || !available.has(gost + '.shx'))
+            aliases.push(gost, gost + '.shx', 'gost type ' + letter, 'gost type ' + letter + 'u');
+    }
+    return [...new Set(aliases)];
+}
+
+export function drawingFontFiles() {
+    return JSON.parse(decodeURIComponent(document.body?.dataset?.drawingFonts || '[]'));
+}
+
+export async function loadDrawingFonts(register, signal, drawing, loaded = new Set()) {
+    const files = drawingFontFiles();
+    const names = new Set(files.map(([name]) => name.toLowerCase()));
+    for (const [file, url] of files) {
+        if (loaded.has(file)) continue;
+        const aliases = fontAliases(file, names);
+        if (drawing && !aliases.some((name) => drawing.includes(name))) continue;
+        try {
+            const response = await fetch(url, { signal, cache: 'no-store' });
+            if (!response.ok) throw new Error(response.statusText);
+            const bytes = await response.arrayBuffer();
+            const program = /\.lff$/i.test(file) ? libreCadFont(bytes) : bytes;
+            await register(program, file.replace(/\.lff$/i, '.shx'), aliases);
+            loaded.add(file);
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            console.warn('Cannot load drawing font', file, error);
+        }
+    }
+}

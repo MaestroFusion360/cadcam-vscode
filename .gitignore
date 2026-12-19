@@ -6,3 +6,7 @@ dist/
 .cadcam/
 .playwright-mcp/
 tmp/
+/resources/fonts/*.shx
+/resources/fonts/*.lff
+!/resources/fonts/lc_opengost-ar.lff
+!/resources/fonts/lc_opengost-br.lff

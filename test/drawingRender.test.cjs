@@ -235,3 +235,115 @@ test('drawing renderer draws geometry, grid, text, selection and command preview
     assert.ok(names().has('lineTo'));
     assert.ok(names().has('setLineDash'));
 });
+
+test('native drawing layer leaves imported text for the editable canvas', async (t) => {
+    const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { pathToFileURL } = require('node:url');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-native '));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const adapter = path.join(root, 'adapter.mjs');
+    await writeFile(
+        adapter,
+        [
+            'export async function createRecipeDrawing() {',
+            '    return {',
+            "        async open() { return { entities: [{ handle: 'A' }], unit: 1 }; },",
+            '        sync(...args) { globalThis.__nativeSync = args; },',
+            '    };',
+            '}',
+        ].join('\n'),
+    );
+    const { createNativeDrawingView } = await import('../resources/recipe-editor/drawing-editor/vscode/native-view.js');
+    const host = { classList: { add() {}, remove() {} } };
+    const ready = Promise.withResolvers();
+    const view = createNativeDrawingView(host, ready.resolve);
+    view.configure({ adapter: pathToFileURL(adapter).href, engine: 'unused' });
+    const entity = {
+        id: 1,
+        kind: 'text',
+        layer: '0',
+        p: [0, 0],
+        text: '30',
+        height: 5,
+        gostFont: 'GOST_AU',
+        oblique: Math.PI / 9,
+        widthFactor: 0.8,
+    };
+    const record = {
+        id: 1,
+        type: 'TEXT',
+        tags: [
+            [0, 'TEXT'],
+            [5, 'A'],
+            [67, 0],
+            [410, 'MODEL'],
+        ],
+    };
+    const layers = { 0: { color: '#e4e6eb', visible: true, locked: false } };
+    view.open({ source: { tags: record.tags, entities: [record] }, initial: { entities: [entity], layers } });
+    await ready.promise;
+    globalThis.__nativeSync = undefined;
+    const drawn = view.sync({ entities: [entity], layers }, new Set(), {
+        width: 800,
+        height: 600,
+        ox: 0,
+        oy: 0,
+        zoom: 1,
+    });
+    assert.ok(drawn);
+    assert.equal(drawn.has(1), false);
+    assert.deepEqual(globalThis.__nativeSync[0].entities, []);
+});
+
+test('layers panel reuses rows on geometry refreshes and rebuilds for new documents', async () => {
+    const ids = new Map();
+    const find = (id) => {
+        if (!ids.has(id)) ids.set(id, new Element());
+        return ids.get(id);
+    };
+    const previousDocument = globalThis.document;
+    const previousOption = globalThis.Option;
+    globalThis.document = {
+        getElementById: find,
+        createElement: () => new Element(),
+    };
+    globalThis.Option = class Option extends Element {
+        constructor(text, value) {
+            super();
+            this.textContent = text;
+            this.value = value;
+        }
+    };
+    try {
+        const { createLayersPanel } = await import('../resources/recipe-editor/drawing-editor/ui/layers-panel.js');
+        const layers = {
+            0: { color: '#e4e6eb', visible: true, locked: false },
+            Wall: { color: '#55aaff', visible: true, locked: false },
+        };
+        const store = { document: { entities: [], layers }, change: (mutate) => mutate() };
+        const panel = createLayersPanel({ store, inspecting: false, refresh: () => {} });
+        panel.render();
+        const rendered = find('layers').children;
+        assert.equal(rendered.length, 2);
+        panel.render();
+        assert.equal(find('layers').children, rendered, 'unchanged layers must reuse DOM rows');
+
+        layers.Wall.visible = false;
+        panel.render();
+        assert.equal(find('layers').children, rendered, 'property updates must not rebuild rows');
+        assert.equal(rendered[1].children[0].checked, false);
+
+        store.document = {
+            entities: [],
+            layers: { ...layers, Details: { color: '#ffcc55', visible: true, locked: false } },
+        };
+        panel.render();
+        assert.notEqual(find('layers').children, rendered, 'a new document must rebuild rows');
+        assert.equal(find('layers').children.length, 3);
+    } finally {
+        globalThis.document = previousDocument;
+        globalThis.Option = previousOption;
+    }
+});

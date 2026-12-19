@@ -120,6 +120,17 @@ export function readDxfDocument(text) {
         entitiesSection,
         tablesSection,
         layerTable: table('LAYER'),
+        styleTable: table('STYLE'),
+        textStyles: new Map(
+            (table('STYLE')?.entries ?? []).map(({ tags }) => [
+                tagValue(tags, 2)?.trim().toUpperCase(),
+                {
+                    font: tagValue(tags, 3)?.trim(),
+                    width: Number(tagValue(tags, 41) ?? 1),
+                    oblique: Number(tagValue(tags, 51) ?? 0),
+                },
+            ]),
+        ),
         blockTable: table('BLOCK_RECORD'),
         appidTable: table('APPID'),
         blocksSection,
@@ -247,10 +258,15 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     /** @type {OutputDxfTag[]} */
     const newTables = [];
     let blockIndex = 0;
+    const addedStyles = new Map();
     /** @type {ReturnType<typeof readDxfDocument>["appidTable"]} */
     let addedAppId;
     const entityTags = (entity, record) => {
         const generated = readDxfDocument(encode([entity], {}));
+        for (const entry of generated.styleTable?.entries ?? []) {
+            const name = tagValue(entry.tags, 2)?.trim().toUpperCase();
+            if (name && !source.textStyles.has(name)) addedStyles.set(name, entry);
+        }
         if (
             generated.appidTable &&
             !appidTable?.entries.some(({ tags }) => tagValue(tags, 2)?.trim() === annotationApp)
@@ -418,6 +434,31 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             setTag(header, 5, owner, 2);
             newTables.push(...header, ...entry.tags, [0, 'ENDTAB']);
         }
+    }
+    if (addedStyles.size) {
+        const table = source.styleTable;
+        const owner = tagValue(table?.header.tags ?? [], 5) ?? nextHandle();
+        const entries = [...addedStyles.values()].flatMap((entry) => {
+            setTag(entry.tags, 5, nextHandle(), 0);
+            setTag(entry.tags, 330, owner, 5);
+            return entry.tags;
+        });
+        if (table) {
+            const header = [...table.header.tags];
+            setTag(header, 70, table.entries.length + addedStyles.size, 2);
+            replacements.set(table.header.start, { end: table.header.end, tags: header });
+            insert(table.end, entries);
+        } else
+            newTables.push(
+                [0, 'TABLE'],
+                [2, 'STYLE'],
+                [5, owner],
+                [330, '0'],
+                [100, 'AcDbSymbolTable'],
+                [70, addedStyles.size],
+                ...entries,
+                [0, 'ENDTAB'],
+            );
     }
     if (newTables.length) {
         insert(

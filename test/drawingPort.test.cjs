@@ -600,8 +600,8 @@ test('all 40 drawing toolbar tools execute through their normal controls', async
             ]);
             assert.equal(entities()[0]?.dim, kind, status());
             assert.equal(entities()[0].height, 5);
-            assert.equal(entities()[0].arrowSize, 1.25);
-            assert.equal(entities()[0].arrowWidth, 1.25 / 3);
+            assert.equal(entities()[0].arrowSize, 2.5);
+            assert.equal(entities()[0].arrowWidth, 2.5 / 3);
         });
     }
     await scenario('Leader', () => {
@@ -743,7 +743,7 @@ test('linear dimensions retain their native DXF entities, style and distinct gra
     const entity = ui.document().entities[0];
     assert.equal(entity.kind, 'dimension');
     assert.equal(entity.height, 5);
-    assert.equal(entity.arrowSize, 1.25);
+    assert.equal(entity.arrowSize, 2.5);
     ui.tool('Vertical dimension');
     ui.points([
         [35, 0],
@@ -792,7 +792,7 @@ test('dimension tolerances can be set, edited after reopening and saved as a nat
     assert.deepEqual(ui.document().entities[0].tolerance, { format: 'deviations', upper: 0.02, lower: -0.01 });
     ui.click('all');
     ui.element('properties')
-        .children.find((element) => element.textContent === 'Edit tolerance')
+        .children.find((element) => element.textContent === 'Edit dimension')
         .onclick();
     setTolerance('symmetric', 0.15, 0);
     const changed = readDxfDocument(ui.exportDXF());
@@ -803,6 +803,166 @@ test('dimension tolerances can be set, edited after reopening and saved as a nat
     const block = changed.blocks.get(tagValue(entity.tags, 2));
     assert.equal(block.entities.filter(({ type }) => type === 'LINE').length, 3);
     assert.match(tagValue(block.entities.at(-1).tags, 1), /30 ±0\.15/u);
+});
+
+test('dimension style settings round-trip and edit without rounding the measured geometry', async () => {
+    const ui = await browserPort();
+    const { readDxfDocument, tagValue } = await import(port + 'document/dxf-document.js');
+    const { annotationData } = await import(port + 'document/annotation-data.js');
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    const styleTag = (tags, code) => {
+        const start = tags.findIndex(([tag, value]) => tag === 1000 && value.trim() === 'DSTYLE');
+        const options = new Map();
+        for (let i = start + 2; i < tags.length && tags[i][0] === 1070; i += 2)
+            options.set(Number(tags[i][1]), Number(tags[i + 1][1]));
+        return options.get(code);
+    };
+    const setStyle = (values) => {
+        for (const [id, value] of Object.entries(values)) {
+            const field = ui.element(id);
+            if (typeof value === 'boolean') field.checked = value;
+            else field.value = String(value);
+        }
+    };
+    const defaults = {
+        value: 5,
+        'dimension-arrow-size': 2.5,
+        'dimension-arrow-width': 2.5 / 3,
+        'dimension-extension-offset': 1.25,
+        'dimension-extension-overshoot': 2.5,
+        'dimension-text-gap': 1.25,
+        'dimension-decimals': 2,
+        'dimension-trim-zeros': true,
+    };
+    ui.load();
+    ui.tool('Horizontal dimension');
+    setStyle({
+        value: 6,
+        'dimension-arrow-size': 3,
+        'dimension-arrow-width': 1,
+        'dimension-extension-offset': 2,
+        'dimension-extension-overshoot': 3.5,
+        'dimension-text-gap': 1.5,
+        'dimension-decimals': 3,
+        'dimension-trim-zeros': false,
+    });
+    ui.points([
+        [0, 0],
+        [30, 0],
+        [15, 12],
+    ]);
+    const entity = ui.document().entities[0];
+    assert.equal(entity.height, 6);
+    assert.equal(entity.arrowSize, 3);
+    assert.equal(entity.arrowWidth, 1);
+    assert.equal(entity.extensionOffset, 2);
+    assert.equal(entity.extensionOvershoot, 3.5);
+    assert.equal(entity.textGap, 1.5);
+    assert.equal(entity.decimals, 3);
+    assert.equal(entity.trimZeros, false);
+    assert.equal(dimensionParts(entity).text.text, '30.000');
+
+    const first = ui.exportDXF();
+    const drawing = readDxfDocument(first);
+    const tags = drawing.entities[0].tags;
+    assert.equal(styleTag(tags, 140), 6);
+    assert.equal(styleTag(tags, 41), 3);
+    assert.equal(styleTag(tags, 42), 2);
+    assert.equal(styleTag(tags, 44), 3.5);
+    assert.equal(styleTag(tags, 147), 1.5);
+    assert.equal(styleTag(tags, 271), 3);
+    assert.equal(styleTag(tags, 78), 0);
+    assert.equal(Number(tagValue(tags, 42)), 30, 'measured geometry stays exact');
+    const label = drawing.blocks.get(tagValue(tags, 2)).entities.at(-1);
+    assert.match(tagValue(label.tags, 1), /30\.000/);
+    const parameters = annotationData(tags).parameters;
+    assert.equal(parameters.extension_offset, 2);
+    assert.equal(parameters.extension_overshoot, 3.5);
+    assert.equal(parameters.text_gap, 1.5);
+    assert.equal(parameters.trim_zeros, false);
+
+    ui.openDXF(first);
+    const reopened = ui.document().entities[0];
+    assert.equal(reopened.height, 6);
+    assert.equal(reopened.arrowSize, 3);
+    assert.equal(reopened.arrowWidth, 1);
+    assert.equal(reopened.extensionOffset, 2);
+    assert.equal(reopened.extensionOvershoot, 3.5);
+    assert.equal(reopened.textGap, 1.5);
+    assert.equal(reopened.decimals, 3);
+    assert.equal(reopened.trimZeros, false);
+    assert.equal(dimensionParts(reopened).text.text, '30.000');
+
+    ui.click('all');
+    const findInput = (root, title) => {
+        if (root.title === title) return root;
+        for (const child of root.children ?? []) {
+            const found = findInput(child, title);
+            if (found) return found;
+        }
+        return null;
+    };
+    const arrowInput = findInput(ui.element('properties'), 'Arrow size');
+    assert.ok(arrowInput);
+    arrowInput.value = '4';
+    arrowInput.onchange();
+    assert.equal(ui.document().entities[0].arrowSize, 4);
+    const edited = readDxfDocument(ui.exportDXF());
+    assert.equal(styleTag(edited.entities[0].tags, 41), 4);
+    assert.equal(annotationData(edited.entities[0].tags).parameters.arrow_size, 4);
+    assert.equal(Number(tagValue(edited.entities[0].tags, 42)), 30);
+
+    ui.tool('Horizontal dimension');
+    setStyle(defaults);
+    ui.click('select');
+});
+
+test('imported standard dimension overrides are read without losing their style', async () => {
+    const { linearDimensionFromDxf, dimensionParts } = await import(port + 'geometry/dimension.js');
+    const tags = [
+        [0, 'DIMENSION'],
+        [70, 32],
+        [50, 0],
+        [13, 0],
+        [23, 0],
+        [14, 30],
+        [24, 0],
+        [10, 15],
+        [20, 12],
+        [3, 'Standard'],
+        [1000, 'DSTYLE'],
+        [1002, '{'],
+        [1070, 140],
+        [1070, 5],
+        [1070, 41],
+        [1070, 3],
+        [1070, 42],
+        [1070, 2],
+        [1070, 44],
+        [1070, 3],
+        [1070, 147],
+        [1070, 1.5],
+        [1070, 271],
+        [1070, 3],
+        [1070, 78],
+        [1070, 0],
+        [1002, '}'],
+        [1, '<>'],
+    ];
+    const value = (code) => tags.find(([tag]) => tag === code)?.[1];
+    const entity = linearDimensionFromDxf(tags, value);
+    assert.ok(entity);
+    assert.equal(entity.height, 5);
+    assert.equal(entity.arrowSize, 3);
+    assert.equal(entity.decimals, 3);
+    assert.equal(entity.trimZeros, false);
+    assert.equal(entity.extensionOffset, 2);
+    assert.equal(entity.extensionOvershoot, 3);
+    assert.equal(entity.textGap, 1.5);
+    assert.deepEqual(entity.a, [0, 0]);
+    assert.deepEqual(entity.b, [30, 0]);
+    assert.equal(dimensionParts(entity).measured, 30);
+    assert.equal(dimensionParts(entity).text.text, '30.000');
 });
 
 test(
@@ -1011,7 +1171,10 @@ test('changing a line bulge changes the exported DXF entity type', async () => {
     const ui = await browserPort();
     ui.load([line([0, 0], [10, 0])]);
     ui.click('all');
-    let input = ui.element('properties').children[2].children[3];
+    let input = ui
+        .element('properties')
+        .children.find((row) => row.className === 'propRow')
+        .children.find((input) => input.title === 'Bulge');
     input.value = '0.5';
     input.onchange();
     assert.equal(ui.document().entities[0].kind, 'arc');
@@ -1020,7 +1183,10 @@ test('changing a line bulge changes the exported DXF entity type', async () => {
     assert.equal(ui.document().entities[0].kind, 'arc');
     assert.ok(Math.abs(ui.document().entities[0].vertices[0][2] - 0.5) < 1e-8);
     ui.click('all');
-    input = ui.element('properties').children[2].children[3];
+    input = ui
+        .element('properties')
+        .children.find((row) => row.className === 'propRow')
+        .children.find((input) => input.title === 'Bulge');
     input.value = '0';
     input.onchange();
     assert.equal(ui.document().entities[0].kind, 'line');
@@ -1194,4 +1360,225 @@ test('focused button does not delete drawing geometry or complete the drawing co
         globalThis.window = oldWindow;
         globalThis.document = oldDocument;
     }
+});
+
+test('drawing editor retains GOST TEXT style, width, slant and diameter on export', async () => {
+    const ui = await browserPort();
+    const dxf = [
+        '0',
+        'SECTION',
+        '2',
+        'TABLES',
+        '0',
+        'TABLE',
+        '2',
+        'STYLE',
+        '0',
+        'STYLE',
+        '2',
+        'Draft',
+        '3',
+        'gost_au.shx',
+        '51',
+        '15',
+        '0',
+        'ENDTAB',
+        '0',
+        'ENDSEC',
+        '0',
+        'SECTION',
+        '2',
+        'ENTITIES',
+        '0',
+        'TEXT',
+        '7',
+        'Draft',
+        '10',
+        '1',
+        '20',
+        '2',
+        '40',
+        '5',
+        '41',
+        '0.8',
+        '1',
+        '\u230030',
+        '0',
+        'ENDSEC',
+        '0',
+        'EOF',
+        '',
+    ].join('\n');
+    ui.openDXF(dxf);
+    const [label] = ui.document().entities;
+    assert.equal(label.gostFont, 'GOST_AU');
+    assert.equal(label.widthFactor, 0.8);
+    assert.ok(Math.abs(label.oblique - Math.PI / 12) < 1e-8);
+    ui.load([{ ...label, text: '\u220535' }]);
+    ui.openDXF(ui.exportDXF());
+    const [edited] = ui.document().entities;
+    assert.equal(edited.text, '\u220535');
+    assert.equal(edited.gostFont, 'GOST_AU');
+    assert.equal(edited.widthFactor, 0.8);
+    assert.ok(Math.abs(edited.oblique - label.oblique) < 1e-8);
+});
+
+test('LibreCAD fonts render DXF TEXT and MTEXT and preserve the original font reference', async () => {
+    const { readFile } = require('node:fs/promises');
+    const { libreCadFont } = await import(port + 'geometry/lff.js');
+    const { registerDrawingFont, gostText } = await import(port + 'geometry/gost.js');
+    const { fontAliases } = await import(port + 'geometry/font-programs.js');
+    const ui = await browserPort();
+    for (const style of ['lc_opengost-ar', 'lc_opengost-br']) {
+        const name = style + '.lff';
+        const bytes = await readFile(path.join(__dirname, '../resources/fonts', name));
+        registerDrawingFont(libreCadFont(bytes), name, fontAliases(name, new Set()));
+        for (const font of [style, name]) {
+            const header =
+                '0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n0\nSTYLE\n2\nDraft\n3\n' +
+                font +
+                '\n0\nENDTAB\n0\nENDSEC\n';
+            const tags = '\n7\nDraft\n10\n0\n20\n0\n40\n5\n1\n';
+            ui.openDXF(
+                header +
+                    '0\nSECTION\n2\nENTITIES\n0\nTEXT' +
+                    tags +
+                    '\u230030\u00b10,2\n0\nMTEXT' +
+                    tags +
+                    'R1\\P4\n0\nENDSEC\n0\nEOF\n',
+            );
+            const [label, note] = ui.document().entities;
+            const glyphs = gostText(label).glyphs;
+            assert.equal(glyphs[0].polylines.length, 2);
+            assert.ok(glyphs[0].polylines.some((line) => line.length > 16));
+            assert.equal(note.text, 'R1\n4');
+            assert.equal(note.gostFont, font);
+            ui.load([label, note]);
+            ui.openDXF(ui.exportDXF());
+            assert.deepEqual(
+                ui.document().entities.map((e) => e.gostFont),
+                [font, font],
+            );
+        }
+    }
+});
+
+test('Text remembers a drawing font and adds its STYLE to an imported DXF', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.openDXF(ui.exportDXF());
+    const file = 'lc_opengost-ar.lff';
+    const other = 'lc_opengost-br.lff';
+    const files = [file, other].map((name) => [
+        name,
+        'data:application/octet-stream;base64,' +
+            require('node:fs')
+                .readFileSync(path.join(__dirname, '../resources/fonts', name))
+                .toString('base64'),
+    ]);
+    globalThis.document.body = { dataset: { drawingFonts: encodeURIComponent(JSON.stringify(files)) } };
+    try {
+        ui.tool('Text');
+        ui.points([
+            [1, 2],
+            [65, 20],
+        ]);
+        ui.element('text-content').value = 'R30';
+        ui.element('text-font').value = file;
+        ui.element('text-form').onsubmit({ preventDefault() {} });
+        const saved = ui.exportDXF();
+        assert.ok(saved.includes(file));
+        ui.openDXF(saved);
+        assert.equal(ui.document().entities[0].gostFont, file);
+        ui.click('all');
+        ui.element('properties')
+            .children.find((e) => e.textContent === 'Edit text')
+            .onclick();
+        assert.equal(ui.element('text-font').value, file);
+        ui.element('text-font').value = other;
+        ui.element('text-form').onsubmit({ preventDefault() {} });
+        ui.openDXF(ui.exportDXF());
+        assert.equal(ui.document().entities[0].gostFont, other);
+        ui.tool('Text');
+        ui.points([
+            [20, 30],
+            [65, 45],
+        ]);
+        assert.equal(ui.element('text-font').value, file);
+        ui.element('text-cancel').onclick();
+    } finally {
+        delete globalThis.document.body;
+    }
+});
+
+test(
+    'dimension inscriptions match MiniCAD for limits, units, notes and numeric replacements',
+    {
+        skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON,
+    },
+    async () => {
+        const { dimensionLabel } = await import(port + 'geometry/dimension.js');
+        const cases = [
+            { format: 'limits', upper: 0.025, lower: -0.016, unit: 'mm', suffix: 'mm REF', suffix_text: 'REF' },
+            { format: 'deviations', upper: 0.02, lower: 0, prefix: '2x ', parentheses: true, below: 'REF' },
+            { format: 'symmetric', upper: 0.1, lower: -0.1, override: '32.123', numeric_override: true },
+        ].map((row) => ({ decimals: 2, ...row }));
+        const script = [
+            'import json,sys',
+            'from app.dxf.annotations.dimensions import dimension_inscription',
+            'print(json.dumps([dimension_inscription(row, 30).mtext() for row in json.loads(sys.argv[1])]))',
+        ].join('\n');
+        const { stdout } = await promisify(execFile)(
+            process.env.CADCAM_MINICAD_PYTHON,
+            ['-B', '-c', script, JSON.stringify(cases)],
+            {
+                cwd: path.resolve(process.env.CADCAM_MINICAD_SOURCE),
+            },
+        );
+        const actual = cases.map((row) => dimensionLabel({ ...row, annotation: row, tolerance: row }, 30).rawText);
+        assert.deepEqual(actual, JSON.parse(stdout));
+    },
+);
+
+test('dimension editor saves inscription and style together and cancels without mutating geometry', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.click('tolerance-setup');
+    ui.element('dim-before').value = '2x ';
+    ui.element('dim-after').value = 'REF';
+    ui.element('dim-below').value = 'A';
+    ui.element('dim-value').value = '32,5';
+    ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+    ui.points([
+        [0, 0],
+        [30, 0],
+        [15, 10],
+    ]);
+    ui.openDXF(ui.exportDXF());
+    const parts = () => dimensionParts(ui.document().entities[0]);
+    assert.equal(parts().measured, 30);
+    assert.equal(parts().text.text, '2x 32.5 REF\nA');
+    ui.click('all');
+    const edit = () =>
+        ui
+            .element('properties')
+            .children.find((child) => child.textContent === 'Edit dimension')
+            .onclick();
+    edit();
+    const height = () => ui.element('dim-style').children[1].children.find((child) => child.title === 'Text height');
+    height().value = '8';
+    height().onchange();
+    ui.click('tolerance-cancel');
+    assert.equal(parts().text.height, 5);
+    edit();
+    height().value = '7';
+    height().onchange();
+    ui.element('dim-value').value = '';
+    ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+    ui.openDXF(ui.exportDXF());
+    assert.equal(parts().text.height, 7);
+    assert.equal(parts().text.text, '2x 30 REF\nA');
+    assert.equal(parts().measured, 30);
 });

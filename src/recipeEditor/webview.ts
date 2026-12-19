@@ -1,8 +1,10 @@
+import { drawingFontDirectories, drawingFontUrls } from '../drawingFonts';
 import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
 
 type EditorLayout =
-    { editor: 'scene'; mode: 'scene' | 'inspect' } | { editor: 'drawing'; mode: 'create' | 'edit' | 'inspect' };
+    | { editor: 'scene'; mode: 'scene' | 'inspect'; fontResource?: vscode.Uri }
+    | { editor: 'drawing'; mode: 'create' | 'edit' | 'inspect'; fontResource?: vscode.Uri };
 
 type Slots = Record<string, string>;
 
@@ -28,6 +30,7 @@ export async function createRecipeWebview(
     title: string,
     options: EditorLayout & { resources?: vscode.Uri[] },
 ) {
+    const fonts = options.editor === 'drawing' ? drawingFontDirectories(extension, options.fontResource) : [];
     const root = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor');
     const bundle = vscode.Uri.joinPath(extension, 'out', 'recipe-editor');
     const [template, layout] = await Promise.all([
@@ -38,8 +41,9 @@ export async function createRecipeWebview(
     const inspect = options.mode === 'inspect';
     if (options.editor === 'drawing') {
         slots.actions = render(slots.actions, { headerGrid: inspect ? slots.grid : '' });
-        slots.left = render(slots.left, { panelGrid: inspect ? '' : slots.grid });
         slots.right = render(slots.right, {
+            panelGrid: inspect ? '' : slots.grid,
+            settingsHidden: inspect ? ' hidden' : '',
             panelCoordinate: inspect ? '' : slots.coordinate,
             panelFeedback: inspect ? '' : slots.feedback,
         });
@@ -61,7 +65,7 @@ export async function createRecipeWebview(
     const panel = vscode.window.createWebviewPanel('cadcam.recipeEditor', title, vscode.ViewColumn.Active, {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [root, bundle, ...(options.resources ?? [])],
+        localResourceRoots: [root, bundle, ...fonts, ...(options.resources ?? [])],
     });
     const version = Date.now().toString(36);
     const resource = (uri: vscode.Uri) => `${panel.webview.asWebviewUri(uri)}?v=${version}`;
@@ -83,6 +87,7 @@ export async function createRecipeWebview(
         'ui/lists.css',
         'ui/toolbars.css',
         'ui/dialogs.css',
+        'ui/menus.css',
         'ui/status.css',
         'ui/panels.css',
         `editors/${options.editor}.css`,
@@ -96,6 +101,7 @@ export async function createRecipeWebview(
         iconRoot,
         title: options.editor === 'drawing' ? 'MiniCAD JS' : 'Build 3D Model',
         editor: options.editor,
+        drawingFonts: options.editor === 'drawing' ? await drawingFontUrls(panel.webview, fonts) : '',
         csp,
         styles: stylesheets
             .map(

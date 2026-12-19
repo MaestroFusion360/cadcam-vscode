@@ -17,6 +17,7 @@ export function previewHtml(
     pdf: vscode.Uri,
     document: { uri: vscode.Uri; format: PreviewFormat },
     nativeApp?: NativeApp,
+    drawingFonts = '',
 ) {
     const source = webview.cspSource;
     const uri = (name: string) => escape(webview.asWebviewUri(vscode.Uri.joinPath(assets, name)).toString());
@@ -51,7 +52,7 @@ export function previewHtml(
             : ''
     }
 </head>
-<body data-format="${format}" data-pdf="${escape(webview.asWebviewUri(pdf).toString())}/"
+<body data-drawing-fonts="${escape(drawingFonts)}" data-format="${format}" data-pdf="${escape(webview.asWebviewUri(pdf).toString())}/"
     data-filename="${escape(path.parse(document.uri.fsPath).name)}" data-source-name="${escape(path.basename(document.uri.fsPath))}" data-can-open="${canOpen}" data-drawing-archive="${drawingArchive}"
     data-refresh="${label('Refresh')}" data-retry="${label('Retry')}" data-open-source="${label('Open Source')}"
     data-source-error="${label('Could not read the source file.')}" data-export-error="${label('Could not export the preview: {0}')}"

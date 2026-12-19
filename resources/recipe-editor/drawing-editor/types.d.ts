@@ -9,6 +9,11 @@ export interface Layer {
 }
 
 export interface Annotation {
+    before?: string;
+    after?: string;
+    below?: string;
+    prefix?: string;
+    suffix?: string;
     dimlfac?: number;
     unit?: string;
     tolerance_decimals?: number;
@@ -21,10 +26,15 @@ export interface DimensionTolerance {
 }
 
 export interface DimensionStyle {
+    override?: string;
     height: number;
     arrowSize?: number;
     arrowWidth?: number;
+    extensionOffset?: number;
+    extensionOvershoot?: number;
+    textGap?: number;
     decimals?: number;
+    trimZeros?: boolean;
     annotation?: Annotation;
     tolerance?: DimensionTolerance;
 }
@@ -46,10 +56,13 @@ interface ShapeFields extends Partial<DimensionStyle> {
     attachment?: number;
     top?: boolean;
     rawText?: string;
+    gostFont?: string;
+    textStyle?: string;
+    widthFactor?: number;
+    oblique?: number;
     arrowLength?: number;
     headStyle?: string;
     dim?: string;
-    override?: string;
     textPosition?: Point2;
     textAngle?: number;
     loops?: ContourShape[];

@@ -14,26 +14,16 @@ id="toolbox"
 <section id="object-snaps">
     <div class="toolTitle" data-i18n="Snap">Snap</div>
     <div id="snap-tools" class="toolGrid" role="group" aria-label="Snap" data-i18n-aria="Snap"></div>
-    {{panelGrid}}
-    <div id="grid-step-field" class="field">
-        <label for="gridStep" data-length-label="Grid step">Grid step (mm)</label>
-        <input id="gridStep" type="number" min="0.0001" step="any" value="10" />
-    </div>
-    <div class="field">
-        <label for="drawing-units" data-i18n="Units">Units</label>
-        <select id="drawing-units">
-            <option value="mm">mm</option>
-            <option value="in" data-i18n="inches">inches</option>
-        </select>
-    </div>
 </section>
 <section id="inspection-summary" hidden></section>
 
 <!-- slot:stage -->
+<div id="left-splitter" class="recipe-splitter" role="separator" aria-orientation="vertical" aria-label="Resize tool panel" data-i18n-aria="Resize tool panel" data-i18n-title="Double-click to reset panel size" title="Double-click to reset panel size" tabindex="0"></div>
 <section id="drawing-stage" class="recipe-stage">
     <div id="native-drawing" aria-hidden="true"></div>
     <canvas id="canvas" tabindex="0" aria-label="CAD drawing canvas" data-i18n-aria="CAD drawing canvas"></canvas>
 </section>
+<div id="right-splitter" class="recipe-splitter" role="separator" aria-orientation="vertical" aria-label="Resize properties panel" data-i18n-aria="Resize properties panel" data-i18n-title="Double-click to reset panel size" title="Double-click to reset panel size" tabindex="0"></div>
 
 <!-- slot:rightAttributes -->
 <!-- slot:right -->
@@ -43,6 +33,37 @@ id="toolbox"
     <div id="parameter-status" class="hint">{{panelFeedback}}</div>
     <div class="field" id="value-field">
         <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" value="5" />
+    </div>
+    <div id="dimension-style-fields" hidden>
+        <div class="toolTitle" data-i18n="Dimension style">Dimension style</div>
+        <div class="field">
+            <label for="dimension-arrow-size" data-length-label="Arrow size">Arrow size (mm)</label>
+            <input id="dimension-arrow-size" type="number" min="0.001" step="any" />
+        </div>
+        <div class="field">
+            <label for="dimension-arrow-width" data-length-label="Arrow width">Arrow width (mm)</label>
+            <input id="dimension-arrow-width" type="number" min="0.001" step="any" />
+        </div>
+        <div class="field">
+            <label for="dimension-extension-offset" data-length-label="Extension offset">Extension offset (mm)</label>
+            <input id="dimension-extension-offset" type="number" min="0" step="any" />
+        </div>
+        <div class="field">
+            <label for="dimension-extension-overshoot" data-length-label="Extension beyond">Extension beyond (mm)</label>
+            <input id="dimension-extension-overshoot" type="number" min="0" step="any" />
+        </div>
+        <div class="field">
+            <label for="dimension-text-gap" data-length-label="Text gap">Text gap (mm)</label>
+            <input id="dimension-text-gap" type="number" min="0" step="any" />
+        </div>
+        <div class="field">
+            <label for="dimension-decimals" data-i18n="Precision">Precision</label>
+            <input id="dimension-decimals" type="number" min="0" max="8" step="1" value="2" />
+        </div>
+        <label class="check-field">
+            <input id="dimension-trim-zeros" type="checkbox" checked />
+            <span data-i18n="Suppress trailing zeros">Suppress trailing zeros</span>
+        </label>
     </div>
     <div class="field" id="angle-field">
         <label for="value2" data-i18n="Angle / start">Angle / start</label><input id="value2" type="number" step="any" value="0" />
@@ -91,7 +112,7 @@ id="toolbox"
         <label for="offset-corner" data-i18n="Offset corners">Offset corners</label>
         <select id="offset-corner">
             <option value="round" data-i18n="Round">Round</option>
-            <option value="cut" data-i18n="Cut">Cut</option>
+            <option value="cut" data-i18n="Cut corner">Cut corner</option>
         </select>
     </div>
     <div class="row">
@@ -104,7 +125,7 @@ id="toolbox"
     </div>
     <div class="row">
         <button id="apply" data-i18n="Finish">Finish</button><button id="closePoly" data-i18n="Close polyline">Close polyline</button>
-        <button id="tolerance-setup" type="button" data-i18n="Tolerance" hidden>Tolerance</button>
+        <button id="tolerance-setup" type="button" data-i18n="Dimension" hidden>Dimension</button>
     </div>
 </section>
 <div class="toolTitle" data-i18n="Layers">Layers</div>
@@ -113,7 +134,7 @@ id="toolbox"
     <input id="layerName" placeholder="Layer name" data-i18n-placeholder="Layer name" aria-label="Layer name" data-i18n-aria="Layer name" />
     <button id="addLayer" type="button" aria-label="Add layer" data-i18n-aria="Add layer" data-i18n-title="Add layer">+</button>
 </div>
-<div class="field">
+<div class="field active-layer-field">
     <label for="layerSelect" data-i18n="Active">Active</label
     ><select id="layerSelect"></select>
 </div>
@@ -121,6 +142,20 @@ id="toolbox"
 <hr />
 <div class="toolTitle" data-i18n="Properties">Properties</div>
 <div id="properties"></div>
+<section id="drawing-settings"{{settingsHidden}}>
+    {{panelGrid}}
+    <div id="grid-step-field" class="field">
+        <label for="gridStep" data-length-label="Grid step">Grid step (mm)</label>
+        <input id="gridStep" type="number" min="0.0001" step="any" value="10" />
+    </div>
+    <div class="field">
+        <label for="drawing-units" data-i18n="Units">Units</label>
+        <select id="drawing-units">
+            <option value="mm">mm</option>
+            <option value="in" data-i18n="inches">inches</option>
+        </select>
+    </div>
+</section>
 
 <!-- slot:status -->
 {{commandBar}}
@@ -133,11 +168,14 @@ id="toolbox"
 <dialog id="text-dialog" aria-labelledby="text-title">
     <form id="text-form">
         <h2 id="text-title" data-i18n="Text">Text</h2>
-        <label for="text-content" data-i18n="Contents">Contents</label>
-        <textarea id="text-content" rows="5" required autofocus></textarea>
+        <div class="annotation-grid">
         <div class="field">
             <label for="text-height" data-length-label="Height">Height (mm)</label
             ><input id="text-height" type="number" min="0.1" step="any" required />
+        </div>
+        <div id="text-font-field" class="field">
+            <label for="text-font" data-i18n="Font">Font</label>
+            <select id="text-font"></select>
         </div>
         <div id="text-rotation-field" class="field">
             <label for="text-angle" data-i18n="Rotation (°)">Rotation (°)</label
@@ -151,6 +189,11 @@ id="toolbox"
                 <option value="right" data-i18n="Right">Right</option>
             </select>
         </div>
+        </div>
+        <div class="symbol-bar" id="text-symbols"></div>
+        <label for="text-content" data-i18n="Contents">Contents</label>
+        <textarea id="text-content" rows="5" required autofocus></textarea>
+        <canvas id="text-font-preview" width="1100" height="164" aria-hidden="true"></canvas>
         <div id="leader-fields" hidden>
             <div class="field">
                 <label for="leader-head" data-i18n="Arrowhead">Arrowhead</label>
@@ -180,7 +223,18 @@ id="toolbox"
 </dialog>
 <dialog id="tolerance-dialog" class="annotation-dialog" aria-labelledby="tolerance-title">
     <form id="tolerance-form">
-        <h2 id="tolerance-title" data-i18n="Dimension tolerance">Dimension tolerance</h2>
+        <h2 id="tolerance-title" data-i18n="Dimension">Dimension</h2>
+        <div id="dimension-example" class="hint" data-i18n="Example">Example</div>
+        <div id="dimension-preview" aria-live="polite"></div>
+        <div class="annotation-grid">
+        <section>
+        <div class="toolTitle" data-i18n="Text">Text</div>
+        <div class="symbol-bar" id="dimension-symbols"></div>
+        <label class="field"><span data-i18n="Before">Before</span><input id="dim-before" /></label>
+        <label class="field"><span data-i18n="Value">Value</span><input id="dim-value" placeholder="&lt;&gt;" /></label>
+        <label class="field"><span data-i18n="After">After</span><input id="dim-after" /></label>
+        <label class="field"><span data-i18n="Below">Below</span><input id="dim-below" /></label>
+        <div class="toolTitle" data-i18n="Tolerance">Tolerance</div>
         <div class="field">
             <label for="tolerance-format" data-i18n="Format">Format</label>
             <select id="tolerance-format">
@@ -197,6 +251,9 @@ id="toolbox"
         <div id="tolerance-lower-field" class="field">
             <label for="tolerance-lower" data-length-label="Lower deviation">Lower deviation (mm)</label>
             <input id="tolerance-lower" type="number" step="any" />
+        </div>
+        </section>
+        <section id="dim-style"></section>
         </div>
         <p id="tolerance-error" class="dialog-error" role="alert"></p>
         <div class="text-actions">

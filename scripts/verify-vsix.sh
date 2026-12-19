@@ -17,6 +17,13 @@ require_entry() {
     fi
 }
 
+for font in lc_opengost-ar.lff lc_opengost-br.lff OFL.txt; do
+    require_entry "extension/resources/fonts/$font"
+done
+if grep -Eiq '/gost_[ab]u\.shx$' <<< "$entries"; then
+    echo "Local KOMPAS fonts must stay outside the VSIX" >&2
+    exit 1
+fi
 require_entry extension/out/extension.js
 require_entry extension/out/recipe-editor/app.js
 require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs

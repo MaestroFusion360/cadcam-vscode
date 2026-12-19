@@ -1,14 +1,34 @@
 :root {
+    color-scheme: dark;
     --recipe-surface: #21252c;
     --recipe-panel: #252a32;
     --recipe-header: #282d36;
     --recipe-input: #2c323b;
+    --recipe-input-border: #444d5b;
     --recipe-hover: #3c4756;
     --recipe-border: #414a57;
+    --recipe-border-strong: #4e5a6a;
     --recipe-foreground: #d9dde5;
     --recipe-muted: #aab8ca;
     --recipe-accent: #76bce9;
     --recipe-active: #24597e;
+    --recipe-active-hover: #32678d;
+    --recipe-selected: #2f465a;
     --recipe-status-bg: #1f242b;
     --recipe-error: #ff8585;
+    --recipe-success: #73c991;
+    --recipe-warning: #cca700;
+    --recipe-canvas: #171b22;
+    --recipe-grid: #282d35;
+    --recipe-axis-x: #523d3d;
+    --recipe-axis-y: #365443;
+    --recipe-cursor: #7d8897;
+    --recipe-snap: #ffce55;
+    --recipe-selection: #64b5ff;
+    --recipe-preview: #4ed9fe;
+    --recipe-radius: 3px;
+    --recipe-radius-large: 5px;
+    --recipe-control-height: 24px;
+    --recipe-row-height: 26px;
+    --recipe-menu-shadow: 0 10px 28px rgb(0 0 0 / 45%);
 }
