@@ -37,3 +37,12 @@ export async function loadDrawingFonts(register, signal, drawing, loaded = new S
         }
     }
 }
+
+export function defaultDrawingFont() {
+    const files = drawingFontFiles().map(([file]) => file);
+    return (
+        files.find((file) => /^gost_au\.shx$/i.test(file)) ??
+        files.find((file) => /^lc_opengost-ar\.lff$/i.test(file)) ??
+        ''
+    );
+}

@@ -49,6 +49,11 @@ export function createCanvasContextMenu({
     menu.className = 'canvas-menu';
     menu.setAttribute('role', 'menu');
     menu.hidden = true;
+    // On Windows the native contextmenu event can target the newly opened menu.
+    menu.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    });
     host.append(menu);
     let open = false;
     let previousFocus = null;

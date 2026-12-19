@@ -62,7 +62,7 @@ button img {
 
 .recipe-shell button {
     color: var(--recipe-foreground);
-    background: var(--recipe-input);
+    background: var(--recipe-button);
     border-color: var(--recipe-border);
 }
 
@@ -95,8 +95,26 @@ button img {
     border-color: var(--recipe-accent);
 }
 
-.recipe-shell button.primary:hover:not(:disabled),
-.recipe-shell button.active {
+.recipe-shell button.primary:hover:not(:disabled) {
     background: var(--recipe-active-hover);
     border-color: var(--recipe-accent);
+}
+
+.recipe-shell
+    :is(.toolGrid, .recipe-tools, .header-actions)
+    button:not(:hover, .active, [aria-pressed='true'], .primary) {
+    background: transparent;
+    border-color: transparent;
+}
+
+.recipe-shell button.active,
+.recipe-shell .toolGrid button[aria-pressed='true'] {
+    background: var(--recipe-checked);
+    border-color: var(--recipe-accent);
+}
+
+.recipe-shell :is(.recipe-panel, .recipe-header) select {
+    background-color: #383a40;
+    color: var(--recipe-foreground);
+    border-color: var(--recipe-input-border);
 }

@@ -7,8 +7,9 @@ import { createWorldAxes } from './world-axes.js';
 import { createMeshPicking } from './mesh-picking.js';
 
 const RAD = Math.PI / 180;
-const selectionColor = 0xe8a33d;
-const topologyColor = 0xffa500;
+// MiniCAD app/ui/preview/renderer.py distinguishes bodies, planes and topology.
+const selectionColor = 0x4cc9f0;
+const topologyColor = 0xffa61a;
 
 // Owns the Three.js scene, camera controls and native MiniCAD meshes.
 /**
@@ -260,8 +261,8 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
         for (const plane of planes.children) {
             if (!(plane instanceof THREE.Mesh) || !(plane.material instanceof THREE.MeshBasicMaterial)) continue;
             const selected = plane.name === state.primitivePlane;
-            plane.material.color.setHex(selected ? selectionColor : 0xaebfd1);
-            plane.material.opacity = selected ? 0.34 : 0.14;
+            plane.material.color.setHex(0x3b82f6);
+            plane.material.opacity = selected ? 65 / 255 : 22 / 255;
         }
         const revision = state.inspecting
             ? null
@@ -452,7 +453,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
             const fill = new THREE.DirectionalLight(0xaac4e0, 0.8);
             fill.position.set(-120, 80, 60);
             scene.add(fill);
-            const grid = new THREE.GridHelper(600, 30, 0x4b5563, 0x343a40);
+            const grid = new THREE.GridHelper(600, 30, 0x737373, 0x303030);
             grid.rotation.x = Math.PI / 2;
             scene.add(grid);
             const group = new THREE.Group();

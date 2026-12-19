@@ -66,9 +66,23 @@
  * @property {HTMLButtonElement} tab-button-json
  * @property {HTMLButtonElement} tab-button-params
  * @property {HTMLSelectElement} text-font
- * @property {HTMLCanvasElement} text-font-preview
+ * @property {HTMLInputElement} dim-show
+ * @property {HTMLInputElement} dim-grade
+ * @property {HTMLInputElement} dim-nominal
+ * @property {HTMLInputElement} dim-auto
+ * @property {HTMLInputElement} dim-decimals
+ * @property {HTMLInputElement} dim-default
+ * @property {HTMLInputElement} dim-parentheses
+ * @property {HTMLInputElement} tol-deviations
+ * @property {HTMLInputElement} tol-limits
+ * @property {HTMLInputElement} tol-symmetric
+ * @property {HTMLSelectElement} dim-symbol
+ * @property {HTMLSelectElement} dim-unit
+ * @property {HTMLSelectElement} dim-element
+ * @property {HTMLSelectElement} dim-it
+ * @property {HTMLSelectElement} dim-fit
+ * @property {HTMLCanvasElement} dimension-preview
  * @property {HTMLSelectElement} text-alignment
- * @property {HTMLInputElement} text-angle
  * @property {HTMLButtonElement} text-cancel
  * @property {HTMLTextAreaElement} text-content
  * @property {HTMLDialogElement} measurement-dialog
@@ -77,7 +91,7 @@
  * @property {HTMLFormElement} text-form
  * @property {HTMLInputElement} dim-before
  * @property {HTMLInputElement} dim-after
- * @property {HTMLInputElement} dim-below
+ * @property {HTMLTextAreaElement} dim-below
  * @property {HTMLInputElement} dim-value
  * @property {HTMLInputElement} text-height
  * @property {HTMLButtonElement} text-insert
@@ -85,7 +99,7 @@
  * @property {HTMLButtonElement} tolerance-cancel
  * @property {HTMLDialogElement} tolerance-dialog
  * @property {HTMLFormElement} tolerance-form
- * @property {HTMLSelectElement} tolerance-format
+ * @property {HTMLInputElement} tolerance-format
  * @property {HTMLInputElement} tolerance-lower
  * @property {HTMLButtonElement} tolerance-setup
  * @property {HTMLInputElement} tolerance-upper

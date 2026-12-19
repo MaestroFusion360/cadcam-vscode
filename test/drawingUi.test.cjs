@@ -216,6 +216,17 @@ test('canvas context menu follows selection and command state', async () => {
 
     menuApi.open(100, 100, [0, 0]);
     assert.equal(menu.hidden, false);
+    let prevented = false;
+    let stopped = false;
+    menu.events.contextmenu[0]({
+        preventDefault() {
+            prevented = true;
+        },
+        stopPropagation() {
+            stopped = true;
+        },
+    });
+    assert.ok(prevented && stopped);
     assert.deepEqual(labels(), ['Undo', 'Redo', 'Cut', 'Copy', 'Paste', 'Delete', 'Edit', 'Grid']);
     assert.equal(item('Cut').disabled, true);
     assert.equal(item('Edit').disabled, true);

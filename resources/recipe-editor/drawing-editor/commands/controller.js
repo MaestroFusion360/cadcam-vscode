@@ -10,6 +10,7 @@ import { textArea } from '../geometry/text.js';
 import { L, template } from '../i18n.js';
 import { ARRAY_COMMANDS, TRANSFORM_COMMANDS, TRIPLE_POINT_COMMANDS, VARIABLE_POINT_COMMANDS } from './catalog.js';
 
+import { angularMode, radialMode, placedDimension } from './dimension-input.js';
 const { dist, sub } = G;
 
 const EDIT_MODES = new Set([
@@ -71,6 +72,20 @@ export function createCommandController({
             return element('mode') ? L('Select entities. Drag left to right: window; right to left: crossing.') : '';
         if (TRANSFORM_COMMANDS.has(session.mode) && !store.selectedEntities().length)
             return L('Select entities, then press Enter or click the command again.');
+        if (radialMode(session.mode) || (session.mode === 'Dimension' && session.picks.length))
+            return L(session.picks.length ? 'Place the dimension' : 'Pick a circle or arc');
+        if (session.mode === 'Angular dimension')
+            return L(
+                ['Pick the first straight edge', 'Pick the second straight edge', 'Place the dimension'][
+                    session.picks.length
+                ],
+            );
+        if (session.mode === 'Three-point dimension')
+            return L(
+                ['Pick the angle vertex', 'Pick the first ray', 'Pick the second ray', 'Place the dimension'][
+                    session.points.length
+                ],
+            );
         if (session.mode === 'Join') return L('Select connected entities and press Enter.');
         if (session.mode === 'Trim')
             return L(session.picks.length ? 'Pick the cutting segment.' : 'Pick the segment on the side to KEEP.');
@@ -169,7 +184,7 @@ export function createCommandController({
             session.setPicks([]);
             if (nextDimension) {
                 if (!wasDimension) inputs.setDimensionStyle(session.dimensionStyle);
-                session.dimensionOptions = undefined;
+                session.dimensionOptions = session.dimensionDefaults;
             }
             if (
                 [
@@ -279,6 +294,51 @@ export function createCommandController({
                 render();
                 return;
             }
+            if (radialMode(session.mode) || (session.mode === 'Dimension' && !session.points.length)) {
+                if (session.picks.length) {
+                    const dimension = placedDimension(session, inputs, point);
+                    store.change(() => store.put(dimension, getActiveLayer()));
+                    finish(L('Dimension created'));
+                    return;
+                }
+                const found = hit(raw, true);
+                if (found?.segment && Math.abs(found.segment.bulge) > 1e-12) {
+                    session.setPicks([found]);
+                    updateTool();
+                    render();
+                    return;
+                }
+                if (radialMode(session.mode)) throw Error(L('Pick a circle or arc'));
+            }
+            if (angularMode(session.mode)) {
+                if (session.mode === 'Angular dimension' && session.picks.length < 2) {
+                    const found = hit(raw, true);
+                    const segment = found?.segment;
+                    if (!segment || Math.abs(segment.bulge) > 1e-12) throw Error(L('Pick a straight edge'));
+                    const first = session.picks[0]?.segment;
+                    if (first && !G.line_intersection(first.start, first.end, segment.start, segment.end))
+                        throw Error(L('The lines must not be parallel or coincident'));
+                    session.picks.push(found);
+                } else if (session.mode === 'Three-point dimension' && session.points.length < 3) {
+                    const [center, a] = session.points;
+                    if (center && dist(center, point) < 1e-9) throw Error(L('Pick a point away from the vertex'));
+                    if (
+                        a &&
+                        Math.abs(G.cross(sub(a, center), sub(point, center))) <=
+                            1e-9 * dist(center, a) * dist(center, point)
+                    )
+                        throw Error(L('Choose two non-collinear rays'));
+                    session.points.push(point);
+                } else {
+                    const dimension = placedDimension(session, inputs, point);
+                    store.change(() => store.put(dimension, getActiveLayer()));
+                    finish(L('Dimension created'));
+                    return;
+                }
+                updateTool();
+                render();
+                return;
+            }
             session.points.push(point);
             if (TWO_POINT_DISTANCE_COMMANDS.has(session.mode) && session.points.length === 2) {
                 const difference = sub(session.points[1], session.points[0]);
@@ -336,9 +396,14 @@ export function createCommandController({
                         else session.points.pop();
                         throw Error(L('Pick two distinct dimension points and use a positive text height'));
                     }
-                    store.change(() =>
-                        store.put({ ...inputs.dimensionFields(), kind: 'dimension', a, b, p, dim }, getActiveLayer()),
-                    );
+                    let fields;
+                    try {
+                        fields = inputs.dimensionFields(length);
+                    } catch (error) {
+                        session.points.pop();
+                        throw error;
+                    }
+                    store.change(() => store.put({ ...fields, kind: 'dimension', a, b, p, dim }, getActiveLayer()));
                     finish(L('Dimension created'));
                 } else tell(promptFor());
                 render();
@@ -363,7 +428,7 @@ export function createCommandController({
             }
         } catch (error) {
             tell(errorMessage(error), true);
-            if (session.points.length > 1) session.points.pop();
+            if (session.points.length > 1 && !angularMode(session.mode)) session.points.pop();
             render();
         }
     }

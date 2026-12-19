@@ -101,8 +101,28 @@ hr {
     align-items: stretch;
 }
 
+#recipe-right-panel {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+}
+
+#drawing-panel-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 7px 8px;
+}
+
 #drawing-settings {
-    margin-top: 12px;
+    flex: none;
+    max-height: 46%;
+    overflow: auto;
+    margin: 0;
+    padding: 5px 8px;
+    background: var(--recipe-panel);
+    border-top: 1px solid var(--recipe-border-strong);
 }
 
 #drawing-settings .field {

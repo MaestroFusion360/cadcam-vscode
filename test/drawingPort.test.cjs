@@ -283,7 +283,75 @@ const construction = [
     ['Point', [[1, 2]], 'point'],
 ];
 
-test('all 40 drawing toolbar tools execute through their normal controls', async (t) => {
+test('automatic circular dimensions and angular sector survive DXF exchange', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    ui.load([
+        {
+            ...line([0, 0], [20, 0]),
+            kind: 'arc',
+            vertices: [
+                [0, 0, 1],
+                [20, 0, 0],
+            ],
+        },
+        line([0, 0], [50, 0]),
+        line([0, 0], [50, 50]),
+    ]);
+    ui.tool('Circle');
+    ui.points([
+        [80, 0],
+        [90, 0],
+    ]);
+    ui.tool('Dimension');
+    ui.points([
+        [90, 0],
+        [100, 0],
+    ]);
+    ui.tool('Dimension');
+    ui.points([
+        [10, -10],
+        [10, -20],
+    ]);
+    ui.tool('Angular dimension');
+    ui.points([
+        [30, 0],
+        [30, 30],
+        [-10, 10],
+    ]);
+    const data = ui.exportDXF();
+    ui.openDXF(data);
+    const dimensions = ui.document().entities.filter((e) => e.kind === 'dimension');
+    assert.deepEqual(
+        dimensions.map((e) => e.dim),
+        ['diameter', 'radius', 'angular'],
+    );
+    const parts = dimensions.map(dimensionParts);
+    assert.deepEqual(
+        parts.map((p) => Math.round(p.measured)),
+        [20, 10, 135],
+    );
+    assert.deepEqual(
+        parts.map((p) => p.text.text),
+        ['\u230020', 'R10', '135\u00b0'],
+    );
+    if (process.env.CADCAM_MINICAD_PYTHON) {
+        const { stdout } = await promisify(execFile)(process.env.CADCAM_MINICAD_PYTHON, [
+            '-B',
+            '-c',
+            [
+                'import base64, ezdxf, io, json, sys',
+                'doc=ezdxf.read(io.StringIO(base64.b64decode(sys.argv[1]).decode()))',
+                'assert not doc.audit().errors',
+                'print(json.dumps([round(d.get_measurement()) for d in doc.modelspace().query("DIMENSION")]))',
+            ].join('\n'),
+            Buffer.from(data).toString('base64'),
+        ]);
+        assert.deepEqual(JSON.parse(stdout), [20, 10, 135]);
+    }
+});
+
+test('all 44 drawing toolbar tools execute through their normal controls', async (t) => {
     const ui = await browserPort();
     const passed = new Set();
     const scenario = async (command, run) => {
@@ -604,6 +672,68 @@ test('all 40 drawing toolbar tools execute through their normal controls', async
             assert.equal(entities()[0].arrowWidth, 2.5 / 3);
         });
     }
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    for (const [command, dim, value, points] of [
+        [
+            'Diameter dimension',
+            'diameter',
+            20,
+            [
+                [10, 0],
+                [20, 0],
+            ],
+        ],
+        [
+            'Radius dimension',
+            'radius',
+            10,
+            [
+                [10, 0],
+                [20, 0],
+            ],
+        ],
+        [
+            'Angular dimension',
+            'angular',
+            90,
+            [
+                [30, 0],
+                [0, 30],
+                [10, 10],
+            ],
+        ],
+        [
+            'Three-point dimension',
+            'angular',
+            90,
+            [
+                [0, 0],
+                [30, 0],
+                [0, 30],
+                [10, 10],
+            ],
+        ],
+    ])
+        await scenario(command, () => {
+            ui.load(command === 'Angular dimension' ? [line([0, 0], [50, 0]), line([0, 0], [0, 50])] : []);
+            if (dim !== 'angular') {
+                ui.tool('Circle');
+                ui.points([
+                    [0, 0],
+                    [10, 0],
+                ]);
+            }
+            ui.tool(command);
+            ui.points(points);
+            function check() {
+                const entity = entities().at(-1);
+                assert.equal(entity?.dim, dim, status());
+                assert.ok(Math.abs(dimensionParts(entity).measured - value) < 1e-6);
+            }
+            check();
+            ui.openDXF(ui.exportDXF());
+            check();
+        });
     await scenario('Leader', () => {
         ui.load();
         ui.tool('Leader');
@@ -639,7 +769,7 @@ test('all 40 drawing toolbar tools execute through their normal controls', async
         assert.match(status(), /Area 100 mm²/);
     });
     const commands = ui.tools.map((item) => item.dataset.mode).sort();
-    assert.equal(commands.length, 40);
+    assert.equal(commands.length, 44);
     assert.deepEqual([...passed].sort(), commands);
 });
 
@@ -1484,12 +1614,15 @@ test('Text remembers a drawing font and adds its STYLE to an imported DXF', asyn
             [65, 20],
         ]);
         ui.element('text-content').value = 'R30';
-        ui.element('text-font').value = file;
+        assert.equal(ui.element('text-font').value, file);
+        for (const style of ['bold', 'italic', 'underline']) ui.click('text-' + style);
         ui.element('text-form').onsubmit({ preventDefault() {} });
         const saved = ui.exportDXF();
         assert.ok(saved.includes(file));
         ui.openDXF(saved);
         assert.equal(ui.document().entities[0].gostFont, file);
+        assert.equal(ui.document().entities[0].text, 'R30');
+        for (const style of ['bold', 'italic', 'underline']) assert.ok(ui.document().entities[0][style]);
         ui.click('all');
         ui.element('properties')
             .children.find((e) => e.textContent === 'Edit text')
@@ -1581,4 +1714,45 @@ test('dimension editor saves inscription and style together and cancels without 
     assert.equal(parts().text.height, 7);
     assert.equal(parts().text.text, '2x 30 REF\nA');
     assert.equal(parts().measured, 30);
+});
+
+test('dimension fits follow each measured size and preserve the GOST face in DXF', async () => {
+    const ui = await browserPort();
+    ui.load();
+    const file = 'lc_opengost-ar.lff';
+    globalThis.document.body = { dataset: { drawingFonts: encodeURIComponent(JSON.stringify([[file, '']])) } };
+    try {
+        ui.tool('Horizontal dimension');
+        ui.click('tolerance-setup');
+        ui.element('dim-it').value = '8';
+        ui.element('dim-it').onchange();
+        assert.equal(ui.element('dim-fit').value, 'H8');
+        assert.equal(ui.element('dim-grade').checked, true);
+        ui.element('dim-element').value = 'Shaft';
+        ui.element('dim-element').onchange();
+        assert.equal(ui.element('dim-fit').value, 'h8');
+        ui.element('dim-fit').value = 'h7';
+        ui.element('dim-fit').onchange();
+        assert.equal(ui.element('dim-it').value, '7');
+        ui.element('dim-element').value = 'Hole';
+        ui.element('dim-element').onchange();
+        ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+        for (const size of [30, 50.038])
+            ui.points([
+                [0, 0],
+                [size, 0],
+                [10, 10],
+            ]);
+        ui.openDXF(ui.exportDXF());
+        assert.deepEqual(
+            ui.document().entities.map((entity) => entity.tolerance.upper),
+            [0.021, 0.03],
+        );
+        for (const entity of ui.document().entities) {
+            assert.equal(entity.annotation.gostFont, file);
+            assert.equal(entity.annotation.fit, 'H7');
+        }
+    } finally {
+        delete globalThis.document.body;
+    }
 });

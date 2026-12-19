@@ -27,6 +27,7 @@ id="toolbox"
 
 <!-- slot:rightAttributes -->
 <!-- slot:right -->
+<div id="drawing-panel-scroll">
 <section id="command-parameters">
     <div class="toolTitle" data-i18n="Parameters">Parameters</div>
     <div class="field" id="coordinate-field" hidden><label for="coordinate" data-i18n="Coordinates">Coordinates</label>{{panelCoordinate}}</div>
@@ -142,6 +143,7 @@ id="toolbox"
 <hr />
 <div class="toolTitle" data-i18n="Properties">Properties</div>
 <div id="properties"></div>
+</div>
 <section id="drawing-settings"{{settingsHidden}}>
     {{panelGrid}}
     <div id="grid-step-field" class="field">
@@ -167,34 +169,20 @@ id="toolbox"
 <!-- slot:dialogs -->
 <dialog id="text-dialog" aria-labelledby="text-title">
     <form id="text-form">
-        <h2 id="text-title" data-i18n="Text">Text</h2>
-        <div class="annotation-grid">
-        <div class="field">
-            <label for="text-height" data-length-label="Height">Height (mm)</label
-            ><input id="text-height" type="number" min="0.1" step="any" required />
+
+        <header class="cad-title"><h2 id="text-title" data-i18n="Text">Text</h2><button type="button" id="text-close" data-i18n-title="Close" title="Close">&#215;</button></header>
+        <div class="cad-tools">
+            <label id="text-font-field"><span data-i18n="Font">Font</span><select id="text-font"></select></label>
+            <label><span data-i18n="Height">Height</span><input id="text-height" type="number" min="0.000001" step="any" required /><span id="text-unit"></span></label>
         </div>
-        <div id="text-font-field" class="field">
-            <label for="text-font" data-i18n="Font">Font</label>
-            <select id="text-font"></select>
+        <div class="cad-tools" id="text-alignment-field">
+            <span data-i18n="Style">Style</span>
+            <button type="button" id="text-bold" aria-pressed="false" title="Bold" data-i18n-title="Bold">B</button><button type="button" id="text-italic" aria-pressed="false" title="Italic" data-i18n-title="Italic">I</button><button type="button" id="text-underline" aria-pressed="false" title="Underline" data-i18n-title="Underline">U</button>
+            <label><span data-i18n="Align">Align</span><select id="text-alignment"><option value="left" data-i18n="Left">Left</option><option value="center" data-i18n="Center">Center</option><option value="right" data-i18n="Right">Right</option></select></label>
+            <details class="symbol-menu"><summary data-i18n="Symbols">Symbols</summary><div class="symbol-bar" id="text-symbols"></div></details>
         </div>
-        <div id="text-rotation-field" class="field">
-            <label for="text-angle" data-i18n="Rotation (°)">Rotation (°)</label
-            ><input id="text-angle" type="number" step="any" required />
-        </div>
-        <div id="text-alignment-field" class="field">
-            <label for="text-alignment" data-i18n="Alignment">Alignment</label>
-            <select id="text-alignment">
-                <option value="left" data-i18n="Left">Left</option>
-                <option value="center" data-i18n="Center">Center</option>
-                <option value="right" data-i18n="Right">Right</option>
-            </select>
-        </div>
-        </div>
-        <div class="symbol-bar" id="text-symbols"></div>
-        <label for="text-content" data-i18n="Contents">Contents</label>
-        <textarea id="text-content" rows="5" required autofocus></textarea>
-        <canvas id="text-font-preview" width="1100" height="164" aria-hidden="true"></canvas>
-        <div id="leader-fields" hidden>
+        <textarea id="text-content" rows="5" required autofocus aria-label="Text" data-i18n-aria="Text"></textarea>
+                <div id="leader-fields" hidden>
             <div class="field">
                 <label for="leader-head" data-i18n="Arrowhead">Arrowhead</label>
                 <select id="leader-head">
@@ -214,55 +202,64 @@ id="toolbox"
                 ><input id="leader-width" type="number" min="0.001" step="any" />
             </div>
         </div>
+
+        <p id="text-dialog-error" class="dialog-error" role="alert"></p>
         <div class="text-actions">
             <button id="text-cancel" type="button" data-i18n="Cancel">Cancel</button>
-            <button id="text-insert" type="submit" data-i18n="Insert">Insert</button>
+            <button id="text-insert" type="submit" data-i18n="Apply">Apply</button>
         </div>
-        <p id="text-dialog-error" class="dialog-error" role="alert"></p>
     </form>
 </dialog>
 <dialog id="tolerance-dialog" class="annotation-dialog" aria-labelledby="tolerance-title">
     <form id="tolerance-form">
-        <h2 id="tolerance-title" data-i18n="Dimension">Dimension</h2>
-        <div id="dimension-example" class="hint" data-i18n="Example">Example</div>
-        <div id="dimension-preview" aria-live="polite"></div>
-        <div class="annotation-grid">
-        <section>
-        <div class="toolTitle" data-i18n="Text">Text</div>
-        <div class="symbol-bar" id="dimension-symbols"></div>
-        <label class="field"><span data-i18n="Before">Before</span><input id="dim-before" /></label>
-        <label class="field"><span data-i18n="Value">Value</span><input id="dim-value" placeholder="&lt;&gt;" /></label>
-        <label class="field"><span data-i18n="After">After</span><input id="dim-after" /></label>
-        <label class="field"><span data-i18n="Below">Below</span><input id="dim-below" /></label>
-        <div class="toolTitle" data-i18n="Tolerance">Tolerance</div>
-        <div class="field">
-            <label for="tolerance-format" data-i18n="Format">Format</label>
-            <select id="tolerance-format">
-                <option value="none" data-i18n="None">None</option>
-                <option value="deviations" data-i18n="Deviations">Deviations</option>
-                <option value="limits" data-i18n="Limits">Limits</option>
-                <option value="symmetric" data-i18n="Symmetric (±)">Symmetric (±)</option>
-            </select>
+        <header class="cad-title"><h2 id="tolerance-title" data-i18n="Dimension text">Dimension text</h2><button type="button" id="tolerance-close" data-i18n-title="Close" title="Close">&#215;</button></header>
+        <div class="dimension-columns">
+            <fieldset>
+                <legend data-i18n="Text">Text</legend>
+                <div class="cad-row"><span data-i18n="Symbol">Symbol</span><select id="dim-symbol"><option value="" data-i18n="No symbol">No symbol</option><option value="%%c" >&#8960;</option><option value="R" >R</option><option value="M" >M</option><option value="&#9633;" >&#9633;</option></select><details class="symbol-menu"><summary data-i18n="Symbols">Symbols</summary><div class="symbol-bar" id="dimension-symbols"></div></details></div>
+                <div class="cad-row"><span data-i18n="Text before">Text before</span><input id="dim-before" /></div>
+                <div class="cad-row"><span data-i18n="Value">Value</span><input id="dim-nominal" type="number" min="0" step="any" /></div>
+                <label class="dim-check"><input id="dim-auto" type="checkbox" /><span data-i18n="Automatic measured value">Automatic measured value</span></label>
+                <div class="cad-row"><span data-i18n="Unit of measure">Unit of measure</span><select id="dim-unit"><option value="" data-i18n="No unit label">No unit label</option><option value="mm" >mm</option><option value="in" >in</option><option value="&#176;" >&#176;</option></select><span data-i18n="Nominal decimal places">Nominal decimal places</span><input id="dim-decimals" type="number" min="0" max="8" required /></div>
+                <div class="cad-row"><span data-i18n="Text after">Text after</span><input id="dim-after" /><button type="button" id="dim-chamfer">&#215;45&#176;</button></div>
+                <div class="cad-row"><span data-i18n="Replacement text">Replacement text</span><input id="dim-value" placeholder="Optional replacement text" data-i18n-placeholder="Optional replacement text" /></div>
+                <div class="cad-row"><span data-i18n="Text below">Text below</span><textarea rows="2" id="dim-below"></textarea></div>
+            </fieldset>
+            <div>
+                <fieldset>
+                    <legend data-i18n="Tolerance">Tolerance</legend>
+                    <label class="dim-check"><input id="dim-show" type="checkbox" /><span data-i18n="Show tolerance">Show tolerance</span></label>
+                    <label class="dim-check"><input id="dim-grade" type="checkbox" /><span data-i18n="Show tolerance grade">Show tolerance grade</span></label>
+                    <input type="hidden" id="tolerance-format" />
+                    <div class="tol-modes"><label><input id="tol-deviations" name="tol-mode" type="radio" value="deviations" /><span data-i18n="Deviations">Deviations</span></label><label><input id="tol-limits" name="tol-mode" type="radio" value="limits" /><span data-i18n="Limits">Limits</span></label><label><input id="tol-symmetric" name="tol-mode" type="radio" value="symmetric" /><span data-i18n="Symmetric">Symmetric</span></label></div>
+                    <div class="cad-row"><label id="tolerance-upper-label" for="tolerance-upper"></label><input id="tolerance-upper" type="number" step="any" /></div>
+                    <div class="cad-row"><span data-i18n="Lower deviation">Lower deviation</span><input id="tolerance-lower" type="number" step="any" /></div>
+                    <div class="cad-row"><span data-i18n="Element">Element</span><select id="dim-element"><option value="Hole" data-i18n="Hole">Hole</option><option value="Shaft" data-i18n="Shaft">Shaft</option></select></div>
+                    <div class="cad-row">
+                        <label for="dim-fit" data-i18n="Tolerance field">Tolerance field</label>
+                        <select id="dim-fit"></select>
+                        <label for="dim-it" data-i18n="Tolerance grade">Tolerance grade</label>
+                        <select id="dim-it"></select>
+                    </div>
+                </fieldset>
+                <fieldset><legend data-i18n="Formatting">Formatting</legend>
+                    <label class="dim-check"><input id="dim-parentheses" type="checkbox" /><span data-i18n="Parentheses">Parentheses</span></label>
+                    <div id="dim-style"></div>
+                </fieldset>
+            </div>
         </div>
-        <div id="tolerance-upper-field" class="field">
-            <label id="tolerance-upper-label" for="tolerance-upper">Upper deviation (mm)</label>
-            <input id="tolerance-upper" type="number" step="any" />
-        </div>
-        <div id="tolerance-lower-field" class="field">
-            <label for="tolerance-lower" data-length-label="Lower deviation">Lower deviation (mm)</label>
-            <input id="tolerance-lower" type="number" step="any" />
-        </div>
-        </section>
-        <section id="dim-style"></section>
-        </div>
+        <fieldset class="dimension-sample">
+            <legend><span data-i18n="Text preview">Text preview</span> <span id="dimension-example" data-i18n="Example">Example</span></legend>
+            <canvas id="dimension-preview" width="1600" height="300"></canvas>
+        </fieldset>
         <p id="tolerance-error" class="dialog-error" role="alert"></p>
         <div class="text-actions">
+            <label class="dim-check"><input id="dim-default" type="checkbox" /><span data-i18n="Use as default">Use as default</span></label>
             <button id="tolerance-cancel" type="button" data-i18n="Cancel">Cancel</button>
-            <button type="submit" data-i18n="Apply">Apply</button>
+            <button type="submit" data-i18n="OK">OK</button>
         </div>
     </form>
 </dialog>
-
 <!-- slot:leftClass -->
 <!-- slot:rightClass -->
 right

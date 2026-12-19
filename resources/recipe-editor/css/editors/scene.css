@@ -312,10 +312,14 @@
     background: transparent;
 }
 
+.scene-tree {
+    background: var(--recipe-canvas);
+}
+
 .scene-tree .scene-tree-row.selected,
 .scene-tree .scene-tree-row.selected:hover:not(:disabled) {
     color: #fff;
-    background: var(--recipe-active);
+    background: var(--recipe-selected);
     border-color: var(--recipe-accent);
 }
 

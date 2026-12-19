@@ -9,6 +9,14 @@ export interface Layer {
 }
 
 export interface Annotation {
+    gostFont?: string;
+    fit?: string;
+    show_fit?: boolean;
+    nominal?: string;
+    automatic?: boolean;
+    numeric_override?: boolean;
+    symbol?: string;
+    parentheses?: boolean;
     before?: string;
     after?: string;
     below?: string;
@@ -56,6 +64,9 @@ interface ShapeFields extends Partial<DimensionStyle> {
     attachment?: number;
     top?: boolean;
     rawText?: string;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
     gostFont?: string;
     textStyle?: string;
     widthFactor?: number;

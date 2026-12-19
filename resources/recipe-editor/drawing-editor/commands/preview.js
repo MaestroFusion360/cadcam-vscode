@@ -6,6 +6,7 @@ import { leaderPlacement } from '../geometry/leader.js';
 import { textArea } from '../geometry/text.js';
 import { ARRAY_COMMANDS, DRAW_COMMANDS, TRANSFORM_COMMANDS, TRIPLE_POINT_COMMANDS } from './catalog.js';
 
+import { angularMode, radialMode, placedDimension } from './dimension-input.js';
 const { add } = G;
 
 const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line', 'Perpendicular line', 'Tangent line']);
@@ -74,7 +75,7 @@ export function createPreviewPainter({
         if (session.mode === 'Text' && session.points.length && (session.textDraft || mouse)) {
             const { p, width, boxHeight } = session.textDraft ?? textArea(session.points[0], mouse);
             context.save();
-            context.strokeStyle = '#4ed9fe';
+            context.strokeStyle = '#8bc5dd';
             context.setLineDash([6, 4]);
             context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
             context.restore();
@@ -93,7 +94,8 @@ export function createPreviewPainter({
                             align,
                             top: true,
                             attachment: align === 'center' ? 2 : align === 'right' ? 3 : 1,
-                            angle: G.radians(Number(element('text-angle').value)),
+                            angle: session.textDraft.angle ?? 0,
+                            ...session.textAppearance,
                             gostFont: element('text-font').value,
                         },
                         false,
@@ -136,6 +138,20 @@ export function createPreviewPainter({
                         renderer.strokeLine(session.points[index - 1], session.points[index]);
                     renderer.strokeLine(session.points.at(-1), mouse);
                 } else renderer.draw(inputs.construct([...session.points, mouse]), false, true);
+            }
+            if (
+                angularMode(session.mode) ||
+                radialMode(session.mode) ||
+                (session.mode === 'Dimension' && session.picks.length)
+            ) {
+                for (const pick of session.picks) renderer.draw(entities.segmentEntity(pick.segment), true, true);
+                if (session.points.length === 3 || session.picks.length === (angularMode(session.mode) ? 2 : 1))
+                    renderer.draw(placedDimension(session, inputs, mouse), false, true);
+                else if (session.points.length) {
+                    if (session.points[1]) renderer.strokeLine(session.points[0], session.points[1]);
+                    renderer.strokeLine(session.points[0], mouse);
+                }
+                return;
             }
             if (session.mode === 'Dimension' || session.mode.includes('dimension')) {
                 if (session.points.length === 2)

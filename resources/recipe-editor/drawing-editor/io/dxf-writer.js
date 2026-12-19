@@ -4,7 +4,7 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults } from '../geometry/leader.js';
-import { encodeMText } from '../geometry/text.js';
+import { styledText } from '../geometry/text.js';
 import { rotate } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
 import { dimensionFactor } from '../document/units.js';
@@ -81,7 +81,7 @@ export function createDxfWriter({ store, entities }) {
             } else if (entity.kind === 'arc' && entity.vertices.length === 2) {
                 const [segment] = segments(entity);
                 const arc = G.arc_from_bulge(segment.start, segment.end, segment.bulge);
-                start('ARC', layer);
+                start('ARC', layer, owner);
                 xy(10, arc.center);
                 pair(40, arc.radius);
                 pair(100, 'AcDbArc');
@@ -110,7 +110,14 @@ export function createDxfWriter({ store, entities }) {
                 knots.forEach((knot) => pair(40, knot));
                 entity.points.forEach((point) => xy(10, point));
             } else if (entity.kind === 'text') {
-                if (entity.gostFont && entity.attachment === undefined && !/[\r\n]/.test(entity.text)) {
+                if (
+                    !entity.bold &&
+                    !entity.italic &&
+                    !entity.underline &&
+                    entity.gostFont &&
+                    entity.attachment === undefined &&
+                    !/[\r\n]/.test(entity.text)
+                ) {
                     start('TEXT', layer, owner);
                     xy(10, entity.p);
                     pairs(
@@ -135,7 +142,7 @@ export function createDxfWriter({ store, entities }) {
                     [71, entity.attachment ?? (entity.top ? alignment : alignment + 6)],
                     [50, degrees(entity.angle || 0)],
                 );
-                const characters = [...(entity.rawText ?? encodeMText(entity.text))];
+                const characters = [...(entity.rawText ?? styledText(entity))];
                 let index = 0;
                 for (; index + 250 < characters.length; index += 250)
                     pair(3, characters.slice(index, index + 250).join(''));
@@ -154,12 +161,15 @@ export function createDxfWriter({ store, entities }) {
                 } = dimensionStyleValues(entity);
                 const tolerance = entity.tolerance ?? dimensionTolerance('none');
                 const aligned = entity.dim === 'aligned';
+                const radial = entity.dim === 'radius' || entity.dim === 'diameter';
+                const angular = entity.dim === 'angular';
+                const flag = { radius: 164, diameter: 163, angular: 165, aligned: 33 }[entity.dim] ?? 32;
                 start('DIMENSION', layer);
                 pairs([280, 0], [2, name], [3, 'Standard']);
                 xy(10, parts.position);
                 xy(11, entity.textPosition ?? parts.midpoint);
                 pairs(
-                    [70, aligned ? 33 : 32],
+                    [70, flag],
                     [71, 5],
                     [42, parts.measured],
                     [
@@ -170,11 +180,18 @@ export function createDxfWriter({ store, entities }) {
                                 : undefined
                             : entity.override || '<>',
                     ],
-                    [100, 'AcDbAlignedDimension'],
                 );
-                xy(13, entity.a);
-                xy(14, entity.b);
-                if (!aligned) pairs([50, degrees(parts.rotation)], [100, 'AcDbRotatedDimension']);
+                if (radial) {
+                    pair(100, entity.dim === 'diameter' ? 'AcDbDiametricDimension' : 'AcDbRadialDimension');
+                    xy(15, entity.b);
+                    pair(40, 0);
+                } else {
+                    pair(100, angular ? 'AcDb3PointAngularDimension' : 'AcDbAlignedDimension');
+                    xy(13, entity.a);
+                    xy(14, entity.b);
+                    if (angular) xy(15, entity.center);
+                    else if (!aligned) pairs([50, degrees(parts.rotation)], [100, 'AcDbRotatedDimension']);
+                }
                 pairs([1001, 'ACAD'], [1000, 'DSTYLE'], [1002, '{']);
                 for (const [code, value] of [
                     [140, height],
@@ -204,6 +221,7 @@ export function createDxfWriter({ store, entities }) {
                 pairs(
                     ...annotationTags('dimension', {
                         ...source,
+                        ...(radial && { placement: entity.p }),
                         ...tolerance,
                         decimals,
                         height,
@@ -331,7 +349,9 @@ export function createDxfWriter({ store, entities }) {
         pairs([0, 'ENDTAB']);
         const fonts = new Map();
         for (const entity of list) {
-            if (entity.kind === 'text' && entity.gostFont)
+            if (entity.kind === 'dimension' && entity.annotation?.gostFont)
+                fonts.set(entity.annotation.gostFont, entity.annotation.gostFont);
+            else if (entity.kind === 'text' && entity.gostFont)
                 fonts.set(entity.textStyle || entity.gostFont, entity.gostFont);
         }
         if (fonts.size) {
@@ -411,6 +431,17 @@ export function createDxfWriter({ store, entities }) {
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
                 parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(line[0], line[1])), '0', owner));
+                if (parts.arc) {
+                    const { center, radius, start: angle, sweep } = parts.arc;
+                    start('ARC', '0', owner);
+                    xy(10, center);
+                    pairs(
+                        [40, radius],
+                        [100, 'AcDbArc'],
+                        [50, mod(degrees(angle), 360)],
+                        [51, mod(degrees(angle + sweep), 360)],
+                    );
+                }
                 if (entity.kind === 'dimension') parts.arrows.forEach((head) => emitTriangle(head, '0', owner));
                 else emitLeader(parts, entity, owner);
                 emit({ kind: 'text', ...parts.text }, '0', owner);

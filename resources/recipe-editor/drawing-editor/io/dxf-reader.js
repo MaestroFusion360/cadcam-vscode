@@ -4,7 +4,7 @@ import { hasStrokeFont } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
-import { decodeMText } from '../geometry/text.js';
+import { readStyledText } from '../geometry/text.js';
 import { tagValue } from '../document/dxf-document.js';
 import { linearDimensionFromDxf } from '../geometry/dimension.js';
 import { magnitude, rotate, vectorAngle } from '../../js/core/math.js';
@@ -144,7 +144,7 @@ export function createDxfReader({ entities }) {
                 width,
                 height: num(40, 3),
                 angle: rotation,
-                text: type === 'MTEXT' ? decodeMText(rawText) : rawText,
+                ...(type === 'MTEXT' ? readStyledText(rawText) : { text: rawText }),
                 ...(type === 'MTEXT' ? { rawText } : {}),
                 align: ['left', 'center', 'right'][alignment],
                 top: attachment <= 3,

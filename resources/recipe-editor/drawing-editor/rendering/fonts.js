@@ -1,5 +1,5 @@
 import { loadDrawingFonts } from '../geometry/font-programs.js';
-import { registerDrawingFont } from '../geometry/gost.js';
+import { gostText, registerDrawingFont } from '../geometry/gost.js';
 
 const loaded = new Set();
 export function loadFonts(source) {
@@ -7,6 +7,7 @@ export function loadFonts(source) {
 }
 
 export function strokeRun(context, run, zoom, pen, baseline) {
+    context.lineCap = 'round';
     const { glyphs, sx, sy, shear } = run;
     for (const glyph of glyphs) {
         for (const path of glyph.polylines) {
@@ -19,4 +20,51 @@ export function strokeRun(context, run, zoom, pen, baseline) {
         }
         pen += glyph.lastPoint.x * sx;
     }
+}
+
+// The same lines and stacked deviations are used by the dialog and drawing.
+export function drawInscription(ctx, label, font, height, align = 'left', maxWidth = Infinity) {
+    ctx.save();
+    const [main, ...notes] = label.text.split('\n');
+    const stack = label.stack;
+    function segment(text, size) {
+        const run = gostText({ text, height: size, gostFont: font });
+        ctx.font = size + 'px sans-serif';
+        const width = run?.width ?? ctx.measureText(text).width;
+        return {
+            width,
+            draw(x, y) {
+                if (!text) return;
+                if (run) {
+                    ctx.beginPath();
+                    ctx.lineWidth = Math.max(0.7, size / 12);
+                    strokeRun(ctx, run, 1, x, y + size / 2);
+                    ctx.stroke();
+                } else {
+                    ctx.font = size + 'px sans-serif';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(text, x, y);
+                }
+            },
+        };
+    }
+    const body = segment(main, height);
+    const small = height * (stack?.scale ?? 0.7);
+    const upper = segment(stack?.top ?? '', small);
+    const lower = segment(stack?.bottom ?? '', small);
+    const end = segment(stack?.end ?? '', height);
+    const column = Math.max(upper.width, lower.width);
+    const width = body.width + column + end.width;
+    const rows = notes.map((text) => segment(text, height));
+    const widest = rows.reduce((w, row) => Math.max(w, row.width), width);
+    const scale = Math.min(1, maxWidth / (widest || 1));
+    ctx.scale(scale, scale);
+    const x = align === 'center' ? -width / 2 : 0;
+    body.draw(x, 0);
+    upper.draw(x + body.width, -small * 0.68);
+    lower.draw(x + body.width, small * 0.68);
+    end.draw(x + body.width + column, 0);
+    rows.forEach((row, index) => row.draw(align === 'center' ? -row.width / 2 : 0, (index + 1) * height * 1.6));
+    ctx.restore();
 }

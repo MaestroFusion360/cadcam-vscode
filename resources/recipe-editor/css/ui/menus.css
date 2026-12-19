@@ -16,7 +16,7 @@
     display: none;
 }
 
-.canvas-menu-item {
+.canvas-menu button.canvas-menu-item {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -32,9 +32,9 @@
     cursor: pointer;
 }
 
-.canvas-menu-item:hover:not(:disabled),
-.canvas-menu-item:focus-visible {
-    background: var(--recipe-hover);
+.recipe-shell .canvas-menu button.canvas-menu-item:hover:not(:disabled),
+.canvas-menu button.canvas-menu-item:focus-visible {
+    background: var(--recipe-selected);
     outline: none;
 }
 

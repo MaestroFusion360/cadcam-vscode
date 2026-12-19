@@ -121,6 +121,7 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
         finish,
     });
     const annotations = createAnnotationDialogs({
+        pointer,
         inputs,
         store,
         session,

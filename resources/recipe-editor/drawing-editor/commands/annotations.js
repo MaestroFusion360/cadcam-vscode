@@ -6,21 +6,23 @@ import { element } from '../../js/core/dom.js';
 import { addDimensionStyle } from '../ui/editor-view.js';
 import { dimensionLabel, dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
+import { angularGeometry, angularMode, radialSource } from './dimension-input.js';
 import { dimensionFactor } from '../document/units.js';
 import { L, template } from '../i18n.js';
 
-import { drawingFontFiles } from '../geometry/font-programs.js';
-import { gostText } from '../geometry/gost.js';
-import { loadFonts, strokeRun } from '../rendering/fonts.js';
+import { fields, lookupFit } from '../geometry/fits.js';
+import { defaultDrawingFont, drawingFontFiles } from '../geometry/font-programs.js';
+import { loadFonts, drawInscription } from '../rendering/fonts.js';
 
 const fontKey = 'cadcam.drawing.textFont';
-const { degrees, radians } = G;
+const styles = ['bold', 'italic', 'underline'];
 
 // Text, leader and dimension-tolerance dialogs. The module owns the dialog DOM
 // and commits edits through the drawing store.
 /**
  * @param {object} deps
  * @param {import("../types.js").CommandInputs} deps.inputs
+ * @param {ReturnType<typeof import("../input/pointer.js").createPointer>} deps.pointer
  * @param {DrawingStore} deps.store
  * @param {CommandSession} deps.session
  * @param {Measurements} deps.measurements
@@ -31,6 +33,7 @@ const { degrees, radians } = G;
  * @param {() => void} deps.focusCanvas
  */
 export function createAnnotationDialogs({
+    pointer,
     store,
     inputs,
     session,
@@ -41,56 +44,23 @@ export function createAnnotationDialogs({
     tell,
     focusCanvas,
 }) {
-    let remembered = '';
+    let remembered;
     try {
-        remembered = globalThis.localStorage?.getItem(fontKey) || '';
+        remembered = globalThis.localStorage?.getItem(fontKey) || undefined;
     } catch {
         /* Session only. */
     }
     let initialFont = '';
 
     function previewFont() {
-        const canvas = element('text-font-preview');
-        if (!canvas.width || canvas.hidden) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        const text = element('text-content').value || '\u230030 \u00b10,1   R5   \u0410\u0411\u0412';
-        const lines = text.split('\n');
-        const align = element('text-alignment').value;
-        const anchor = align === 'center' ? 0.5 : align === 'right' ? 1 : 0;
-        const gostFont = element('text-font').value;
-        const angle = radians(Number(element('text-angle').value) || 0);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.save();
-        ctx.strokeStyle = ctx.fillStyle = '#eef1f7';
-        ctx.font = '44px Arial';
-        const rows = lines.map((line) => {
-            const run = gostText({ ...session.textDraft, text: line, height: 36, gostFont });
-            return { line, run, width: run?.width ?? ctx.measureText(line).width };
-        });
-        const width = rows.reduce((max, row) => Math.max(max, row.width), 1);
-        const height = rows.length * 52;
-        const cos = Math.abs(Math.cos(angle)),
-            sin = Math.abs(Math.sin(angle));
-        const scale = Math.min(
-            1,
-            (canvas.width - 32) / (width * cos + height * sin),
-            (canvas.height - 16) / (width * sin + height * cos),
-        );
-        ctx.translate(canvas.width / 2, canvas.height / 2);
-        ctx.rotate(-angle);
-        ctx.scale(scale, scale);
-        for (const [index, row] of rows.entries()) {
-            const x = -width / 2 + anchor * (width - row.width);
-            const y = index * 52 - height / 2 + 42;
-            if (row.run) {
-                ctx.beginPath();
-                ctx.lineWidth = 2;
-                strokeRun(ctx, row.run, 1, x, y);
-                ctx.stroke();
-            } else ctx.fillText(row.line, x, y);
+        const input = element('text-content');
+        const style = session.textAppearance;
+        for (const key of styles) {
+            element('text-' + key).setAttribute('aria-pressed', String(style[key]));
+            input.classList.toggle('cad-' + key, style[key]);
         }
-        ctx.restore();
+        input.classList.toggle('cad-center', element('text-alignment').value === 'center');
+        input.classList.toggle('cad-right', element('text-alignment').value === 'right');
     }
 
     function selectFont() {
@@ -131,18 +101,20 @@ export function createAnnotationDialogs({
         session.textDraft = draft;
         const leader = draft.kind === 'leader';
         const title = L(leader ? 'Leader' : 'Text');
-        element('text-title').textContent = draft.id ? template('Edit {0}', title) : title;
-        element('text-insert').textContent = L(draft.id ? 'Apply' : 'Insert');
+        element('text-title').textContent = title;
+        element('text-insert').textContent = L('Apply');
         element('text-dialog-error').textContent = '';
         element('text-content').value = draft.text ?? '';
         element('text-content').setCustomValidity('');
-        element('text-font-field').hidden = element('text-font-preview').hidden = leader;
+        element('text-font-field').hidden = leader;
+        element('text-unit').textContent = measurements.displayUnit;
+        session.textAppearance = { bold: !!draft.bold, italic: !!draft.italic, underline: !!draft.underline };
         if (!leader) {
             const select = element('text-font');
             const files = drawingFontFiles()
                 .map(([file]) => file)
                 .sort();
-            const wanted = draft.id ? draft.gostFont || '' : remembered;
+            const wanted = draft.id ? draft.gostFont || '' : (remembered ?? defaultDrawingFont());
             initialFont =
                 files.find(
                     (file) => file.toLowerCase().replace(/\.shx$/, '') === wanted.toLowerCase().replace(/\.shx$/, ''),
@@ -153,9 +125,8 @@ export function createAnnotationDialogs({
             selectFont();
         }
         measurements.setLengthField('text-height', draft.height ?? measurements.mmToModel(5));
-        element('text-angle').value = String(degrees(draft.angle ?? 0));
         element('text-alignment').value = draft.align ?? 'left';
-        element('text-rotation-field').hidden = element('text-alignment-field').hidden = leader;
+        element('text-alignment-field').hidden = leader;
         element('leader-fields').hidden = !leader;
         element('leader-head').value = draft.headStyle ?? leaderDefaults.headStyle;
         measurements.setLengthField(
@@ -175,27 +146,44 @@ export function createAnnotationDialogs({
 
     function updateToleranceFields() {
         const format = element('tolerance-format').value;
-        element('tolerance-upper-field').hidden = format === 'none';
-        element('tolerance-lower-field').hidden = format === 'symmetric' || format === 'none';
-        element('tolerance-upper-label').textContent =
-            L(format === 'symmetric' ? 'Deviation' : 'Upper deviation') + ' (' + measurements.displayUnit + ')';
+        const active = format !== 'none';
+        element('tolerance-upper').disabled = !active || !!element('dim-fit').value;
+        element('tolerance-lower').disabled = !active || format === 'symmetric' || !!element('dim-fit').value;
+        element('tolerance-upper').title = element('tolerance-lower').title = angular
+            ? '\u00b0'
+            : measurements.displayUnit;
+        element('dim-nominal').readOnly = element('dim-auto').checked;
+        element('tolerance-upper-label').textContent = L(format === 'symmetric' ? 'Deviation' : 'Upper deviation');
         element('tolerance-error').textContent = '';
     }
 
     let draftStyle;
     let measured;
+    let angular = false;
     let source;
     function inscription() {
         const override = element('dim-value').value.trim();
         const prefix = element('dim-before').value;
         const suffix = element('dim-after').value;
         const below = element('dim-below').value;
+        const automatic = element('dim-auto').checked;
+        const nominal = element('dim-nominal').value;
+        if (!automatic && !(Number(nominal) > 0)) throw Error(L('Use a positive dimension value'));
+        const unit = angular ? '\u00b0' : element('dim-unit').value;
         const annotation = {
             ...source,
+            automatic,
+            nominal: automatic ? '' : nominal,
+            unit,
+            symbol: element('dim-symbol').value,
+            parentheses: element('dim-parentheses').checked,
+            fit: element('dim-fit').value,
+            show_fit: element('dim-grade').checked,
+            gostFont: source?.gostFont || defaultDrawingFont(),
             prefix,
             suffix_text: suffix,
             below,
-            suffix: [source?.unit, suffix].filter(Boolean).join(' '),
+            suffix: [unit, suffix].filter(Boolean).join(' '),
             numeric_override: Boolean(override && Number.isFinite(Number(override.replace(',', '.')))),
         };
         delete annotation.before;
@@ -206,52 +194,116 @@ export function createAnnotationDialogs({
     }
 
     function readTolerance(factor) {
+        const read = (id) => (angular ? Number(element(id).value.replace(',', '.')) : measurements.lengthField(id));
         return dimensionTolerance(
             element('tolerance-format').value,
-            measurements.lengthField('tolerance-upper') * factor,
-            measurements.lengthField('tolerance-lower') * factor,
+            read('tolerance-upper') * factor,
+            read('tolerance-lower') * factor,
         );
+    }
+
+    function syncGrade() {
+        const fit = element('dim-fit').value;
+        element('dim-it').value = fit.replace(/^\D+/, '');
+    }
+
+    function updateFits(selected = '') {
+        const hole = element('dim-element').value === 'Hole';
+        const list = fields.filter((field) => (field[0] === field[0].toUpperCase()) === hole);
+        const select = element('dim-fit');
+        select.replaceChildren(new Option(L('None'), ''), ...list.map((field) => new Option(field, field)));
+        select.value = list.includes(selected) ? selected : '';
+        const grades = new Set(list.map((field) => field.replace(/^\D+/, '')));
+        element('dim-it').replaceChildren(
+            new Option(L('None'), ''),
+            ...Array.from(grades, (grade) => new Option('IT' + grade, grade)),
+        );
+        syncGrade();
+    }
+
+    function syncFit(values) {
+        const field = values.annotation.fit;
+        if (!field || (values.annotation.automatic && measured === undefined && !values.annotation.numeric_override))
+            return;
+        const value = values.annotation.numeric_override
+            ? Number(values.override)
+            : values.annotation.automatic
+              ? measured * dimensionFactor(values)
+              : Number(values.annotation.nominal);
+        const fit = lookupFit(value / dimensionFactor(values) / measurements.mmToModel(1), field);
+        if (!fit) throw Error(L('Select a size between 0 and 500 mm for a fit'));
+        measurements.setLengthField('tolerance-upper', measurements.mmToModel(fit.upper));
+        measurements.setLengthField('tolerance-lower', measurements.mmToModel(fit.lower));
     }
 
     function previewDimension() {
         const preview = element('dimension-preview');
         try {
             const values = inscription();
+            syncFit(values);
+            draftStyle.decimals = Number(element('dim-decimals').value);
             const tolerance = readTolerance(dimensionFactor(values));
             const label = dimensionLabel(
                 { ...draftStyle, ...values, tolerance },
                 measured ?? 30 / dimensionFactor(values),
             );
-            const [main, ...below] = label.text.split('\n');
-            const title = document.createElement('span');
-            title.textContent = main;
-            preview.replaceChildren(title);
-            if (label.stack) {
-                const stack = document.createElement('span');
-                stack.className = 'dimension-stack';
-                stack.textContent = label.stack.top + '\n' + label.stack.bottom;
-                const end = document.createElement('span');
-                end.textContent = label.stack.end;
-                preview.append(stack, end);
-            }
-            if (below.length) {
-                const note = document.createElement('small');
-                note.textContent = below.join('\n');
-                preview.append(note);
+            if (preview.width) {
+                const ctx = preview.getContext('2d');
+                ctx.clearRect(0, 0, preview.width, preview.height);
+                ctx.save();
+                ctx.strokeStyle = ctx.fillStyle = '#f4f6fb';
+                const lines = label.text.split('\n').length;
+                const height = Math.min(62, preview.height / (lines * 1.7));
+                ctx.translate(24, preview.height / 2 - (lines - 1) * height * 0.8);
+                drawInscription(ctx, label, values.annotation.gostFont, height, 'left', preview.width - 48);
+                ctx.restore();
+                preview.setAttribute('aria-label', label.text);
             }
             element('tolerance-error').textContent = '';
         } catch (error) {
-            preview.replaceChildren();
+            if (preview.width) preview.getContext('2d').clearRect(0, 0, preview.width, preview.height);
             element('tolerance-error').textContent = errorMessage(error);
         }
     }
 
     function openTolerance(entity) {
-        const current = entity ?? inputs.dimensionFields();
+        const radial = !entity && !angularMode(session.mode) ? radialSource(session) : undefined;
+        const dim =
+            entity?.dim ??
+            radial?.dim ??
+            (angularMode(session.mode)
+                ? 'angular'
+                : session.mode === 'Radius dimension'
+                  ? 'radius'
+                  : session.mode === 'Diameter dimension'
+                    ? 'diameter'
+                    : '');
+        angular = dim === 'angular';
+        for (const control of [
+            element('dim-unit'),
+            element('dim-symbol'),
+            element('dim-fit'),
+            element('dim-grade'),
+            element('dim-it'),
+            element('dim-element'),
+        ])
+            control.disabled = angular;
+        const current = entity ?? inputs.dimensionFields(undefined, dim);
         source = current.annotation;
         const [start, end] = session.points;
         if (entity) measured = dimensionParts(entity).measured;
-        else if (!end) measured = undefined;
+        else if (radial) measured = radial.measured;
+        else if (angular) {
+            measured = undefined;
+            if (session.points.length === 3) measured = angularGeometry(session, session.points[1]).measured;
+            else if (session.picks.length === 2 && pointer.mouse) {
+                try {
+                    measured = angularGeometry(session, pointer.mouse).measured;
+                } catch {
+                    /* No sector while the pointer is at the vertex. */
+                }
+            }
+        } else if (!end) measured = undefined;
         else if (session.mode === 'Horizontal dimension') measured = Math.abs(end[0] - start[0]);
         else if (session.mode === 'Vertical dimension') measured = Math.abs(end[1] - start[1]);
         else measured = G.dist(start, end);
@@ -270,6 +322,18 @@ export function createAnnotationDialogs({
             },
             (message) => (element('tolerance-error').textContent = message),
         );
+        element('dim-decimals').value = String(draftStyle.decimals);
+        element('dim-auto').checked = source?.automatic !== false;
+        element('dim-nominal').value = element('dim-auto').checked
+            ? String((measured ?? 30 / dimensionFactor(current)) * dimensionFactor(current))
+            : source.nominal;
+        element('dim-unit').value = source?.unit ?? '';
+        element('dim-symbol').value = source?.symbol ?? '';
+        element('dim-parentheses').checked = !!source?.parentheses;
+        element('dim-grade').checked = !!source?.show_fit;
+        element('dim-element').value = source?.fit && /^[a-z]/.test(source.fit) ? 'Shaft' : 'Hole';
+        updateFits(source?.fit);
+        element('dim-default').checked = false;
         element('dim-value').value = current.override ?? '';
         element('dim-before').value = source?.before ?? source?.prefix ?? '';
         element('dim-after').value = source?.after ?? source?.suffix_text ?? (source?.unit ? '' : source?.suffix) ?? '';
@@ -278,13 +342,27 @@ export function createAnnotationDialogs({
         session.toleranceTarget = entity?.id;
         const { format, upper, lower } =
             (entity ? entity.tolerance : session.dimensionOptions) ?? dimensionTolerance('none');
+        element('dim-show').checked = format !== 'none';
+        element('tol-deviations').checked = format === 'none' || format === 'deviations';
+        element('tol-symmetric').checked = format === 'symmetric';
+        element('tol-limits').checked = format === 'limits';
         element('tolerance-format').value = format;
-        measurements.setLengthField('tolerance-upper', upper / dimensionFactor(entity));
-        measurements.setLengthField('tolerance-lower', lower / dimensionFactor(entity));
+        if (angular) {
+            element('tolerance-upper').value = String(upper);
+            element('tolerance-lower').value = String(lower);
+        } else {
+            measurements.setLengthField('tolerance-upper', upper / dimensionFactor(entity));
+            measurements.setLengthField('tolerance-lower', lower / dimensionFactor(entity));
+        }
         updateToleranceFields();
         previewDimension();
         element('tolerance-dialog').showModal();
-        element('dim-value').focus();
+        element('dim-before').focus();
+        const font = source?.gostFont || defaultDrawingFont();
+        if (font)
+            void loadFonts(font).then(() => {
+                if (element('tolerance-dialog').open) previewDimension();
+            });
     }
 
     function closeText() {
@@ -296,10 +374,12 @@ export function createAnnotationDialogs({
         event.preventDefault();
         try {
             const entity = session.toleranceTarget ? store.find(session.toleranceTarget) : undefined;
+            const values = inscription();
+            syncFit(values);
+            draftStyle.decimals = Number(element('dim-decimals').value);
             const factor = dimensionFactor(entity);
             const tolerance = readTolerance(factor);
             const style = dimensionStyleValues(draftStyle);
-            const values = inscription();
             const check = dimensionLabel(
                 { ...style, ...values, tolerance: readTolerance(dimensionFactor(values)) },
                 measured ?? 30 / dimensionFactor(values),
@@ -317,10 +397,20 @@ export function createAnnotationDialogs({
             } else {
                 inputs.setDimensionStyle(style);
                 delete values.annotation.dimlfac;
-                delete values.annotation.unit;
                 delete values.annotation.tolerance_decimals;
                 session.dimensionOptions = { ...tolerance, ...values };
                 render();
+            }
+            if (element('dim-default').checked) {
+                session.dimensionStyle = style;
+                session.dimensionDefaults = {
+                    ...readTolerance(1),
+                    annotation: {
+                        symbol: values.annotation.symbol,
+                        unit: angular ? '' : values.annotation.unit,
+                        parentheses: values.annotation.parentheses,
+                    },
+                };
             }
             element('tolerance-dialog').close();
             tell(template('{0} updated', L('Dimension')));
@@ -339,7 +429,7 @@ export function createAnnotationDialogs({
             return;
         }
         const height = measurements.lengthField('text-height');
-        const angle = radians(Number(element('text-angle').value));
+        const angle = session.textDraft.angle ?? 0;
         const align = element('text-alignment').value;
         const { p, width, id, kind } = session.textDraft;
         try {
@@ -363,12 +453,15 @@ export function createAnnotationDialogs({
                     else {
                         if (file !== initialFont) {
                             Object.assign(entity, fontStyle(file));
-                            if (entity.rawText !== undefined)
+                            if (entity.bold || entity.italic || entity.underline) entity.rawText = undefined;
+                            else if (entity.rawText !== undefined)
                                 entity.rawText = entity.rawText.replace(/\\[fF][^;]*;/g, '');
                         }
                         if (entity.attachment !== undefined || (file && entity.top))
                             entity.attachment = 3 * Math.floor(((entity.attachment ?? 1) - 1) / 3) + attachment;
-                        Object.assign(entity, { height, angle, align });
+                        if (styles.some((key) => !!entity[key] !== session.textAppearance[key]))
+                            entity.rawText = undefined;
+                        Object.assign(entity, { height, angle, align, ...session.textAppearance });
                         if (entity.text !== text) Object.assign(entity, { text, rawText: undefined });
                     }
                 } else if (leader) {
@@ -384,13 +477,14 @@ export function createAnnotationDialogs({
                             angle,
                             align,
                             top: true,
+                            ...session.textAppearance,
                             ...(file ? { ...fontStyle(file), attachment } : {}),
                         },
                         getActiveLayer(),
                     );
                 }
             });
-            if (!leader && !id) {
+            if (!leader && !id && drawingFontFiles().length) {
                 remembered = file;
                 try {
                     globalThis.localStorage?.setItem(fontKey, file);
@@ -415,6 +509,7 @@ export function createAnnotationDialogs({
             button.textContent = symbol;
             button.onclick = () => {
                 target.setRangeText(symbol, target.selectionStart, target.selectionEnd, 'end');
+                element(id).parentElement?.removeAttribute('open');
                 target.focus();
                 target.dispatchEvent(new Event('input', { bubbles: true }));
             };
@@ -423,6 +518,73 @@ export function createAnnotationDialogs({
     }
 
     function bindDialogs() {
+        element('text-close').onclick = closeText;
+        element('tolerance-close').onclick = () => element('tolerance-dialog').close();
+        element('dim-chamfer').onclick = () => {
+            element('dim-after').value += '\u00d745\u00b0';
+            previewDimension();
+        };
+        for (const key of styles)
+            element('text-' + key).onclick = () => {
+                session.textAppearance[key] = !session.textAppearance[key];
+                previewFont();
+                render();
+            };
+        const syncMode = () => {
+            if (element('tol-symmetric').checked) {
+                element('dim-fit').value = '';
+                element('dim-grade').checked = false;
+                syncGrade();
+            }
+            const format = element('tol-limits').checked
+                ? 'limits'
+                : element('tol-symmetric').checked
+                  ? 'symmetric'
+                  : 'deviations';
+            element('tolerance-format').value = element('dim-show').checked ? format : 'none';
+            updateToleranceFields();
+            previewDimension();
+        };
+        for (const id of ['dim-show', 'tol-limits', 'tol-deviations', 'tol-symmetric']) element(id).onchange = syncMode;
+        const applyField = () => {
+            syncGrade();
+            element('dim-grade').checked = !!element('dim-fit').value;
+            if (element('dim-fit').value) {
+                element('dim-show').checked = true;
+                if (!element('tol-limits').checked) element('tol-deviations').checked = true;
+            }
+            syncMode();
+        };
+        element('dim-fit').onchange = applyField;
+        const applyGrade = () => {
+            const grade = element('dim-it').value;
+            const zone = element('dim-fit').value.replace(/\d+$/, '');
+            const base = element('dim-element').value === 'Hole' ? 'H' : 'h';
+            element('dim-fit').value = grade ? (fields.includes(zone + grade) ? zone : base) + grade : '';
+            applyField();
+        };
+        element('dim-it').onchange = applyGrade;
+        element('dim-element').onchange = () => {
+            const previous = element('dim-fit').value;
+            const hole = element('dim-element').value === 'Hole';
+            const equivalent = hole ? previous.toUpperCase() : previous.toLowerCase();
+            const grade = element('dim-it').value;
+            updateFits(fields.includes(equivalent) ? equivalent : grade ? (hole ? 'H' : 'h') + grade : '');
+            applyField();
+        };
+        element('dim-grade').onchange = () => {
+            if (element('dim-grade').checked && !element('dim-fit').value) {
+                element('dim-it').value = '7';
+                applyGrade();
+            } else previewDimension();
+        };
+        element('dim-auto').onchange = () => {
+            if (element('dim-auto').checked)
+                element('dim-nominal').value = String(
+                    measured === undefined ? 30 : measured * dimensionFactor({ annotation: source }),
+                );
+            syncMode();
+        };
         symbolBar('text-symbols', [element('text-content')]);
         symbolBar('dimension-symbols', [element('dim-before'), element('dim-after'), element('dim-below')]);
         element('tolerance-form').addEventListener('input', previewDimension);

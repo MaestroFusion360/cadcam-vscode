@@ -51,3 +51,24 @@ export function wrapText(text, width, measure) {
         return lines;
     });
 }
+
+export function styledText(entity) {
+    let text = encodeMText(entity.text);
+    if (entity.underline) text = '\\L' + text + '\\l';
+    if (entity.italic) text = '{\\Q12;' + text + '}';
+    if (entity.bold) text = '{\\f' + (entity.gostFont || 'Arial').replace(/[{};|\\]/g, '') + '|b1|i0;' + text + '}';
+    return text;
+}
+
+export function readStyledText(raw) {
+    const bold = /^\{\\f[^;]+\|b1\|i0;([\s\S]*)\}$/.exec(raw);
+    const italic = /^\{\\Q12;([\s\S]*)\}$/.exec(bold?.[1] ?? raw);
+    const content = italic?.[1] ?? bold?.[1] ?? raw;
+    const underline = /^\\L([\s\S]*)\\l$/.exec(content);
+    return {
+        text: decodeMText(underline?.[1] ?? content),
+        ...(bold && { bold: true }),
+        ...(italic && { italic: true }),
+        ...(underline && { underline: true }),
+    };
+}

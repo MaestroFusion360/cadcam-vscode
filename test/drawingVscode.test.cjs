@@ -192,6 +192,14 @@ async function startEditor() {
     return { element, posted, receive, labels };
 }
 
+function firstVertexFields(element) {
+    const row = element('properties').children.find((child) => child.className === 'propRow');
+    assert.ok(row, 'Expected a vertex row in Properties');
+    const fields = row.children.slice(1);
+    assert.equal(fields.length, 3);
+    return fields;
+}
+
 test('drawing VS Code adapter loads, saves, applies and reopens the drawing', async () => {
     const { element, posted, receive, labels } = await startEditor();
     receive({ type: 'init', mode: 'scene', title: 'Unexpected mode' });
@@ -221,7 +229,7 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     element('all').onclick();
     assert.equal(element('selection').textContent, 'Выбрано: 1 / объектов: 1');
     assert.equal(element('properties').children[0].textContent, 'ЛИНИЯ #1');
-    assert.equal(element('properties').children[1].textContent, 'Длина 10 mm');
+    assert.ok(element('properties').children.some((row) => row.textContent === 'Длина 10 mm'));
 
     tools.find((button) => button.dataset.mode === 'Rectangular Array').onclick();
     assert.equal(element('count-label').textContent, 'Столбцы');
@@ -278,8 +286,7 @@ test('drawing inspection keeps visibility interactive after a redraw and disable
     assert.equal(visibility.disabled, false);
     assert.equal(lock.disabled, true);
     assert.equal(color.disabled, true);
-    const vertexRow = element('properties').children[2];
-    assert.ok(vertexRow.children.slice(1).every((field) => field.disabled));
+    assert.ok(firstVertexFields(element).every((field) => field.disabled));
 
     visibility.checked = false;
     visibility.onchange();
@@ -296,7 +303,7 @@ test('drawing file acknowledgements do not mark cancelled saves clean', async ()
     receive({ type: 'init', mode: 'create', title: 'Drawing', labels });
     receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
     element('all').onclick();
-    const bulge = element('properties').children[2].children[3];
+    const [, , bulge] = firstVertexFields(element);
     bulge.value = '0.5';
     bulge.onchange();
     element('save').onclick();

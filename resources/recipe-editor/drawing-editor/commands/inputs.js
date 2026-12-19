@@ -3,6 +3,8 @@
 
 /** @typedef {import('../types.js').DimensionStyle} DimensionStyle */
 
+import { lookupFit } from '../geometry/fits.js';
+import { defaultDrawingFont } from '../geometry/font-programs.js';
 import { Construction } from '../geometry/construction.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { dimensionDefaults, dimensionTolerance } from '../geometry/dimension.js';
@@ -108,14 +110,15 @@ export function createCommandInputs({ measurements, session, entities }) {
         element('dimension-trim-zeros').checked = source.trimZeros !== false;
     }
 
-    function dimensionFields() {
-        const factor = measurements.factor();
+    function dimensionFields(measured = undefined, dim = '') {
+        const angular = dim === 'angular';
+        const factor = angular ? 1 : measurements.factor();
         /** @type {DimensionStyle} */
         const fields = {
             ...dimensionDefaults,
             ...dimensionStyle(),
         };
-        if (factor !== 1 || measurements.displayUnit === 'in') {
+        if (!angular && (factor !== 1 || measurements.displayUnit === 'in')) {
             fields.annotation = { dimlfac: factor };
             if (measurements.displayUnit === 'in')
                 Object.assign(fields.annotation, { unit: 'in', tolerance_decimals: 6 });
@@ -126,6 +129,38 @@ export function createCommandInputs({ measurements, session, entities }) {
             if (annotation) fields.annotation = { ...fields.annotation, ...annotation };
             fields.tolerance = dimensionTolerance(format, upper * factor, lower * factor);
         }
+        if (angular) {
+            fields.annotation = {
+                ...fields.annotation,
+                dimlfac: 1,
+                unit: '\u00b0',
+                symbol: '',
+                fit: '',
+                show_fit: false,
+            };
+        } else if (dim === 'diameter' || dim === 'radius') {
+            fields.annotation = {
+                ...fields.annotation,
+                symbol: fields.annotation?.symbol || (dim === 'radius' ? 'R' : '%%c'),
+            };
+        }
+        if (
+            measured !== undefined &&
+            fields.annotation?.fit &&
+            fields.annotation.automatic !== false &&
+            !fields.annotation.numeric_override &&
+            fields.tolerance?.format !== 'none'
+        ) {
+            const fit = lookupFit(measured / measurements.mmToModel(1), fields.annotation.fit);
+            if (!fit) throw Error(L('Select a size between 0 and 500 mm for a fit'));
+            fields.tolerance = dimensionTolerance(
+                fields.tolerance.format,
+                measurements.mmToModel(fit.upper) * factor,
+                measurements.mmToModel(fit.lower) * factor,
+            );
+        }
+        const font = defaultDrawingFont();
+        if (font) fields.annotation = { ...fields.annotation, gostFont: font };
         return fields;
     }
 

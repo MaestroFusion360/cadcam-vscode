@@ -3,6 +3,15 @@
 import { element } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 
+const dimensionModes = [
+    'Dimension',
+    'Horizontal dimension',
+    'Vertical dimension',
+    'Diameter dimension',
+    'Radius dimension',
+    'Angular dimension',
+    'Three-point dimension',
+];
 const PARAMETER_MODES = {
     'value-field': [
         'Rotate',
@@ -16,9 +25,7 @@ const PARAMETER_MODES = {
         'Tangent line',
         'Parallel line',
         'Perpendicular line',
-        'Dimension',
-        'Horizontal dimension',
-        'Vertical dimension',
+        ...dimensionModes,
     ],
     'angle-field': ['Hatch', 'Arc angles'],
     'sweep-field': ['Arc angles', 'Circular Array'],
@@ -36,8 +43,8 @@ const PARAMETER_MODES = {
     'trim-both-field': ['Trim'],
     'rotate-items-field': ['Circular Array'],
     closePoly: ['Polyline'],
-    'dimension-style-fields': ['Dimension', 'Horizontal dimension', 'Vertical dimension'],
-    'tolerance-setup': ['Dimension', 'Horizontal dimension', 'Vertical dimension'],
+    'dimension-style-fields': dimensionModes,
+    'tolerance-setup': dimensionModes,
     apply: ['Polyline', 'Spline', 'Join', 'Rotate', 'Scale', 'Rectangular Array', 'Circular Array'],
 };
 

@@ -17,6 +17,8 @@ export function createCommandSession() {
     let toleranceTarget;
 
     return {
+        textAppearance: { bold: false, italic: false, underline: false },
+        dimensionDefaults: undefined,
         get dimensionOptions() {
             return dimensionOptions;
         },

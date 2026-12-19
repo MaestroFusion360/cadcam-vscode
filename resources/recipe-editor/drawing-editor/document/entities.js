@@ -219,7 +219,17 @@ export function createEntityGeometry({ measureLine }) {
         if (entity.kind === 'text') return [textBox(entity)];
         if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
-            return [...parts.lines, ...parts.arrows, textBox(parts.text)];
+            const paths = [...parts.lines, ...parts.arrows, textBox(parts.text)];
+            if (parts.arc) {
+                const { center, radius, start, sweep } = parts.arc;
+                const count = Math.ceil(sweep * 32);
+                paths.push(
+                    Array.from({ length: count + 1 }, (_, i) =>
+                        add(center, rotate([radius, 0], start + (sweep * i) / count)),
+                    ),
+                );
+            }
+            return paths;
         }
         if (entity.kind === 'hatch') return entity.loops.map((loop) => curvePoints(loop));
         if (entity.kind === 'leader') {
@@ -409,7 +419,12 @@ export function createEntityGeometry({ measureLine }) {
             const direction = rotate([1, 0], entity.angle || 0);
             result.angle = vectorAngle(sub(map(add([0, 0], direction)), map([0, 0])));
         }
-        if (result.kind === 'dimension' && theta !== 0) result.dim = 'aligned';
+        if (result.kind === 'dimension') {
+            if (result.dim === 'angular') {
+                result.center = map(entity.center);
+                if (mirrored) [result.a, result.b] = [result.b, result.a];
+            } else if (theta !== 0 && ['horizontal', 'vertical'].includes(result.dim)) result.dim = 'aligned';
+        }
         return result;
     }
 

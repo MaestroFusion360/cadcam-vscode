@@ -84,7 +84,7 @@ export function addDimensionStyle(panel, entity, disabled, measurements, commit,
             decimals.value = String(style.decimals);
         }
     };
-    grid.append(caption, decimals);
+    if (entity.id !== 'dialog') grid.append(caption, decimals);
     const zeros = document.createElement('label');
     zeros.className = 'dimension-property-check';
     const zerosInput = document.createElement('input');
@@ -252,6 +252,19 @@ export function createEditorView({
                 };
                 row.append(label, input);
             });
+            const angle = document.createElement('input');
+            angle.type = 'number';
+            angle.step = 'any';
+            angle.disabled = disabled;
+            angle.value = formatNumber(G.degrees(entity.angle ?? 0));
+            angle.onchange = () => {
+                if (Number.isFinite(angle.valueAsNumber))
+                    store.change(() => (entity.angle = G.radians(angle.valueAsNumber)));
+            };
+            const caption = document.createElement('label');
+            caption.textContent = L('Rotation (\u00b0)');
+            caption.htmlFor = angle.id = 'text-position-angle';
+            row.append(caption, angle);
             panel.append(row);
         }
         if (entity.kind === 'text' || entity.kind === 'leader') {

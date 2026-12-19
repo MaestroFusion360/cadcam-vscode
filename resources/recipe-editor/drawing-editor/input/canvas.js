@@ -167,6 +167,7 @@ export function bindCanvas({
 
     canvas.addEventListener('contextmenu', (event) => {
         event.preventDefault();
+        event.stopPropagation();
     });
 
     canvas.addEventListener(

@@ -68,7 +68,10 @@ export function dimensionTolerance(format, upper, lower) {
 export function linearDimensionFromDxf(tags, value) {
     const flag = Number(value(70)) & 127;
     const rotation = G.mod(Number(value(50) ?? 0), 180);
-    if ((flag !== 32 && flag !== 33) || (flag === 32 && rotation !== 0 && rotation !== 90)) return;
+    const radial = flag === 35 || flag === 36;
+    const angular = flag === 37;
+    if ((!radial && !angular && flag !== 32 && flag !== 33) || (flag === 32 && rotation !== 0 && rotation !== 90))
+        return;
     const data = annotationData(tags);
     const native = data?.kind === 'dimension' ? data.parameters : undefined;
     if (!native && value(3)?.trim().toUpperCase() !== 'STANDARD') return;
@@ -115,9 +118,22 @@ export function linearDimensionFromDxf(tags, value) {
      * @returns {import("../../types.js").Point2}
      */
     const point = (code) => [Number(value(code)), Number(value(code + 10))];
-    const a = point(13);
-    const b = point(14);
-    const p = point(10);
+    const b = point(radial ? 15 : 14);
+    const a = flag === 35 ? G.mul(G.add(point(10), b), 0.5) : point(radial ? 10 : 13);
+    const p =
+        radial && Array.isArray(native?.placement) && native.placement.length === 2
+            ? native.placement
+            : point(radial ? 11 : 10);
+    const center = angular ? point(15) : undefined;
+    if (
+        angular &&
+        (!center.every(Number.isFinite) ||
+            G.dist(center, p) <= G.TOL ||
+            G.dist(center, a) <= G.TOL ||
+            G.dist(center, b) <= G.TOL)
+    )
+        return;
+    if (radial && G.dist(a, p) <= G.TOL) return;
     if (![...a, ...b, ...p].every(Number.isFinite) || G.dist(a, b) <= G.TOL) return;
     const label = native ? native.override : value(1);
     const textPosition = native && point(11);
@@ -135,7 +151,18 @@ export function linearDimensionFromDxf(tags, value) {
         textGap,
         decimals,
         trimZeros,
-        dim: flag === 33 ? 'aligned' : rotation === 90 ? 'vertical' : 'horizontal',
+        ...(angular && { center }),
+        dim: angular
+            ? 'angular'
+            : flag === 35
+              ? 'diameter'
+              : flag === 36
+                ? 'radius'
+                : flag === 33
+                  ? 'aligned'
+                  : rotation === 90
+                    ? 'vertical'
+                    : 'horizontal',
         ...(label && label !== '<>' ? { override: label } : {}),
         ...(native
             ? {
@@ -171,7 +198,9 @@ export function dimensionLabel(entity, measured) {
     const nominal =
         source.numeric_override && Number.isFinite(Number(entity.override)) && entity.override
             ? Number(entity.override)
-            : measured * (Number(source.dimlfac) || 1);
+            : source.automatic === false && Number(source.nominal) > 0
+              ? Number(source.nominal)
+              : measured * (Number(source.dimlfac) || 1);
     const { decimals, trimZeros } = dimensionStyleValues(entity);
     const symbol = symbols(source.symbol);
     const fit = source.show_fit !== false && source.fit ? ' ' + source.fit : '';
@@ -202,7 +231,7 @@ export function dimensionLabel(entity, measured) {
     const before = (wrap ? '(' : '') + symbols(source.before ?? source.prefix);
     const after = [
         format === 'limits' ? fit.trim() : '',
-        symbols(source.unit),
+        body.endsWith('\u00b0') && source.unit === '\u00b0' ? '' : symbols(source.unit),
         symbols(source.after ?? source.suffix_text ?? (source.unit ? '' : source.suffix)),
     ]
         .filter(Boolean)
@@ -223,7 +252,78 @@ export function dimensionLabel(entity, measured) {
     };
 }
 
+function curvedParts(entity) {
+    const { add, sub, mul, dist, unit } = G;
+    const { a, b, p, dim } = entity;
+    const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
+        dimensionStyleValues(entity);
+    function arrow(tip, direction) {
+        const base = add(tip, mul(direction, arrowSize));
+        const half = mul([-direction[1], direction[0]], arrowWidth / 2);
+        return [tip, add(base, half), sub(base, half)];
+    }
+    const lines = [],
+        arrows = [];
+    let position, measured, arc;
+    if (dim === 'angular') {
+        const center = entity.center;
+        const radius = dist(center, p);
+        const first = unit(sub(a, center)),
+            second = unit(sub(b, center));
+        const sweep = G.mod(Math.atan2(G.cross(first, second), G.dot(first, second)), G.TAU);
+        measured = G.degrees(sweep);
+        const start = Math.atan2(first[1], first[0]);
+        position = p;
+        arc = { center, radius, start, sweep };
+        for (const [point, ray, sign] of [
+            [a, first, 1],
+            [b, second, -1],
+        ]) {
+            const tip = add(center, mul(ray, radius));
+            const side = radius >= dist(point, center) ? 1 : -1;
+            const line = [add(point, mul(ray, side * extensionOffset)), add(tip, mul(ray, side * extensionOvershoot))];
+            if (dist(line[0], line[1]) > G.TOL) lines.push(line);
+            arrows.push(arrow(tip, mul([-ray[1], ray[0]], sign)));
+        }
+    } else {
+        const diameter = dim === 'diameter';
+        const direction = unit(sub(b, a));
+        const outside = dist(p, a) > dist(b, a);
+        measured = dist(a, b) * (diameter ? 2 : 1);
+        position = diameter ? sub(a, sub(b, a)) : a;
+        lines.push([position, b]);
+        if (outside) lines.push([b, p]);
+        arrows.push(arrow(b, mul(direction, outside && !diameter ? 1 : -1)));
+        if (diameter) arrows.push(arrow(position, direction));
+    }
+    const label = dimensionLabel(entity, measured);
+    const direction = unit(sub(p, arc?.center ?? a));
+    const offset = arc ? direction : [-direction[1], direction[0]];
+    const clearance = height / 2 + textGap + Math.abs(offset[0]) * height * label.text.length * 0.32;
+    const midpoint = entity.textPosition ?? add(p, mul(offset, clearance));
+    return {
+        position,
+        midpoint,
+        measured,
+        rotation: 0,
+        lines,
+        arrows,
+        arc,
+        text: {
+            kind: 'text',
+            gostFont: entity.annotation?.gostFont,
+            p: midpoint,
+            ...label,
+            height,
+            angle: entity.textAngle ?? 0,
+            align: 'center',
+            attachment: 5,
+        },
+    };
+}
+
 export function dimensionParts(entity) {
+    if (['radius', 'diameter', 'angular'].includes(entity.dim)) return curvedParts(entity);
     const { add, sub, mul, dot } = G;
     const { a, b, p, dim } = entity;
     const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
@@ -258,6 +358,7 @@ export function dimensionParts(entity) {
         arrows: [arrow(a1, 1), arrow(b1, -1)],
         text: {
             kind: 'text',
+            gostFont: entity.annotation?.gostFont,
             p: entity.textPosition ?? add(mul(add(a1, b1), 0.5), mul(normal, textGap * textSide)),
             ...dimensionLabel(entity, Math.abs(measured)),
             height,

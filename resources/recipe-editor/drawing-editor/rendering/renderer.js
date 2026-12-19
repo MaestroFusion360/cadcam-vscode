@@ -1,4 +1,4 @@
-import { strokeRun } from './fonts.js';
+import { drawInscription, strokeRun } from './fonts.js';
 // @ts-check
 /** @import { DrawingStore, EntityGeometry, NativeView, Viewport } from '../types.js' */
 
@@ -11,6 +11,10 @@ import { leaderDrawing } from '../document/leader-shape.js';
 import { rotate } from '../../js/core/math.js';
 
 const { add, mul, mod, TAU } = G;
+
+// MiniCAD app/ui/theme.py and app/ui/rendering/selection.py.
+const textSelection = '#00ff66';
+const selection = '#ffffff';
 
 // Draws the document, native references, command previews and canvas overlays.
 // It never mutates editor state: every input arrives through the render call.
@@ -85,6 +89,30 @@ export function createRenderer({
         context.save();
         context.translate(...screen(entity.p));
         context.rotate(-(entity.angle || 0));
+        if (entity.gostFont && entity.stack) {
+            context.fillStyle = context.strokeStyle;
+            if (entity.attachment !== 5) context.translate(0, (-entity.height * viewport.zoom) / 2);
+            drawInscription(context, entity, entity.gostFont, entity.height * viewport.zoom, 'center');
+            context.restore();
+            return;
+        }
+        if (entity.italic) context.transform(1, 0, -0.22, 1, 0, 0);
+        if (entity.bold) context.lineWidth *= 1.8;
+        if (entity.underline) {
+            const size = entity.height * viewport.zoom;
+            context.font = size + 'px Arial';
+            const align = entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0;
+            context.beginPath();
+            lines.forEach((line, index) => {
+                const width =
+                    gostText({ ...entity, text: line })?.width * viewport.zoom || context.measureText(line).width;
+                const x = offset * viewport.zoom - align * width;
+                const y = size * ((entity.top ? 1 : 0) + 0.15 + index * 1.25);
+                context.moveTo(x, y);
+                context.lineTo(x + width, y);
+            });
+            context.stroke();
+        }
         const runs = entity.gostFont && lines.map((text) => gostText({ ...entity, text }));
         if (runs && runs.every(Boolean)) {
             const align = entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0;
@@ -98,7 +126,7 @@ export function createRenderer({
             context.restore();
             return;
         }
-        context.font = `${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
+        context.font = `${entity.bold ? 'bold ' : ''}${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
         context.fillStyle = context.strokeStyle;
         context.textAlign = entity.align || 'left';
         context.textBaseline = entity.top ? 'top' : entity.attachment === 5 ? 'middle' : 'alphabetic';
@@ -134,13 +162,12 @@ export function createRenderer({
 
     function draw(entity, highlight = false, ghost = false) {
         context.save();
-        context.strokeStyle = ghost
-            ? '#4ed9fe'
-            : highlight
-              ? '#64b5ff'
-              : store.document.layers[entity.layer]?.color || '#ddd';
+        const layerColor = store.document.layers[entity.layer]?.color;
+        const normal = !layerColor || layerColor === '#e4e6eb' ? '#ffffff' : layerColor;
+        const selected = entity.kind === 'text' ? textSelection : selection;
+        context.strokeStyle = ghost ? '#8bc5dd' : highlight ? selected : normal;
         context.fillStyle = context.strokeStyle;
-        context.lineWidth = highlight ? 2 : 1.15;
+        context.lineWidth = highlight && entity.kind !== 'text' ? 2.65 : 1.15;
         if (ghost) context.setLineDash([6, 4]);
         if (entity.vertices) {
             context.beginPath();
@@ -165,7 +192,17 @@ export function createRenderer({
         else if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
             parts.lines.forEach((line) => strokeLine(...line));
+            if (parts.arc) {
+                const { center, radius, start, sweep } = parts.arc;
+                context.beginPath();
+                context.arc(...screen(center), radius * viewport.zoom, -start, -start - sweep, true);
+                context.stroke();
+            }
             parts.arrows.forEach(fillTriangle);
+            if (highlight) {
+                context.strokeStyle = context.fillStyle = textSelection;
+                context.lineWidth = 1.15;
+            }
             textDraw(parts.text);
         } else if (entity.kind === 'leader') {
             const { lines, head, headStyle, text } = leaderDrawing(entity);
@@ -182,6 +219,10 @@ export function createRenderer({
                     strokeLine(tip, right);
                     if (headStyle === 'closed') strokeLine(left, right);
                 }
+            }
+            if (highlight) {
+                context.strokeStyle = context.fillStyle = textSelection;
+                context.lineWidth = 1.15;
             }
             textDraw(text);
         } else if (entity.kind === 'hatch') {
@@ -218,7 +259,7 @@ export function createRenderer({
                 : entity.p
                   ? [entity.p]
                   : entity.points || [];
-            context.fillStyle = '#64b5ff';
+            context.fillStyle = selected;
             for (const point of points) {
                 const [x, y] = screen(point);
                 context.fillRect(x - 3, y - 3, 6, 6);
@@ -230,33 +271,38 @@ export function createRenderer({
     function grid() {
         let step = getGridStep();
         if (!(step > 0 && Number.isFinite(step))) step = getDefaultGridStep();
-        let display = step;
-        while (display * viewport.zoom < 14) display *= 2;
-        while (display * viewport.zoom > 100) display /= 2;
-        context.strokeStyle = '#282d35';
+        let spacing = step * viewport.zoom;
+        if (!(spacing > 0 && Number.isFinite(spacing))) return;
+        while (spacing < 8) spacing *= 10;
         context.lineWidth = 1;
-        context.beginPath();
-        for (let x = mod(viewport.ox, display * viewport.zoom); x < viewport.width; x += display * viewport.zoom) {
-            context.moveTo(x, 0);
-            context.lineTo(x, viewport.height);
+        // Anchor every fifth line to the drawing origin, including after a pan.
+        for (const major of [false, true]) {
+            context.strokeStyle = major ? '#414141' : '#303030';
+            context.beginPath();
+            const interval = major ? spacing * 5 : spacing;
+            for (let x = mod(viewport.ox, interval); x < viewport.width; x += interval) {
+                const px = Math.floor(x) + 0.5;
+                context.moveTo(px, 0);
+                context.lineTo(px, viewport.height);
+            }
+            for (let y = mod(viewport.oy, interval); y < viewport.height; y += interval) {
+                const py = Math.floor(y) + 0.5;
+                context.moveTo(0, py);
+                context.lineTo(viewport.width, py);
+            }
+            context.stroke();
         }
-        for (let y = mod(viewport.oy, display * viewport.zoom); y < viewport.height; y += display * viewport.zoom) {
-            context.moveTo(0, y);
-            context.lineTo(viewport.width, y);
-        }
-        context.stroke();
     }
 
     function drawAxes() {
         const [x, y] = screen([0, 0]);
         context.save();
-        context.strokeStyle = '#523d3d';
-        context.lineWidth = 1;
+        context.strokeStyle = '#737373';
+        context.lineWidth = 1.4;
         context.beginPath();
         context.moveTo(0, y);
         context.lineTo(viewport.width, y);
         context.stroke();
-        context.strokeStyle = '#365443';
         context.beginPath();
         context.moveTo(x, 0);
         context.lineTo(x, viewport.height);
@@ -348,7 +394,7 @@ export function createRenderer({
         });
         context.clearRect(0, 0, viewport.width, viewport.height);
         if (!drawn) {
-            context.fillStyle = '#171b22';
+            context.fillStyle = '#181a1d';
             context.fillRect(0, 0, viewport.width, viewport.height);
         }
         if (getGridVisible()) {

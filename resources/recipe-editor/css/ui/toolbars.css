@@ -29,7 +29,7 @@
 .toolGrid button.active,
 .toolGrid button[aria-pressed='true'] {
     border-color: var(--recipe-accent);
-    background: var(--recipe-active);
+    background: var(--recipe-checked);
 }
 
 .toolGrid button.active:hover:not(:disabled),

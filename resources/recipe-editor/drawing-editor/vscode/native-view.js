@@ -30,7 +30,7 @@ export function createNativeDrawingView(host, onReady) {
                 if (!renderer) {
                     /** @type {typeof import("../native/recipe-drawing.mjs")} */
                     const { createRecipeDrawing } = await import(adapter);
-                    renderer = await createRecipeDrawing(host, engine, { background: 0x171b22 });
+                    renderer = await createRecipeDrawing(host, engine, { background: 0x181a1d });
                 }
                 const bytes = new TextEncoder().encode(originalDxfText(drawing.source)).buffer;
                 const view = await renderer.open(bytes);
@@ -82,7 +82,8 @@ export function createNativeDrawingView(host, onReady) {
             // Keep text on the editable canvas. It applies the TEXT entity's
             // width factor and group-51 oblique angle, matching the text dialog
             // and MiniCAD; the native layer only draws the surrounding geometry.
-            if (entity.kind === 'text') continue;
+            // Use the editable overlay for MiniCAD's selection colors and line widths.
+            if (entity.kind === 'text' || selected.has(entity.id)) continue;
             const handle = handles.get(entity.id);
             if (
                 !rendered.has(handle) ||
@@ -92,7 +93,6 @@ export function createNativeDrawingView(host, onReady) {
                 continue;
             native.add(handle);
             drawn.add(entity.id);
-            if (selected.has(entity.id)) selection.add(handle);
         }
         const { width, height, ox, oy, zoom } = viewport;
         renderer.sync(

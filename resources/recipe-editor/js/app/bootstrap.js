@@ -4,7 +4,9 @@ import { bindFocusTooltips } from '../ui/focus-tooltips.js';
 
 const start = {
     drawing: async () => {
+        const { defaultDrawingFont } = await import('../../drawing-editor/geometry/font-programs.js');
         const { loadFonts } = await import('../../drawing-editor/rendering/fonts.js');
+        if (defaultDrawingFont()) await loadFonts(defaultDrawingFont());
         const { startDrawingEditor } = await import('../../drawing-editor/vscode/editor-adapter.js');
         /** @type {import('../core/messages.js').DrawingBridge} */
         const bridge = createWebviewBridge();

@@ -9,7 +9,7 @@
     overflow-y: auto;
     border: 1px solid var(--recipe-border);
     border-radius: var(--recipe-radius-large);
-    background: var(--recipe-status-bg);
+    background: var(--recipe-canvas);
 }
 
 .layer {
@@ -33,10 +33,11 @@
 .layer.layerActive {
     border-left-color: var(--recipe-accent);
     background: var(--recipe-selected);
+    border-radius: 0;
 }
 
 .layer.layerActive:hover {
-    background: #36546b;
+    background: var(--recipe-active-hover);
 }
 
 .layer input[type='color'] {
