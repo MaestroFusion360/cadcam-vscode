@@ -1,0 +1,9 @@
+{
+    "extends": "./tsconfig.recipe-editor.json",
+    "compilerOptions": { "noUncheckedIndexedAccess": true },
+    "include": [
+        "resources/recipe-editor/drawing-editor/document/**/*.js",
+        "resources/recipe-editor/drawing-editor/geometry/**/*.js",
+        "resources/recipe-editor/drawing-editor/io/**/*.js"
+    ]
+}

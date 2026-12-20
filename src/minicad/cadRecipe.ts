@@ -303,7 +303,7 @@ async function actionFields(ui: RecipePrompts, op: string, drawing?: DrawingInfo
                 pattern: await pick(
                     ui,
                     'Hatch pattern',
-                    HATCH_PATTERNS.map((value) => ({ value, label: value })),
+                    HATCH_PATTERNS.map((value) => ({ value, label: t(value) })),
                 ),
                 scale: await number(ui, 'Hatch scale', positive),
                 angle: await number(ui, 'Hatch angle (degrees)'),

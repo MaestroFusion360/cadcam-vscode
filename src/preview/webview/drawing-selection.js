@@ -1,6 +1,6 @@
 /**
- * @typedef {{ x: number, y: number }} SelectionPoint
- * @typedef {{ handle: string, segment?: number, x: number, y: number }} SelectionPick
+ * @typedef {import('../../../types/protocol/preview.js').PreviewSelectionPoint} SelectionPoint
+ * @typedef {import('../../../types/protocol/preview.js').PreviewSelectionPick} SelectionPick
  * @typedef {{ id: string, handle: string, segment?: number, x: number, y: number }} SelectionHit
  * @typedef {{
  *   allowed?: Set<string>,
@@ -8,16 +8,7 @@
  *   editable?: boolean,
  *   types?: readonly string[],
  * }} SelectionPickOptions
- * @typedef {{
- *   mode: 'points' | 'entities',
- *   title?: string,
- *   count?: number,
- *   min?: number,
- *   groups?: string[][],
- *   edges?: boolean,
- *   editable?: boolean,
- *   types?: readonly string[],
- * }} SelectionOptions
+ * @typedef {Partial<import('../../../types/protocol/preview.js').PreviewSelectionOptions> & Pick<import('../../../types/protocol/preview.js').PreviewSelectionOptions,'mode'>} SelectionOptions
  * @typedef {{ id: number } & SelectionOptions} SelectionRequest
  * @typedef {{
  *   pick(screen: SelectionPoint, options?: SelectionPickOptions): unknown,

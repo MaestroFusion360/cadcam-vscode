@@ -91,7 +91,10 @@ export function createSceneBridge({
                 element(id).hidden = false;
             restored = draftStore.restoreDraft();
             if (restored) model.setSelection(state.selected, [...state.selection]);
-            else state.savedSnapshot = documentSnapshot(state);
+            else {
+                state.savedSnapshot = documentSnapshot(state);
+                draftStore.scheduleDocument();
+            }
         }
         bindEvents();
         view.renderAll();
@@ -140,7 +143,7 @@ export function createSceneBridge({
         view.renderAll();
         view.refreshDirty();
         threeView.sync3d(true);
-        draftStore.persistDraft();
+        draftStore.scheduleDocument();
         const errors = Array.isArray(data.errors) ? data.errors : [];
         if (state.fileRequest) state.fileRequest.refreshAfter = !errors.length;
         status(errors.length ? errors.join('\n') : L('Recipe loaded.'), errors.length ? 'error' : 'ok');
@@ -382,7 +385,7 @@ export function createSceneBridge({
                 if (data.id !== undefined && state.fileRequest?.id !== data.id) break;
                 state.savedSnapshot = data.snapshot;
                 view.refreshDirty();
-                draftStore.persistDraft();
+                draftStore.scheduleDocument();
                 status(template('Saved JSON to {0}', data.path), 'ok');
                 break;
         }

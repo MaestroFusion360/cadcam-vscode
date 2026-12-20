@@ -1,32 +1,13 @@
 import type * as vscode from 'vscode';
 import { t } from '../localization';
 import { isSelectionPick, isSelectionPoint, type PreviewSelectionMessage } from './previewMessages';
-export interface PreviewSelectionPoint {
-    x: number;
-    y: number;
-}
-
-export interface PreviewSelectionPick extends PreviewSelectionPoint {
-    handle: string;
-    segment?: number;
-}
-
-export interface PreviewSelection {
-    points: PreviewSelectionPoint[];
-    picks: PreviewSelectionPick[];
-    release(): void;
-}
-
-export interface PreviewSelectionOptions {
-    mode: 'points' | 'entities';
-    title: string;
-    count: number;
-    min?: number;
-    groups?: string[][];
-    edges?: boolean;
-    editable?: boolean;
-    types?: readonly string[];
-}
+import type { PreviewSelection, PreviewSelectionOptions } from '../../types/protocol/preview';
+export type {
+    PreviewSelection,
+    PreviewSelectionOptions,
+    PreviewSelectionPoint,
+    PreviewSelectionPick,
+} from '../../types/protocol/preview';
 
 interface PendingSelection {
     id: number;

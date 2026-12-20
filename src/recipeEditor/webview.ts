@@ -17,6 +17,10 @@ export function recipeWebviewPanels(): readonly vscode.WebviewPanel[] {
     return [...activeRecipeWebviews];
 }
 
+function escapeText(text: string) {
+    return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+}
+
 function render(template: string, slots: Slots) {
     return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
         if (!Object.hasOwn(slots, name)) throw new Error(`Missing recipe editor layout slot: ${name}`);
@@ -59,6 +63,7 @@ export async function createRecipeWebview<Message extends { type: string } = { t
         slots.status = render(slots.status, { commandBar: inspect ? render(slots.commandBar, slots) : '' });
     } else {
         const inspection = {
+            loading: escapeText(t('Loading…')),
             inspectionTabs: inspect ? slots.inspectionTabs : '',
             parameterAttributes: inspect
                 ? 'role="tabpanel" aria-labelledby="tab-button-params"'
@@ -108,7 +113,7 @@ export async function createRecipeWebview<Message extends { type: string } = { t
         tools: slots.tools.replaceAll('{{iconRoot}}', iconRoot),
         stage: slots.stage.replaceAll('{{iconRoot}}', iconRoot),
         iconRoot,
-        title: options.editor === 'drawing' ? 'MiniCAD JS' : 'Build 3D Model',
+        title: escapeText(title),
         editor: options.editor,
         drawingFonts: options.editor === 'drawing' ? await drawingFontUrls(panel.webview, fonts) : '',
         csp,

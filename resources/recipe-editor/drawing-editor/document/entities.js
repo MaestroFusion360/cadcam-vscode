@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 
 /** @typedef {import('../../types.js').Point2} Point2 */
 /** @typedef {import('../../types.js').PointMap} PointMap */
@@ -22,6 +23,12 @@ import { leaderDrawing } from './leader-shape.js';
 
 const { add, sub, mul, mod, radians, dist, TAU } = G;
 
+/** @param {Point2[]} points @returns {Extract<Shape,{kind:'spline'}>} */
+export function splineEntity(points) {
+    if (points.length < 4) throw Error(L('Invalid document'));
+    return { kind: 'spline', points: /** @type {[Point2,Point2,Point2,Point2,...Point2[]]} */ (points) };
+}
+
 // Text metrics belong to the drawing surface, so the surface supplies the
 // measurement primitive instead of the entity model reaching for a canvas.
 /**
@@ -43,7 +50,10 @@ export function createEntityGeometry({ measureLine }) {
     function contourEntity(contourValue, kind = 'polyline') {
         return {
             kind,
-            vertices: contourValue.vertices.map(([x, y, bulge]) => [x, y, bulge]),
+            // G.Contour validates the vertex count in its constructor.
+            vertices: /** @type {ContourShape['vertices']} */ (
+                contourValue.vertices.map(([x, y, bulge]) => [x, y, bulge])
+            ),
             closed: contourValue.closed,
         };
     }
@@ -106,7 +116,7 @@ export function createEntityGeometry({ measureLine }) {
                 ),
             );
         if (type === 'ELLIPSE') return { kind: 'ellipse', center: args[0], major: args[1], ratio: args[2] };
-        if (type === 'SPLINE') return { kind: 'spline', points: args[0] };
+        if (type === 'SPLINE') return splineEntity(args[0]);
         throw Error(template('Unsupported entity {0}', type));
     }
 
@@ -156,20 +166,22 @@ export function createEntityGeometry({ measureLine }) {
             index <= k ? 0 : index >= n + 1 ? 1 : (index - k) / (n + 1 - k),
         );
         return (/** @type {number} */ t) => {
-            if (t === 1) return points[n];
+            if (t === 1) return required(points[n]);
             let j = k;
-            while (j < n && t >= knots[j + 1]) j += 1;
+            while (j < n && t >= required(knots[j + 1])) j += 1;
             /** @type {Point2[]} */
             const values = Array.from({ length: k + 1 }, (_, r) => {
-                const point = points[j - k + r];
+                const point = required(points[j - k + r]);
                 return [point[0], point[1]];
             });
             for (let r = 1; r <= k; r += 1)
                 for (let q = k; q >= r; q -= 1) {
-                    const weight = (t - knots[j - k + q]) / (knots[j + 1 + q - r] - knots[j - k + q]);
-                    values[q] = add(mul(values[q - 1], 1 - weight), mul(values[q], weight));
+                    const weight =
+                        (t - required(knots[j - k + q])) /
+                        (required(knots[j + 1 + q - r]) - required(knots[j - k + q]));
+                    values[q] = add(mul(required(values[q - 1]), 1 - weight), mul(required(values[q]), weight));
                 }
-            return values[k];
+            return required(values[k]);
         };
     }
 
@@ -247,6 +259,7 @@ export function createEntityGeometry({ measureLine }) {
 
     /**
      * @param {Shape | DrawingReference} entity
+     * @returns {Bounds2}
      */
     function bounds(entity) {
         if ('vertices' in entity && entity.vertices) return contour(entity).bounds();
@@ -296,11 +309,14 @@ export function createEntityGeometry({ measureLine }) {
     function pointIn(points, point) {
         let inside = false;
         for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-            const a = points[i];
-            const b = points[j];
+            const a = required(points[i]);
+            const b = required(points[j]);
             if (
-                a[1] > point[1] !== b[1] > point[1] &&
-                point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0]
+                required(a[1]) > required(point[1]) !== required(b[1]) > required(point[1]) &&
+                required(point[0]) <
+                    ((required(b[0]) - required(a[0])) * (required(point[1]) - required(a[1]))) /
+                        (required(b[1]) - required(a[1])) +
+                        required(a[0])
             )
                 inside = !inside;
         }
@@ -319,7 +335,9 @@ export function createEntityGeometry({ measureLine }) {
             let shapeSegments = segments(entity);
             if (!shapeSegments.length && !onlySegments) {
                 shapeSegments = outlines(entity)
-                    .flatMap((points) => points.slice(1).map((end, index) => new G.Segment(points[index], end)))
+                    .flatMap((points) =>
+                        points.slice(1).map((end, index) => new G.Segment(required(points[index]), end)),
+                    )
                     .filter((segment) => dist(segment.start, segment.end) > 1e-8);
                 if (
                     entity.kind === 'hatch' &&
@@ -353,20 +371,24 @@ export function createEntityGeometry({ measureLine }) {
 
     /**
      * @param {Shape} entity
-     * @param {readonly number[]} box
+     * @param {import("../../types.js").Bounds2} box
      */
     function rectIntersects(entity, box) {
         const extent = bounds(entity);
         if (extent[2] < box[0] || extent[0] > box[2] || extent[3] < box[1] || extent[1] > box[3]) return false;
         /** @param {readonly number[]} point */
-        const inside = (point) => point[0] >= box[0] && point[0] <= box[2] && point[1] >= box[1] && point[1] <= box[3];
+        const inside = (point) =>
+            required(point[0]) >= box[0] &&
+            required(point[0]) <= box[2] &&
+            required(point[1]) >= box[1] &&
+            required(point[1]) <= box[3];
         const corners = [
             [box[0], box[1]],
             [box[2], box[1]],
             [box[2], box[3]],
             [box[0], box[3]],
         ];
-        const edges = corners.map((corner, index) => new G.Segment(corner, corners[(index + 1) % 4]));
+        const edges = corners.map((corner, index) => new G.Segment(corner, required(corners[(index + 1) % 4])));
         if (entity.vertices)
             return (
                 entity.vertices.some((vertex) => inside(vertex)) ||
@@ -379,7 +401,7 @@ export function createEntityGeometry({ measureLine }) {
                     .slice(1)
                     .some((point, index) =>
                         edges.some((edge) =>
-                            G.line_intersection(points[index], point, edge.start, edge.end, { finite: true }),
+                            G.line_intersection(required(points[index]), point, edge.start, edge.end, { finite: true }),
                         ),
                     ),
         );
@@ -393,17 +415,17 @@ export function createEntityGeometry({ measureLine }) {
      */
     function transform(entity, map, scale = 1, mirrored = false, theta = 0) {
         const result = clone(entity);
-        if (result.vertices)
-            result.vertices = result.vertices.map((vertex) => [
-                ...map(vertex.slice(0, 2)),
-                vertex[2] * (mirrored ? -1 : 1),
-            ]);
+        result.vertices?.forEach((vertex, index, vertices) => {
+            vertices[index] = [...map(vertex.slice(0, 2)), vertex[2] * (mirrored ? -1 : 1)];
+        });
         if (result.kind === 'ellipse') {
             const tip = add(result.center, result.major);
             result.center = map(result.center);
             result.major = sub(map(tip), result.center);
         }
-        if (result.points) result.points = result.points.map(map);
+        result.points?.forEach((point, index, points) => {
+            points[index] = map(point);
+        });
         if (result.p) result.p = map(result.p);
         if (result.a) result.a = map(result.a);
         if (result.b) result.b = map(result.b);
@@ -413,7 +435,10 @@ export function createEntityGeometry({ measureLine }) {
             const direction = sub(map(add(position, rotate([1, 0], result.textAngle || 0))), result.textPosition);
             result.textAngle = vectorAngle(direction);
         }
-        if (result.loops) result.loops = result.loops.map((loop) => transform(loop, map, scale, mirrored, theta));
+        if (result.loops)
+            result.loops.forEach((loop, index, loops) => {
+                loops[index] = transform(loop, map, scale, mirrored, theta);
+            });
         if (result.height) result.height *= scale;
         if (result.spacing) result.spacing *= scale;
         if (result.arrowLength) result.arrowLength *= scale;

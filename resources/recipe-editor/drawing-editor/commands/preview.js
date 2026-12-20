@@ -53,8 +53,15 @@ export function createPreviewPainter({
                             session.points.length === 1 ? add(mouse, [measurements.mmToModel(20), 0]) : mouse,
                         ));
                 if (!points) return;
+                const [anchor, elbow, end, ...rest] = points;
+                if (!anchor || !elbow || !end) return;
                 /** @type {import('../types.js').LeaderShape} */
-                const leader = { ...measurements.leaderSizes(), kind: 'leader', points, text: 'A' };
+                const leader = {
+                    ...measurements.leaderSizes(),
+                    kind: 'leader',
+                    points: [anchor, elbow, end, ...rest],
+                    text: 'A',
+                };
                 if (session.textDraft)
                     Object.assign(leader, {
                         text: element('text-content').value,

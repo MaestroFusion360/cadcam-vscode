@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { leaderParts } from '../geometry/leader.js';
 import { toUnit } from '../../js/core/math.js';
@@ -15,13 +16,13 @@ export function leaderDrawing(entity) {
         const end = entity.points.at(-1);
         if (!end) throw Error(L('Invalid document'));
         return {
-            lines: entity.points.slice(1).map((end, index) => [entity.points[index], end]),
+            lines: entity.points.slice(1).map((end, index) => [required(entity.points[index]), end]),
             head: [],
             text: { p: end, height: entity.height, text: entity.text, angle: entity.angle || 0 },
         };
     }
     const { lines, head, shelfEnd } = leaderParts(entity.points, entity.arrowLength, entity.arrowWidth);
-    const [elbow] = lines[1];
+    const [elbow] = required(lines[1]);
     const direction = toUnit(sub(shelfEnd, elbow), L('Points must be distinct'));
     const normal = direction[0] < 0 ? [direction[1], -direction[0]] : [-direction[1], direction[0]];
     return {

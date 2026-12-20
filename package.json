@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -47,7 +47,7 @@
   },
   "scripts": {
     "build": "npm run package",
-    "check": "npm run lint && npm run format:check && npm run compile",
+    "check": "npm run lint && npm run format:check && node scripts/check-drawing.cjs && npm run compile",
     "compile": "npm run typecheck:webview && tsc -p . && node scripts/prepare-preview.cjs",
     "typecheck:webview": "tsc -p resources/recipe-editor/tsconfig.json && tsc -p tsconfig.preview-webview.json",
     "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
@@ -254,7 +254,7 @@
       {
         "command": "cadcam.analyzeEditor",
         "category": "%command.category%",
-        "title": "%tool.editor.name%"
+        "title": "%command.analyzeEditor.title%"
       },
       {
         "command": "cadcam.analyzeGCode",
@@ -506,49 +506,25 @@
           "description": "%setting.fontsPath%"
         },
         "cadcam.minicad.cliPath": {
-          "type": ["string", "object"],
-          "properties": {
-            "path": { "type": "string", "minLength": 1 },
-            "args": { "type": "array", "items": { "type": "string" } },
-            "cwd": { "type": "string" }
-          },
-          "required": ["path"],
+          "type": "string",
           "scope": "resource",
           "default": "",
           "description": "%setting.minicad.cliPath%"
         },
         "cadcam.minicad.guiPath": {
-          "type": ["string", "object"],
-          "properties": {
-            "path": { "type": "string", "minLength": 1 },
-            "args": { "type": "array", "items": { "type": "string" } },
-            "cwd": { "type": "string" }
-          },
-          "required": ["path"],
+          "type": "string",
           "scope": "resource",
           "default": "",
           "description": "%setting.minicad.guiPath%"
         },
         "cadcam.egp.cliPath": {
-          "type": ["string", "object"],
-          "properties": {
-            "path": { "type": "string", "minLength": 1 },
-            "args": { "type": "array", "items": { "type": "string" } },
-            "cwd": { "type": "string" }
-          },
-          "required": ["path"],
+          "type": "string",
           "scope": "resource",
           "default": "",
           "description": "%setting.egp.cliPath%"
         },
         "cadcam.egp.guiPath": {
-          "type": ["string", "object"],
-          "properties": {
-            "path": { "type": "string", "minLength": 1 },
-            "args": { "type": "array", "items": { "type": "string" } },
-            "cwd": { "type": "string" }
-          },
-          "required": ["path"],
+          "type": "string",
           "scope": "resource",
           "default": "",
           "description": "%setting.egp.guiPath%"

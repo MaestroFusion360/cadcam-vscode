@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 // Port of the line/arc face construction in MiniCAD app/core/geometry/regions.py.
 import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
@@ -22,13 +23,13 @@ function splitBoundaries(segments) {
         ]).bounds();
         return [minX, minY, maxX, maxY];
     });
-    const spatial = new Snapping.SpatialIndex(boxes.keys(), (index) => boxes[index]);
+    const spatial = new Snapping.SpatialIndex(boxes.keys(), (index) => required(boxes[index]));
     segments.forEach((first, i) => {
-        const [x0, y0, x1, y1] = boxes[i];
+        const [x0, y0, x1, y1] = required(boxes[i]);
         const eps = G.JOIN_TOL;
         for (const j of spatial.query([x0 - eps, y0 - eps, x1 + eps, y1 + eps])) {
             if (j >= i) continue;
-            const second = segments[j];
+            const second = required(segments[j]);
             const points = [
                 ...G.segment_intersections(first, second),
                 first.start,
@@ -38,10 +39,10 @@ function splitBoundaries(segments) {
             ];
             for (const index of [i, j]) {
                 for (const point of points) {
-                    const segment = segments[index];
+                    const segment = required(segments[index]);
                     const t = G.segment_parameter(segment, point);
                     if (t >= -1e-9 && t <= 1 + 1e-9 && G.dist(G.segment_point(segment, t), point) <= eps)
-                        parameters[index].add(Math.max(0, Math.min(1, t)));
+                        required(parameters[index]).add(Math.max(0, Math.min(1, t)));
                 }
             }
         }
@@ -52,10 +53,10 @@ function splitBoundaries(segments) {
     /** @type {Edge[]} */
     const edges = [];
     segments.forEach((segment, index) => {
-        const values = [...parameters[index]].sort((a, b) => a - b);
+        const values = [...required(parameters[index])].sort((a, b) => a - b);
         for (let i = 1; i < values.length; i += 1) {
-            if (values[i] - values[i - 1] <= 1e-6) continue;
-            const part = G.segment_slice(segment, values[i - 1], values[i]);
+            if (required(values[i]) - required(values[i - 1]) <= 1e-6) continue;
+            const part = G.segment_slice(segment, required(values[i - 1]), required(values[i]));
             const start = nodes.node(part.start);
             const end = nodes.node(part.end);
             if (start === end) continue;
@@ -110,7 +111,7 @@ function boundedFaces(segments) {
     for (const siblings of around.values()) {
         siblings.sort((a, b) => a.angle - b.angle);
         siblings.forEach(({ index }, position) => {
-            previous[index] = siblings[(position - 1 + siblings.length) % siblings.length].index;
+            previous[index] = required(siblings[(position - 1 + siblings.length) % siblings.length]).index;
         });
     }
     /** @type {Set<number>} */
@@ -123,9 +124,9 @@ function boundedFaces(segments) {
         const vertices = [];
         while (!visited.has(current)) {
             visited.add(current);
-            const segment = directed[current];
+            const segment = required(directed[current]);
             vertices.push([...segment.start, segment.bulge]);
-            current = previous[current ^ 1];
+            current = required(previous[current ^ 1]);
         }
         if (current !== initial || vertices.length < 2) continue;
         const face = new G.Contour(vertices, true);
@@ -139,7 +140,8 @@ function boundedFaces(segments) {
  * @param {readonly number[]} point
  */
 function containsPoint(contour, point) {
-    const [x, y] = point;
+    const x = required(point[0]),
+        y = required(point[1]);
     let winding = 0;
     for (const segment of contour.segments()) {
         if (Math.abs(segment.bulge) <= 1e-12) {
@@ -179,11 +181,11 @@ export function hatchRegion(segments, point) {
         (face) =>
             face !== outer &&
             !containsPoint(face, point) &&
-            containsPoint(outer, face.vertices[0]) &&
+            containsPoint(outer, required(face.vertices[0])) &&
             !face.vertices.some((a) => outer.vertices.some((b) => G.dist(a.slice(0, 2), b.slice(0, 2)) <= G.JOIN_TOL)),
     );
     const holes = children.filter(
-        (face) => !children.some((other) => other !== face && containsPoint(other, face.vertices[0])),
+        (face) => !children.some((other) => other !== face && containsPoint(other, required(face.vertices[0]))),
     );
     return [outer, ...holes];
 }

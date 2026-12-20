@@ -50,23 +50,12 @@ export interface DimensionStyle {
     tolerance?: DimensionTolerance;
 }
 
-interface ShapeFields extends Partial<DimensionStyle> {
-    vertices?: Vertex[];
-    closed?: boolean;
-    p?: Point2;
-    a?: Point2;
-    b?: Point2;
-    points?: Point2[];
-    center?: Point2;
-    major?: Point2;
-    ratio?: number;
-    text?: string;
+interface ShapeBase {
     angle?: number;
-    width?: number;
-    align?: string;
-    attachment?: number;
-    top?: boolean;
-    rawText?: string;
+}
+interface Lettering extends ShapeBase {
+    text: string;
+    height: number;
     bold?: boolean;
     italic?: boolean;
     underline?: boolean;
@@ -74,43 +63,61 @@ interface ShapeFields extends Partial<DimensionStyle> {
     textStyle?: string;
     widthFactor?: number;
     oblique?: number;
-    arrowLength?: number;
-    headStyle?: string;
-    dim?: string;
-    textPosition?: Point2;
-    textAngle?: number;
-    loops?: ContourShape[];
-    spacing?: number;
-    solid?: boolean;
+}
+export type ContourKind = 'line' | 'arc' | 'circle' | 'polyline' | 'rectangle';
+export interface ContourShape extends ShapeBase {
+    kind: ContourKind;
+    vertices: [Vertex, Vertex, ...Vertex[]];
+    closed: boolean;
+}
+export interface TextShape extends Lettering {
+    kind: 'text';
+    p: Point2;
+    width?: number;
+    align?: string;
+    attachment?: number;
+    top?: boolean;
+    rawText?: string;
     stack?: { top: string; bottom: string; scale: number; end: string };
 }
-
-export type ContourKind = 'line' | 'arc' | 'circle' | 'polyline' | 'rectangle';
-export type ContourShape = ShapeFields & {
-    kind: ContourKind;
-    vertices: Vertex[];
-    closed: boolean;
-};
-export type TextShape = ShapeFields & { kind: 'text'; p: Point2; height: number; text: string };
-export type LeaderShape = ShapeFields & { kind: 'leader'; points: Point2[]; height: number; text: string };
-export type DimensionKind = 'horizontal' | 'vertical' | 'aligned' | 'radius' | 'diameter' | 'angular';
-export type DimensionShape = ShapeFields & {
-    kind: 'dimension';
-    a: Point2;
-    b: Point2;
-    p: Point2;
-} & ({ dim: 'horizontal' | 'vertical' | 'aligned' | 'radius' | 'diameter' } | { dim: 'angular'; center: Point2 });
-export type Shape = ShapeFields &
-    (
-        | ContourShape
-        | TextShape
-        | LeaderShape
-        | { kind: 'point'; p: Point2 }
-        | { kind: 'ellipse'; center: Point2; major: Point2; ratio: number }
-        | { kind: 'spline'; points: Point2[] }
-        | DimensionShape
-        | { kind: 'hatch'; loops: ContourShape[] }
+export type LeaderShape = Lettering & { kind: 'leader'; headStyle?: string; arrowWidth?: number } & (
+        | { arrowLength?: undefined; points: [Point2, Point2, ...Point2[]] }
+        | { arrowLength: number; points: [Point2, Point2, Point2, ...Point2[]] }
     );
+export type DimensionKind = 'horizontal' | 'vertical' | 'aligned' | 'radius' | 'diameter' | 'angular';
+export type DimensionShape = ShapeBase &
+    Omit<DimensionStyle, 'height'> & {
+        kind: 'dimension';
+        height?: number;
+        a: Point2;
+        b: Point2;
+        p: Point2;
+        textPosition?: Point2;
+        textAngle?: number;
+    } & ({ dim: Exclude<DimensionKind, 'angular'> } | { dim: 'angular'; center: Point2 });
+export type ClosedContour = ContourShape & { closed: true };
+export interface HatchShape extends ShapeBase {
+    kind: 'hatch';
+    loops: [ClosedContour, ...ClosedContour[]];
+    spacing?: number;
+    solid?: boolean;
+}
+// Shared geometry code probes optional properties. Forbid fields belonging
+// exclusively to a different variant, while preserving discriminant narrowing.
+type Keys<T> = T extends object ? keyof T : never;
+type Exclusive<T, K extends PropertyKey = Keys<T>> = T extends object
+    ? T & { [P in Exclude<K, keyof T>]?: never }
+    : never;
+export type Shape = Exclusive<
+    | ContourShape
+    | TextShape
+    | LeaderShape
+    | DimensionShape
+    | HatchShape
+    | (ShapeBase & { kind: 'point'; p: Point2 })
+    | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
+    | (ShapeBase & { kind: 'spline'; points: [Point2, Point2, Point2, Point2, ...Point2[]] })
+>;
 export type DrawingEntity = Shape & { id: number; layer: string };
 export interface DrawingView {
     zoom: number;
@@ -148,9 +155,15 @@ export interface DrawingEditorState {
 }
 export type TextAppearance = { bold: boolean; italic: boolean; underline: boolean };
 export type TextStyleKey = keyof TextAppearance;
-export type TextDraft =
+export type TextDraft = Exclusive<
     | (Partial<Omit<TextShape, 'kind'>> & { kind: 'text'; id?: number; boxHeight?: number })
-    | (Partial<Omit<LeaderShape, 'kind'>> & { kind: 'leader'; id?: number; boxHeight?: number; points: Point2[] });
+    | (Partial<Omit<LeaderShape, 'kind' | 'points'>> & {
+          kind: 'leader';
+          id?: number;
+          boxHeight?: number;
+          points: Point2[];
+      })
+>;
 
 export interface DrawingDocument {
     units?: number;

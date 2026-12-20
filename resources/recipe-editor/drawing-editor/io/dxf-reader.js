@@ -1,4 +1,7 @@
 // @ts-check
+import { splineEntity } from '../document/entities.js';
+import { required } from '../document/required.js';
+import { closedLoops } from '../document/closed-loops.js';
 /** @import { EntityGeometry } from '../types.js' */
 import { hasStrokeFont } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
@@ -84,7 +87,8 @@ export function createDxfReader({ entities }) {
              * @returns {Point2}
              */
             const project = (value) => add(point(10), rotate(mul(add(origin, value), scale), radians(num(50))));
-            const points = [native.anchor, native.elbow, native.shelf_end].map(project);
+            /** @type {[Point2,Point2,Point2]} */
+            const points = [project(native.anchor), project(native.elbow), project(native.shelf_end)];
             const arrowLength = Number(native.arrow_length ?? leaderDefaults.arrowLength) * scale;
             const arrowWidth = Number(native.arrow_width ?? leaderDefaults.arrowWidth) * scale;
             if (!points.flat().every(Number.isFinite)) return;
@@ -107,8 +111,8 @@ export function createDxfReader({ entities }) {
             const vertices = [];
             for (const [code, value] of tags) {
                 if (code === 10) vertices.push([Number(value), 0, 0]);
-                if (code === 20 && vertices.length) vertices[vertices.length - 1][1] = Number(value);
-                if (code === 42 && vertices.length) vertices[vertices.length - 1][2] = Number(value);
+                if (code === 20 && vertices.length) required(vertices[vertices.length - 1])[1] = Number(value);
+                if (code === 42 && vertices.length) required(vertices[vertices.length - 1])[2] = Number(value);
             }
             entity = contourEntity(new G.Contour(vertices, !!(num(70) & 1)));
         } else if (type === 'POINT') entity = { kind: 'point', p: point(10) };
@@ -119,7 +123,7 @@ export function createDxfReader({ entities }) {
             const points = [];
             for (const [code, value] of tags) {
                 if (code === 10) points.push([Number(value), 0]);
-                if (code === 20 && points.length) points[points.length - 1][1] = Number(value);
+                if (code === 20 && points.length) required(points[points.length - 1])[1] = Number(value);
             }
             const knots = tags.filter((tag) => tag[0] === 40).map((tag) => Number(tag[1]));
             const n = points.length - 1;
@@ -129,9 +133,9 @@ export function createDxfReader({ entities }) {
             );
             if (
                 knots.length === expected.length &&
-                knots.every((value, index) => Math.abs(value - expected[index]) < 1e-8)
+                knots.every((value, index) => Math.abs(value - required(expected[index])) < 1e-8)
             )
-                entity = { kind: 'spline', points };
+                entity = splineEntity(points);
         } else if (type === 'TEXT' || type === 'MTEXT') {
             const rawText = tags
                 .filter(([code]) => code === 3 || code === 1)
@@ -145,7 +149,9 @@ export function createDxfReader({ entities }) {
             const style = textStyle.toUpperCase();
             const definition = textStyles.get(style);
             const fontParts = (definition?.font || style).split(/[\\/]/);
-            const font = fontParts[fontParts.length - 1].toUpperCase().replace(/\.SHX$/, '');
+            const font = required(fontParts[fontParts.length - 1])
+                .toUpperCase()
+                .replace(/\.SHX$/, '');
             const gost = /^GOST_[AB]U$/.test(font) || /\.LFF$/.test(font) || hasStrokeFont(font);
             entity = {
                 ...(gost
@@ -172,24 +178,24 @@ export function createDxfReader({ entities }) {
             const loops = [];
             let valid = true;
             for (let index = 0; index < tags.length; index += 1) {
-                if (tags[index][0] !== 92) continue;
-                if (!(Number(tags[index][1]) & 2)) {
+                if (required(tags[index])[0] !== 92) continue;
+                if (!(Number(required(tags[index])[1]) & 2)) {
                     valid = false;
                     break;
                 }
-                while (index < tags.length && tags[index][0] !== 93) index += 1;
+                while (index < tags.length && required(tags[index])[0] !== 93) index += 1;
                 const count = Number(tags[index]?.[1]);
                 /** @type {Vertex[]} */
                 const vertices = [];
                 for (
                     let position = index + 1;
-                    position < tags.length && tags[position][0] !== 97 && tags[position][0] !== 92;
+                    position < tags.length && required(tags[position])[0] !== 97 && required(tags[position])[0] !== 92;
                     position += 1
                 ) {
-                    const [code, value] = tags[position];
+                    const [code, value] = required(tags[position]);
                     if (code === 10) vertices.push([Number(value), 0, 0]);
-                    if (code === 20 && vertices.length) vertices[vertices.length - 1][1] = Number(value);
-                    if (code === 42 && vertices.length) vertices[vertices.length - 1][2] = Number(value);
+                    if (code === 20 && vertices.length) required(vertices[vertices.length - 1])[1] = Number(value);
+                    if (code === 42 && vertices.length) required(vertices[vertices.length - 1])[2] = Number(value);
                 }
                 if (vertices.length !== count) {
                     valid = false;
@@ -200,7 +206,7 @@ export function createDxfReader({ entities }) {
             if (valid && loops.length)
                 entity = {
                     kind: 'hatch',
-                    loops,
+                    loops: closedLoops(loops),
                     spacing: Math.hypot(num(45), num(46)) || 3,
                     angle: radians(num(53, num(52, 45))),
                     solid: !!num(70),
@@ -256,7 +262,7 @@ export function createDxfReader({ entities }) {
          * @param {readonly number[]} point
          * @returns {Point2}
          */
-        const noTransform = (point) => [point[0], point[1]];
+        const noTransform = (point) => [required(point[0]), required(point[1])];
         const limit = 100000;
         let remaining = limit;
         const exhausted = Symbol('Reference expansion limit');
@@ -308,7 +314,13 @@ export function createDxfReader({ entities }) {
                             project(
                                 add(
                                     insertion,
-                                    rotate(add([(x - block.base[0]) * sx, (y - block.base[1]) * sy], offset), rotation),
+                                    rotate(
+                                        add(
+                                            [(required(x) - block.base[0]) * sx, (required(y) - block.base[1]) * sy],
+                                            offset,
+                                        ),
+                                        rotation,
+                                    ),
                                 ),
                             );
                         for (const child of block.entities) trace(child, position, layer, visited);

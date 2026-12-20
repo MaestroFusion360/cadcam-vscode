@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 /** @import { DrawingStore, DxfReader, DxfWriter, EntityGeometry, NativeView, Viewport } from '../types.js' */
 
 /** @typedef {import('../types.js').RetainedEntity} RetainedEntity */
@@ -172,6 +173,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
     function load(value, drawing) {
         const document = validate(value);
         const previous = store.imported;
+        const { zoom, ox, oy } = viewport;
         try {
             store.load(document, drawing, () => {
                 nativeView.open(drawing);
@@ -181,6 +183,8 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             });
         } catch (error) {
             nativeView.open(previous);
+            viewport.setView({ zoom, ox, oy });
+            refresh();
             throw error;
         }
     }
@@ -222,7 +226,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             } else {
                 retained.push({ layer, type: record.type });
                 const reference = reader.referenceDrawing(source, record);
-                if (reference?.incomplete) retained[retained.length - 1].incomplete = true;
+                if (reference?.incomplete) required(retained[retained.length - 1]).incomplete = true;
                 if (reference && (reference.paths.length || reference.texts.length)) references.push(reference);
             }
         }

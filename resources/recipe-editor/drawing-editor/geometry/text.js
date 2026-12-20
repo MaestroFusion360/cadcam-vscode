@@ -1,8 +1,8 @@
 // @ts-check
 // The box origin is its upper left corner in drawing coordinates.
 /**
- * @param {readonly number[]} first
- * @param {readonly number[]} second
+ * @param {readonly [number, number]} first
+ * @param {readonly [number, number]} second
  * @returns {{p: import("../../types.js").Point2, width: number, boxHeight: number}}
  */
 export function textArea([x1, y1], [x2, y2]) {

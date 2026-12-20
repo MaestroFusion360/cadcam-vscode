@@ -39,10 +39,19 @@ function describe(app: App, name: string, definition: CommandDefinition) {
         id: `${app}.${name}`,
         app,
         subcommand: name.split('.'),
-        description: definition.description,
-        arguments: definition.arguments.map((argument) => catalogs[app].arguments[argument]),
+        description: t(definition.description),
+        arguments: definition.arguments.map((key) => {
+            const argument = catalogs[app].arguments[key];
+            return argument.description ? { ...argument, description: t(argument.description) } : argument;
+        }),
         exclusive: definition.exclusive,
     };
+}
+
+// Keep English search terms usable when the displayed catalog is localized.
+export function englishNativeDescription(id: string) {
+    const [app, ...parts] = id.split('.');
+    if (app === 'minicad' || app === 'egp') return catalogs[app].commands[parts.join('.')]?.description;
 }
 
 export function nativeCommand(id: string) {
@@ -64,7 +73,7 @@ export function listNativeCommands(app: App, subcommand: string[] = []) {
             version: catalog.version,
             commands: Object.entries(catalog.commands).map(([name, definition]) => ({
                 id: `${app}.${name}`,
-                description: definition.description,
+                description: t(definition.description),
             })),
         };
     }

@@ -138,6 +138,7 @@ export function bindCanvas({
             } else {
                 const first = viewport.world(drag.start);
                 const second = viewport.world(position);
+                /** @type {import("../../types.js").Bounds2} */
                 const box = [
                     Math.min(first[0], second[0]),
                     Math.min(first[1], second[1]),

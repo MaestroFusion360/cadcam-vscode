@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 
 /** @typedef {import('../types.js').DrawingDocument} DrawingDocument */
 /** @typedef {import('../types.js').DrawingEntity} DrawingEntity */
@@ -169,7 +170,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
      */
     function put(entity, layer) {
         if (!Object.hasOwn(document.layers, layer)) throw Error(L('Invalid layer'));
-        if (document.layers[layer].locked) throw Error(L('Layer is locked'));
+        if (required(document.layers[layer]).locked) throw Error(L('Layer is locked'));
         if (!Number.isSafeInteger(nextId)) throw Error(L('Invalid document'));
         const created = { ...JSON.parse(snapshotOf(entity)), id: nextId, layer };
         nextId += 1;
@@ -304,6 +305,9 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
     }
 
     return {
+        get revision() {
+            return currentSnapshot;
+        },
         get document() {
             return document;
         },

@@ -56,7 +56,7 @@ export function previewHtml(
     data-filename="${escape(path.parse(document.uri.fsPath).name)}" data-source-name="${escape(path.basename(document.uri.fsPath))}" data-can-open="${canOpen}" data-drawing-archive="${drawingArchive}"
     data-refresh="${label('Refresh')}" data-retry="${label('Retry')}" data-open-source="${label('Open Source')}"
     data-source-error="${label('Could not read the source file.')}" data-export-error="${label('Could not export the preview: {0}')}"
-    data-view-cube="${label('View cube')}"
+    data-rapid="${label('Rapid')}" data-view-cube="${label('View cube')}"
     data-kinematics-unavailable="${label('EGP kinematics profiles are unavailable. Refresh to retry.')}"
     data-loading="${label('Loading preview…')}" data-error="${label('Could not display the preview.')}"
     data-empty="${label('EGP reported no movement to display.')}" data-partial="${label('EGP returned an incomplete trajectory.')}"

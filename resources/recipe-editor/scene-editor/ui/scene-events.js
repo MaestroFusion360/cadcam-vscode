@@ -117,6 +117,10 @@ export function bindSceneEvents({
         if (event.target === element('confirm')) dialogs.closeConfirm(false);
     });
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pagehide', () => {
+        history.flushEdit(false);
+        persistDraft();
+    });
     window.addEventListener('beforeunload', () => {
         history.flushEdit(false);
         persistDraft();

@@ -52,6 +52,12 @@ export interface SceneEditorResult {
 }
 
 const labelKeys = [
+    'Topology selection',
+    'Choose an earlier operation on the same body.',
+    'Array source',
+    'Entire body',
+    'Pivot mode',
+    'Top radius',
     'Choose a body',
     'Select operation',
     'Expand operations',

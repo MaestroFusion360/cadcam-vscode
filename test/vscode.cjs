@@ -330,8 +330,7 @@ async function checkRecipeEditorStateRestoration(extension, root) {
         assert.equal(state.view.history.nextId, beforeReload.history.nextId);
         await waitForRecipeState(
             debug,
-            (value) =>
-                value?.draft?.dirty === true && value?.draft?.history?.undo === value?.view?.history?.undo?.length,
+            (value) => value?.draft?.dirty === true && value?.view?.history?.redo?.length > 0,
         );
         const originalSaveDialog = vscode.window.showSaveDialog;
         const saveDialog = Promise.withResolvers();
@@ -433,12 +432,9 @@ exports.run = async function () {
         'cadcam.minicad.cliPath',
         'cadcam.minicad.guiPath',
     ]);
-    // Launcher fields accept either a path string or a launcher object, as documented in README.
+    // A union with object replaces the Settings text box with an Edit in settings.json link.
     for (const [key, schema] of applicationSettings) {
-        assert.ok(
-            Array.isArray(schema.type) ? schema.type.includes('string') : schema.type === 'string',
-            `${key} must accept a path string`,
-        );
+        assert.equal(schema.type, 'string', `${key} must have a text box in Settings`);
     }
     const config = vscode.workspace.getConfiguration('cadcam', folder);
     const target = vscode.ConfigurationTarget.Workspace;

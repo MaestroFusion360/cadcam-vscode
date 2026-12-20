@@ -34,7 +34,7 @@ export function strokeRun(context, run, zoom, pen, baseline) {
 // The same lines and stacked deviations are used by the dialog and drawing.
 /**
  * @param {CanvasRenderingContext2D} ctx
- * @param {{ text?: string, stack?: Partial<NonNullable<import('../types.js').ShapeFields['stack']>> }} label
+ * @param {{ text?: string, stack?: Partial<NonNullable<import('../types.js').TextShape['stack']>> }} label
  * @param {string | undefined} font
  * @param {number} height
  */

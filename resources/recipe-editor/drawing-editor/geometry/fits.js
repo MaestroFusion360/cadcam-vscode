@@ -1,5 +1,5 @@
 // MiniCAD app/resources/standards/fits.json and app/core/fits.py.
-const table = {
+export const table = {
     standard: 'GOST 25346-2013 / GOST 25347-2013',
     tables: '25346 table 1; 25347 tables 6, 20, 21, 22, 23; 25347 table 26',
     source: 'https://meganorm.ru/Data/569/56937.pdf',
@@ -8,7 +8,7 @@ const table = {
     deviation_units: 'um',
     interval: 'lower exclusive, upper inclusive',
     schema_version: 2,
-    grade_range: [5, 14],
+    grade_range: /** @type {const} */ ([5, 14]),
     calculated_zones: ['H', 'h', 'JS', 'js'],
     tabulated_fields: ['g6', 'f7', 'p6'],
     size_steps_mm: [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500],
@@ -51,7 +51,8 @@ export function lookupFit(mm, field) {
     if (!(mm > 0) || step < 0 || !fields.includes(field)) return;
     const zone = field.replace(/\d+$/, '');
     const grade = Number(field.slice(zone.length));
-    const width = table.it_um[step][grade - first];
+    const width = table.it_um[step]?.[grade - first];
+    if (width === undefined) return;
     let lower = 0;
     if (zone === 'h') lower = -width;
     else if (zone === 'JS' || zone === 'js') lower = -width / 2;
@@ -65,7 +66,9 @@ export function lookupFit(mm, field) {
                     ? table.fundamental_um.p
                     : undefined;
         if (!boundary) return;
-        lower = boundary.values[step] - (boundary.boundary === 'upper' ? width : 0);
+        const deviation = boundary.values[step];
+        if (deviation === undefined) return;
+        lower = deviation - (boundary.boundary === 'upper' ? width : 0);
     }
     return { upper: (lower + width) / 1000, lower: lower / 1000 };
 }

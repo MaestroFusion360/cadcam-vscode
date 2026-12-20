@@ -1,7 +1,7 @@
 declare function acquireVsCodeApi(): {
     getState(): Record<string, unknown> | undefined;
     setState(value: Record<string, unknown>): void;
-    postMessage(message: { type: string; [key: string]: unknown }): void;
+    postMessage(message: import('../protocol/preview.js').PreviewWebviewRequest): void;
 };
 type PreviewElement<Id extends string> = Id extends 'language' | 'kinematics' | 'arcType' | 'plane'
     ? HTMLSelectElement

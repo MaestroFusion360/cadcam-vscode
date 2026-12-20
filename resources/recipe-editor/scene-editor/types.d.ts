@@ -96,6 +96,7 @@ export interface SceneCamera {
 }
 
 export interface SceneDraft {
+    viewKey?: string;
     version: 1;
     mode: 'scene';
     source: '';

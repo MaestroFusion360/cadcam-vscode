@@ -173,7 +173,7 @@ function updateTracePosition() {
     const fields = [...xyz, ...values].map((value) =>
         Number.isFinite(value) ? traceNumber.format(Math.abs(value) < 0.0005 ? 0 : value) : '',
     );
-    if (rapid) fields[6] = 'Rapid';
+    if (rapid) fields[6] = document.body.dataset.rapid ?? 'Rapid';
     for (const [index, field] of traceFields.entries()) {
         const value = fields[index] ?? '';
         if (field.value !== value) field.value = value;
@@ -673,7 +673,7 @@ viewport.addEventListener('pointerdown', (event) => {
 viewport.addEventListener('click', (event) => {
     if (!language || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 4) return;
     const line = viewer && 'pick' in viewer ? viewer.pick(event) : undefined;
-    if (line) {
+    if (typeof line === 'number' && line) {
         lastRevealedLine = undefined;
         focusLine(line);
         api.postMessage({ type: 'pickLine', id: current, line });

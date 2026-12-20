@@ -1,8 +1,4 @@
-import type {
-    DrawingRequest,
-    RecipeLifecycleRequest,
-    SceneRequest,
-} from '../../resources/recipe-editor/js/core/requests';
+import type { DrawingRequest, RecipeLifecycleRequest, SceneRequest } from '../../types/protocol/requests';
 import { record } from '../model';
 
 export function recipeLifecycleRequest(value: unknown): value is RecipeLifecycleRequest {
@@ -43,15 +39,20 @@ export function drawingRequest(value: unknown): value is DrawingRequest<Document
 // Detailed geometry and picking validation happens inside the corresponding command.
 export function sceneRequest(value: unknown): value is SceneRequest<DocumentFields, unknown> {
     if (!record(value)) return false;
-    if (value.type === 'ready' || value.type === 'cancel') return recipeLifecycleRequest(value);
-    if (value.type === 'save')
-        return (
-            (value.id === undefined ||
-                (typeof value.id === 'number' && Number.isSafeInteger(value.id) && value.id > 0)) &&
-            (value.base === undefined || typeof value.base === 'string') &&
-            (value.document === undefined || record(value.document))
-        );
-    if (typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id <= 0) return false;
+    const validId = typeof value.id === 'number' && Number.isSafeInteger(value.id) && value.id > 0;
+    switch (value.type) {
+        case 'ready':
+        case 'cancel':
+            return recipeLifecycleRequest(value);
+        case 'save':
+            return (
+                (value.id === undefined || validId) &&
+                (value.base === undefined || typeof value.base === 'string') &&
+                (value.document === undefined || record(value.document))
+            );
+        default:
+            if (!validId) return false;
+    }
     switch (value.type) {
         case 'open':
         case 'import-model':

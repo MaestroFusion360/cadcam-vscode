@@ -8,19 +8,15 @@
         "allowJs": true,
         "checkJs": true,
         "resolveJsonModule": true,
-        "strict": false,
-        "strictNullChecks": true,
-        "noImplicitAny": true,
+        "strict": true,
+        "strictPropertyInitialization": true,
         "alwaysStrict": true,
-        "noImplicitThis": true,
-        "strictFunctionTypes": true,
-        "strictBindCallApply": true,
-        "strictBuiltinIteratorReturn": true,
         "noEmit": true,
         "useUnknownInCatchVariables": true,
         "forceConsistentCasingInFileNames": true
     },
     "include": [
+        "types/shape.check.ts",
         "resources/recipe-editor/**/*.js",
         "resources/recipe-editor/**/*.mjs",
         "resources/recipe-editor/**/*.d.ts"

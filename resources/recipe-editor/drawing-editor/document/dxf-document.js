@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 
 /** @typedef {import('../types.js').DxfTag} DxfTag */
 /** @typedef {import('../types.js').DxfRecord} DxfRecord */
@@ -22,9 +23,9 @@ export function dxfTags(text) {
     /** @type {DxfTag[]} */
     const tags = [];
     for (let i = 0; i < lines.length; i += 2) {
-        const code = lines[i].trim();
+        const code = required(lines[i]).trim();
         if (!/^\d+$/.test(code)) throw Error(L('Invalid DXF group code.'));
-        tags.push([Number(code), lines[i + 1]]);
+        tags.push([Number(code), required(lines[i + 1])]);
     }
     return tags;
 }
@@ -47,7 +48,7 @@ const isTag = ([key, value], code, word) => key === code && String(value).trim()
  */
 function section(tags, name) {
     const marker = tags.findIndex(
-        (tag, index) => isTag(tag, 0, 'SECTION') && tags[index + 1] && isTag(tags[index + 1], 2, name),
+        (tag, index) => isTag(tag, 0, 'SECTION') && tags[index + 1] && isTag(required(tags[index + 1]), 2, name),
     );
     if (marker < 0) return undefined;
     const start = marker + 2;
@@ -64,13 +65,13 @@ function section(tags, name) {
 function records(tags, { start, end }) {
     const list = [];
     for (let index = start; index < end;) {
-        if (tags[index][0] !== 0) {
+        if (required(tags[index])[0] !== 0) {
             index += 1;
             continue;
         }
         let next = index + 1;
-        while (next < end && tags[next][0] !== 0) next += 1;
-        list.push({ start: index, end: next, type: tags[index][1].trim(), tags: tags.slice(index, next) });
+        while (next < end && required(tags[next])[0] !== 0) next += 1;
+        list.push({ start: index, end: next, type: required(tags[index])[1].trim(), tags: tags.slice(index, next) });
         index = next;
     }
     return list;
@@ -84,7 +85,8 @@ export function readDxfDocument(text) {
     const header = section(tags, 'HEADER');
     const variables = header ? tags.slice(header.start, header.end) : [];
     const unitIndex = variables.findIndex((tag) => isTag(tag, 9, '$INSUNITS'));
-    const units = unitIndex >= 0 && variables[unitIndex + 1]?.[0] === 70 ? Number(variables[unitIndex + 1][1]) : 4;
+    const units =
+        unitIndex >= 0 && variables[unitIndex + 1]?.[0] === 70 ? Number(required(variables[unitIndex + 1])[1]) : 4;
     const entitiesSection = section(tags, 'ENTITIES');
     if (!entitiesSection) throw Error(L('No DXF entities section.'));
     const entities = records(tags, entitiesSection).map((record, index) => ({ ...record, id: index + 1 }));
@@ -97,7 +99,11 @@ export function readDxfDocument(text) {
         const start = tables.findIndex((item) => item.type === 'TABLE' && tagValue(item.tags, 2)?.trim() === name);
         const end = tables.findIndex((item, index) => index > start && item.type === 'ENDTAB');
         if (start >= 0 && end >= 0)
-            return { header: tables[start], entries: tables.slice(start + 1, end), end: tables[end].start };
+            return {
+                header: required(tables[start]),
+                entries: tables.slice(start + 1, end),
+                end: required(tables[end]).start,
+            };
     };
     const blocksSection = section(tags, 'BLOCKS');
     /** @type {Map<string, DxfBlock>} */
@@ -217,7 +223,7 @@ function replaceDimensionLabel(original, generated) {
             const key = ([code, value]) => code === 1070 && Number(value) === option;
             const replacement = generated.findIndex((tag, index) => index > generatedStyle && key(tag));
             const existing = tags.findIndex((tag, index) => index > styleStart && index < styleEnd && key(tag));
-            if (existing >= 0) tags[existing + 1] = generated[replacement + 1];
+            if (existing >= 0) tags[existing + 1] = required(generated[replacement + 1]);
             else {
                 tags.splice(styleEnd, 0, ...generated.slice(replacement, replacement + 2));
                 styleEnd += 2;
@@ -234,7 +240,7 @@ function serialize(tags) {
     let text = tags.map(([code, value]) => `${code}\n${value}\n`).join('');
     const version = tags.findIndex((tag) => isTag(tag, 9, '$ACADVER'));
     // The extension stages UTF-8. Legacy DXF stores Unicode through DXF escapes.
-    if (version < 0 || String(tags[version + 1][1]).trim() < 'AC1021') {
+    if (version < 0 || String(required(tags[version + 1])[1]).trim() < 'AC1021') {
         text = text.replace(
             /[\u0080-\uffff]/g,
             (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`,
@@ -312,7 +318,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         if (generated.blockTable) {
             const original = record && before.get(record.id);
             const sameDimension = dimensionLabelOnly(original, entity);
-            const candidate = generated.entities[0];
+            const candidate = required(generated.entities[0]);
             const originalName = record ? tagValue(record.tags, 2)?.trim().toUpperCase() : undefined;
             const originalBlock = sameDimension && originalName ? source.blocks.get(originalName) : undefined;
             const prefix = candidate.type === 'DIMENSION' ? '*D' : 'MC_MACRO_LEADER_';
@@ -320,7 +326,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             do name = prefix + ++blockIndex;
             while (blockNames.has(name));
             blockNames.add(name);
-            const [blockRecord] = generated.blockTable.entries;
+            const blockRecord = required(generated.blockTable.entries[0]);
             const owner = nextHandle();
             setTag(blockRecord.tags, 5, owner, 0);
             setTag(blockRecord.tags, 2, name, 100);
@@ -342,7 +348,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
                             (type !== 'INSERT' || !tagValue(tags, 2)?.trim().startsWith('MC_SYMBOL_INLINE_')),
                     )
                     .map((item) => ({ ...item, tags: [...item.tags] }));
-                members = [members[0], ...content, label, members[members.length - 1]];
+                members = [required(members[0]), ...content, label, required(members[members.length - 1])];
                 candidate.tags = replaceDimensionLabel(record.tags, candidate.tags);
             }
             for (const block of members) {
@@ -463,7 +469,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     }
     if (addedAppId) {
         const owner = tagValue(appidTable?.header.tags ?? [], 5) ?? nextHandle();
-        const [entry] = addedAppId.entries;
+        const entry = required(addedAppId.entries[0]);
         setTag(entry.tags, 5, nextHandle(), 0);
         setTag(entry.tags, 330, owner, 5);
         if (appidTable) {
@@ -515,7 +521,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         );
     }
     const seed = tags.findIndex((tag) => isTag(tag, 9, '$HANDSEED'));
-    if (seed >= 0 && tags[seed + 1][0] === 5 && replacements.size) {
+    if (seed >= 0 && required(tags[seed + 1])[0] === 5 && replacements.size) {
         replacements.set(seed + 1, { end: seed + 2, tags: [[5, handle.toString(16).toUpperCase()]] });
     }
     /** @type {OutputDxfTag[]} */
@@ -529,7 +535,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
                 continue;
             }
         }
-        output.push(tags[index]);
+        output.push(required(tags[index]));
     }
     return serialize(output);
 }

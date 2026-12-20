@@ -60,13 +60,24 @@ The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or anot
 For standalone viewing, simply install the extension and open a supported file from the Explorer. To run CAD/CAM or G-code commands, follow these steps:
 
 1. Open a trusted workspace in VS Code.
-2. Install MiniCAD, EGP or both, depending on the commands you need. On Windows, MiniCAD installed with setup is detected automatically. For a portable/source build or EGP, run **CAD/CAM: Configure MiniCAD and EGP** to select a CLI or desktop executable, or enter its path in Settings under `cadcam`. The CLI executables can also be resolved from `PATH`.
-3. Open the Command Palette (`Ctrl+Shift+P`) and type `CAD/CAM:`.
-4. Select a command and follow the prompts to choose input files, parameters and output paths.
+2. Install the applications you need. MiniCAD handles drawings, 3D models and CAM. Easy G-Code Plot (EGP) handles NC analysis, export and simulation.
+3. Open **Extensions** (`Ctrl+Shift+X`), find **CAD/CAM Tools**, then choose **⚙ → Extension Settings**. Select **User** to reuse the paths across projects or **Workspace** for this project only.
+4. Paste the full path, including the executable name, into each relevant field. The table shows the Windows file names. Leave out surrounding quotes even if the path contains spaces.
+
+   | Application | CLI Path | GUI Path |
+   | --- | --- | --- |
+   | MiniCAD | `minicad_cli.exe` | `MiniCAD.exe` |
+   | EGP | `easy_gcode_plot_cli.exe` | `easy_gcode_plot.exe` |
+
+5. Open **CAD/CAM → Commands** in the Activity Bar or search for `CAD/CAM:` in the Command Palette. Select an operation and follow the prompts.
+
+**After a settings reset**, check both scopes. A workspace value can override your user setting. Windows setup installations of MiniCAD are detected automatically. Both CLI programs can also be found on `PATH`. For EGP simulation, set **EGP → GUI Path**. To browse for a file, run **CAD/CAM: Configure MiniCAD and EGP**.
+
+**В русском интерфейсе** откройте **Расширения → Инструменты CAD/CAM → ⚙ → Параметры расширения**. В полях **Cli Path** и **Gui Path** укажите полные пути к файлам из таблицы. Для выбора файла через диалог используйте команду **CAD/CAM: Настроить MiniCAD и EGP**.
 
 File-based commands are also available from the Explorer context menu. A selected file is assigned to the first compatible, unsupplied input field in the preset declaration order; later inputs are prompted separately. Save changes to input files before running a command.
 
-The command palette, settings, dialogs, and built-in presets are available in English and Russian. VS Code selects the language from its display settings.
+VS Code uses its display language for command names, setting descriptions, dialogs and built-in presets. English and Russian are available. Setting keys, CLI flags and recipe identifiers stay the same in both languages.
 
 ## CAD/CAM sidebar
 
@@ -84,6 +95,8 @@ Commands use a compatible file from the active editor or preview as the default 
 
 ### Drawing editor
 
+The drawing and 3D editors keep a temporary draft. During editing, they record document changes at most once per second and track camera changes separately. They save undo history when the panel is hidden or unloaded. Use **Save** to keep a file you can reopen after closing the panel.
+
 **Create Drawing**, **Edit Drawing Geometry**, and **Inspect Drawing** use the internal MiniCAD editor. The editor opens text and binary DXF, DWG and the drawing embedded in a CNC project. Create and edit calculate geometry locally. **Apply** writes a new DXF or CNC file through MiniCAD CLI. Source blocks and dimensions are retained as native entities. The original drawing and its CAM setup stay in the source file. **Inspect Drawing** opens the same canvas with entity properties and can save the local inspection report as JSON.
 
 The **Snap** toolbar under **Annotations** controls drawing snaps. **F9** toggles grid snap. To insert text, choose **Text**, pick two opposite corners and enter the contents in the text editor. Linear dimensions use a 5 mm text height and 1.25 mm filled arrows by default and are saved as DXF dimensions.
@@ -94,7 +107,7 @@ To insert a **Leader**, pick the arrow tip, elbow and shelf end, then enter its 
 
 Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
 
-With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse it until the extension deactivates. A preview computes the scene once for its statistics and all visible bodies. Older CLI builds automatically use the existing commands. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
+With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. Older CLI builds automatically use the existing commands. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
 
 The 3D toolbar opens scene recipes and STEP/STL models, saves scene recipes, and supports multi-selection, copy and paste. Use **Alt+↑** or **Alt+↓** to move the selected body or action in its list.
 
@@ -140,6 +153,7 @@ Analysis, export and raw CLI commands require EGP CLI. **Simulate NC** launches 
 
 | Command | Description |
 | --- | --- |
+| Analyze active NC editor with EGP | Check the open program, including unsaved edits, and compare the results with the previous analysis. |
 | Analyze G-Code | Generate a JSON analysis report. |
 | Export NC | Export an NC program in expanded or full mode. |
 | Export DXF | Export toolpath geometry as DXF. |
@@ -157,6 +171,14 @@ Presets require the applications used by their steps. Opening an existing result
 | Run Preset | Run a sequence of engineering operations. |
 | Open Result | Open a file generated during the current extension session. |
 | Configure MiniCAD and EGP | Select the CLI or desktop executable for either application. |
+| Open Settings | Open the extension settings. |
+| Add Scenario | Create a scenario in the workspace database. |
+| Refresh Scenarios | Reload the list of scenarios. |
+| Edit Scenario | Open the selected scenario in the JSON editor. |
+| Delete Scenario | Remove the selected scenario. |
+| Clear Custom Scenarios | Remove the workspace’s custom scenarios. |
+| Repeat Run | Repeat a recorded run using the current application settings. |
+| Clear Run History | Remove the history entries and keep generated files. |
 
 ## Workflows
 
@@ -188,7 +210,7 @@ Use **CAD/CAM: Open Result** for generated files. DXF, DWG, STEP/STP, STL, PDF a
 
 ## Settings
 
-Search for `cadcam` in VS Code Settings.
+Open [Extension Settings](#getting-started) from the gear menu or search for `@ext:MaestroFusion360.cadcam-vscode` in Settings.
 
 | Setting | Description |
 | --- | --- |
@@ -199,9 +221,12 @@ Search for `cadcam` in VS Code Settings.
 | `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder. |
 | `cadcam.outputDirectory` | Default results directory. An empty setting uses the working directory. |
 | `cadcam.presetsPath` | Legacy preset file for import into the scenario database. Defaults to `.cadcam/presets.json`. |
+| `cadcam.pdf.gostStrokes` | Export GOST lettering as polylines for viewers without SHX fonts. Off by default. Enabling this prevents editing the exported lettering as text. |
 | `cadcam.fontsPath` | Folder with GOST SHX or LibreCAD LFF drawing fonts. Empty uses the extension's bundled `resources/fonts`; relative paths use the workspace folder, and `${workspaceFolder}` is supported. Custom files take precedence over the bundled OpenGost fallback. |
 
-Executable settings accept either a path string or a launcher object with `path` (required), `args` (optional array of strings) and `cwd` (optional working directory). For example, `{"path": "python", "args": ["-m", "app"], "cwd": "${workspaceFolder}/tools"}`. Paths in settings are relative to the workspace folder. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
+In 0.4.4 the four executable paths are text fields. Existing launcher objects in `settings.json` are still read by the extension, but VS Code expects strings and may flag those objects. Keep a copy of any custom `args` and `cwd` before replacing a launcher with an executable path.
+
+Relative executable paths with directory separators are resolved from the workspace folder. A bare executable name uses `PATH`. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
 
 For the standalone `cadcam` CLI, set `CADCAM_MINICAD_LAUNCHER` or `CADCAM_EGP_LAUNCHER` to an executable path or a JSON launcher object. A JSON-encoded path string is also accepted.
 
@@ -213,7 +238,7 @@ Use `#cadcamListTemplates`, `#cadcamGetTemplate`, and `#cadcamExpandTemplate` in
 
 ## Chat
 
-The same commands are available in VS Code Chat in **Agent** mode and require the same MiniCAD or EGP executables as commands run from the Command Palette. Describe the task in natural language, for example "Prepare machining from the attached DXF and produce a FANUC program" or "Create a STEP model from plate.dxf, 10 mm thick". Tool names are not required when the chat agent supports and enables extension tools. The model descriptions guide the agent to the matching workflow; the model still decides which tool to call.
+VS Code Chat in **Agent** mode can run catalog operations and presets with the same MiniCAD and EGP executables used by the extension. Use the VS Code interface to manage settings, scenarios and run history. Describe the task in natural language, for example "Prepare machining from the attached DXF and produce a FANUC program" or "Create a STEP model from plate.dxf, 10 mm thick". Tool names are not required when the chat agent supports and enables extension tools. The model descriptions guide the agent to the matching workflow; the model still decides which tool to call.
 
 For an existing drawing, CAD/CAM Tools exposes a compact workflow: inspect geometry and contour handles, select machining operations, save a confirmed CAM recipe, generate a CNC project, then postprocess. A matching template is optional; a custom recipe can use the inspected handles. For a new part, the agent should search the template library first. The existing confirmation dialogs and workspace restrictions still apply.
 
@@ -239,7 +264,7 @@ GNU General Public License v3.0 only. See [LICENSE](LICENSE) for the full text,
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components, and
 [SOURCE.md](SOURCE.md) for the corresponding source and build instructions.
 
-## EGP editor and simulation in 0.4.1
+## EGP editor and simulation
 
 Use MiniCAD 0.9.38 and EGP 2.9.9 together for cylindrical milling stock.
 

@@ -1,4 +1,5 @@
 // @ts-check
+import { createDraftView } from '../../js/core/draft-view.js';
 /** @import { SceneState } from '../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { documentValue } from '../document/scene-document.js';
@@ -40,17 +41,26 @@ const isCamera = (value) =>
  * @param {typeof import("../document/scene-document.js").setDocument} deps.setDocument
  */
 export function createDraftStore({ state, getState, setState, setDocument }) {
-    function persistDraft() {
+    const views = createDraftView();
+    const getStoredState = () => views.read(getState());
+    let changed = false;
+    /** @type {number | undefined} */
+    let timer;
+    function scheduleView() {
+        timer ??= setTimeout(() => persistDraft(false), 1000);
+    }
+    function scheduleDocument() {
+        changed = true;
+        scheduleView();
+    }
+    function persistDraft(includeHistory = true) {
+        clearTimeout(timer);
+        timer = undefined;
         if (state.loading) return;
         try {
             const view = state.view3d;
-            setState({
-                version: 1,
-                mode: 'scene',
-                source: '',
-                document: documentValue(state),
-                recipeBase: state.recipeBase,
-                savedSnapshot: state.savedSnapshot,
+            /** @type {Partial<import('../types.js').SceneDraft>} */
+            const settings = {
                 selection: [...state.selection],
                 selected: state.selected,
                 sceneList: state.sceneList,
@@ -59,8 +69,6 @@ export function createDraftStore({ state, getState, setState, setDocument }) {
                 showProperties: state.showProperties,
                 primitivePlane: state.primitivePlane,
                 showPrimitivePlanes: state.showPrimitivePlanes,
-                history: [...state.history],
-                future: [...state.future],
                 ...(view && {
                     camera: {
                         position: [view.camera.position.x, view.camera.position.y, view.camera.position.z],
@@ -69,7 +77,22 @@ export function createDraftStore({ state, getState, setState, setDocument }) {
                         halfSpan: view.halfSpan,
                     },
                 }),
+            };
+            if (!includeHistory && !changed) return views.save(settings);
+            const saved = setState({
+                version: 1,
+                mode: 'scene',
+                source: '',
+                viewKey: views.key,
+                document: documentValue(state),
+                recipeBase: state.recipeBase,
+                savedSnapshot: state.savedSnapshot,
+                ...settings,
+                ...(includeHistory && { history: [...state.history], future: [...state.future] }),
             });
+            changed = false;
+            views.clear();
+            if (includeHistory) views.checkpoint(saved);
         } catch {
             // Draft persistence is best effort.
         }
@@ -78,13 +101,15 @@ export function createDraftStore({ state, getState, setState, setDocument }) {
     function restoreDraft() {
         let saved;
         try {
-            saved = getState();
+            saved = views.restore(getState());
         } catch {
             return false;
         }
         if (saved?.version !== 1 || saved.mode !== 'scene' || saved.source !== '') return false;
         if (saved.document?.version !== 1 || !Array.isArray(saved.document.objects)) return false;
         setDocument(state, saved.document);
+        views.resume(saved.viewKey);
+        if (!saved.viewKey) scheduleDocument();
         if (typeof saved.recipeBase === 'string') state.recipeBase = saved.recipeBase;
         if (typeof saved.savedSnapshot === 'string') state.savedSnapshot = saved.savedSnapshot;
         if (saved.sceneList === 'objects' || saved.sceneList === 'actions') state.sceneList = saved.sceneList;
@@ -115,5 +140,5 @@ export function createDraftStore({ state, getState, setState, setDocument }) {
         return true;
     }
 
-    return { getStoredState: getState, persistDraft, restoreDraft };
+    return { getStoredState, scheduleView, scheduleDocument, persistDraft, restoreDraft };
 }

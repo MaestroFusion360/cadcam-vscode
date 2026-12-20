@@ -129,7 +129,10 @@ export function createAnnotationDialogs({
                     (file) => file.toLowerCase().replace(/\.shx$/, '') === wanted.toLowerCase().replace(/\.shx$/, ''),
                 ) || '';
             if (draft.id && wanted && !initialFont) files.push((initialFont = wanted));
-            select.replaceChildren(new Option('Standard (Arial)', ''), ...files.map((file) => new Option(file, file)));
+            select.replaceChildren(
+                new Option(L('Standard (Arial)'), ''),
+                ...files.map((file) => new Option(file, file)),
+            );
             select.value = initialFont;
             selectFont();
         }
@@ -499,7 +502,12 @@ export function createAnnotationDialogs({
                     }
                 } else if (leader) {
                     if (draft.kind !== 'leader') throw Error(L('Leader points are unavailable'));
-                    store.put({ kind: 'leader', points: draft.points, height, text, ...arrow }, getActiveLayer());
+                    const [start, elbow, end, ...rest] = draft.points;
+                    if (!start || !elbow || !end) throw Error(L('Leader points are unavailable'));
+                    store.put(
+                        { kind: 'leader', points: [start, elbow, end, ...rest], height, text, ...arrow },
+                        getActiveLayer(),
+                    );
                 } else {
                     if (!p) throw Error(L('Pick two opposite corners of the text area'));
                     store.put(

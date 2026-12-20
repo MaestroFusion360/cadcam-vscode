@@ -8,7 +8,7 @@ const start = {
         const { loadFonts } = await import('../../drawing-editor/rendering/fonts.js');
         if (defaultDrawingFont()) await loadFonts(defaultDrawingFont());
         const { startDrawingEditor } = await import('../../drawing-editor/vscode/editor-adapter.js');
-        /** @type {import('../core/messages.js').DrawingBridge} */
+        /** @type {import('../../../../types/protocol/recipe.js').DrawingBridge} */
         const bridge = createWebviewBridge();
         // Process load and open-finished in order while fetching only the requested faces.
         let pending = Promise.resolve();
@@ -30,7 +30,7 @@ const start = {
     },
     scene: async () => {
         const { startSceneEditor } = await import('../../scene-editor/app.js');
-        /** @type {import('../core/messages.js').SceneBridge} */
+        /** @type {import('../../../../types/protocol/recipe.js').SceneBridge} */
         const bridge = createWebviewBridge();
         startSceneEditor(bridge);
         bridge.post({ type: 'ready' });

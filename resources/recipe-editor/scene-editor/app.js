@@ -60,15 +60,8 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         setState,
         setDocument,
     });
-    let stateDraftTimer = 0;
-    const scheduleStateDraft = () => {
-        if (stateDraftTimer) return;
-        stateDraftTimer = setTimeout(() => {
-            stateDraftTimer = 0;
-            draftStore.persistDraft();
-        }, 100);
-    };
-    for (const event of ['click', 'change', 'input', 'pointerup', 'wheel', 'keydown'])
+    const scheduleStateDraft = draftStore.scheduleView;
+    for (const event of ['click', 'change', 'input', 'pointerup', 'wheel', 'pointermove', 'keydown'])
         document.addEventListener(event, scheduleStateDraft, { passive: true });
     const nativePreview = createNativePreview({
         state,
@@ -84,7 +77,7 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         state,
         model,
         nativePreview,
-        persistDraft: draftStore.persistDraft,
+        persistDraft: draftStore.scheduleDocument,
         renderAll: () => view.renderAll(),
         renderEditViews: () => view.renderEditViews(),
         refreshDirty: () => view.refreshDirty(),

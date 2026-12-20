@@ -1,4 +1,5 @@
 // @ts-check
+import { closedLoops } from '../document/closed-loops.js';
 /** @import { CommandInputs, CommandSession, DrawingEntity, DrawingHit, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
 /** @typedef {InstanceType<typeof G.Segment>} Segment */
@@ -132,7 +133,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             store.put(
                 {
                     kind: 'hatch',
-                    loops: loops.map((loop) => contourEntity(loop)),
+                    loops: closedLoops(loops.map((loop) => contourEntity(loop))),
                     spacing,
                     angle: radians(inputs.value2()),
                     solid: element('solid').checked,

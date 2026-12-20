@@ -1,3 +1,4 @@
+import { required } from '../document/required.js';
 // LibreCAD stores bulges on the destination vertex. Convert them to short
 // chords for the stroke renderer only. The source LFF and DXF are unchanged.
 /** @typedef {import('../../types.js').Point2} Point2 */
@@ -10,7 +11,7 @@
  */
 function addVertex(path, x, y, bulge) {
     if (path.length && Math.abs(bulge) > 1e-6) {
-        const [u, v] = path[path.length - 1];
+        const [u, v] = required(path[path.length - 1]);
         const k = (1 / bulge - bulge) / 4;
         const cx = (u + x) / 2 - k * (y - v);
         const cy = (v + y) / 2 + k * (x - u);
@@ -111,7 +112,7 @@ export function libreCadFont(data) {
         }
         for (const path of paths) {
             program.push(2);
-            move(path[0][0], path[0][1]);
+            move(required(path[0])[0], required(path[0])[1]);
             program.push(1);
             for (const [x, y] of path) {
                 move(x, y);

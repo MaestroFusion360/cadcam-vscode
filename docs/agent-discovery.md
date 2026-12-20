@@ -1,6 +1,8 @@
-# CAD/CAM agent discovery (0.4.1)
+# CAD/CAM agent discovery
 
 ## What the agent can discover
+
+The catalog includes 33 native MiniCAD commands and 8 native EGP commands. VS Code displays localized descriptions. Use the original command IDs, argument names and option values in requests. Native command searches accept English descriptions even when VS Code displays Russian text.
 
 The extension uses VS Code's `contributes.languageModelTools` API; it does not implement its own chat agent or inject a system message into arbitrary chat sessions. See the [VS Code Language Model Tool API](https://code.visualstudio.com/api/extension-guides/ai/tools) and [contribution point reference](https://code.visualstudio.com/api/references/contribution-points#contributes.languageModelTools).
 
@@ -17,7 +19,7 @@ The manifest (`package.json`, `contributes.languageModelTools`) declares the too
 | `cadcam_inspect_pdf` | `#cadcamInspectPdf` | Optional workspace-relative or absolute `file` and one-based `page`. Defaults to the active PDF and page 1. |
 | `cadcam_convert_pdf_to_dxf` | `#cadcamConvertPdfToDxf` | Required new DXF `output` and confirmed `scale`. Optional `file`, `page`, and `inspectInMiniCAD` (defaults to true). |
 
-All tool IDs match `onLanguageModelTool` activation events. Activation registers the command and template tools, the NC editor analyzer and the PDF inspection tool. The localized `modelDescription` values provide runtime guidance. The template agent prompt is available as optional documentation.
+All tool IDs match `onLanguageModelTool` activation events. Activation registers the command and template tools, the NC editor analyzer and both PDF tools. The localized `modelDescription` values provide runtime guidance. The template agent prompt is available as optional documentation.
 
 PDF inspection reads a single page in a local worker and returns `pageCount` for navigation. It exposes embedded text, positioned labels, paper dimensions, recovered curves and candidate dimensions with their printed labels. A large page can return truncated results or omit dimension matching when the vector drawing exceeds the analysis budget. Use printed dimensions and confirmed drawing scale when creating a CAD recipe. Scans require separate OCR.
 

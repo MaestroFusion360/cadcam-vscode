@@ -165,10 +165,10 @@ function sceneDom() {
         addEventListener: (name, callback) => elementEvents.push([name, callback]),
     };
 
-    return { element };
+    return { element, pagehide: () => elementEvents.filter(([name]) => name === 'pagehide').forEach(([, cb]) => cb()) };
 }
 async function sceneEditor() {
-    const { element } = sceneDom();
+    const { element, pagehide } = sceneDom();
     const { startSceneEditor } = await import('../resources/recipe-editor/scene-editor/app.js');
     const posted = [];
     let savedState;
@@ -198,7 +198,16 @@ async function sceneEditor() {
             cube: '',
         });
     }
-    return { element, receive, posted, saved: () => savedState, init };
+    return {
+        element,
+        receive,
+        posted,
+        checkpoint: () => {
+            pagehide();
+            return savedState;
+        },
+        init,
+    };
 }
 
 test('scene editor initializes, edits the scene, records history and posts file operations', async () => {
@@ -241,7 +250,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     });
     assert.equal($('item-list').children.length, 1);
     assert.equal($('item-count').textContent, '1');
-    assert.equal(editor.saved().document.objects.length, 1);
+    assert.equal(editor.checkpoint().document.objects.length, 1);
 
     const clickItem = (index) => $('item-list').children[index].children[0].children.at(-1).events.click[0]({});
     clickItem(0);
@@ -285,7 +294,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     create.events.click[0]();
     assert.equal($('item-count').textContent, '2');
     assert.equal($('undo').disabled, false);
-    assert.deepEqual(editor.saved().document.objects[1], {
+    assert.deepEqual(editor.checkpoint().document.objects[1], {
         name: 'Body 2',
         primitive: 'box',
         size: [30, 20, -10],
@@ -341,7 +350,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     editor.receive({ type: 'native-preview', id: actionPreview.id, meshes: [], report: { objects: [] } });
     assert.equal($('item-list').children.length, 2);
     assert.equal($('item-list').children[0].children[1].children.length, 1);
-    assert.equal(editor.saved().document.actions.length, 1);
+    assert.equal(editor.checkpoint().document.actions.length, 1);
 
     click('save');
     const saved = editor.posted.at(-1);
@@ -384,7 +393,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     editor.receive({ type: 'native-preview', id: preview.id, meshes: [], meshNames: [], report: { objects: [] } });
     assert.equal($('status').textContent, 'Recipe loaded.');
 
-    editor.receive({ type: 'saved', snapshot: editor.saved().savedSnapshot, path: '/tmp/scene.json' });
+    editor.receive({ type: 'saved', snapshot: editor.checkpoint().savedSnapshot, path: '/tmp/scene.json' });
     assert.equal($('status').textContent, 'Saved JSON to /tmp/scene.json');
     assert.equal($('dirty').hidden, true);
 
@@ -394,7 +403,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.equal($('recipe-workspace').inert, true);
     editor.receive({ type: 'model-imported', source: '/tmp/body.step' });
     editor.receive({ type: 'file-finished', id: imported.id });
-    assert.equal(editor.saved().document.objects.at(-1).source, '/tmp/body.step');
+    assert.equal(editor.checkpoint().document.objects.at(-1).source, '/tmp/body.step');
     assert.equal(editor.posted.at(-1).type, 'native-preview');
     editor.receive({ type: 'native-preview', id: editor.posted.at(-1).id, meshes: [] });
 });
@@ -426,7 +435,7 @@ test('native preview is rebuilt after an existing body is renamed and after hist
     assert.equal(edited.document.objects[0].name, 'Renamed');
     editor.receive({ type: 'native-preview', id: edited.id, meshes: [] });
     $('delete').events.click[0]();
-    assert.equal(editor.saved().document.objects.length, 1);
+    assert.equal(editor.checkpoint().document.objects.length, 1);
     assert.equal($('status').textContent, 'Remove dependent scene items first. Action 1: scale');
     $('undo').events.click[0]();
     const undone = editor.posted.at(-1);

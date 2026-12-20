@@ -146,6 +146,8 @@ async function startEditor(state) {
         return node;
     };
     globalThis.document = {
+        events: {},
+        addEventListener: Element.prototype.addEventListener,
         getElementById: element,
         createElement: () => new Element(),
         querySelectorAll: () => [],
@@ -157,7 +159,7 @@ async function startEditor(state) {
     globalThis.ResizeObserver = class {
         observe() {}
     };
-    globalThis.window = { addEventListener() {}, devicePixelRatio: 1 };
+    globalThis.window = { events: {}, addEventListener: Element.prototype.addEventListener, devicePixelRatio: 1 };
     globalThis.devicePixelRatio = 1;
 
     for (const [id, value] of Object.entries({
@@ -185,7 +187,10 @@ async function startEditor(state) {
     startDrawingEditor({
         getState: () => state?.value,
         setState: (value) => {
-            if (state) state.value = value;
+            if (state) {
+                state.value = value;
+                state.writes = (state.writes ?? 0) + 1;
+            }
             return value;
         },
         post: (value) => posted.push(value),
@@ -384,8 +389,11 @@ test('drawing reload restores a dirty draft and cancel keeps the discard decisio
     const [, , bulge] = firstVertexFields(first.element);
     bulge.value = '0.5';
     bulge.onchange();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 1100));
     assert.equal(state.value.dirty, true);
+    assert.equal(state.value.history, undefined);
+    globalThis.window.events.pagehide[0]();
+    assert.ok(state.value.history.undo.length);
     const next = await startEditor(state);
     next.receive(init);
     next.receive({ type: 'loaded', documentSource: 'a.dxf', drawing: MINIMAL_DXF });
@@ -399,4 +407,67 @@ test('drawing reload restores a dirty draft and cancel keeps the discard decisio
     next.receive({ type: 'open-finished' });
     assert.equal(state.value.source, 'a.dxf');
     assert.ok(!next.posted.some((m) => m.type === 'opened' && m.documentSource === 'bad.json'));
+});
+
+test('five seconds of zoom on 10000 lines serialize at most one document', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const storage = new Map();
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+        configurable: true,
+        value: {
+            setItem: (k, v) => storage.set(k, v),
+            getItem: (k) => storage.get(k),
+            removeItem: (k) => storage.delete(k),
+        },
+    });
+    t.after(() => {
+        if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+        else delete globalThis.sessionStorage;
+    });
+    const state = {};
+    const editor = await startEditor(state);
+    const init = { type: 'init', mode: 'edit', title: 'Drawing', labels: editor.labels, debug: true };
+    editor.receive(init);
+    const entities = Array.from({ length: 10000 }, (_, i) => ({
+        id: i + 1,
+        layer: '0',
+        kind: 'line',
+        closed: false,
+        vertices: [
+            [0, i, 0],
+            [1, i, 0],
+        ],
+    }));
+    editor.receive({
+        type: 'loaded',
+        document: { layers: { 0: { color: '#ffffff', locked: false, visible: true } }, entities },
+    });
+    editor.receive({ type: 'open-finished' });
+    const canvas = editor.element('canvas');
+    for (let i = 0; i < 50; i++) {
+        canvas.events.wheel[0]({ preventDefault() {}, clientX: 300, clientY: 200, deltaY: -1 });
+        globalThis.document.events.wheel[0]();
+        t.mock.timers.tick(100);
+    }
+    assert.equal(state.writes, 1);
+    assert.equal(state.value.file.entities.length, 10000);
+    assert.equal(state.value.history, undefined);
+    const camera = JSON.parse(storage.get(state.value.viewKey + '-camera'));
+    assert.deepEqual(Object.keys(camera), ['view']);
+    assert.notEqual(camera.view.zoom, state.value.view.zoom);
+    // VS Code can seed the replacement frame before the old frame gets pagehide.
+    const replacement = { value: state.value };
+    editor.element('all').onclick();
+    globalThis.window.events.pagehide[0]();
+    assert.deepEqual(state.value.view, camera.view);
+    const checkpoint = state.value.viewKey + '-checkpoint';
+    assert.ok(storage.has(checkpoint));
+    const next = await startEditor(replacement);
+    next.receive(init);
+    assert.equal(storage.has(checkpoint), false);
+    next.receive({ type: 'debug-request', action: 'snapshot', id: 1 });
+    const restored = next.posted.at(-1).state.view;
+    assert.equal(restored.selection.length, 10000);
+    for (const key of ['view', 'tool', 'history']) assert.deepEqual(restored[key], state.value[key]);
 });

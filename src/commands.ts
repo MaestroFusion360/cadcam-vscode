@@ -14,7 +14,7 @@ import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { assertWithinRoots, repeatCliOutputs } from './destinations';
 import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
-import { NativeValue, listNativeCommands, nativeArgv, nativeCommand } from './nativeCommands';
+import { NativeValue, listNativeCommands, nativeArgv, nativeCommand, englishNativeDescription } from './nativeCommands';
 import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
@@ -419,7 +419,9 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 ];
                 return {
                     commands: index.filter((item) => {
-                        const haystack = Object.values(item).join(' ').toLowerCase();
+                        const haystack = [...Object.values(item), englishNativeDescription(item.id)]
+                            .join(' ')
+                            .toLowerCase();
                         return words.every((word) => haystack.includes(word));
                     }),
                     ...selectedFormats,

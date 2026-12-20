@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 import { L } from '../i18n.js';
 export const annotationApp = 'MINICAD_ANNOTATION';
 
@@ -9,7 +10,7 @@ export function annotationData(tags) {
     const start = tags.findIndex(([code, value]) => code === 1001 && value.trim() === annotationApp);
     if (start === -1) return;
     let json = '';
-    for (let i = start + 1; i < tags.length && tags[i][0] === 1000; i++) json += tags[i][1];
+    for (let i = start + 1; i < tags.length && required(tags[i])[0] === 1000; i++) json += required(tags[i])[1];
     try {
         const data = JSON.parse(json);
         if (data.version === 1 && data.parameters && typeof data.parameters === 'object') return data;

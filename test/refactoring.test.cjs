@@ -373,3 +373,40 @@ test('history handles appending and trimming multiple entities without changing 
     store.travel(false);
     assert.deepEqual(ids(), [1, 2, 3, 4, 5]);
 });
+
+test('failed fit restores drawing, history, selection, viewport and rendered data', async () => {
+    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const { createDocumentIo } = await import('../resources/recipe-editor/drawing-editor/io/document-io.js');
+    const store = createDrawingStore();
+    store.change(() => store.put({ kind: 'point', p: [3, 4] }, '0'));
+    store.setSelection([1]);
+    let rendered;
+    const viewport = {
+        zoom: 2,
+        ox: 3,
+        oy: 4,
+        setView(view) {
+            Object.assign(this, view);
+        },
+        fit() {
+            this.zoom = 10;
+            throw Error('fit failed');
+        },
+    };
+    function refresh() {
+        rendered = structuredClone({ entities: store.entities(), zoom: viewport.zoom });
+    }
+    refresh();
+    const snapshot = () =>
+        structuredClone({
+            document: store.document,
+            history: store.getHistoryState(),
+            selection: [...store.selection],
+            rendered,
+            view: [viewport.zoom, viewport.ox, viewport.oy],
+        });
+    const before = snapshot();
+    const io = createDocumentIo({ store, viewport, refresh, nativeView: { open() {} } });
+    assert.throws(() => io.load({ ...store.document, entities: [] }), /fit failed/);
+    assert.deepEqual(snapshot(), before);
+});

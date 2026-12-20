@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 /** @import { DimensionKind, DrawingEntity, DrawingStore, EntityGeometry, Shape } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
@@ -101,7 +102,7 @@ export function createDxfWriter({ store, entities }) {
          * @param {number} code
          * @param {readonly number[]} point
          */
-        const xy = (code, point) => pairs([code, point[0]], [code + 10, point[1]], [code + 20, 0]);
+        const xy = (code, point) => pairs([code, required(point[0])], [code + 10, required(point[1])], [code + 20, 0]);
         /**
          * @param {string} type
          * @param {string} layer
@@ -114,7 +115,7 @@ export function createDxfWriter({ store, entities }) {
                 [5, (handle++).toString(16).toUpperCase()],
             ];
             if (owner) tags.push([330, owner]);
-            tags.push([100, 'AcDbEntity'], [8, layer], [100, acdbClasses[type]]);
+            tags.push([100, 'AcDbEntity'], [8, layer], [100, required(acdbClasses[type])]);
             pairs(...tags);
         };
 
@@ -124,10 +125,11 @@ export function createDxfWriter({ store, entities }) {
          * @param {string | undefined} [owner]
          */
         function emit(entity, layer = entity.layer || '0', owner) {
+            const kind = entity.kind;
             if (entity.kind === 'line' && entity.vertices.length === 2) {
                 start('LINE', layer, owner);
-                xy(10, entity.vertices[0]);
-                xy(11, entity.vertices[1]);
+                xy(10, required(entity.vertices[0]));
+                xy(11, required(entity.vertices[1]));
             } else if (entity.kind === 'circle') {
                 const circle = G.circle_geometry(contour(entity));
                 if (!circle) throw Error(L('Invalid circle'));
@@ -135,7 +137,7 @@ export function createDxfWriter({ store, entities }) {
                 xy(10, circle[0]);
                 pair(40, circle[1]);
             } else if (entity.kind === 'arc' && entity.vertices.length === 2) {
-                const [segment] = segments(entity);
+                const segment = required(segments(entity)[0]);
                 const arc = G.arc_from_bulge(segment.start, segment.end, segment.bulge);
                 start('ARC', layer, owner);
                 xy(10, arc.center);
@@ -247,7 +249,7 @@ export function createDxfWriter({ store, entities }) {
                     else if (!aligned) pairs([50, degrees(parts.rotation)], [100, 'AcDbRotatedDimension']);
                 }
                 pairs([1001, 'ACAD'], [1000, 'DSTYLE'], [1002, '{']);
-                for (const [code, value] of [
+                for (const [code, value] of /** @type {const} */ ([
                     [140, height],
                     [41, arrowSize],
                     [42, extensionOffset],
@@ -257,7 +259,7 @@ export function createDxfWriter({ store, entities }) {
                     [47, tolerance.upper],
                     [48, -tolerance.lower],
                     [146, tolerance.format === 'symmetric' ? 1 : Number(entity.annotation?.tolerance_scale) || 0.7],
-                ]) {
+                ])) {
                     pairs([1070, code], [1040, value]);
                 }
                 pairs(
@@ -348,7 +350,7 @@ export function createDxfWriter({ store, entities }) {
                     );
                 }
                 pair(98, 0);
-            } else throw Error(template('Unsupported entity {0}', entity.kind));
+            } else throw Error(template('Unsupported entity {0}', kind));
         }
 
         /**
@@ -358,7 +360,7 @@ export function createDxfWriter({ store, entities }) {
          */
         function emitTriangle(head, layer, owner) {
             start('SOLID', layer, owner);
-            [...head, head[2]].forEach((point, index) => xy(10 + index, point));
+            [...head, required(head[2])].forEach((point, index) => xy(10 + index, point));
         }
 
         /**
@@ -374,13 +376,16 @@ export function createDxfWriter({ store, entities }) {
              */
             const line = (startPoint, endPoint) => emit(segmentEntity(new G.Segment(startPoint, endPoint)), '0', owner);
             const headStyle = 'headStyle' in parts ? parts.headStyle : undefined;
+            if (!tip || !left || !right) return;
             if (headStyle === 'filled') emitTriangle(parts.head, '0', owner);
             if (headStyle === 'dot') {
                 const radius = (entity.arrowWidth ?? Number.NaN) / 2;
                 const ring = Array.from({ length: 16 }, (_, index) =>
                     add(tip, rotate([radius, 0], (index * TAU) / 16)),
                 );
-                ring.forEach((point, index) => emitTriangle([tip, point, ring[(index + 1) % ring.length]], '0', owner));
+                ring.forEach((point, index) =>
+                    emitTriangle([tip, point, required(ring[(index + 1) % ring.length])], '0', owner),
+                );
             }
             if (headStyle === 'open' || headStyle === 'closed') {
                 line(tip, left);
@@ -506,7 +511,9 @@ export function createDxfWriter({ store, entities }) {
                 );
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
-                block.parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(line[0], line[1])), '0', owner));
+                block.parts.lines.forEach((line) =>
+                    emit(segmentEntity(new G.Segment(required(line[0]), required(line[1]))), '0', owner),
+                );
                 if (block.kind === 'dimension') {
                     const { parts } = block;
                     if ('arc' in parts && parts.arc) {

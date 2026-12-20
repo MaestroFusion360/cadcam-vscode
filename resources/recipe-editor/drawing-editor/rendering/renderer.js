@@ -1,3 +1,4 @@
+import { L } from '../i18n.js';
 import { drawInscription, strokeRun } from './fonts.js';
 // @ts-check
 /** @import { DrawingDrag, DrawingStore, EntityGeometry, NativeView, RenderInput, Shape, SnapTarget, Viewport } from '../types.js' */
@@ -441,7 +442,7 @@ export function createRenderer({
             context.strokeRect(x - 5, y - 5, 10, 10);
             context.font = '11px Arial';
             context.fillStyle = '#ffce55';
-            context.fillText(snapPoint.kind, x + 10, y - 9);
+            context.fillText(L(snapPoint.kind), x + 10, y - 9);
         }
     }
 

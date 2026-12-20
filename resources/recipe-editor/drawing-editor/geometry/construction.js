@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 import { L, template } from '../i18n.js';
 import { Geometry } from './geometry.js';
 
@@ -126,8 +127,8 @@ export const Construction = (() => {
      */
     function numeric_construction_size(mode, start, point, { diameter = false } = {}) {
         if (!sizes.includes(mode)) return {};
-        const dx = point[0] - start[0],
-            dy = point[1] - start[1];
+        const dx = required(point[0]) - required(start[0]),
+            dy = required(point[1]) - required(start[1]);
         if (['Rectangle', 'Rectangle from center'].includes(mode)) {
             const m = mode === 'Rectangle from center' ? 2 : 1;
             return { width: dx * m, height: dy * m };
@@ -176,8 +177,8 @@ export const Construction = (() => {
      */
     function geometry_spec(mode, points, parameters = new ConstructionParameters(), closed = false) {
         if (!points.length || !points.flat().every(Number.isFinite)) fail('Coordinates must be finite');
-        let a = points[0],
-            b = points[points.length - 1];
+        let a = required(points[0]),
+            b = required(points[points.length - 1]);
         if (mode === 'Arc angles') {
             const { value: r, start_angle: start, sweep } = parameters;
             if (r <= TOL || Math.abs(sweep) <= TOL || Math.abs(sweep) >= 360)
@@ -187,16 +188,19 @@ export const Construction = (() => {
         }
         if (mode === 'Ellipse') {
             if (points.length !== 3) fail('Three points are required');
-            const [c, f, s] = points,
+            const [c, f, s] = /** @type {[Point2,Point2,Point2]} */ (points),
                 dx = f[0] - c[0],
                 dy = f[1] - c[1],
                 r = hypot(dx, dy);
             if (r <= TOL) fail('Ellipse axes must have nonzero length');
             const perp = [-dy / r, dx / r],
-                other = Math.abs((s[0] - c[0]) * perp[0] + (s[1] - c[1]) * perp[1]);
+                other = Math.abs((s[0] - c[0]) * required(perp[0]) + (s[1] - c[1]) * required(perp[1]));
             if (other <= TOL) fail('Ellipse axes must have nonzero length');
             /** @type {[import("../../types.js").Point2, number]} */
-            const [major, ratio] = r >= other ? [[dx, dy], other / r] : [[perp[0] * other, perp[1] * other], r / other];
+            const [major, ratio] =
+                r >= other
+                    ? [[dx, dy], other / r]
+                    : [[required(perp[0]) * other, required(perp[1]) * other], r / other];
             return ['ELLIPSE', [c, major, ratio]];
         }
         if (mode === 'Spline') {
@@ -213,7 +217,7 @@ export const Construction = (() => {
         }
         if (mode === 'Polyline') {
             const clean = [a];
-            for (const p of points.slice(1)) if (!near(clean[clean.length - 1], p)) clean.push(p);
+            for (const p of points.slice(1)) if (!near(required(clean[clean.length - 1]), p)) clean.push(p);
             if (clean.length < 2) fail('At least two distinct vertices are required');
             return ['LWPOLYLINE', [clean, closed]];
         }
@@ -251,8 +255,8 @@ export const Construction = (() => {
         if (mode === 'Circle 3 points' || mode === 'Arc 3 points') {
             if (points.length !== 3) fail('Three points are required');
             return mode === 'Circle 3 points'
-                ? ['CIRCLE', circle_three_points(points[0], points[1], points[2])]
-                : ['ARC', circular_arc_three_points(points[0], points[1], points[2])];
+                ? ['CIRCLE', circle_three_points(required(points[0]), required(points[1]), required(points[2]))]
+                : ['ARC', circular_arc_three_points(required(points[0]), required(points[1]), required(points[2]))];
         }
         if (mode === 'Arc 2 points + R') {
             if (parameters.value <= TOL) fail('Radius must be positive');

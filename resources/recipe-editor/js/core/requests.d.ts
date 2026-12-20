@@ -1,16 +1,1 @@
-export type RecipeLifecycleRequest =
-    { type: 'ready' } | { type: 'cancel'; dirty?: boolean } | { type: 'live-rendered'; id: number };
-export type DrawingRequest<File> =
-    | RecipeLifecycleRequest
-    | { type: 'opened'; documentSource: string }
-    | { type: 'open' | 'new'; dirty: boolean }
-    | { type: 'save'; document: File }
-    | { type: 'apply'; dxf: string };
-type DocumentRequest<Doc> = { id: number; base: string; document: Doc };
-export type SceneRequest<Doc, Selection> =
-    | RecipeLifecycleRequest
-    | ({ type: 'apply' } & DocumentRequest<Doc>)
-    | ({ type: 'native-preview'; selection?: Selection; worldPivot?: boolean } & DocumentRequest<Doc>)
-    | ({ type: 'topology'; object: string; kind: string } & DocumentRequest<Doc>)
-    | { type: 'confirm-apply' | 'reject-apply' | 'open' | 'import-model'; id: number }
-    | { type: 'save'; id?: number; base?: string; document?: Doc };
+export type * from '../../../../types/protocol/requests.js';

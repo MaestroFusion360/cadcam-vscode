@@ -1,4 +1,5 @@
 // @ts-check
+import { required } from '../document/required.js';
 import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
 import { annotationData } from '../document/annotation-data.js';
@@ -89,8 +90,8 @@ export function linearDimensionFromDxf(tags, value) {
     if (override < 0) return;
     /** @type {Map<number, number>} */
     const options = new Map();
-    for (let i = override + 2; i < tags.length && tags[i][0] === 1070; i += 2) {
-        options.set(Number(tags[i][1]), Number(tags[i + 1][1]));
+    for (let i = override + 2; i < tags.length && required(tags[i])[0] === 1070; i += 2) {
+        options.set(Number(required(tags[i])[1]), Number(required(tags[i + 1])[1]));
     }
     if (!native && [...options.keys()].some((code) => ![140, 41, 42, 44, 147, 271, 78].includes(code))) return;
     const height = options.get(140);
@@ -248,7 +249,8 @@ export function dimensionLabel(entity, measured) {
         bottom = signed(lower);
     }
     if (format === 'limits') {
-        [top, bottom] = [upper, lower].map((delta) => symbol + numberText(nominal + delta, decimals, trimZeros));
+        top = symbol + numberText(nominal + upper, decimals, trimZeros);
+        bottom = symbol + numberText(nominal + lower, decimals, trimZeros);
         body = '';
     }
     const wrap = source.parentheses && !(body.startsWith('(') && body.endsWith(')'));
@@ -310,7 +312,7 @@ function curvedParts(entity) {
             const tip = add(center, mul(ray, radius));
             const side = radius >= dist(point, center) ? 1 : -1;
             const line = [add(point, mul(ray, side * extensionOffset)), add(tip, mul(ray, side * extensionOvershoot))];
-            if (dist(line[0], line[1]) > G.TOL) lines.push(line);
+            if (dist(required(line[0]), required(line[1])) > G.TOL) lines.push(line);
             arrows.push(arrow(tip, mul([-ray[1], ray[0]], sign)));
         }
     } else {
@@ -327,7 +329,7 @@ function curvedParts(entity) {
     const label = dimensionLabel(entity, measured);
     const direction = unit(sub(p, arc?.center ?? a));
     const offset = arc ? direction : [-direction[1], direction[0]];
-    const clearance = height / 2 + textGap + Math.abs(offset[0]) * height * label.text.length * 0.32;
+    const clearance = height / 2 + textGap + Math.abs(required(offset[0])) * height * label.text.length * 0.32;
     const midpoint = entity.textPosition ?? add(p, mul(offset, clearance));
     return {
         position,
@@ -357,6 +359,7 @@ export function dimensionParts(entity) {
     const { a, b, p, dim } = entity;
     const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
         dimensionStyleValues(entity);
+    /** @type {import('../../types.js').Point2} */
     const axis = dim === 'horizontal' ? [1, 0] : dim === 'vertical' ? [0, 1] : G.unit(sub(b, a));
     const normal = [-axis[1], axis[0]];
     const d = dot(sub(p, a), normal);

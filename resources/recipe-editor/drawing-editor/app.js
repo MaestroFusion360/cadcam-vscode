@@ -294,7 +294,9 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     refresh();
     commands.updateTool();
 
+    const getViewport = () => ({ zoom: viewport.zoom, ox: viewport.ox, oy: viewport.oy });
     const drawing = {
+        getViewport,
         getDocument: () => clone(store.document),
         getEditableFile: io.editableFile,
         setNativeDrawing: (/** @type {Parameters<typeof nativeView.configure>[0]} */ resources) =>
@@ -304,16 +306,17 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         markUnsaved: store.markUnsaved,
         newDrawing,
         getSelection: () => [...store.selection],
-        getViewState: () => ({
+        getRevision: () => store.revision,
+        getViewState: (includeHistory = true) => ({
             selection: [...store.selection],
-            view: { zoom: viewport.zoom, ox: viewport.ox, oy: viewport.oy },
+            view: getViewport(),
             tool: session.mode,
             grid: element('grid').checked,
             gridStep: element('gridStep').value,
             displayUnit: measurements.displayUnit,
             snap: snapController.getSnapKinds(),
             layer: layersPanel.getActiveLayer(),
-            history: store.getHistoryState(),
+            ...(includeHistory && { history: store.getHistoryState() }),
         }),
         /** @param {unknown} value */
         restoreViewState: (value) => {

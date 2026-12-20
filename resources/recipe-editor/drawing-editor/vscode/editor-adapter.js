@@ -1,4 +1,5 @@
 // @ts-check
+import { createDraftView } from '../../js/core/draft-view.js';
 import { errorMessage } from '../../js/core/errors.js';
 import { initializeDrawing } from '../app.js';
 import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
@@ -59,32 +60,63 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
      * @type {number | undefined}
      */
     let draftTimer;
-    function persistDraft() {
+    const views = createDraftView();
+    /** @type {object | undefined} */
+    let revision;
+    /** @type {import('../types.js').EditableDrawingFile | undefined} */
+    let cachedFile;
+    // Several hide/unload events may run after VS Code has already seeded the next frame.
+    let pendingFile = false;
+    let cameraOnly = false;
+    function persistDraft(includeHistory = false) {
         clearTimeout(draftTimer);
+        draftTimer = undefined;
         if (!drawing || !loaded || live || mode === 'inspect') return;
         try {
-            setState({
+            if (cameraOnly && !includeHistory) return views.save({ view: drawing.getViewport() }, true);
+            const view = drawing.getViewState(includeHistory);
+            const current = drawing.getRevision();
+            if (!includeHistory && revision === current) {
+                views.save({ ...view, dirty: drawing.isDirty() });
+                return;
+            }
+            const file =
+                revision === current && cachedFile ? cachedFile : editableDrawingFile(drawing.getEditableFile());
+            const saved = setState({
                 version: 1,
                 mode: 'drawing',
                 source: documentSource,
-                file: editableDrawingFile(drawing.getEditableFile()),
+                viewKey: views.key,
+                file,
                 dirty: drawing.isDirty(),
-                ...drawing.getViewState(),
+                ...view,
             });
+            pendingFile = includeHistory && (pendingFile || current !== revision);
+            cachedFile = file;
+            revision = current;
+            views.clear();
+            if (includeHistory) views.checkpoint(pendingFile ? saved : { ...view, dirty: saved.dirty });
         } catch (error) {
             console.error('Could not persist the drawing draft:', error);
         }
     }
     const scheduleDraft = () => {
-        clearTimeout(draftTimer);
-        draftTimer = setTimeout(persistDraft, 250);
+        cameraOnly = false;
+        draftTimer ??= setTimeout(persistDraft, 1000);
     };
-    window.addEventListener('pagehide', persistDraft);
-    window.addEventListener('beforeunload', persistDraft);
+    const scheduleCamera = () => {
+        if (draftTimer !== undefined) return;
+        cameraOnly = true;
+        draftTimer = setTimeout(persistDraft, 1000);
+    };
+    for (const event of ['wheel', 'pointermove']) document.addEventListener?.(event, scheduleCamera, { passive: true });
+    const flush = () => persistDraft(true);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
     document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden) persistDraft();
+        if (document.hidden) flush();
     });
-    for (const event of ['click', 'change', 'input', 'pointerup', 'wheel', 'keydown'])
+    for (const event of ['click', 'change', 'input', 'pointerup', 'keydown'])
         document.addEventListener?.(event, scheduleDraft, { passive: true });
 
     /**
@@ -161,7 +193,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
         if (!debug) return;
         try {
             if (request.action !== 'snapshot') performDebugAction(request);
-            const draft = getState();
+            const draft = views.read(getState());
             send({
                 type: 'debug-response',
                 id: request.id,
@@ -239,7 +271,8 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
         loaded = mode === 'create' || data.live === true;
         operation = loaded ? undefined : 'open';
         if (!live && mode !== 'inspect') {
-            const draft = getState();
+            const stored = getState();
+            const draft = views.restore(stored);
             if (draft?.version === 1 && draft.mode === 'drawing' && draft.source === documentSource) {
                 try {
                     drawing.openJSON(draft.file);
@@ -248,11 +281,18 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
                     operation = undefined;
                     restored = Boolean(data.documentSource);
                     drawing.restoreViewState(draft);
+                    views.resume(draft.viewKey);
+                    if (draft.viewKey) {
+                        revision = drawing.getRevision();
+                        cachedFile = draft.file;
+                        pendingFile = stored?.file !== draft.file;
+                    }
                 } catch (error) {
                     status(errorMessage(error), true);
                 }
             }
         }
+        scheduleDraft();
         updateButtons();
     }
 
@@ -280,7 +320,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             loaded = true;
             documentSource = data.documentSource ?? documentSource;
             if (data.documentSource) send({ type: 'opened', documentSource });
-            persistDraft();
+            scheduleDraft();
             updateButtons();
             const report = drawing.inspect();
             const retained = report.retained_entities?.join(', ');
@@ -369,7 +409,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
                 drawing.newDrawing();
                 documentSource = '';
                 loaded = true;
-                persistDraft();
+                scheduleDraft();
                 status('');
                 break;
             case 'open-finished':
@@ -385,7 +425,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             case 'saved':
                 if (operation !== 'save') break;
                 if (mode !== 'inspect') drawing.markSaved();
-                persistDraft();
+                scheduleDraft();
                 status(template('Saved JSON to {0}', data.path));
                 break;
         }

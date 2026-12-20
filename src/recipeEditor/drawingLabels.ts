@@ -2,6 +2,13 @@
 // Keep in sync with resources/recipe-editor/drawing-editor so every visible
 // label is translated through the VS Code l10n bundle.
 export const drawingLabelKeys = [
+    'Standard (Arial)',
+    'Points',
+    'Centers',
+    'Midpoints',
+    'Ends',
+    'Intersections',
+    'Nearest',
     'The operation is still pending. Cancel it in VS Code or close the editor.',
     '{0} complete',
     '{0} created',

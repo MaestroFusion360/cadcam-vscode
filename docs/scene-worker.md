@@ -25,8 +25,10 @@ A failed recipe returns an error without restarting the process. Cancellation
 of a pending request removes it from the queue. An active cancellation,
 five-minute timeout or protocol failure stops the child. After a crash the next
 request starts a fresh process. Failed requests are never silently replayed.
-Closing a panel cancels its own outstanding requests, but an idle worker remains
-available. Deactivating the extension disposes all workers and cancels all remaining work.
+Closing a panel cancels its outstanding requests. The extension checks for idle
+workers every 30 seconds. It removes workers idle for at least 60 seconds and
+keeps up to four idle workers, evicting the oldest first. A later request starts
+a worker if needed. Deactivation stops all workers and cancels outstanding work.
 
 ## Reproducing the benchmark
 
