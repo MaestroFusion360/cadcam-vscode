@@ -80,11 +80,13 @@ export function bindSceneEvents({
     element('fit').addEventListener('click', threeView.fit3d);
     for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-boolean]')))
         button.addEventListener('click', () => booleanPanel.openBoolean(button.dataset.boolean));
-    for (const [id, key] of [
+    /** @type {readonly (readonly [string, 'operation' | 'base' | 'tool'])[]} */
+    const booleanFields = [
         ['boolean-operation', 'operation'],
         ['boolean-base', 'base'],
         ['boolean-tool', 'tool'],
-    ]) {
+    ];
+    for (const [id, key] of booleanFields) {
         const field = inputField(id);
         field.addEventListener('change', () => {
             if (!state.booleanEdit) return;
@@ -115,13 +117,25 @@ export function bindSceneEvents({
         if (event.target === element('confirm')) dialogs.closeConfirm(false);
     });
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('beforeunload', persistDraft);
+    window.addEventListener('beforeunload', () => {
+        history.flushEdit(false);
+        persistDraft();
+    });
+    document.addEventListener?.('visibilitychange', () => {
+        if (!document.hidden) return;
+        history.flushEdit(false);
+        persistDraft();
+    });
 
+    /** @param {KeyboardEvent} event */
     function onKeyDown(event) {
         if (element('measurement-dialog').open) return;
         if (event.key === 'Tab') {
             const confirm = element('confirm');
-            if (!confirm.hidden) dialogs.trapFocus(confirm.querySelector('.modal-card'), event);
+            if (!confirm.hidden) {
+                const card = confirm.querySelector('.modal-card');
+                if (card instanceof HTMLElement) dialogs.trapFocus(card, event);
+            }
             return;
         }
         if (state.fileRequest || state.applyRequest) {

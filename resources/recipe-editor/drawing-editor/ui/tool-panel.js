@@ -54,6 +54,7 @@ const PARAMETER_MODES = {
  * @param {Toolbar} deps.toolbar
  */
 export function createToolPanel({ toolbar }) {
+    /** @param {string} mode */
     function sync(mode) {
         toolbar.setActiveMode(mode);
         const indicator = element('mode');

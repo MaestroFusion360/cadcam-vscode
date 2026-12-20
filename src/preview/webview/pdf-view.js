@@ -1,23 +1,84 @@
 import { readPreviewResource } from './worker-task.js';
 
+/**
+ * @typedef {{
+ *   group: HTMLElement;
+ *   previous: HTMLButtonElement;
+ *   next: HTMLButtonElement;
+ *   page: HTMLInputElement;
+ *   pages: HTMLElement;
+ * }} PdfControls
+ * @typedef {{
+ *   initial?: { page?: number; scale?: string };
+ *   save(value: { page: number; scale: string }): void;
+ * }} PdfViewState
+ * @typedef {{ str?: string; transform?: number[]; width?: number; height?: number; hasEOL?: boolean }} PdfTextItem
+ * @typedef {{ items: Array<PdfTextItem | null | undefined> }} PdfTextContent
+ * @typedef {{ getTextContent(): Promise<PdfTextContent> }} PdfPage
+ * @typedef {{ numPages: number; getPage(pageNumber: number): Promise<PdfPage> }} PdfDocument
+ * @typedef {{
+ *   setDocument(value: PdfDocument | null): void;
+ *   currentScaleValue: string;
+ *   currentPageNumber: number;
+ *   pagesPromise: Promise<unknown>;
+ *   updateScale(options: { scaleFactor: number; origin?: [number, number]; drawingDelay?: number }): void;
+ *   previousPage(): void;
+ *   nextPage(): void;
+ *   increaseScale(): void;
+ *   decreaseScale(): void;
+ * }} PdfViewerHandle
+ * @typedef {{
+ *   on(name: 'pagesinit', listener: () => void, options?: { signal?: AbortSignal }): void;
+ *   on(name: 'pagechanging', listener: (event: { pageNumber: number }) => void, options?: { signal?: AbortSignal }): void;
+ *   on(name: 'scalechanging', listener: () => void, options?: { signal?: AbortSignal }): void;
+ *   on(name: 'pagerendered', listener: (event: { error: Error | null }) => void, options?: { signal?: AbortSignal }): void;
+ * }} PdfEventBus
+ * @typedef {{ setViewer(viewer: PdfViewerHandle): void; setDocument(value: PdfDocument | null): void }} PdfLinkService
+ * @typedef {{ destroy(): Promise<void> | void }} PdfWorker
+ * @typedef {{ promise: Promise<PdfDocument>; destroy(): Promise<void> }} PdfLoadingTask
+ * @typedef {{
+ *   fit(): void;
+ *   zoom(factor: number): void;
+ *   readonly pageNumber: number;
+ *   exportText(): Promise<string>;
+ *   dispose(): void;
+ * }} PdfView
+ */
+
+/**
+ * @param {HTMLElement} viewport
+ * @param {string} url
+ * @param {string | URL} assets
+ * @param {PdfControls} controls
+ * @param {AbortSignal} signal
+ * @param {PdfViewState} state
+ * @param {(error: Error) => void} reportError
+ * @returns {Promise<PdfView>}
+ */
 export async function pdfViewer(viewport, url, assets, controls, signal, state, reportError) {
+    /** @type {(name: string) => string} */
     const resource = (name) => new URL(name, assets).href;
     const [pdfjs, script] = await Promise.all([
         import(resource('pdf.min.mjs')),
         readPreviewResource(resource('pdf.worker.min.mjs'), signal),
     ]);
     signal.throwIfAborted();
-    globalThis.pdfjsLib = pdfjs;
+    Reflect.set(globalThis, 'pdfjsLib', pdfjs);
     const { EventBus, LinkTarget, PDFLinkService, PDFViewer } = await import(resource('pdf_viewer.mjs'));
     signal.throwIfAborted();
     const lifecycle = new AbortController();
     const events = { signal: lifecycle.signal };
+    /** @type {PromiseWithResolvers<void>} */
     const initialized = Promise.withResolvers();
     const workerUrl = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
     const { group, previous, next, page, pages } = controls;
+    /** @type {Worker | undefined} */
     let port;
+    /** @type {PdfWorker | undefined} */
     let worker;
+    /** @type {PdfLoadingTask | undefined} */
     let loading;
+    /** @type {PdfViewerHandle | undefined} */
     let viewer;
     let ready = false;
 
@@ -37,14 +98,16 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
     }
     signal.addEventListener('abort', dispose, { once: true });
     try {
-        port = new Worker(workerUrl, { type: 'module', name: 'cadcam-pdf' });
+        const workerPort = new Worker(workerUrl, { type: 'module', name: 'cadcam-pdf' });
+        port = workerPort;
+        /** @type {Promise<never>} */
         const failed = new Promise((_, reject) => {
-            port.addEventListener(
+            workerPort.addEventListener(
                 'error',
                 (event) => {
                     const error = new Error(event.message || document.body.dataset.error);
                     worker?.destroy();
-                    port.terminate();
+                    workerPort.terminate();
                     reject(error);
                     if (ready) reportError(error);
                 },
@@ -56,8 +119,9 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
                 { once: true },
             );
         });
-        worker = pdfjs.PDFWorker.create({ port });
-        loading = pdfjs.getDocument({
+        worker = pdfjs.PDFWorker.create({ port: workerPort });
+        /** @type {PdfLoadingTask} */
+        const loadingTask = pdfjs.getDocument({
             url,
             worker,
             cMapUrl: resource('cmaps/'),
@@ -68,9 +132,12 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
             useWorkerFetch: false,
             isEvalSupported: false,
         });
-        const documentHandle = await Promise.race([loading.promise, failed]);
+        loading = loadingTask;
+        const documentHandle = await Promise.race([loadingTask.promise, failed]);
         signal.throwIfAborted();
+        /** @type {PdfEventBus} */
         const eventBus = new EventBus();
+        /** @type {PdfLinkService} */
         const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK });
         const container = document.createElement('div');
         container.className = 'pdf-document';
@@ -78,7 +145,8 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
         pagesElement.className = 'pdfViewer';
         container.append(pagesElement);
         viewport.replaceChildren(container);
-        viewer = new PDFViewer({
+        /** @type {PdfViewerHandle} */
+        const createdViewer = new PDFViewer({
             container,
             viewer: pagesElement,
             eventBus,
@@ -88,7 +156,8 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
             enableAutoLinking: false,
             abortSignal: lifecycle.signal,
         });
-        linkService.setViewer(viewer);
+        viewer = createdViewer;
+        linkService.setViewer(createdViewer);
         container.addEventListener(
             'wheel',
             (event) => {
@@ -96,7 +165,7 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
                 event.preventDefault();
                 const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? container.clientHeight : 1;
                 const exponent = Math.max(-1, Math.min(1, (-event.deltaY * unit) / 600));
-                viewer.updateScale({
+                createdViewer.updateScale({
                     scaleFactor: Math.exp(exponent),
                     origin: [event.clientX, event.clientY],
                     drawingDelay: 100,
@@ -104,6 +173,7 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
             },
             { ...events, passive: false },
         );
+        /** @param {number} number */
         const showPage = (number) => {
             page.value = String(number);
             previous.disabled = number <= 1;
@@ -119,9 +189,10 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
         eventBus.on(
             'pagesinit',
             () => {
-                viewer.currentScaleValue = state.initial?.scale ?? 'page-fit';
-                viewer.currentPageNumber = Math.min(state.initial?.page ?? 1, documentHandle.numPages);
-                const save = () => state.save({ page: viewer.currentPageNumber, scale: viewer.currentScaleValue });
+                createdViewer.currentScaleValue = state.initial?.scale ?? 'page-fit';
+                createdViewer.currentPageNumber = Math.min(state.initial?.page ?? 1, documentHandle.numPages);
+                const save = () =>
+                    state.save({ page: createdViewer.currentPageNumber, scale: createdViewer.currentScaleValue });
                 eventBus.on('pagechanging', save, events);
                 eventBus.on('scalechanging', save, events);
                 initialized.resolve();
@@ -136,14 +207,14 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
             },
             events,
         );
-        previous.addEventListener('click', () => viewer.previousPage(), events);
-        next.addEventListener('click', () => viewer.nextPage(), events);
+        previous.addEventListener('click', () => createdViewer.previousPage(), events);
+        next.addEventListener('click', () => createdViewer.nextPage(), events);
         page.addEventListener(
             'change',
             () => {
-                const number = Math.trunc(page.valueAsNumber) || viewer.currentPageNumber;
-                viewer.currentPageNumber = Math.max(1, Math.min(documentHandle.numPages, number));
-                showPage(viewer.currentPageNumber);
+                const number = Math.trunc(page.valueAsNumber) || createdViewer.currentPageNumber;
+                createdViewer.currentPageNumber = Math.max(1, Math.min(documentHandle.numPages, number));
+                showPage(createdViewer.currentPageNumber);
             },
             events,
         );
@@ -154,19 +225,21 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
             },
             events,
         );
-        viewer.setDocument(documentHandle);
+        createdViewer.setDocument(documentHandle);
         linkService.setDocument(documentHandle);
-        await Promise.race([initialized.promise, viewer.pagesPromise, failed]);
+        await Promise.race([initialized.promise, createdViewer.pagesPromise, failed]);
         signal.throwIfAborted();
         ready = true;
         group.hidden = false;
         async function exportText() {
+            /** @type {string[]} */
             const pagesText = [];
             for (let number = 1; number <= documentHandle.numPages; number++) {
                 signal.throwIfAborted();
                 const sheet = await documentHandle.getPage(number);
                 const content = await sheet.getTextContent();
                 let text = '';
+                /** @type {{ x: number; y: number; width: number; height: number } | undefined} */
                 let last;
                 for (const item of content.items) {
                     if (!item || typeof item.str !== 'string') continue;
@@ -198,14 +271,15 @@ export async function pdfViewer(viewport, url, assets, controls, signal, state, 
         }
         return {
             fit() {
-                viewer.currentScaleValue = 'page-fit';
+                createdViewer.currentScaleValue = 'page-fit';
             },
+            /** @param {number} factor */
             zoom(factor) {
-                if (factor > 1) viewer.increaseScale();
-                else viewer.decreaseScale();
+                if (factor > 1) createdViewer.increaseScale();
+                else createdViewer.decreaseScale();
             },
             get pageNumber() {
-                return viewer.currentPageNumber;
+                return createdViewer.currentPageNumber;
             },
             exportText,
             dispose,

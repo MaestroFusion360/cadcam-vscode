@@ -8,17 +8,27 @@ export function createCommandSession() {
     /** @type {import("../types.js").DrawingHit[]} */
     let picks = [];
     /** @type {import("../types.js").TextDraft | undefined} */
+    /** @type {import("../types.js").TextDraft | undefined} */
     let textDraft;
     /** @type {import("../types.js").DimensionTolerance & {override?: string, annotation?: import("../types.js").Annotation} | undefined} */
     let dimensionOptions;
+    /** @type {(import("../types.js").DimensionTolerance & {override?: string, annotation?: import("../types.js").Annotation}) | undefined} */
+    let dimensionDefaults;
     /** @type {import("../types.js").DimensionStyle | undefined} */
     let dimensionStyle;
     /** @type {number | undefined} */
     let toleranceTarget;
 
     return {
+        /** @type {import("../types.js").TextAppearance} */
         textAppearance: { bold: false, italic: false, underline: false },
-        dimensionDefaults: undefined,
+        get dimensionDefaults() {
+            return dimensionDefaults;
+        },
+        /** @param {(import("../types.js").DimensionTolerance & {override?: string, annotation?: import("../types.js").Annotation}) | undefined} value */
+        set dimensionDefaults(value) {
+            dimensionDefaults = value;
+        },
         get dimensionOptions() {
             return dimensionOptions;
         },

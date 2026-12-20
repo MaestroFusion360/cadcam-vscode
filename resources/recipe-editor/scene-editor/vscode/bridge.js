@@ -4,6 +4,7 @@ import { showMeasurement } from '../ui/measurement.js';
 /** @import { Label, Status, Template } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element } from '../../js/core/dom.js';
+import { performDebugAction } from '../../js/core/test-probe.js';
 import { documentSnapshot, setDocument } from '../document/scene-document.js';
 
 // Webview protocol: initial scene, recipe loads, native previews, topology
@@ -49,6 +50,7 @@ export function createSceneBridge({
         element('loading').hidden = true;
         status(L('The editor did not receive the scene in time.'), 'error');
     }, 15000);
+    let debug = false;
 
     /**
      * @param {Extract<import("../../js/core/messages.js").SceneHostMessage, {type: "init"}>} data
@@ -56,6 +58,7 @@ export function createSceneBridge({
     function initScene(data) {
         state.loading = false;
         state.inspecting = data.mode === 'inspect';
+        debug = data.debug === true;
         state.labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
         state.primitives = data.catalog?.primitives ?? [];
         state.sceneActions = data.catalog?.sceneActions ?? [];
@@ -73,12 +76,12 @@ export function createSceneBridge({
         element('viewport3d').hidden = false;
         let restored = false;
         if (state.inspecting) {
-            state.inspectionReport = data.report;
+            state.inspectionReport = data.report ?? null;
             element('json').value = JSON.stringify(data.report, null, 2);
             state.objects = Array.isArray(data.report?.objects) ? data.report.objects : [];
             model.setSelection(state.objects.length ? 0 : -1);
             for (const id of ['history-tools', 'apply']) element(id).hidden = true;
-            element('inspection-source').textContent = data.source;
+            element('inspection-source').textContent = data.source ?? '';
             element('inspection-source').hidden = false;
             element('save-report').hidden = data.live === true;
             element('cancel').textContent = L('Close');
@@ -86,8 +89,9 @@ export function createSceneBridge({
             initOperationPanel();
             for (const id of ['file-tools', 'selection-tools', 'solid-tools', 'transform-tools', 'boolean-tools'])
                 element(id).hidden = false;
-            state.savedSnapshot = documentSnapshot(state);
             restored = draftStore.restoreDraft();
+            if (restored) model.setSelection(state.selected, [...state.selection]);
+            else state.savedSnapshot = documentSnapshot(state);
         }
         bindEvents();
         view.renderAll();
@@ -98,6 +102,13 @@ export function createSceneBridge({
             nativePreview.refreshIfNeeded();
         }
         const setup = threeView.setup3d();
+        if (restored) {
+            void setup.then(() => {
+                const camera = state.pendingCamera;
+                state.pendingCamera = undefined;
+                if (camera) threeView.restoreCamera(camera);
+            });
+        }
         if (data.liveFrame !== undefined) void setup.then(() => rendered(data.liveFrame));
     }
 
@@ -117,6 +128,7 @@ export function createSceneBridge({
         state.canvasPick = null;
         state.primitivePlane = '';
         state.showPrimitivePlanes = false;
+        state.pendingCamera = undefined;
         if (data.base && data.base !== state.recipeBase) state.clipboard = null;
         state.recipeBase = data.base ?? state.recipeBase;
         model.setSelection(-1);
@@ -150,6 +162,68 @@ export function createSceneBridge({
     };
 
     /**
+     * @param {Extract<import("../../js/core/messages.js").SceneHostMessage, {type: "debug-request"}>} request
+     */
+    function debugRequest(request) {
+        if (!debug) return;
+        try {
+            if (request.action !== 'snapshot') performDebugAction(request);
+            const view = state.view3d;
+            const draft = draftStore.getStoredState();
+            post({
+                type: 'debug-response',
+                id: request.id,
+                state: {
+                    loading: state.loading,
+                    inspecting: state.inspecting,
+                    recipeBase: state.recipeBase,
+                    objects: state.objects,
+                    actions: state.actions,
+                    selected: state.selected,
+                    selection: [...state.selection],
+                    sceneList: state.sceneList,
+                    operation: state.operation,
+                    primitivePlane: state.primitivePlane,
+                    showPrimitivePlanes: state.showPrimitivePlanes,
+                    tab: state.tab,
+                    showProperties: state.showProperties,
+                    history: [...state.history],
+                    future: [...state.future],
+                    dirty: state.dirty,
+                    savedSnapshot: state.savedSnapshot,
+                    draft: draft
+                        ? {
+                              version: draft.version,
+                              mode: draft.mode,
+                              source: draft.source,
+                              selection: draft.selection,
+                              selected: draft.selected,
+                              operation: draft.operation,
+                              tab: draft.tab,
+                              history: draft.history?.length,
+                              future: draft.future?.length,
+                          }
+                        : null,
+                    camera: view
+                        ? {
+                              position: [view.camera.position.x, view.camera.position.y, view.camera.position.z],
+                              target: [view.controls.target.x, view.controls.target.y, view.controls.target.z],
+                              zoom: view.camera.zoom,
+                              halfSpan: view.halfSpan,
+                          }
+                        : undefined,
+                },
+            });
+        } catch (error) {
+            post({
+                type: 'debug-response',
+                id: request.id,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    }
+
+    /**
      * @param {import("../../js/core/messages.js").SceneHostMessage} data
      */
     function handleMessage(data) {
@@ -161,6 +235,10 @@ export function createSceneBridge({
             return;
         }
         if (state.loading) return;
+        if (data.type === 'debug-request') {
+            debugRequest(data);
+            return;
+        }
         switch (data.type) {
             case 'live-error':
                 status(data.message, 'error');

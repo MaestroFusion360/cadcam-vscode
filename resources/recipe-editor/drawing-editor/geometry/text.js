@@ -25,7 +25,7 @@ export function decodeMText(text) {
 
 /**
  * @param {string} text
- * @param {number} width
+ * @param {number | undefined} width
  * @param {(text: string) => number} measure
  */
 export function wrapText(text, width, measure) {
@@ -52,6 +52,10 @@ export function wrapText(text, width, measure) {
     });
 }
 
+/**
+ * @param {{ text: string, underline?: boolean, italic?: boolean, bold?: boolean, gostFont?: string }} entity
+ * @returns {string}
+ */
 export function styledText(entity) {
     let text = encodeMText(entity.text);
     if (entity.underline) text = '\\L' + text + '\\l';
@@ -60,6 +64,9 @@ export function styledText(entity) {
     return text;
 }
 
+/**
+ * @param {string} raw
+ */
 export function readStyledText(raw) {
     const bold = /^\{\\f[^;]+\|b1\|i0;([\s\S]*)\}$/.exec(raw);
     const italic = /^\{\\Q12;([\s\S]*)\}$/.exec(bold?.[1] ?? raw);

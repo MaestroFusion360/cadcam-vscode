@@ -3,9 +3,17 @@
 /** @import { Mesh, Vector3 } from 'three' */
 
 const creaseCosine = Math.cos((18 * Math.PI) / 180);
+/** @typedef {{ root: (index: number) => number, join: (a: number, b: number) => number }} ConnectedGroups */
 
+/**
+ * @param {number} count
+ * @returns {ConnectedGroups}
+ */
 function connectedGroups(count) {
     const parent = new Int32Array(count).map((_, index) => index);
+    /**
+     * @param {number} index
+     */
     function root(index) {
         while (parent[index] !== index) {
             parent[index] = parent[parent[index]];
@@ -13,7 +21,12 @@ function connectedGroups(count) {
         }
         return index;
     }
-    return { root, join: (a, b) => (parent[root(a)] = root(b)) };
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
+    const join = (a, b) => (parent[root(a)] = root(b));
+    return { root, join };
 }
 
 /** @param {ThreeModule} THREE @param {Mesh} mesh */
@@ -22,6 +35,7 @@ export function createMeshPicking(THREE, mesh) {
     const position = geometry.getAttribute('position');
     const index = geometry.getIndex();
     const count = index?.count ?? position.count;
+    /** @type {Map<string, number>} */
     const vertexIds = new Map();
     /** @type {Vector3[]} */
     const vertices = [];
@@ -42,6 +56,7 @@ export function createMeshPicking(THREE, mesh) {
 
     /** @type {Map<string, {a: number, b: number, triangles: number[]}>} */
     const meshEdges = new Map();
+    /** @type {Vector3[]} */
     const normals = [];
     const ab = new THREE.Vector3();
     const ac = new THREE.Vector3();
@@ -68,6 +83,7 @@ export function createMeshPicking(THREE, mesh) {
 
     // Across a smooth shared side the triangles belong to the same visible patch.
     const faces = connectedGroups(normals.length);
+    /** @type {{ a: number, b: number, triangles: number[] }[]} */
     const edges = [];
     for (const edge of meshEdges.values()) {
         const [left, right] = edge.triangles;
@@ -76,6 +92,7 @@ export function createMeshPicking(THREE, mesh) {
     }
 
     const curves = connectedGroups(edges.length);
+    /** @type {Map<string, { edge: number, vertex: number, other: number }[]>} */
     const ends = new Map();
     const segments = new Float32Array(edges.length * 6);
     for (const [i, { a, b, triangles }] of edges.entries()) {
@@ -105,7 +122,15 @@ export function createMeshPicking(THREE, mesh) {
         if (ab.dot(ac) < -0.5) curves.join(first.edge, second.edge);
     }
 
+    /**
+     * @param {ConnectedGroups} groups
+     * @param {number} length
+     * @param {number} stride
+     * @param {(output: Float32Array, offset: number, element: number) => void} write
+     * @returns {(element: number) => Float32Array}
+     */
     function regionLookup(groups, length, stride, write) {
+        /** @type {Map<number, number[]>} */
         const members = new Map();
         for (let i = 0; i < length; i++) {
             const id = groups.root(i);
@@ -113,29 +138,42 @@ export function createMeshPicking(THREE, mesh) {
             region.push(i);
             members.set(id, region);
         }
+        /** @type {Map<number, Float32Array>} */
         const cache = new Map();
-        return (element) => {
+        /**
+         * @param {number} element
+         * @returns {Float32Array}
+         */
+        const lookup = (element) => {
             const id = groups.root(element);
-            if (!cache.has(id)) {
-                const elements = members.get(id);
-                const coordinates = new Float32Array(elements.length * stride);
-                elements.forEach((entry, i) => write(coordinates, i * stride, entry));
-                cache.set(id, coordinates);
+            let coordinates = cache.get(id);
+            if (coordinates === undefined) {
+                const elements = members.get(id) ?? [];
+                const created = new Float32Array(elements.length * stride);
+                elements.forEach((entry, i) => write(created, i * stride, entry));
+                cache.set(id, created);
+                coordinates = created;
             }
-            return cache.get(id);
+            return coordinates;
         };
+        return lookup;
     }
 
     return {
         segments,
         // Query an interior point, not the possibly ambiguous click on a seam.
+        /**
+         * @param {number | null | undefined} triangle
+         * @returns {import('../../types.js').Point3}
+         */
         facePoint(triangle) {
-            return vertices[corners[triangle * 3]]
+            if (triangle === null || triangle === undefined) return [0, 0, 0];
+            const center = vertices[corners[triangle * 3]]
                 .clone()
                 .add(vertices[corners[triangle * 3 + 1]])
                 .add(vertices[corners[triangle * 3 + 2]])
-                .multiplyScalar(1 / 3)
-                .toArray();
+                .multiplyScalar(1 / 3);
+            return [center.x, center.y, center.z];
         },
         face: regionLookup(faces, normals.length, 9, (output, offset, triangle) => {
             for (let i = 0; i < 3; i++) vertices[corners[triangle * 3 + i]].toArray(output, offset + i * 3);

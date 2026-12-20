@@ -5,6 +5,8 @@
 /** @typedef {import('../types.js').DxfBlock} DxfBlock */
 /** @typedef {import('../types.js').OutputDxfTag} OutputDxfTag */
 /** @typedef {import('../types.js').DrawingDocument} DrawingDocument */
+/** @typedef {import('../types.js').DrawingEntity} DrawingEntity */
+/** @typedef {import('../types.js').Layer} Layer */
 
 import { L } from '../i18n.js';
 import { annotationApp } from './annotation-data.js';
@@ -159,14 +161,24 @@ function setTag(tags, code, value, after) {
     }
 }
 
+/**
+ * @param {Partial<DrawingEntity>} before
+ * @param {Partial<DrawingEntity>} after
+ */
 function sameGeometry(before, after) {
+    /** @type {Partial<DrawingEntity>} */
     const original = { ...before };
+    /** @type {Partial<DrawingEntity>} */
     const edited = { ...after };
     delete original.layer;
     delete edited.layer;
     return JSON.stringify(original) === JSON.stringify(edited);
 }
 
+/**
+ * @param {DrawingEntity | undefined} before
+ * @param {DrawingEntity} after
+ */
 function dimensionLabelOnly(before, after) {
     if (before?.kind !== 'dimension' || !before.annotation) return false;
     const original = { ...before };
@@ -178,9 +190,17 @@ function dimensionLabelOnly(before, after) {
     return sameGeometry(original, edited);
 }
 
+/**
+ * @param {readonly DxfTag[]} original
+ * @param {readonly DxfTag[]} generated
+ * @returns {DxfTag[]}
+ */
 function replaceDimensionLabel(original, generated) {
-    const tags = original.map((tag) => [...tag]);
+    /** @type {DxfTag[]} */
+    const tags = [];
+    for (const [code, value] of original) tags.push([code, value]);
     setTag(tags, 1, tagValue(generated, 1), 71);
+    /** @param {DxfTag} tag */
     const app = ([code, name]) => code === 1001 && name.trim() === annotationApp;
     const from = tags.findIndex(app);
     const end = tags.findIndex(([code], index) => index > from && code === 1001);
@@ -193,6 +213,7 @@ function replaceDimensionLabel(original, generated) {
     if (styleStart >= 0 && styleEnd > styleStart) {
         const generatedStyle = generated.findIndex(([code, value]) => code === 1000 && value === 'DSTYLE');
         for (const option of [47, 48, 71, 72, 146]) {
+            /** @param {DxfTag} tag */
             const key = ([code, value]) => code === 1070 && Number(value) === option;
             const replacement = generated.findIndex((tag, index) => index > generatedStyle && key(tag));
             const existing = tags.findIndex((tag, index) => index > styleStart && index < styleEnd && key(tag));
@@ -231,11 +252,17 @@ export const originalDxfText = ({ tags }) => serialize(tags);
  * @param {ReturnType<typeof readDxfDocument>} source
  * @param {DrawingDocument} initial
  * @param {DrawingDocument} current
+ * @param {(entities: DrawingEntity[], layers: Record<string, Layer>) => string} encode
  */
 export function mergeDxfDrawing(source, initial, current, encode) {
     const { tags, entities, entitiesSection, layerTable, tablesSection, blockTable, appidTable, blocksSection } =
         source;
+    /** @type {Map<number, { end: number, tags: OutputDxfTag[] }>} */
     const replacements = new Map();
+    /**
+     * @param {number} index
+     * @param {OutputDxfTag[]} extra
+     */
     const insert = (index, extra) => {
         const change = replacements.get(index);
         replacements.set(index, { end: change?.end ?? index, tags: [...(change?.tags ?? []), ...extra] });
@@ -252,15 +279,25 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     }
     const nextHandle = () => (handle++).toString(16).toUpperCase();
     const blockNames = new Set(source.blocks.keys());
-    for (const record of blockTable?.entries ?? []) blockNames.add(tagValue(record.tags, 2)?.trim().toUpperCase());
+    for (const record of blockTable?.entries ?? []) {
+        const name = tagValue(record.tags, 2)?.trim().toUpperCase();
+        if (name) blockNames.add(name);
+    }
+    /** @type {DxfTag[][]} */
     const newBlockRecords = [];
+    /** @type {DxfTag[]} */
     const newBlocks = [];
     /** @type {OutputDxfTag[]} */
     const newTables = [];
     let blockIndex = 0;
+    /** @type {Map<string, DxfRecord>} */
     const addedStyles = new Map();
     /** @type {ReturnType<typeof readDxfDocument>["appidTable"]} */
     let addedAppId;
+    /**
+     * @param {DrawingEntity} entity
+     * @param {DxfRecord & { id: number }} [record]
+     */
     const entityTags = (entity, record) => {
         const generated = readDxfDocument(encode([entity], {}));
         for (const entry of generated.styleTable?.entries ?? []) {
@@ -276,7 +313,8 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             const original = record && before.get(record.id);
             const sameDimension = dimensionLabelOnly(original, entity);
             const candidate = generated.entities[0];
-            const originalBlock = sameDimension && source.blocks.get(tagValue(record.tags, 2)?.trim().toUpperCase());
+            const originalName = record ? tagValue(record.tags, 2)?.trim().toUpperCase() : undefined;
+            const originalBlock = sameDimension && originalName ? source.blocks.get(originalName) : undefined;
             const prefix = candidate.type === 'DIMENSION' ? '*D' : 'MC_MACRO_LEADER_';
             let name;
             do name = prefix + ++blockIndex;
@@ -287,9 +325,12 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             setTag(blockRecord.tags, 5, owner, 0);
             setTag(blockRecord.tags, 2, name, 100);
             newBlockRecords.push(blockRecord.tags);
+            if (!generated.blocksSection) throw Error(L('Invalid document'));
             let members = records(generated.tags, generated.blocksSection);
             if (originalBlock) {
+                if (!record) throw Error(L('Invalid document'));
                 const label = members.find(({ type }) => type === 'MTEXT');
+                if (!label) throw Error(L('Invalid document'));
                 const originalStyle = originalBlock.entities.find(({ type }) => type === 'MTEXT' || type === 'TEXT');
                 if (originalStyle && tagValue(originalStyle.tags, 7))
                     setTag(label.tags, 7, tagValue(originalStyle.tags, 7), 8);
@@ -301,7 +342,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
                             (type !== 'INSERT' || !tagValue(tags, 2)?.trim().startsWith('MC_SYMBOL_INLINE_')),
                     )
                     .map((item) => ({ ...item, tags: [...item.tags] }));
-                members = [members[0], ...content, label, members.at(-1)];
+                members = [members[0], ...content, label, members[members.length - 1]];
                 candidate.tags = replaceDimensionLabel(record.tags, candidate.tags);
             }
             for (const block of members) {
@@ -375,6 +416,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     );
     if (Object.keys(addedLayers).length) {
         const added = readDxfDocument(encode([], addedLayers)).layerTable;
+        if (!added) throw Error(L('Invalid document'));
         const tableOwner = layerTable && tagValue(layerTable.header.tags, 5);
         if (layerTable) {
             const header = [...layerTable.header.tags];
@@ -476,6 +518,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
     if (seed >= 0 && tags[seed + 1][0] === 5 && replacements.size) {
         replacements.set(seed + 1, { end: seed + 2, tags: [[5, handle.toString(16).toUpperCase()]] });
     }
+    /** @type {OutputDxfTag[]} */
     const output = [];
     for (let index = 0; index < tags.length; index += 1) {
         const change = replacements.get(index);

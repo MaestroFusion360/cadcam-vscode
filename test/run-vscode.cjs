@@ -23,6 +23,7 @@ async function main() {
                 CADCAM_TEST_NODE: process.execPath,
                 CADCAM_TEST_LOCALE: process.env.CADCAM_TEST_LOCALE ?? '',
                 CADCAM_TEST_COMPLETION: completed,
+                CADCAM_RECIPE_TEST: '1',
             },
             launchArgs: [
                 workspace,

@@ -8,6 +8,29 @@ import { L, template } from '../i18n.js';
 import { DISPLAY_MILLIMETERS, fieldValue, formatNumber } from '../document/units.js';
 import { dimensionParts, dimensionStyleValues } from '../geometry/dimension.js';
 
+/**
+ * @typedef {{
+ *   id?: number | string;
+ *   height?: number;
+ *   arrowSize?: number;
+ *   arrowWidth?: number;
+ *   extensionOffset?: number;
+ *   extensionOvershoot?: number;
+ *   textGap?: number;
+ *   decimals?: number;
+ *   trimZeros?: boolean;
+ * }} DimensionStyleTarget
+ * @typedef {'height' | 'arrowSize' | 'arrowWidth' | 'extensionOffset' | 'extensionOvershoot' | 'textGap'} DimensionLengthKey
+ */
+
+/**
+ * @param {HTMLElement} panel
+ * @param {DimensionStyleTarget} entity
+ * @param {boolean} disabled
+ * @param {Measurements} measurements
+ * @param {(change: () => void) => void} commit
+ * @param {(text: string, error?: boolean) => void} tell
+ */
 export function addDimensionStyle(panel, entity, disabled, measurements, commit, tell) {
     const style = dimensionStyleValues(entity);
     const heading = document.createElement('div');
@@ -16,6 +39,12 @@ export function addDimensionStyle(panel, entity, disabled, measurements, commit,
     panel.append(heading);
     const grid = document.createElement('div');
     grid.className = 'dimension-property-grid';
+    /**
+     * @param {string} label
+     * @param {DimensionLengthKey} key
+     * @param {number} value
+     * @param {boolean} [allowZero]
+     */
     const length = (label, key, value, allowZero = false) => {
         const id = `dimension-${entity.id}-${key}`;
         const caption = document.createElement('label');
@@ -132,6 +161,9 @@ export function createEditorView({
     tell,
     render,
 }) {
+    /** @param {() => void} change */
+    const commit = (change) => store.change(change);
+
     function renderProperties() {
         const panel = element('properties');
         panel.replaceChildren();
@@ -169,6 +201,7 @@ export function createEditorView({
         layerField.append(layers);
         panel.append(layerField);
         if (entity.vertices) {
+            const originalVertices = entity.vertices;
             const shape = entities.contour(entity);
             const info = document.createElement('div');
             let text = template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit);
@@ -210,7 +243,7 @@ export function createEditorView({
                             store.change(() => {
                                 if (!input.value.trim() || !Number.isFinite(Number(input.value)))
                                     throw Error(L('Enter a value.'));
-                                const vertices = clone(entity.vertices);
+                                const vertices = clone(originalVertices);
                                 vertices[index][axis] = Number(input.value) / (axis === 2 ? 1 : measurements.factor());
                                 const updated = new G.Contour(vertices, entity.closed);
                                 if ([...updated.segments()].some((segment) => G.segment_length(segment) < 1e-6))
@@ -280,7 +313,7 @@ export function createEditorView({
             input.disabled = disabled;
             input.min = String(fieldValue(0.01 / DISPLAY_MILLIMETERS[measurements.displayUnit]));
             input.step = 'any';
-            input.value = String(fieldValue(entity.spacing * measurements.factor()));
+            input.value = String(fieldValue(Number(entity.spacing) * measurements.factor()));
             input.title = L('Hatch spacing');
             input.onchange = () => {
                 if (Number(input.value) > 0)
@@ -297,7 +330,7 @@ export function createEditorView({
             button.textContent = L('Edit dimension');
             button.onclick = () => openTolerance(entity);
             panel.append(button);
-            addDimensionStyle(panel, entity, disabled, measurements, (change) => store.change(change), tell);
+            addDimensionStyle(panel, entity, disabled, measurements, commit, tell);
         }
     }
 

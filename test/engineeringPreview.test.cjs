@@ -5,6 +5,9 @@ const Module = require('node:module');
 
 const uri = (fsPath) => ({ scheme: 'file', fsPath, toString: () => fsPath });
 const vscode = {
+    workspace: {},
+    Selection: undefined,
+    TextEditorRevealType: undefined,
     Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)) },
     ViewColumn: { Active: -1 },
     commands: {},
@@ -130,4 +133,125 @@ test('selection reuses a panel created by the preceding ordinary open', async ()
     assert.equal(current.revealed, true);
     current.dispose();
     assert.equal(await selection, null);
+});
+
+function navigationFixture(t) {
+    const { TraceNavigation } = require('../out/preview/traceNavigation');
+    const resource = uri('/part.nc');
+    const source = {
+        uri: resource,
+        version: 1,
+        lineCount: 3,
+        lineAt: (index) => ({ range: { start: index, end: index } }),
+    };
+    const revealed = [],
+        highlights = [];
+    const editor = {
+        document: source,
+        selection: { active: { line: 1 } },
+        revealRange: (range) => revealed.push(range.start),
+    };
+    let cursor;
+    const mock = Object.assign(vscode, {
+        workspace: { openTextDocument: async () => source },
+        TextEditorRevealType: { InCenter: 1, InCenterIfOutsideViewport: 2 },
+        Selection: class {
+            constructor(start) {
+                this.start = start;
+            }
+        },
+    });
+    const window = mock.window;
+    mock.window = {
+        visibleTextEditors: [editor],
+        onDidChangeTextEditorSelection(listener) {
+            cursor = listener;
+            return {
+                dispose() {
+                    cursor = undefined;
+                },
+            };
+        },
+    };
+    const nav = new TraceNavigation(resource, (id, line) => highlights.push([id, line]));
+    t.after(() => {
+        nav.dispose();
+        vscode.window = window;
+        delete vscode.workspace;
+        delete vscode.TextEditorRevealType;
+        delete vscode.Selection;
+    });
+    return { nav, source, editor, revealed, highlights, move: () => cursor?.({ textEditor: editor }) };
+}
+
+test('NC navigation binds a disk trace only to a clean document and ignores stale lines', async (t) => {
+    const { nav, source, editor, revealed, highlights, move } = navigationFixture(t);
+    nav.activate(1);
+    source.isDirty = true;
+    move();
+    source.isDirty = false;
+    move();
+    for (const line of [0, 4, 1.5, '1']) await nav.navigate('revealTraceLine', 1, line);
+    await nav.navigate('revealTraceLine', 0, 1);
+    await nav.navigate('revealTraceLine', 1, 3);
+    await nav.navigate('pickLine', 1, 2);
+    assert.equal(editor.selection.start, 1);
+    source.version++;
+    move();
+    await nav.navigate('pickLine', 1, 1);
+    assert.deepEqual(highlights, [[1, 2]]);
+    assert.deepEqual(revealed, [2, 1]);
+});
+
+test('NC picks stop after reload, disposal or a document change during editor opening', async (t) => {
+    const { nav, source, editor, revealed } = navigationFixture(t);
+    vscode.window.visibleTextEditors = [];
+    for (const interrupt of [() => nav.activate(1, source), () => source.version++, () => nav.dispose()]) {
+        nav.activate(1, source);
+        vscode.window.showTextDocument = async () => {
+            interrupt();
+            return editor;
+        };
+        await nav.navigate('pickLine', 1, 1);
+    }
+    assert.deepEqual(revealed, []);
+    assert.equal(editor.selection.active.line, 1);
+});
+
+test('NC reload during openTextDocument prevents revealing a stale editor', async (t) => {
+    const { nav, source } = navigationFixture(t);
+    nav.activate(2, source);
+    vscode.window.visibleTextEditors = [];
+    vscode.workspace.openTextDocument = async () => {
+        nav.reset();
+        return source;
+    };
+    vscode.window.showTextDocument = () => assert.fail('stale pick opened an editor');
+    await nav.navigate('pickLine', 2, 1);
+});
+
+test('drawing export uses model units, orientation and safe fallback extents', async () => {
+    const { drawingSheet } = await import('../src/preview/webview/drawing-export.js');
+    const box = { extmin: { x: 0.508, y: 0.593 }, extmax: { x: 210.481, y: 297.603 } };
+    const fallback = [-5.48, -305.84, 221.94, 311.23];
+    const sheet = drawingSheet(box, 1, fallback);
+    assert.equal(sheet.widthMm, 210);
+    assert.equal(sheet.heightMm, 297);
+    assert.equal(sheet.viewBox[1], -297.603);
+    assert.deepEqual(drawingSheet({}, 25.4, [0, -5, 10, 5]), {
+        widthMm: 254,
+        heightMm: 127,
+        viewBox: [0, -5, 10, 5],
+    });
+    assert.deepEqual(drawingSheet(box, 1, [0, -210, 297, 210]).viewBox, [0, -210, 297, 210]);
+});
+
+test('drawing PDF page dimensions are independent of raster resolution', () => {
+    const { exportBytes } = require('../out/preview/previewExport');
+    const bytes = new Uint8Array([0xff, 0xd8]).buffer;
+    for (const scale of [1, 3]) {
+        const data = { kind: 'jpeg', bytes, width: 827 * scale, height: 1169 * scale, widthMm: 210, heightMm: 297 };
+        const pdf = exportBytes('pdf', data, { format: 'drawing', uri: file });
+        assert.match(Buffer.from(pdf).toString('latin1'), /MediaBox \[0 0 595\.276 841\.890\]/);
+    }
 });

@@ -2,25 +2,56 @@
 /** @import {FieldRenderer, SceneAction} from '../types.js' */
 import catalog from '../scene/threads.json' with { type: 'json' };
 
+/** @typedef {{ diameter: number, pitch: number, drill: number, label: string }} ThreadPreset */
+/** @typedef {'simple' | 'chamfer' | 'counterbore' | 'countersink'} HoleKind */
+
 // Snapshot of MiniCAD app/resources/standards/threads.json. Alternate
 // pitches without a drill are deliberately excluded, just as in holes_panel.
 export const threads = catalog.threads.flatMap(({ diameter_mm: diameter, main, fine, fine2, superfine }) =>
-    [main, fine, fine2, superfine]
-        .filter((variant) => variant?.hole_mm)
-        .map(({ pitch_mm: pitch, hole_mm: drill }) => ({
-            diameter,
-            pitch,
-            drill,
-            label: `M${diameter} × ${pitch}`,
-        })),
+    [main, fine, fine2, superfine].flatMap((variant) =>
+        variant?.hole_mm
+            ? [
+                  {
+                      diameter,
+                      pitch: variant.pitch_mm,
+                      drill: variant.hole_mm,
+                      label: `M${diameter} × ${variant.pitch_mm}`,
+                  },
+              ]
+            : [],
+    ),
 );
 
+/** @type {Record<HoleKind, readonly string[]>} */
 const extraFields = {
     simple: [],
     chamfer: ['chamfer_width', 'chamfer_angle'],
     counterbore: ['head_diameter', 'head_depth'],
     countersink: ['head_diameter', 'head_angle'],
 };
+
+/**
+ * @param {string} kind
+ * @returns {kind is HoleKind}
+ */
+function isHoleKind(kind) {
+    return Object.hasOwn(extraFields, kind);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is { diameter: number, pitch: number }}
+ */
+function isThreadReference(value) {
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        'diameter' in value &&
+        typeof value.diameter === 'number' &&
+        'pitch' in value &&
+        typeof value.pitch === 'number'
+    );
+}
 
 /**
  * @param {HTMLElement} section
@@ -32,10 +63,21 @@ const extraFields = {
  */
 export function renderHolePanel(section, action, change, definition, fields, L) {
     const specs = new Map(definition.fields.map((field) => [field.key, field]));
+    /**
+     * @param {string} key
+     */
     function input(key) {
-        const spec = specs.get(key);
+        const spec = specs.get(key) ?? { key, label: key, kind: 'text', required: false };
         return fields.renderField(spec, action[key], (value) => change(key, value));
     }
+    /**
+     * @param {string} key
+     * @param {string} label
+     * @param {readonly (readonly string[])[]} options
+     * @param {string} current
+     * @param {(value: string) => void} update
+     * @returns {HTMLDivElement}
+     */
     function choice(key, label, options, current, update) {
         const field = fields.fieldRow(L(label), false);
         const select = fields.choiceInput(options, current, update);
@@ -64,15 +106,17 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
         kind,
         setKind,
     );
+    /** @param {string} next */
     function setKind(next) {
         change('kind', next);
+        const nextFields = isHoleKind(next) ? extraFields[next] : [];
         for (const key of new Set(Object.values(extraFields).flat())) {
-            if (!extraFields[next].includes(key) && action[key] !== undefined) change(key, undefined);
+            if (!nextFields.includes(key) && action[key] !== undefined) change(key, undefined);
         }
-        extras.replaceChildren(...extraFields[next].map(input));
+        extras.replaceChildren(...nextFields.map(input));
     }
     section.append(input('offsets'));
-    const thread = /** @type {{diameter:number,pitch:number}|undefined} */ (action.thread);
+    const thread = isThreadReference(action.thread) ? action.thread : undefined;
     const initial = threads.find((t) => t.diameter === thread?.diameter && t.pitch === thread?.pitch);
     let plainDiameter = thread ? undefined : action.diameter;
     choice(
@@ -90,29 +134,39 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
                 // Open the bore to the nominal thread diameter at the entry.
                 change('chamfer_width', Number(((preset.diameter - preset.drill) / 2).toFixed(6)));
                 change('chamfer_angle', 90);
-                type.querySelector('select').value = 'chamfer';
+                const typeSelect = type.querySelector('select');
+                if (typeSelect) typeSelect.value = 'chamfer';
                 setKind('chamfer');
             }
         },
     );
     const diameter = slot();
+    /**
+     * @param {ThreadPreset | undefined} preset
+     * @param {boolean} [custom]
+     */
     function drawDiameter(preset, custom = false) {
         const row = input('diameter');
         diameter.replaceChildren(row);
         if (preset) {
             const control = row.querySelector('input');
-            control.readOnly = true;
-            control.value = String(preset.drill);
-            row.querySelector('label').textContent = L('Drill diameter (mm)');
+            if (control) {
+                control.readOnly = true;
+                control.value = String(preset.drill);
+            }
+            const label = row.querySelector('label');
+            if (label) label.textContent = L('Drill diameter (mm)');
         }
-        if (custom)
-            diameter.append(
-                fields.hint(L('Enter the drill diameter. Only the bore is saved, without a thread designation.')),
+        if (custom) {
+            const message = fields.hint(
+                L('Enter the drill diameter. Only the bore is saved, without a thread designation.'),
             );
+            if (message) diameter.append(message);
+        }
     }
     drawDiameter(initial);
     const extras = slot();
-    extras.replaceChildren(...(extraFields[kind] ?? []).map(input));
+    extras.replaceChildren(...(isHoleKind(kind) ? extraFields[kind] : []).map(input));
     choice(
         'extent',
         'Extent',
@@ -154,8 +208,10 @@ export function renderHolePanel(section, action, change, definition, fields, L) 
     function updateDepth() {
         depth.hidden = tip.hidden = customAngle.hidden = action.through === true;
         if (action.through) {
-            depth.querySelector('input').value = '';
-            tip.querySelector('select').value = '118';
+            const depthInput = depth.querySelector('input');
+            if (depthInput) depthInput.value = '';
+            const tipSelect = tip.querySelector('select');
+            if (tipSelect) tipSelect.value = '118';
             customAngle.replaceChildren();
         }
     }

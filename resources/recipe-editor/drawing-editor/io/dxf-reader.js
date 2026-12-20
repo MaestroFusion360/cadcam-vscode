@@ -11,6 +11,16 @@ import { magnitude, rotate, vectorAngle } from '../../js/core/math.js';
 
 const { add, mod, radians, sub, mul, dot, cross, dist, TAU } = G;
 
+/** @typedef {import('../types.js').ContourShape} ContourShape */
+/** @typedef {import('../types.js').DrawingReference} DrawingReference */
+/** @typedef {import('../types.js').DxfRecord} DxfRecord */
+/** @typedef {import('../types.js').Shape} Shape */
+/** @typedef {import('../types.js').TextShape} TextShape */
+/** @typedef {import('../../types.js').Point2} Point2 */
+/** @typedef {import('../../types.js').PointMap} PointMap */
+/** @typedef {import('../../types.js').Vertex} Vertex */
+/** @typedef {Map<string | undefined, { font: string | undefined, width: number, oblique: number }>} TextStyleMap */
+
 // Converts DXF records into editable entities and read-only reference paths.
 /**
  * @param {object} deps
@@ -20,14 +30,20 @@ export function createDxfReader({ entities }) {
     const { contour, contourEntity, makeArc, makeCircle, outlines, segmentEntity, segments, transform } = entities;
 
     /**
-     * @param {import("../types.js").DxfRecord} record
-     * @returns {import("../types.js").Shape | undefined}
+     * @param {DxfRecord} record
+     * @param {TextStyleMap} [textStyles]
+     * @returns {Shape | undefined}
      */
     function dxfShape(record, textStyles = new Map()) {
         const type = record.type;
         const tags = record.tags;
         /** @type {<T>(code: number, fallback?: T) => string | T | undefined} */
         const get = (code, fallback) => tagValue(tags, code) ?? fallback;
+        /**
+         * @param {number} code
+         * @param {number} [fallback]
+         * @returns {number}
+         */
         const num = (code, fallback = 0) => Number(get(code, fallback));
         /** @type {(code: number) => import("../../types.js").Point2} */
         const point = (code) => [num(code), num(code + 10)];
@@ -63,6 +79,10 @@ export function createDxfReader({ entities }) {
                 return;
             const origin = [Number(native.x ?? 0), Number(native.y ?? 0)];
             const scale = num(41, 1);
+            /**
+             * @param {readonly number[]} value
+             * @returns {Point2}
+             */
             const project = (value) => add(point(10), rotate(mul(add(origin, value), scale), radians(num(50))));
             const points = [native.anchor, native.elbow, native.shelf_end].map(project);
             const arrowLength = Number(native.arrow_length ?? leaderDefaults.arrowLength) * scale;
@@ -83,11 +103,12 @@ export function createDxfReader({ entities }) {
         else if (type === 'ARC')
             entity = makeArc(point(10), num(40), radians(num(50)), radians(mod(num(51) - num(50), 360)));
         else if (type === 'LWPOLYLINE') {
+            /** @type {Vertex[]} */
             const vertices = [];
             for (const [code, value] of tags) {
                 if (code === 10) vertices.push([Number(value), 0, 0]);
-                if (code === 20 && vertices.length) vertices.at(-1)[1] = Number(value);
-                if (code === 42 && vertices.length) vertices.at(-1)[2] = Number(value);
+                if (code === 20 && vertices.length) vertices[vertices.length - 1][1] = Number(value);
+                if (code === 42 && vertices.length) vertices[vertices.length - 1][2] = Number(value);
             }
             entity = contourEntity(new G.Contour(vertices, !!(num(70) & 1)));
         } else if (type === 'POINT') entity = { kind: 'point', p: point(10) };
@@ -98,7 +119,7 @@ export function createDxfReader({ entities }) {
             const points = [];
             for (const [code, value] of tags) {
                 if (code === 10) points.push([Number(value), 0]);
-                if (code === 20 && points.length) points.at(-1)[1] = Number(value);
+                if (code === 20 && points.length) points[points.length - 1][1] = Number(value);
             }
             const knots = tags.filter((tag) => tag[0] === 40).map((tag) => Number(tag[1]));
             const n = points.length - 1;
@@ -123,11 +144,8 @@ export function createDxfReader({ entities }) {
             const textStyle = String(get(7, '')).trim();
             const style = textStyle.toUpperCase();
             const definition = textStyles.get(style);
-            const font = (definition?.font || style)
-                .split(/[\\/]/)
-                .at(-1)
-                .toUpperCase()
-                .replace(/\.SHX$/, '');
+            const fontParts = (definition?.font || style).split(/[\\/]/);
+            const font = fontParts[fontParts.length - 1].toUpperCase().replace(/\.SHX$/, '');
             const gost = /^GOST_[AB]U$/.test(font) || /\.LFF$/.test(font) || hasStrokeFont(font);
             entity = {
                 ...(gost
@@ -150,6 +168,7 @@ export function createDxfReader({ entities }) {
                 top: attachment <= 3,
             };
         } else if (type === 'HATCH') {
+            /** @type {ContourShape[]} */
             const loops = [];
             let valid = true;
             for (let index = 0; index < tags.length; index += 1) {
@@ -160,6 +179,7 @@ export function createDxfReader({ entities }) {
                 }
                 while (index < tags.length && tags[index][0] !== 93) index += 1;
                 const count = Number(tags[index]?.[1]);
+                /** @type {Vertex[]} */
                 const vertices = [];
                 for (
                     let position = index + 1;
@@ -168,8 +188,8 @@ export function createDxfReader({ entities }) {
                 ) {
                     const [code, value] = tags[position];
                     if (code === 10) vertices.push([Number(value), 0, 0]);
-                    if (code === 20 && vertices.length) vertices.at(-1)[1] = Number(value);
-                    if (code === 42 && vertices.length) vertices.at(-1)[2] = Number(value);
+                    if (code === 20 && vertices.length) vertices[vertices.length - 1][1] = Number(value);
+                    if (code === 42 && vertices.length) vertices[vertices.length - 1][2] = Number(value);
                 }
                 if (vertices.length !== count) {
                     valid = false;
@@ -208,7 +228,8 @@ export function createDxfReader({ entities }) {
     }
 
     /**
-     * @param {import("../types.js").DxfRecord} record
+     * @param {DxfRecord} record
+     * @param {TextStyleMap} [textStyles]
      */
     function readShape(record, textStyles = new Map()) {
         try {
@@ -221,31 +242,53 @@ export function createDxfReader({ entities }) {
 
     /**
      * @param {ReturnType<typeof import("../document/dxf-document.js").readDxfDocument>} source
-     * @param {import("../types.js").DxfRecord} record
-     * @returns {import("../types.js").DrawingReference | undefined}
+     * @param {DxfRecord} record
+     * @returns {DrawingReference | undefined}
      */
     function referenceDrawing(source, record) {
+        /** @type {Point2[][]} */
         const paths = [];
+        /** @type {TextShape[]} */
         const texts = [];
+        /** @type {(Shape & { layer: string })[]} */
         const snapShapes = [];
-        const noTransform = (point) => point;
+        /**
+         * @param {readonly number[]} point
+         * @returns {Point2}
+         */
+        const noTransform = (point) => [point[0], point[1]];
         const limit = 100000;
         let remaining = limit;
         const exhausted = Symbol('Reference expansion limit');
+        /**
+         * @param {number} [count]
+         */
         const consume = (count = 1) => {
             remaining -= count;
             if (remaining < 0) throw exhausted;
         };
+        /**
+         * @param {DxfRecord} item
+         * @param {PointMap} project
+         * @param {string} inheritedLayer
+         * @param {Set<string>} [ancestors]
+         */
         function trace(item, project, inheritedLayer, ancestors = new Set()) {
             consume();
             const { type, tags } = item;
             const layerTag = tagValue(tags, 8)?.trim();
             const layer = layerTag && layerTag !== '0' ? layerTag : inheritedLayer;
+            /**
+             * @param {number} code
+             * @param {number} [fallback]
+             * @returns {number}
+             */
             const num = (code, fallback = 0) => Number(tagValue(tags, code) ?? fallback);
             /** @type {(code: number) => import("../../types.js").Point2} */
             const point = (code) => [num(code), num(code + 10)];
             if (type === 'INSERT' || type === 'DIMENSION') {
                 const name = tagValue(tags, 2)?.trim().toUpperCase();
+                if (!name) return;
                 const block = source.blocks.get(name);
                 if (!block || ancestors.has(name) || ancestors.size >= 24) return;
                 const visited = new Set([...ancestors, name]);
@@ -284,7 +327,7 @@ export function createDxfReader({ entities }) {
             if (!shape) return;
             if (shape.kind === 'text') {
                 const origin = project(shape.p);
-                const direction = sub(project(add(shape.p, rotate([1, 0], shape.angle))), origin);
+                const direction = sub(project(add(shape.p, rotate([1, 0], shape.angle ?? 0))), origin);
                 texts.push({
                     ...shape,
                     p: origin,

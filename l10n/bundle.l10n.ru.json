@@ -1,4 +1,10 @@
 {
+  "Could not deliver editor message {0}. Reload the editor. {1}": "Не удалось передать сообщение редактора {0}. Перезагрузите редактор. {1}",
+  "EGP trace processing timed out.": "Превышено время обработки траектории EGP.",
+  "EGP trace processing stopped unexpectedly.": "Обработка траектории EGP неожиданно остановилась.",
+  "EGP analysis failed ({0}): {1}": "Ошибка анализа EGP ({0}): {1}",
+  "Choose a non-empty drawing no larger than {0} MiB.": "Выберите непустой чертёж размером не более {0} МиБ.",
+  "The drawing changed while it was being read. Try again.": "Чертёж изменился во время чтения. Повторите попытку.",
   "Diameter dimension": "Диаметральный размер",
   "Radius dimension": "Радиусный размер",
   "Angular dimension": "Угловой размер",
@@ -1716,5 +1722,10 @@
   "Use 0 to 8 decimal places": "Укажите от 0 до 8 знаков после запятой",
   "Use a positive dimension style value": "Укажите положительное значение размерного стиля",
   "Multiple entities selected": "Выбрано несколько объектов",
-  "Select one entity to edit its properties": "Выберите один объект для редактирования свойств"
+  "Select one entity to edit its properties": "Выберите один объект для редактирования свойств",
+  "Drawing canvas is unavailable.": "Холст чертежа недоступен.",
+  "Dimension style is unavailable": "Размерный стиль недоступен",
+  "Leader points are unavailable": "Точки выноски недоступны",
+  "Select a curve segment": "Выберите сегмент кривой",
+  "Select a dimension": "Выберите размер"
 }

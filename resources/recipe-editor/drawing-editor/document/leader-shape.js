@@ -12,10 +12,12 @@ const { add, sub } = G;
  */
 export function leaderDrawing(entity) {
     if (entity.arrowLength === undefined) {
+        const end = entity.points.at(-1);
+        if (!end) throw Error(L('Invalid document'));
         return {
             lines: entity.points.slice(1).map((end, index) => [entity.points[index], end]),
             head: [],
-            text: { p: entity.points.at(-1), height: entity.height, text: entity.text, angle: entity.angle || 0 },
+            text: { p: end, height: entity.height, text: entity.text, angle: entity.angle || 0 },
         };
     }
     const { lines, head, shelfEnd } = leaderParts(entity.points, entity.arrowLength, entity.arrowWidth);

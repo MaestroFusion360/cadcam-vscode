@@ -1756,3 +1756,65 @@ test('dimension fits follow each measured size and preserve the GOST face in DXF
         delete globalThis.document.body;
     }
 });
+
+test('failed angular import preserves geometry and failed view preparation preserves history', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [1, 1])]);
+    const before = ui.document();
+    assert.throws(() => ui.load([{ kind: 'dimension', dim: 'angular', layer: '0' }]), /Invalid document/);
+    assert.deepEqual(ui.document(), before);
+    const { createDrawingStore } = await import(port + 'document/document-store.js');
+    const store = createDrawingStore();
+    store.load(before);
+    store.change(() => {
+        store.document.layers[0].visible = false;
+    });
+    store.travel(true);
+    assert.equal(store.dirty, false);
+    store.setSelection([1]);
+    assert.throws(
+        () =>
+            store.load({ entities: [], layers: { 0: layer() } }, undefined, () => {
+                throw Error('fit failed');
+            }),
+        /fit failed/,
+    );
+    assert.deepEqual(store.document, before);
+    assert.deepEqual([...store.selection], [1]);
+    store.travel(false);
+    assert.equal(store.document.layers[0].visible, false);
+    assert.equal(store.dirty, true);
+});
+
+test('radius defaults do not relabel linear or diameter dimensions after DXF exchange', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    ui.load();
+    ui.tool('Radius dimension');
+    ui.click('tolerance-setup');
+    ui.element('dim-default').checked = true;
+    ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [10, 0],
+        [5, 4],
+    ]);
+    ui.tool('Circle');
+    ui.points([
+        [0, 0],
+        [10, 0],
+    ]);
+    ui.tool('Diameter dimension');
+    ui.points([
+        [0, 10],
+        [0, 20],
+    ]);
+    ui.openDXF(ui.exportDXF());
+    const labels = ui
+        .document()
+        .entities.filter((e) => e.kind === 'dimension')
+        .map((e) => dimensionParts(e).text.text);
+    assert.equal(labels[0], '10');
+    assert.match(labels[1], /^[\u2300\u00d8]20$/);
+});

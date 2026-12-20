@@ -3,6 +3,99 @@ import { raster } from './raster.js';
 import { orientCadView, viewCube } from './view-cube.js';
 import { readPreviewResource, runPreviewTask } from './worker-task.js';
 
+/** @typedef {'iso' | 'xy' | 'xz' | 'yz'} ViewOrientation */
+
+/**
+ * @typedef {object} CameraStateValue
+ * @property {number[]} position
+ * @property {number[]} target
+ * @property {number} zoom
+ * @property {number} halfWidth
+ * @property {number} halfHeight
+ */
+
+/**
+ * @typedef {object} CameraState
+ * @property {CameraStateValue} [initial]
+ * @property {(value: CameraStateValue) => void} save
+ */
+
+/**
+ * @typedef {object} TraceDiagnostic
+ * @property {number} [line]
+ * @property {string} message
+ */
+
+/**
+ * @typedef {object} TraceData
+ * @property {ArrayBuffer} rapid
+ * @property {ArrayBuffer} cutting
+ * @property {ArrayBuffer} progress
+ * @property {ArrayBuffer} [lines]
+ * @property {TraceDiagnostic[]} [diagnosticEntries]
+ */
+
+/** @typedef {[number, number, number]} Rgb */
+/** @typedef {[Rgb, Rgb]} Bounds */
+
+/**
+ * @typedef {object} MeshGroup
+ * @property {number} start
+ * @property {number} count
+ * @property {Rgb} [color]
+ */
+
+/**
+ * @typedef {object} WorkerMesh
+ * @property {Float32Array} position
+ * @property {Float32Array} [normal]
+ * @property {Uint32Array} [index]
+ * @property {Float32Array} [color]
+ * @property {number} [opacity]
+ * @property {MeshGroup[]} [groups]
+ * @property {Bounds} bounds
+ */
+
+/**
+ * @typedef {THREE.Object3D & { geometry?: { dispose(): void } | null; material?: THREE.Material | THREE.Material[] | null }} RenderableObject
+ */
+
+/**
+ * @typedef {object} ModelView
+ * @property {() => void} draw
+ * @property {THREE.OrthographicCamera} camera
+ * @property {HTMLCanvasElement} canvas
+ * @property {(value: ViewOrientation) => void} setOrientation
+ * @property {() => void} fit
+ * @property {(factor: number) => void} zoom
+ * @property {() => HTMLCanvasElement} capture
+ * @property {() => void} dispose
+ */
+
+/**
+ * @typedef {object} TraceViewMethods
+ * @property {number} motionCount
+ * @property {(enabled: boolean) => void} dashed
+ * @property {(feed: string, rapidColor: string, diagnostics: boolean) => void} style
+ * @property {(lineNumber: number) => number | undefined} focusLine
+ * @property {(event: { clientX: number; clientY: number }) => number | undefined} pick
+ * @property {(index: number) => number | undefined} seek
+ * @property {(value: boolean) => void} showRapid
+ */
+
+/** @typedef {ModelView & TraceViewMethods} TraceViewer */
+
+/**
+ * @typedef {object} SolidViewMethods
+ * @property {(enabled: boolean) => Promise<void>} setWireframe
+ */
+
+/** @typedef {ModelView & SolidViewMethods} SolidViewer */
+
+/** @typedef {THREE.LineBasicMaterial | THREE.LineDashedMaterial} TraceLineMaterial */
+/** @typedef {THREE.LineSegments<THREE.BufferGeometry, TraceLineMaterial>} TraceLine */
+
+/** @type {Record<ViewOrientation, number[]>} */
 const directions = {
     iso: [1, -1, 1],
     xy: [0, 0, 1],
@@ -10,15 +103,33 @@ const directions = {
     yz: [1, 0, 0],
 };
 
+/**
+ * @param {string} name
+ * @param {string} fallback
+ * @returns {string}
+ */
 function color(name, fallback) {
     return getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;
 }
 
+/**
+ * @param {THREE.Object3D} object
+ * @returns {object is RenderableObject}
+ */
+function hasGeometryOrMaterial(object) {
+    return 'geometry' in object || 'material' in object;
+}
+
+/**
+ * @param {THREE.Object3D} root
+ */
 function disposeObjects(root) {
+    /** @type {Set<THREE.Material>} */
     const materials = new Set();
-    root.traverse(({ geometry, material }) => {
-        geometry?.dispose();
-        for (const item of Array.isArray(material) ? material : [material]) {
+    root.traverse((object) => {
+        if (!hasGeometryOrMaterial(object)) return;
+        object.geometry?.dispose();
+        for (const item of Array.isArray(object.material) ? object.material : [object.material]) {
             if (item) materials.add(item);
         }
     });
@@ -26,6 +137,7 @@ function disposeObjects(root) {
 }
 
 // A webview displays one document. Keep its GPU context across Refresh and release it on unload.
+/** @type {THREE.WebGLRenderer | undefined} */
 let documentRenderer;
 
 function releaseRenderer() {
@@ -35,6 +147,9 @@ function releaseRenderer() {
     documentRenderer = undefined;
 }
 
+/**
+ * @returns {THREE.WebGLRenderer}
+ */
 function rendererForDocument() {
     if (!documentRenderer) {
         documentRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -45,6 +160,14 @@ function rendererForDocument() {
     return documentRenderer;
 }
 
+/**
+ * @param {HTMLElement} viewport
+ * @param {THREE.Object3D} model
+ * @param {ViewOrientation} initialView
+ * @param {boolean} [fixedPlanes]
+ * @param {CameraState} [cameraState]
+ * @returns {ModelView}
+ */
 function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraState) {
     const bounds = new THREE.Box3().setFromObject(model);
     const center = bounds.getCenter(new THREE.Vector3());
@@ -63,10 +186,15 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
     camera.add(light);
     scene.add(camera);
 
+    /** @type {THREE.WebGLRenderer} */
     let renderer;
+    /** @type {THREE.OrbitControls<THREE.OrthographicCamera>} */
     let controls;
+    /** @type {ReturnType<typeof viewCube> | undefined} */
     let cube;
+    /** @type {ResizeObserver | undefined} */
     let observer;
+    /** @type {number | undefined} */
     let frame;
     let halfWidth = radius;
     let halfHeight = radius;
@@ -113,6 +241,9 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
         }
         resize();
     }
+    /**
+     * @param {ViewOrientation} value
+     */
     function setOrientation(value) {
         direction.fromArray(directions[value]);
         orient();
@@ -143,11 +274,11 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
         } else {
             cube = viewCube(
                 viewport,
-                ({ x, y, z }) => {
-                    direction.set(x, y, z);
+                (/** @type {{ x: number; y: number; z: number }} */ position) => {
+                    direction.set(position.x, position.y, position.z);
                     orient();
                 },
-                (x, y) => {
+                (/** @type {number} */ x, /** @type {number} */ y) => {
                     controls.rotateLeft(x * 0.012);
                     controls.rotateUp(y * 0.012);
                 },
@@ -155,13 +286,13 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
         }
         controls.addEventListener('change', draw);
         setOrientation(initialView);
-        if (cameraState?.initial) {
-            const view = cameraState.initial;
-            camera.position.fromArray(view.position);
-            controls.target.fromArray(view.target);
-            camera.zoom = view.zoom;
-            halfWidth = view.halfWidth;
-            halfHeight = view.halfHeight;
+        const initialCamera = cameraState?.initial;
+        if (initialCamera) {
+            camera.position.fromArray(initialCamera.position);
+            controls.target.fromArray(initialCamera.target);
+            camera.zoom = initialCamera.zoom;
+            halfWidth = initialCamera.halfWidth;
+            halfHeight = initialCamera.halfHeight;
             controls.update();
             resize();
         }
@@ -181,7 +312,7 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
             direction.copy(camera.position).sub(controls.target).normalize();
             orient();
         },
-        zoom(factor) {
+        zoom(/** @type {number} */ factor) {
             camera.zoom = THREE.MathUtils.clamp(camera.zoom * factor, controls.minZoom, controls.maxZoom);
             camera.updateProjectionMatrix();
             draw();
@@ -204,69 +335,159 @@ function modelViewer(viewport, model, initialView, fixedPlanes = false, cameraSt
     };
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Rgb}
+ */
+function isRgb(value) {
+    return Array.isArray(value) && value.length === 3 && value.every((component) => typeof component === 'number');
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Bounds}
+ */
+function isBounds(value) {
+    return Array.isArray(value) && value.length === 2 && value.every(isRgb);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is MeshGroup}
+ */
+function isMeshGroup(value) {
+    if (typeof value !== 'object' || value === null) return false;
+    if (!('start' in value) || typeof value.start !== 'number') return false;
+    if (!('count' in value) || typeof value.count !== 'number') return false;
+    if ('color' in value && value.color !== undefined && !isRgb(value.color)) return false;
+    return true;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is WorkerMesh}
+ */
+function isWorkerMesh(value) {
+    if (typeof value !== 'object' || value === null) return false;
+    if (!('position' in value) || !(value.position instanceof Float32Array)) return false;
+    if (!('bounds' in value) || !isBounds(value.bounds)) return false;
+    if ('normal' in value && value.normal !== undefined && !(value.normal instanceof Float32Array)) return false;
+    if ('index' in value && value.index !== undefined && !(value.index instanceof Uint32Array)) return false;
+    if ('color' in value && value.color !== undefined && !(value.color instanceof Float32Array)) return false;
+    if ('opacity' in value && value.opacity !== undefined && typeof value.opacity !== 'number') return false;
+    if (
+        'groups' in value &&
+        value.groups !== undefined &&
+        (!Array.isArray(value.groups) || !value.groups.every(isMeshGroup))
+    )
+        return false;
+    return true;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is WorkerMesh[]}
+ */
+function isWorkerMeshes(value) {
+    return Array.isArray(value) && value.every(isWorkerMesh);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Float32Array[]}
+ */
+function isFloat32ArrayList(value) {
+    return Array.isArray(value) && value.every((item) => item instanceof Float32Array);
+}
+
+/**
+ * @param {HTMLElement} viewport
+ * @param {string} format
+ * @param {ArrayBuffer} data
+ * @param {AbortSignal} signal
+ * @param {CameraState} [cameraState]
+ * @returns {Promise<SolidViewer>}
+ */
 export async function solidViewer(viewport, format, data, signal, cameraState) {
-    let meshes;
+    /** @type {unknown} */
+    let result;
     try {
         const wasm =
             format === 'step'
                 ? await readPreviewResource(new URL('./vendor/occt/occt-import-js.wasm', import.meta.url), signal)
                 : undefined;
-        meshes = await runPreviewTask(format, { data, wasm }, wasm ? [data, wasm] : [data], signal);
+        result = await runPreviewTask(format, { data, wasm }, wasm ? [data, wasm] : [data], signal);
     } catch (error) {
         signal.throwIfAborted();
         throw new Error(document.body.dataset[format === 'step' ? 'stepError' : 'stlError'], { cause: error });
     }
     signal.throwIfAborted();
+    if (!isWorkerMeshes(result)) throw new Error('Invalid preview mesh data');
+    const meshes = result;
     const model = new THREE.Group();
     const surfaces = new THREE.Group();
     model.add(surfaces);
+    /** @type {Map<string, THREE.MeshStandardMaterial>} */
     const materials = new Map();
+    /** @type {Rgb} */
+    const defaultRgb = [0.65, 0.72, 0.82];
+    /**
+     * @param {Rgb | undefined} rgb
+     * @param {boolean} vertexColors
+     * @param {number} [opacity]
+     * @returns {THREE.MeshStandardMaterial}
+     */
     function material(rgb, vertexColors, opacity = 1) {
         const key = JSON.stringify([rgb, vertexColors, opacity]);
-        if (!materials.has(key)) {
-            materials.set(
-                key,
-                new THREE.MeshStandardMaterial({
-                    color: vertexColors ? 0xffffff : new THREE.Color(...(rgb ?? [0.65, 0.72, 0.82])),
-                    vertexColors,
-                    opacity,
-                    transparent: opacity < 1,
-                    roughness: 0.65,
-                    side: THREE.DoubleSide,
-                }),
-            );
-        }
-        return materials.get(key);
+        const existing = materials.get(key);
+        if (existing) return existing;
+        const created = new THREE.MeshStandardMaterial({
+            color: vertexColors ? 0xffffff : new THREE.Color(...(rgb ?? defaultRgb)),
+            vertexColors,
+            opacity,
+            transparent: opacity < 1,
+            roughness: 0.65,
+            side: THREE.DoubleSide,
+        });
+        materials.set(key, created);
+        return created;
     }
     for (const { position, normal, index, color, opacity, groups, bounds } of meshes) {
         const geometry = new THREE.BufferGeometry();
-        geometry.boundingBox = new THREE.Box3(...bounds.map((corner) => new THREE.Vector3(...corner)));
-        geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+        const [min, max] = bounds.map((corner) => new THREE.Vector3(...corner));
+        const box = new THREE.Box3(min, max);
+        geometry.boundingBox = box;
+        geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
         geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
         if (index) geometry.setIndex(new THREE.BufferAttribute(index, 1));
         if (normal) geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
         else geometry.computeVertexNormals();
         if (color) geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+        /** @type {THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[]} */
         let appearance;
         if (!groups) appearance = material(undefined, Boolean(color), opacity);
         else if (groups.length === 1) appearance = material(groups[0].color, false);
         else {
-            appearance = [];
+            /** @type {THREE.MeshStandardMaterial[]} */
+            const faces = [];
             for (const { start, count, color: rgb } of groups) {
                 const face = material(rgb, false);
-                let slot = appearance.indexOf(face);
-                if (slot < 0) slot = appearance.push(face) - 1;
+                let slot = faces.indexOf(face);
+                if (slot < 0) slot = faces.push(face) - 1;
                 geometry.addGroup(start, count, slot);
             }
+            appearance = faces;
         }
         surfaces.add(new THREE.Mesh(geometry, appearance));
     }
     const view = modelViewer(viewport, model, 'iso', false, cameraState);
+    /** @type {THREE.Group | undefined} */
     let wireframe;
+    /** @type {AbortController | undefined} */
     let edgeTask;
     return {
         ...view,
-        async setWireframe(enabled) {
+        async setWireframe(/** @type {boolean} */ enabled) {
             if (enabled && !wireframe) {
                 edgeTask = new AbortController();
                 const current = edgeTask;
@@ -274,14 +495,17 @@ export async function solidViewer(viewport, format, data, signal, cameraState) {
                 const abort = () => current.abort();
                 signal.addEventListener('abort', abort, { once: true });
                 try {
+                    /** @type {unknown} */
                     const edges = await runPreviewTask('edges', { data: edgeInput }, [], current.signal);
                     if (current.signal.aborted) return;
+                    if (!isFloat32ArrayList(edges)) throw new Error('Invalid preview edge data');
                     wireframe = new THREE.Group();
                     const line = new THREE.LineBasicMaterial({ color: color('--vscode-charts-blue', '#59bce3') });
                     for (const [index, positions] of edges.entries()) {
                         const geometry = new THREE.BufferGeometry();
                         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                        geometry.boundingSphere = surfaces.children[index].geometry.boundingSphere;
+                        const surface = surfaces.children[index];
+                        if (surface instanceof THREE.Mesh) geometry.boundingSphere = surface.geometry.boundingSphere;
                         wireframe.add(new THREE.LineSegments(geometry, line));
                     }
                     model.add(wireframe);
@@ -302,6 +526,12 @@ export async function solidViewer(viewport, format, data, signal, cameraState) {
     };
 }
 
+/**
+ * @param {Float64Array} points
+ * @param {number[]} origin
+ * @param {string} colorValue
+ * @returns {TraceLine}
+ */
 function traceLine(points, origin, colorValue) {
     const geometry = new THREE.BufferGeometry();
     const positions = Float32Array.from(points, (value, index) => value - origin[index % 3]);
@@ -309,6 +539,15 @@ function traceLine(points, origin, colorValue) {
     return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: colorValue }));
 }
 
+/**
+ * @param {HTMLElement} viewport
+ * @param {TraceData} trace
+ * @param {ViewOrientation} initialView
+ * @param {boolean} showRapid
+ * @param {boolean} [fixedPlanes]
+ * @param {CameraState} [cameraState]
+ * @returns {TraceViewer}
+ */
 export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes = false, cameraState) {
     const rapid = new Float64Array(trace.rapid);
     const cutting = new Float64Array(trace.cutting);
@@ -332,26 +571,37 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
     if (cuttingLine) group.add(cuttingLine);
     const progress = new Uint32Array(trace.progress ?? 0);
     const motionCount = Math.max(0, progress.length / 2 - 1);
-    const lines = new Uint32Array(trace.lines ?? 0);
+    const lines = trace.lines ? new Uint32Array(trace.lines) : new Uint32Array(0);
+    /** @type {(TraceLine | undefined)[]} */
     const paths = [rapidLine, cuttingLine];
+    /** @type {Map<number, number | number[]>} */
     const byLine = new Map();
+    /** @type {Set<number | undefined>} */
     const warnings = new Set((trace.diagnosticEntries ?? []).map((item) => item.line).filter(Boolean));
     const base = paths.map((line) => line?.material.color.clone());
     const warning = new THREE.Color('#ff4141');
     const selected = new THREE.Color('#ffdd33');
+    /** @type {number | undefined} */
     let activeLine;
     let showWarnings = true;
+    /**
+     * @param {number} i
+     * @param {boolean} [partial]
+     */
     function paint(i, partial = false) {
         const channel = progress[i * 2 + 2] > progress[i * 2] ? 0 : 1;
         const line = paths[channel];
         if (!line) return;
         const attr = line.geometry.attributes.color;
+        if (!(attr instanceof THREE.BufferAttribute)) return;
+        const baseTint = base[channel];
+        if (!baseTint) return;
         const tint =
             activeLine && lines[i] === activeLine
                 ? selected
                 : showWarnings && warnings.has(lines[i])
                   ? warning
-                  : base[channel];
+                  : baseTint;
         if (partial) {
             const start = progress[i * 2 + channel];
             attr.addUpdateRange(start * 3, (progress[i * 2 + 2 + channel] - start) * 3);
@@ -360,7 +610,9 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
             attr.setXYZ(v, tint.r, tint.g, tint.b);
     }
     function repaint() {
-        for (const line of paths) if (line) line.geometry.attributes.color.clearUpdateRanges();
+        for (const line of paths)
+            if (line?.geometry.attributes.color instanceof THREE.BufferAttribute)
+                line.geometry.attributes.color.clearUpdateRanges();
         for (let i = 0; i < lines.length; i++) paint(i);
         for (const line of paths) if (line) line.geometry.attributes.color.needsUpdate = true;
     }
@@ -383,6 +635,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         }
         repaint();
     }
+    /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | undefined} */
     let marker;
     if (motionCount) {
         const geometry = new THREE.BufferGeometry();
@@ -396,11 +649,16 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         group.add(marker);
     }
     const view = modelViewer(viewport, group, initialView, fixedPlanes, cameraState);
+    /**
+     * @param {number} lineNumber
+     * @returns {boolean}
+     */
     function highlightLine(lineNumber) {
         if (!lines.length || activeLine === lineNumber) return false;
         const old = activeLine;
         activeLine = lineNumber;
         for (const key of [old, activeLine]) {
+            if (key === undefined) continue;
             const indices = byLine.get(key);
             if (typeof indices === 'number') paint(indices, true);
             else indices?.forEach((i) => paint(i, true));
@@ -408,28 +666,42 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         for (const line of paths) if (line) line.geometry.attributes.color.needsUpdate = true;
         return true;
     }
+    /**
+     * @param {number} index
+     * @returns {number | undefined}
+     */
     function seekTo(index) {
-        if (!marker) return;
+        const activeMarker = marker;
+        if (!activeMarker) return;
         const offset = Math.max(0, Math.min(motionCount, index)) * 2;
         rapidLine?.geometry.setDrawRange(0, progress[offset]);
         cuttingLine?.geometry.setDrawRange(0, progress[offset + 1]);
         const isRapid = offset ? progress[offset] > progress[offset - 2] : progress[2] > 0;
         const line = isRapid ? rapidLine : cuttingLine;
+        if (!line) throw new Error('Missing CAM trace line');
         point.fromBufferAttribute(
             line.geometry.attributes.position,
             offset ? progress[offset + Number(!isRapid)] - 1 : 0,
         );
-        marker.position.copy(point);
-        marker.visible = true;
+        activeMarker.position.copy(point);
+        activeMarker.visible = true;
         view.draw();
         return lines[Math.max(0, offset / 2 - 1)];
     }
+    /**
+     * @param {number} lineNumber
+     * @returns {number | undefined}
+     */
     function lineEnd(lineNumber) {
         const indices = byLine.get(lineNumber);
         if (indices === undefined) return;
         if (typeof indices === 'number') return indices + 1;
         return indices[indices.length - 1] + 1;
     }
+    /**
+     * @param {{ clientX: number; clientY: number }} event
+     * @returns {number | undefined}
+     */
     function locate(event) {
         if (!lines.length) return;
         const { camera, canvas } = view;
@@ -443,17 +715,19 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
             ),
             camera,
         );
-        const hit = ray.intersectObjects(
-            paths.filter((line) => line?.visible),
-            false,
-        )[0];
+        /** @type {THREE.LineSegments[]} */
+        const visiblePaths = [];
+        for (const line of paths) if (line?.visible) visiblePaths.push(line);
+        const hit = ray.intersectObjects(visiblePaths, false)[0];
         if (!hit) return;
-        const channel = paths.indexOf(hit.object);
+        const hitIndex = hit.index ?? NaN;
+        const channel = paths.findIndex((line) => line === hit.object);
+        if (channel < 0) return;
         let low = 0,
             high = motionCount;
         while (low < high) {
             const mid = (low + high) >>> 1;
-            if (progress[mid * 2 + 2 + channel] <= hit.index) low = mid + 1;
+            if (progress[mid * 2 + 2 + channel] <= hitIndex) low = mid + 1;
             else high = mid;
         }
         return lines[low];
@@ -461,7 +735,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
     return {
         ...view,
         motionCount,
-        dashed(enabled) {
+        dashed(/** @type {boolean} */ enabled) {
             if (!rapidLine) return;
             const old = rapidLine.material;
             if (enabled) {
@@ -478,7 +752,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
             old.dispose();
             view.draw();
         },
-        style(feed, rapidColor, diagnostics) {
+        style(/** @type {string} */ feed, /** @type {string} */ rapidColor, /** @type {boolean} */ diagnostics) {
             if (!lines.length) return;
             base[0]?.set(rapidColor);
             base[1]?.set(feed);
@@ -486,7 +760,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
             repaint();
             view.draw();
         },
-        focusLine(lineNumber) {
+        focusLine(/** @type {number} */ lineNumber) {
             if (!lines.length) return;
             const changed = highlightLine(lineNumber);
             const end = lineEnd(lineNumber);
@@ -496,7 +770,7 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
         },
         pick: locate,
         seek: seekTo,
-        showRapid(value) {
+        showRapid(/** @type {boolean} */ value) {
             if (rapidLine) {
                 rapidLine.visible = value;
                 view.draw();

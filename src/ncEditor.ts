@@ -93,7 +93,24 @@ export function registerNcEditor(context: vscode.ExtensionContext, trust: () => 
                 settings.workingDirectory,
                 { signal: cancel.signal, log: (value) => output.append(value) },
             );
-            const report: unknown = JSON.parse(await readFile(destination, 'utf8'));
+            checkCancelled(cancel.signal);
+            let report: unknown;
+            try {
+                report = JSON.parse(await readFile(destination, 'utf8'));
+            } catch (error) {
+                checkCancelled(cancel.signal);
+                if (step.exitCode !== 0 || step.signal) {
+                    throw new Error(
+                        t(
+                            'EGP analysis failed ({0}): {1}',
+                            String(step.signal ?? step.exitCode),
+                            (step.stderr.trim() || step.stdout.trim()).slice(-1000),
+                        ),
+                        { cause: error },
+                    );
+                }
+                throw error;
+            }
             checkCancelled(cancel.signal);
             if (doc.version !== version || doc.isClosed)
                 throw new Error(t('The program changed during analysis. Run again.'));

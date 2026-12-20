@@ -2,6 +2,15 @@
 import { isModelEntity, originalDxfText, tagValue } from '../document/dxf-document.js';
 
 /**
+ * @typedef {{
+ *   handles: Map<number, string>;
+ *   rendered: Set<string>;
+ *   originals: Map<number, string>;
+ *   units: number;
+ * }} LoadedDrawing
+ */
+
+/**
  * @param {HTMLElement} host
  * @param {(drawing: import("../types.js").ImportedDrawing) => void} onReady
  */
@@ -12,6 +21,7 @@ export function createNativeDrawingView(host, onReady) {
     let renderer;
     /** @type {import("../types.js").ImportedDrawing | undefined} */
     let current;
+    /** @type {LoadedDrawing | undefined} */
     let loaded;
     let queue = Promise.resolve();
 
@@ -26,6 +36,7 @@ export function createNativeDrawingView(host, onReady) {
         queue = queue
             .then(async () => {
                 if (current !== drawing) return;
+                if (!resources) throw Error('Native drawing resources are unavailable.');
                 const { adapter, engine } = resources;
                 if (!renderer) {
                     /** @type {typeof import("../native/recipe-drawing.mjs")} */
@@ -65,7 +76,7 @@ export function createNativeDrawingView(host, onReady) {
      * @param {Pick<import("../types.js").Viewport, "width" | "height" | "ox" | "oy" | "zoom">} viewport
      */
     function sync(document, selected, viewport) {
-        if (!loaded || !viewport.width || !viewport.height) return undefined;
+        if (!loaded || !current || !renderer || !viewport.width || !viewport.height) return undefined;
         const { handles, rendered, originals, units } = loaded;
         const hiddenLayers = new Set(
             Object.entries(document.layers)
@@ -86,6 +97,7 @@ export function createNativeDrawingView(host, onReady) {
             if (entity.kind === 'text' || selected.has(entity.id)) continue;
             const handle = handles.get(entity.id);
             if (
+                !handle ||
                 !rendered.has(handle) ||
                 JSON.stringify(entity) !== originals.get(entity.id) ||
                 document.layers[entity.layer]?.color !== current.initial.layers[entity.layer]?.color
@@ -107,10 +119,13 @@ export function createNativeDrawingView(host, onReady) {
         return drawn;
     }
 
+    /** @param {import("../types.js").NativeDrawingResources | undefined} value */
+    function configure(value) {
+        resources = value;
+    }
+
     return {
-        configure: (value) => {
-            resources = value;
-        },
+        configure,
         open,
         sync,
     };

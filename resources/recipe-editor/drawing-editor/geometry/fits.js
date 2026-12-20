@@ -42,6 +42,10 @@ export const fields = [
     ...table.tabulated_fields,
 ];
 
+/**
+ * @param {number} mm
+ * @param {string} field
+ */
 export function lookupFit(mm, field) {
     const step = table.size_steps_mm.findIndex((limit) => mm <= limit);
     if (!(mm > 0) || step < 0 || !fields.includes(field)) return;
@@ -52,7 +56,15 @@ export function lookupFit(mm, field) {
     if (zone === 'h') lower = -width;
     else if (zone === 'JS' || zone === 'js') lower = -width / 2;
     else if (zone !== 'H') {
-        const boundary = table.fundamental_um[zone];
+        const boundary =
+            zone === 'g'
+                ? table.fundamental_um.g
+                : zone === 'f'
+                  ? table.fundamental_um.f
+                  : zone === 'p'
+                    ? table.fundamental_um.p
+                    : undefined;
+        if (!boundary) return;
         lower = boundary.values[step] - (boundary.boundary === 'upper' ? width : 0);
     }
     return { upper: (lower + width) / 1000, lower: lower / 1000 };

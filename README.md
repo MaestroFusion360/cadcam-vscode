@@ -253,4 +253,6 @@ The row below the NC Preview toolbar shows the current motion endpoint **X/Y/Z**
 
 Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. A simulation manifest is passed to `egp.simulate` together with its NC file.
 
-For the optional integration test set `MINICAD_PYTHON` and `CADCAM_EGP_PYTHON` to the two repositories’ virtual environment interpreters and run `npm test`. For the extension host test also set `CADCAM_EGP_ENTRY` to the absolute path of EGP’s `cli_main.py`.
+Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
+
+To require native tests before packaging on pushes to `main`, set the GitHub Actions repository variables `CADCAM_MINICAD_REPOSITORY` (owner/repository) and `CADCAM_MINICAD_REVISION` (full commit SHA). For a private checkout, provide `CADCAM_MINICAD_READ_TOKEN` with read access to that repository. Pull requests run the portable suite without this token.

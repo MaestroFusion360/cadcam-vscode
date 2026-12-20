@@ -1,11 +1,20 @@
 import { loadDrawingFonts } from '../geometry/font-programs.js';
 import { gostText, registerDrawingFont } from '../geometry/gost.js';
 
+/** @type {Set<string>} */
 const loaded = new Set();
+/** @param {string} source */
 export function loadFonts(source) {
     return loadDrawingFonts(registerDrawingFont, undefined, source.toLowerCase(), loaded);
 }
 
+/**
+ * @param {CanvasRenderingContext2D} context
+ * @param {NonNullable<ReturnType<typeof gostText>>} run
+ * @param {number} zoom
+ * @param {number} pen
+ * @param {number} baseline
+ */
 export function strokeRun(context, run, zoom, pen, baseline) {
     context.lineCap = 'round';
     const { glyphs, sx, sy, shear } = run;
@@ -23,16 +32,24 @@ export function strokeRun(context, run, zoom, pen, baseline) {
 }
 
 // The same lines and stacked deviations are used by the dialog and drawing.
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {{ text?: string, stack?: Partial<NonNullable<import('../types.js').ShapeFields['stack']>> }} label
+ * @param {string | undefined} font
+ * @param {number} height
+ */
 export function drawInscription(ctx, label, font, height, align = 'left', maxWidth = Infinity) {
     ctx.save();
-    const [main, ...notes] = label.text.split('\n');
+    const [main, ...notes] = (label.text ?? '').split('\n');
     const stack = label.stack;
+    /** @param {string} text @param {number} size */
     function segment(text, size) {
         const run = gostText({ text, height: size, gostFont: font });
         ctx.font = size + 'px sans-serif';
         const width = run?.width ?? ctx.measureText(text).width;
         return {
             width,
+            /** @param {number} x @param {number} y */
             draw(x, y) {
                 if (!text) return;
                 if (run) {

@@ -1,11 +1,27 @@
 // @ts-check
 import { renderHolePanel } from './hole-panel.js';
-/** @import { FieldRenderer, SceneDocument, SceneHistory, SceneModel, SceneState } from '../types.js' */
+/** @import { FieldRenderer, SceneAction, SceneBody, SceneDocument, SceneHistory, SceneModel, SceneState } from '../types.js' */
 /** @import { Label, Status } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
 import { element } from '../../js/core/dom.js';
 import { isArraySource, renameBody, setActionField, setObjectField } from '../document/scene-document.js';
 import { booleanLabels } from '../document/scene-model.js';
+
+/**
+ * @param {SceneBody | SceneAction} item
+ * @returns {item is SceneAction}
+ */
+function isSceneAction(item) {
+    return 'op' in item && typeof item.op === 'string';
+}
+
+/**
+ * @param {string} value
+ * @returns {value is keyof typeof booleanLabels}
+ */
+function isBooleanOperation(value) {
+    return Object.hasOwn(booleanLabels, value);
+}
 
 // Renders existing recipe properties and the transforms for selected bodies.
 /**
@@ -47,7 +63,7 @@ export function createFormPanel({
         if (state.inspecting) renderInspectionForm(form, item);
         else if (model.isBodyList()) {
             if (state.selection.size === 1) renderSceneForm(form, item);
-        } else if ('op' in item && typeof item.op === 'string') {
+        } else if (isSceneAction(item)) {
             const step = state.actions[state.selected];
             renderActionForm(
                 form,
@@ -244,6 +260,10 @@ export function createFormPanel({
         drawPoint();
     }
 
+    /**
+     * @param {HTMLElement} form
+     * @param {SceneBody} object
+     */
     function renderSceneForm(form, object) {
         const kind = object.primitive !== undefined ? 'primitive' : object.source !== undefined ? 'source' : 'boolean';
         const section = document.createElement('div');
@@ -277,10 +297,10 @@ export function createFormPanel({
                 ],
                 '',
                 (value) => {
-                    if (value === '' || !object.name?.trim()) return;
+                    const objectName = object.name;
+                    if (value === '' || !objectName?.trim()) return;
                     history.commit(
-                        () =>
-                            state.actions.push({ op: 'visible', object: object.name.trim(), value: value === 'true' }),
+                        () => state.actions.push({ op: 'visible', object: objectName.trim(), value: value === 'true' }),
                         state.selected,
                     );
                 },
@@ -288,7 +308,7 @@ export function createFormPanel({
         );
         section.append(visibility.row);
         if (kind === 'primitive') {
-            const primitive = model.primitiveDef(object.primitive);
+            const primitive = object.primitive ? model.primitiveDef(object.primitive) : undefined;
             const select = document.createElement('select');
             for (const item of state.primitives) {
                 const option = document.createElement('option');
@@ -296,7 +316,7 @@ export function createFormPanel({
                 option.textContent = L(item.label, item.label);
                 select.append(option);
             }
-            select.value = object.primitive;
+            select.value = object.primitive ?? '';
             const primitiveRow = fieldRow(L('Primitive'));
             select.id = nextId('primitive');
             primitiveRow.label.htmlFor = select.id;
@@ -346,7 +366,8 @@ export function createFormPanel({
                 for (const value of values) {
                     const option = document.createElement('option');
                     option.value = value;
-                    option.textContent = key === 'boolean' ? L(booleanLabels[value] ?? value) : value;
+                    option.textContent =
+                        key === 'boolean' ? L(isBooleanOperation(value) ? booleanLabels[value] : value) : value;
                     select.append(option);
                 }
                 const currentValue = object[key] ?? '';
@@ -375,11 +396,16 @@ export function createFormPanel({
         form.append(section);
     }
 
+    /**
+     * @param {HTMLElement} form
+     * @param {SceneBody} body
+     */
     function renderInspectionForm(form, body) {
         const section = document.createElement('div');
         section.className = 'scene-fields';
         const stats = document.createElement('dl');
         stats.className = 'body-stats';
+        /** @param {unknown} value @returns {string} */
         const format = (value) =>
             typeof value === 'number' && Number.isFinite(value)
                 ? value.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 3 })

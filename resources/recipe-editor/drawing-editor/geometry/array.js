@@ -3,6 +3,10 @@
 import { L } from '../i18n.js';
 const maxObjects = 10000;
 
+/**
+ * @param {number} count
+ * @param {number} selectionSize
+ */
 function checkCount(count, selectionSize) {
     if (!Number.isSafeInteger(count) || count < 2)
         throw Error(L('Array must contain at least two positions, including the original'));

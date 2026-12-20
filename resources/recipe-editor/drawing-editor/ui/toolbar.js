@@ -38,6 +38,9 @@ export function createToolbar({ groups, onActivate, onSnap }) {
         }
     }
 
+    /**
+     * @param {string | undefined} mode
+     */
     function setActiveMode(mode) {
         for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-mode]'))) {
             const active = button.dataset.mode === mode;

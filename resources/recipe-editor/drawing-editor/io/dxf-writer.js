@@ -1,5 +1,6 @@
 // @ts-check
-/** @import { DrawingStore, EntityGeometry } from '../types.js' */
+/** @import { DimensionKind, DrawingEntity, DrawingStore, EntityGeometry, Shape } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
@@ -12,6 +13,41 @@ import { leaderDrawing } from '../document/leader-shape.js';
 
 const { add, mod, degrees, sub, dist, TAU } = G;
 
+/** @typedef {[code: number, value: string | number]} DxfPair */
+/** @typedef {ReturnType<typeof dimensionParts>} DimensionParts */
+/** @typedef {ReturnType<typeof leaderDrawing>} LeaderParts */
+/** @typedef {{ owner: string | undefined, name: string, kind: 'dimension', parts: DimensionParts }} DimensionBlock */
+/** @typedef {{ owner: string | undefined, name: string, kind: 'leader', parts: LeaderParts }} LeaderBlock */
+/** @typedef {DimensionBlock | LeaderBlock} Block */
+/** @typedef {Shape & { layer?: string }} DrawableShape */
+
+/** @type {Record<string, string>} */
+const acdbClasses = {
+    LINE: 'AcDbLine',
+    CIRCLE: 'AcDbCircle',
+    ARC: 'AcDbCircle',
+    LWPOLYLINE: 'AcDbPolyline',
+    POINT: 'AcDbPoint',
+    SOLID: 'AcDbTrace',
+    ELLIPSE: 'AcDbEllipse',
+    SPLINE: 'AcDbSpline',
+    TEXT: 'AcDbText',
+    MTEXT: 'AcDbMText',
+    HATCH: 'AcDbHatch',
+    DIMENSION: 'AcDbDimension',
+    INSERT: 'AcDbBlockReference',
+};
+
+/** @type {Record<DimensionKind, number>} */
+const dimensionFlags = {
+    horizontal: 32,
+    vertical: 32,
+    aligned: 33,
+    radius: 164,
+    diameter: 163,
+    angular: 165,
+};
+
 // Serializes the editable document as a DXF drawing. Geometry helpers and
 // block generation mirror the MiniCAD writer so native files round-trip.
 /**
@@ -22,51 +58,71 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 export function createDxfWriter({ store, entities }) {
     const { contour, segmentEntity, segments } = entities;
 
-    return function writeDxf(list = store.entities(), layers = store.document.layers) {
-        const blocks = new Map(
-            list
-                .filter((entity) => entity.kind === 'dimension' || entity.kind === 'leader')
-                .map((entity, index) => [
-                    entity,
-                    {
-                        owner: undefined,
-                        name: (entity.kind === 'dimension' ? '*D' : 'MC_MACRO_LEADER_') + (index + 1),
-                        parts: entity.kind === 'dimension' ? dimensionParts(entity) : leaderDrawing(entity),
-                    },
-                ]),
-        );
+    /**
+     * @param {DrawingEntity[]} [list]
+     * @param {Record<string, import('../types.js').Layer>} [layers]
+     * @returns {string}
+     */
+    function writeDxf(list = store.entities(), layers = store.document.layers) {
+        /** @type {Map<DrawableShape, Block>} */
+        const blocks = new Map();
+        const blockEntities = list.filter((entity) => entity.kind === 'dimension' || entity.kind === 'leader');
+        blockEntities.forEach((entity, index) => {
+            if (entity.kind === 'dimension')
+                blocks.set(entity, {
+                    owner: undefined,
+                    name: '*D' + (index + 1),
+                    kind: 'dimension',
+                    parts: dimensionParts(entity),
+                });
+            else if (entity.kind === 'leader')
+                blocks.set(entity, {
+                    owner: undefined,
+                    name: 'MC_MACRO_LEADER_' + (index + 1),
+                    kind: 'leader',
+                    parts: leaderDrawing(entity),
+                });
+        });
+        /**
+         * @type {string[]}
+         */
         const out = [];
         let handle = 256;
+        /**
+         * @param {number} code
+         * @param {string | number} value
+         */
         const pair = (code, value) => out.push(String(code), String(value));
+        /**
+         * @param {...DxfPair} entries
+         */
         const pairs = (...entries) => entries.forEach(([code, value]) => pair(code, value));
+        /**
+         * @param {number} code
+         * @param {readonly number[]} point
+         */
         const xy = (code, point) => pairs([code, point[0]], [code + 10, point[1]], [code + 20, 0]);
-        const start = (type, layer, owner) =>
-            pairs(
+        /**
+         * @param {string} type
+         * @param {string} layer
+         * @param {string | undefined} [owner]
+         */
+        const start = (type, layer, owner) => {
+            /** @type {DxfPair[]} */
+            const tags = [
                 [0, type],
                 [5, (handle++).toString(16).toUpperCase()],
-                ...(owner ? [[330, owner]] : []),
-                [100, 'AcDbEntity'],
-                [8, layer],
-                [
-                    100,
-                    {
-                        LINE: 'AcDbLine',
-                        CIRCLE: 'AcDbCircle',
-                        ARC: 'AcDbCircle',
-                        LWPOLYLINE: 'AcDbPolyline',
-                        POINT: 'AcDbPoint',
-                        SOLID: 'AcDbTrace',
-                        ELLIPSE: 'AcDbEllipse',
-                        SPLINE: 'AcDbSpline',
-                        TEXT: 'AcDbText',
-                        MTEXT: 'AcDbMText',
-                        HATCH: 'AcDbHatch',
-                        DIMENSION: 'AcDbDimension',
-                        INSERT: 'AcDbBlockReference',
-                    }[type],
-                ],
-            );
+            ];
+            if (owner) tags.push([330, owner]);
+            tags.push([100, 'AcDbEntity'], [8, layer], [100, acdbClasses[type]]);
+            pairs(...tags);
+        };
 
+        /**
+         * @param {DrawableShape} entity
+         * @param {string} [layer]
+         * @param {string | undefined} [owner]
+         */
         function emit(entity, layer = entity.layer || '0', owner) {
             if (entity.kind === 'line' && entity.vertices.length === 2) {
                 start('LINE', layer, owner);
@@ -148,7 +204,9 @@ export function createDxfWriter({ store, entities }) {
                     pair(3, characters.slice(index, index + 250).join(''));
                 pair(1, characters.slice(index).join(''));
             } else if (entity.kind === 'dimension') {
-                const { name, parts } = blocks.get(entity);
+                const block = blocks.get(entity);
+                if (!block || block.kind !== 'dimension') throw Error(L('Invalid document'));
+                const { name, parts } = block;
                 const {
                     height,
                     arrowSize,
@@ -163,7 +221,7 @@ export function createDxfWriter({ store, entities }) {
                 const aligned = entity.dim === 'aligned';
                 const radial = entity.dim === 'radius' || entity.dim === 'diameter';
                 const angular = entity.dim === 'angular';
-                const flag = { radius: 164, diameter: 163, angular: 165, aligned: 33 }[entity.dim] ?? 32;
+                const flag = dimensionFlags[entity.dim] ?? 32;
                 start('DIMENSION', layer);
                 pairs([280, 0], [2, name], [3, 'Standard']);
                 xy(10, parts.position);
@@ -174,11 +232,7 @@ export function createDxfWriter({ store, entities }) {
                     [42, parts.measured],
                     [
                         1,
-                        tolerance.format !== 'none' || entity.annotation
-                            ? 'rawText' in parts.text
-                                ? parts.text.rawText
-                                : undefined
-                            : entity.override || '<>',
+                        tolerance.format !== 'none' || entity.annotation ? parts.text.rawText : entity.override || '<>',
                     ],
                 );
                 if (radial) {
@@ -236,8 +290,10 @@ export function createDxfWriter({ store, entities }) {
                     }),
                 );
             } else if (entity.kind === 'leader') {
+                const block = blocks.get(entity);
+                if (!block || block.kind !== 'leader') throw Error(L('Invalid document'));
                 start('INSERT', layer);
-                pair(2, blocks.get(entity).name);
+                pair(2, block.name);
                 xy(10, [0, 0]);
                 const [anchor, elbow, end] = entity.points;
                 pairs(
@@ -276,16 +332,18 @@ export function createDxfWriter({ store, entities }) {
                 });
                 pairs([75, 0], [76, 1]);
                 if (!entity.solid) {
+                    const angle = entity.angle ?? Number.NaN;
+                    const spacing = entity.spacing ?? Number.NaN;
                     pairs(
-                        [52, degrees(entity.angle)],
+                        [52, degrees(angle)],
                         [41, 1],
                         [77, 0],
                         [78, 1],
-                        [53, degrees(entity.angle)],
+                        [53, degrees(angle)],
                         [43, 0],
                         [44, 0],
-                        [45, -Math.sin(entity.angle) * entity.spacing],
-                        [46, Math.cos(entity.angle) * entity.spacing],
+                        [45, -Math.sin(angle) * spacing],
+                        [46, Math.cos(angle) * spacing],
                         [79, 0],
                     );
                 }
@@ -293,26 +351,41 @@ export function createDxfWriter({ store, entities }) {
             } else throw Error(template('Unsupported entity {0}', entity.kind));
         }
 
+        /**
+         * @param {Point2[]} head
+         * @param {string} layer
+         * @param {string | undefined} owner
+         */
         function emitTriangle(head, layer, owner) {
             start('SOLID', layer, owner);
             [...head, head[2]].forEach((point, index) => xy(10 + index, point));
         }
 
+        /**
+         * @param {LeaderParts} parts
+         * @param {{ arrowWidth?: number }} entity
+         * @param {string | undefined} owner
+         */
         function emitLeader(parts, entity, owner) {
             const [tip, left, right] = parts.head;
+            /**
+             * @param {Point2} startPoint
+             * @param {Point2} endPoint
+             */
             const line = (startPoint, endPoint) => emit(segmentEntity(new G.Segment(startPoint, endPoint)), '0', owner);
-            if (parts.headStyle === 'filled') emitTriangle(parts.head, '0', owner);
-            if (parts.headStyle === 'dot') {
-                const radius = entity.arrowWidth / 2;
+            const headStyle = 'headStyle' in parts ? parts.headStyle : undefined;
+            if (headStyle === 'filled') emitTriangle(parts.head, '0', owner);
+            if (headStyle === 'dot') {
+                const radius = (entity.arrowWidth ?? Number.NaN) / 2;
                 const ring = Array.from({ length: 16 }, (_, index) =>
                     add(tip, rotate([radius, 0], (index * TAU) / 16)),
                 );
                 ring.forEach((point, index) => emitTriangle([tip, point, ring[(index + 1) % ring.length]], '0', owner));
             }
-            if (parts.headStyle === 'open' || parts.headStyle === 'closed') {
+            if (headStyle === 'open' || headStyle === 'closed') {
                 line(tip, left);
                 line(tip, right);
-                if (parts.headStyle === 'closed') line(left, right);
+                if (headStyle === 'closed') line(left, right);
             }
         }
 
@@ -347,6 +420,7 @@ export function createDxfWriter({ store, entities }) {
             );
         }
         pairs([0, 'ENDTAB']);
+        /** @type {Map<string, string>} */
         const fonts = new Map();
         for (const entity of list) {
             if (entity.kind === 'dimension' && entity.annotation?.gostFont)
@@ -417,7 +491,9 @@ export function createDxfWriter({ store, entities }) {
                 );
             }
             pairs([0, 'ENDTAB'], [0, 'ENDSEC'], [0, 'SECTION'], [2, 'BLOCKS']);
-            for (const [entity, { name, parts, owner }] of blocks) {
+            for (const [entity, block] of blocks) {
+                const { name } = block;
+                const owner = String(block.owner);
                 pairs(
                     [0, 'BLOCK'],
                     [5, (handle++).toString(16).toUpperCase()],
@@ -426,25 +502,31 @@ export function createDxfWriter({ store, entities }) {
                     [8, '0'],
                     [100, 'AcDbBlockBegin'],
                     [2, name],
-                    [70, entity.kind === 'dimension' ? 1 : 0],
+                    [70, block.kind === 'dimension' ? 1 : 0],
                 );
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
-                parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(line[0], line[1])), '0', owner));
-                if (parts.arc) {
-                    const { center, radius, start: angle, sweep } = parts.arc;
-                    start('ARC', '0', owner);
-                    xy(10, center);
-                    pairs(
-                        [40, radius],
-                        [100, 'AcDbArc'],
-                        [50, mod(degrees(angle), 360)],
-                        [51, mod(degrees(angle + sweep), 360)],
-                    );
+                block.parts.lines.forEach((line) => emit(segmentEntity(new G.Segment(line[0], line[1])), '0', owner));
+                if (block.kind === 'dimension') {
+                    const { parts } = block;
+                    if ('arc' in parts && parts.arc) {
+                        const { center, radius, start: angle, sweep } = parts.arc;
+                        start('ARC', '0', owner);
+                        xy(10, center);
+                        pairs(
+                            [40, radius],
+                            [100, 'AcDbArc'],
+                            [50, mod(degrees(angle), 360)],
+                            [51, mod(degrees(angle + sweep), 360)],
+                        );
+                    }
+                    parts.arrows.forEach((head) => emitTriangle(head, '0', owner));
+                    emit(parts.text, '0', owner);
+                } else {
+                    const { parts } = block;
+                    emitLeader(parts, entity, owner);
+                    emit({ kind: 'text', ...parts.text }, '0', owner);
                 }
-                if (entity.kind === 'dimension') parts.arrows.forEach((head) => emitTriangle(head, '0', owner));
-                else emitLeader(parts, entity, owner);
-                emit({ kind: 'text', ...parts.text }, '0', owner);
                 pairs(
                     [0, 'ENDBLK'],
                     [5, (handle++).toString(16).toUpperCase()],
@@ -459,5 +541,6 @@ export function createDxfWriter({ store, entities }) {
         list.forEach((entity) => emit(entity));
         pairs([0, 'ENDSEC'], [0, 'EOF']);
         return out.join('\n') + '\n';
-    };
+    }
+    return writeDxf;
 }

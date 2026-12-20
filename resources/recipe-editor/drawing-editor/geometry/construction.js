@@ -2,6 +2,8 @@
 import { L, template } from '../i18n.js';
 import { Geometry } from './geometry.js';
 
+/** @import { Point2 } from '../../types.js' */
+
 export const Construction = (() => {
     // SPDX-License-Identifier: GPL-3.0-only
     // Port of app/core/operations/construction.py
@@ -30,6 +32,7 @@ export const Construction = (() => {
         ],
         origins = [...lines, 'Rectangle', 'Rectangle from center', 'Regular polygon', 'Circle', 'Arc angles'],
         sizes = [...lines, 'Rectangle', 'Rectangle from center', 'Regular polygon', 'Circle'];
+    /** @param {string} s @returns {never} */
     const fail = (s) => {
         throw new RangeError(L(s));
     };
@@ -47,6 +50,7 @@ export const Construction = (() => {
             Object.freeze(this);
         }
     }
+    /** @param {string} action @param {Point2} start @returns {[string, Point2[]] | null} */
     function numeric_construction_points(
         action,
         start,
@@ -69,6 +73,7 @@ export const Construction = (() => {
         if (action === 'Arc angles') return [action, [start]];
         return null;
     }
+    /** @param {string} mode @param {Point2} point @param {Point2} start @param {ReadonlySet<string>} fixed @returns {[Point2, boolean]} */
     function resolve_numeric_point(
         mode,
         point,
@@ -76,6 +81,7 @@ export const Construction = (() => {
         fixed,
         { has_origin = false, length = 0, value = 0, width = 0, height = 0, direction = 0, diameter = false } = {},
     ) {
+        /** @param {string} k */
         const has = (k) => fixed.has(k),
             [x, y] = start;
         if (!has_origin || multi.includes(mode)) return [[has('x') ? x : point[0], has('y') ? y : point[1]], false];
@@ -113,6 +119,11 @@ export const Construction = (() => {
         }
         return [point, replace];
     }
+    /**
+     * @param {string} mode
+     * @param {number[]} start
+     * @param {number[]} point
+     */
     function numeric_construction_size(mode, start, point, { diameter = false } = {}) {
         if (!sizes.includes(mode)) return {};
         const dx = point[0] - start[0],
@@ -132,7 +143,8 @@ export const Construction = (() => {
      * @param {string} mode
      * @param {import("../../types.js").Point2} point
      * @param {number} length
-     * @returns {[import("../../types.js").Point2, import("../../types.js").Point2]}
+     * @param {{ direction?: Readonly<Point2> | null, center?: Readonly<Point2> | null, radius?: number | null }} options
+     * @returns {[Point2, Point2]}
      */
     function reference_line_points(mode, point, length, { direction = null, center = null, radius = null } = {}) {
         if (
@@ -142,6 +154,7 @@ export const Construction = (() => {
         )
             fail('Use a positive finite line length');
         if (mode === 'Tangent line') {
+            if (!center) fail('Pick a tangency point away from the circle center');
             const dx = point[0] - center[0],
                 dy = point[1] - center[1],
                 d = hypot(dx, dy);
@@ -149,7 +162,9 @@ export const Construction = (() => {
                 fail('Pick a tangency point away from the circle center');
             point = [center[0] + (radius * dx) / d, center[1] + (radius * dy) / d];
             direction = [-dy, dx];
-        } else if (mode === 'Perpendicular line') direction = [-direction[1], direction[0]];
+        }
+        if (!direction) fail('Select a nonzero straight line');
+        if (mode === 'Perpendicular line') direction = [-direction[1], direction[0]];
         const s = hypot(...direction);
         if (!Number.isFinite(s) || s <= TOL) fail('Select a nonzero straight line');
         return [point, [point[0] + (direction[0] * length) / s, point[1] + (direction[1] * length) / s]];
@@ -162,7 +177,7 @@ export const Construction = (() => {
     function geometry_spec(mode, points, parameters = new ConstructionParameters(), closed = false) {
         if (!points.length || !points.flat().every(Number.isFinite)) fail('Coordinates must be finite');
         let a = points[0],
-            b = points.at(-1);
+            b = points[points.length - 1];
         if (mode === 'Arc angles') {
             const { value: r, start_angle: start, sweep } = parameters;
             if (r <= TOL || Math.abs(sweep) <= TOL || Math.abs(sweep) >= 360)
@@ -198,7 +213,7 @@ export const Construction = (() => {
         }
         if (mode === 'Polyline') {
             const clean = [a];
-            for (const p of points.slice(1)) if (!near(clean.at(-1), p)) clean.push(p);
+            for (const p of points.slice(1)) if (!near(clean[clean.length - 1], p)) clean.push(p);
             if (clean.length < 2) fail('At least two distinct vertices are required');
             return ['LWPOLYLINE', [clean, closed]];
         }

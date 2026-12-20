@@ -3,16 +3,18 @@
 import { element } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
 
-const SHORTCUTS = {
-    l: 'Line',
-    r: 'Rectangle',
-    p: 'Polyline',
-    m: 'Move',
-    f: 'Fillet',
-    o: 'Offset',
-    t: 'Trim',
-    s: 'Select',
-};
+const SHORTCUTS = new Map(
+    Object.entries({
+        l: 'Line',
+        r: 'Rectangle',
+        p: 'Polyline',
+        m: 'Move',
+        f: 'Fillet',
+        o: 'Offset',
+        t: 'Trim',
+        s: 'Select',
+    }),
+);
 
 // Global keyboard shortcuts for the drawing editor.
 /**
@@ -27,7 +29,7 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
     window.addEventListener('keydown', (event) => {
         if (event.defaultPrevented || element('text-dialog').open || element('tolerance-dialog').open) return;
         const typing =
-            ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) ||
+            ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName ?? '') ||
             (document.activeElement &&
                 'isContentEditable' in document.activeElement &&
                 document.activeElement.isContentEditable);
@@ -42,7 +44,7 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
         }
         if (typing) return;
         if (
-            ['BUTTON', 'A'].includes(document.activeElement?.tagName) &&
+            ['BUTTON', 'A'].includes(document.activeElement?.tagName ?? '') &&
             ['Enter', 'Delete', 'Backspace'].includes(event.key)
         )
             return;
@@ -69,9 +71,10 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
             commands.complete(true);
             return;
         }
-        if (SHORTCUTS[event.key.toLowerCase()])
+        const shortcut = SHORTCUTS.get(event.key.toLowerCase());
+        if (shortcut)
             runSafely(
-                () => commands.activate(SHORTCUTS[event.key.toLowerCase()]),
+                () => commands.activate(shortcut),
                 (error) => tell(errorMessage(error), true),
             );
     });

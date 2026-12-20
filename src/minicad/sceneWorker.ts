@@ -33,6 +33,11 @@ export class SceneWorker {
     private active?: Pending;
     private readonly queue: Pending[] = [];
     private readonly untrack: () => void;
+    private lastUsed = Date.now();
+
+    get idleSince(): number | undefined {
+        return this.active || this.queue.length || this.startup ? undefined : this.lastUsed;
+    }
 
     constructor(
         private readonly launcher: Launcher,
@@ -43,6 +48,7 @@ export class SceneWorker {
     }
 
     warmUp(): Promise<void> {
+        this.lastUsed = Date.now();
         if (this.disposed) return Promise.reject(cancelled());
         if (this.unsupported || (this.child && this.ready)) return Promise.resolve();
         if (this.startup) return this.startup.promise;
@@ -71,6 +77,7 @@ export class SceneWorker {
     }
 
     request(query: SceneQuery, signal: AbortSignal): Promise<unknown> {
+        this.lastUsed = Date.now();
         if (this.disposed || signal.aborted) return Promise.reject(cancelled());
         if (this.unsupported) return Promise.resolve(undefined);
         return new Promise((resolve, reject) => {
@@ -142,6 +149,7 @@ export class SceneWorker {
     }
 
     private finish(value: unknown, error?: Error) {
+        this.lastUsed = Date.now();
         const current = this.active;
         this.active = undefined;
         if (current) {

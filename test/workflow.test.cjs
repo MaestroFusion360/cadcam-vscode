@@ -21,7 +21,8 @@ const builtinPath = path.join(project, 'presets/builtin.json');
 
 async function workspace(t) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam test '));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    // Windows may retain the GUI's working directory briefly after its completion marker.
+    t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
     const fake = path.join(root, 'cli.cjs');
     await writeFile(
         fake,
@@ -1691,6 +1692,10 @@ test('EGP trace maps repeats to the same one-based editor line', () => {
     };
     const trace = previewTrace({ motions: [m, { ...m, move: 0, source_block: 4 }, m] });
     assert.deepEqual([...new Uint32Array(trace.lines)], [4, 5, 4]);
+    const boundary = previewTrace({
+        motions: [0xfffffffe, 0xffffffff, 0x100000000].map((source_block) => ({ ...m, source_block })),
+    });
+    assert.deepEqual([...new Uint32Array(boundary.lines)], [0xffffffff, 0, 0]);
     assert.deepEqual([...new Uint32Array(trace.progress)], [0, 0, 0, 2, 2, 2, 2, 4]);
 });
 
@@ -1897,4 +1902,45 @@ test('PDF export and preview share the packaged GOST fonts for diameter and tole
             font.release();
         }
     }
+});
+
+test('batch overwrite excludes untouched files and counts a nested report once', async (t) => {
+    const { root, settings } = await workspace(t);
+    const dir = path.join(root, 'batch');
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'old.dxf'), 'old');
+    const args = ['batch', '--overwrite', '--output=batch'];
+    const job = rawJob('minicad', args, settings);
+    const empty = await execute([job], settings, context());
+    assert.equal(empty.steps[0].exitCode, 0);
+    assert.equal(empty.status, 'error');
+    assert.deepEqual(empty.files, []);
+    const report = path.join(dir, 'report.json');
+    const updated = await execute(
+        [
+            {
+                ...job,
+                args: [...args, '--report', report],
+                launcher: {
+                    path: process.execPath,
+                    args: ['-e', 'require("fs").writeFileSync("batch/report.json","{}")', '--'],
+                },
+            },
+        ],
+        settings,
+        context(),
+    );
+    assert.equal(updated.status, 'ok', updated.error);
+    assert.deepEqual(updated.files, [dir, report]);
+});
+
+test('existing SQLite scenarios remain writable after a failed import', async (t) => {
+    const { root, settings } = await workspace(t);
+    const { saveUserPreset, loadUserPresets } = require('../out/recipeStore');
+    const preset = { id: 'one', name: 'First', steps: [] };
+    await saveUserPreset(settings, preset);
+    settings.presetsPath = path.join(root, 'invalid.json');
+    await writeFile(settings.presetsPath, '{');
+    await saveUserPreset(settings, { ...preset, name: 'Second' }, true);
+    assert.equal((await loadUserPresets(settings))[0].name, 'Second');
 });

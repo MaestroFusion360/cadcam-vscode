@@ -82,19 +82,56 @@ export function isArraySource(action) {
 
 // Only explicit body references are rewritten. MiniCAD-generated assembly/array
 // names are not inferred from strings.
+/** @typedef {import("../types.js").SceneBody | import("../types.js").SceneAction} SceneItem */
+/** @typedef {{ owner: Record<string, unknown>, key: string | number }} BodyReferenceSlot */
+
+/** @param {unknown} value */
 const nameOf = (value) => (typeof value === 'string' ? value.trim() : '');
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+    return typeof value === 'object' && value !== null;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is unknown[]}
+ */
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+
+/** @param {unknown} op */
+function isCopyOrCreate(op) {
+    return op === 'copy' || op === 'create';
+}
+
+/**
+ * @param {SceneItem | null | undefined} item
+ * @param {boolean} isAction
+ * @returns {BodyReferenceSlot[]}
+ */
 export function bodyReferences(item, isAction) {
+    /** @type {BodyReferenceSlot[]} */
     const slots = [];
     if (!item || typeof item !== 'object') return slots;
+    /**
+     * @param {unknown} owner
+     * @param {string | number} key
+     */
     const add = (owner, key) => {
-        if (nameOf(owner?.[key])) slots.push({ owner, key });
+        if (!isRecord(owner) || !nameOf(owner[key])) return;
+        slots.push({ owner, key });
     };
     if (isAction) {
         add(item, 'object');
         add(item, 'tool');
-        if (item.op === 'group_transform' && Array.isArray(item.selection))
-            item.selection.forEach((_, index) => add(item.selection, index));
+        const selection = item.selection;
+        if (item.op === 'group_transform' && isUnknownArray(selection))
+            selection.forEach((_, index) => add(selection, index));
         if (item.op === 'measure') {
             add(item.first, 'object');
             add(item.second, 'object');
@@ -106,10 +143,15 @@ export function bodyReferences(item, isAction) {
     return slots;
 }
 
+/**
+ * @param {import("../types.js").SceneState} state
+ * @param {SceneItem} object
+ * @param {unknown} value
+ */
 export function renameBody(state, object, value) {
     const next = nameOf(value);
     const previous = nameOf(object.name);
-    const producers = [...state.objects, ...state.actions.filter((action) => ['copy', 'create'].includes(action?.op))];
+    const producers = [...state.objects, ...state.actions.filter((action) => isCopyOrCreate(action?.op))];
     if (!next || producers.some((item) => item !== object && nameOf(item?.name) === next)) return false;
     if (next === previous) {
         object.name = next;
@@ -127,49 +169,79 @@ export function renameBody(state, object, value) {
     return true;
 }
 
+/**
+ * @param {import("../types.js").SceneState} state
+ * @param {number[]} indices
+ * @param {boolean} isBodyList
+ * @returns {{ kind: 'body' | 'action', index: number, name: string }[]}
+ */
 export function dependentItems(state, indices, isBodyList) {
     const removed = new Set(indices);
+    /** @type {SceneItem[]} */
+    const items = isBodyList ? state.objects : state.actions;
     const names = new Set(
-        (isBodyList ? state.objects : state.actions)
-            .filter((item, index) => removed.has(index) && (isBodyList || ['copy', 'create'].includes(item?.op)))
+        items
+            .filter((item, index) => removed.has(index) && (isBodyList || isCopyOrCreate(item?.op)))
             .map((item) => nameOf(item?.name))
             .filter(Boolean),
     );
+    /**
+     * @param {SceneItem} item
+     * @param {boolean} action
+     */
     const depends = (item, action) =>
         bodyReferences(item, action).some(({ owner, key }) => names.has(nameOf(owner[key])));
-    return [
-        ...state.objects.flatMap((item, index) =>
-            !(isBodyList && removed.has(index)) && depends(item, false)
-                ? [{ kind: 'body', index, name: nameOf(item.name) }]
-                : [],
-        ),
-        ...state.actions.flatMap((item, index) =>
-            !(!isBodyList && removed.has(index)) && depends(item, true)
-                ? [{ kind: 'action', index, name: item.op }]
-                : [],
-        ),
-    ];
+    /** @type {{ kind: 'body', index: number, name: string }[]} */
+    const bodies = state.objects.flatMap((item, index) =>
+        !(isBodyList && removed.has(index)) && depends(item, false)
+            ? [{ kind: 'body', index, name: nameOf(item.name) }]
+            : [],
+    );
+    /** @type {{ kind: 'action', index: number, name: string }[]} */
+    const actions = state.actions.flatMap((item, index) =>
+        !(!isBodyList && removed.has(index)) && depends(item, true) ? [{ kind: 'action', index, name: item.op }] : [],
+    );
+    return [...bodies, ...actions];
 }
 
+/**
+ * @param {import("../types.js").SceneState} state
+ * @param {number[]} indices
+ * @param {boolean} isBodyList
+ */
 export function deletionBreaksReferences(state, indices, isBodyList) {
     return dependentItems(state, indices, isBodyList).length > 0;
 }
 
 // Check explicit producers only; unknown native-generated names are left to MiniCAD.
+/**
+ * @param {readonly SceneItem[]} objects
+ * @param {readonly SceneItem[]} actions
+ * @returns {string[]}
+ */
 export function forwardReferences(objects, actions) {
+    /** @type {Set<string>} */
     const producers = new Set(
-        [...objects, ...actions.filter((action) => ['copy', 'create'].includes(action?.op))]
+        [...objects, ...actions.filter((action) => isCopyOrCreate(action?.op))]
             .map((item) => nameOf(item?.name))
             .filter(Boolean),
     );
+    /** @type {Set<string>} */
     const available = new Set();
+    /**
+     * @type {string[]}
+     */
     const errors = [];
+    /**
+     * @param {SceneItem} item
+     * @param {boolean} isAction
+     */
     const inspect = (item, isAction) => {
         for (const { owner, key } of bodyReferences(item, isAction)) {
             const name = nameOf(owner[key]);
             if (producers.has(name) && !available.has(name)) errors.push(`${item?.name ?? item?.op}: ${name}`);
         }
-        if (!isAction || ['copy', 'create'].includes(item?.op)) available.add(nameOf(item?.name));
+        if (!isAction || isCopyOrCreate(item?.op)) available.add(nameOf(item?.name));
     };
     objects.forEach((item) => inspect(item, false));
     actions.forEach((item) => inspect(item, true));
@@ -177,12 +249,19 @@ export function forwardReferences(objects, actions) {
 }
 
 // Native history references use execution indices, not stable editor IDs.
+/**
+ * @param {readonly import("../types.js").SceneAction[]} actions
+ * @param {number} firstChanged
+ * @param {readonly number[]} [removed]
+ */
 export function changesHistoryIndices(actions, firstChanged, removed = []) {
     const deleted = new Set(removed);
     return actions.some(
         (action, index) =>
             !deleted.has(index) &&
             ((index >= firstChanged && action?.op === 'resolve') ||
-                (Number.isInteger(action?.source_action) && action.source_action >= firstChanged)),
+                (typeof action?.source_action === 'number' &&
+                    Number.isInteger(action.source_action) &&
+                    action.source_action >= firstChanged)),
     );
 }

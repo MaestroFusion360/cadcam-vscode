@@ -88,6 +88,13 @@ export interface SceneClipboard {
     bodies: SceneBody[];
 }
 
+export interface SceneCamera {
+    position: Point3;
+    target: Point3;
+    zoom: number;
+    halfSpan: number;
+}
+
 export interface SceneDraft {
     version: 1;
     mode: 'scene';
@@ -95,6 +102,17 @@ export interface SceneDraft {
     document: SceneDocument;
     recipeBase: string;
     savedSnapshot: string | null;
+    selection?: number[];
+    selected?: number;
+    sceneList?: SceneList;
+    operation?: string;
+    tab?: string;
+    showProperties?: boolean;
+    primitivePlane?: string;
+    showPrimitivePlanes?: boolean;
+    history?: string[];
+    future?: string[];
+    camera?: SceneCamera;
 }
 
 export interface SceneCatalog {
@@ -210,6 +228,7 @@ export interface SceneState {
     operation: string;
     primitivePlane: string;
     showPrimitivePlanes: boolean;
+    pendingCamera?: SceneCamera;
 }
 
 export type ApplyGroupTransform = ReturnType<typeof import('./scene/group-transform.js').createGroupTransform>;

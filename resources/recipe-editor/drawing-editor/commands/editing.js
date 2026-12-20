@@ -1,5 +1,7 @@
 // @ts-check
-/** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
+/** @import { CommandInputs, CommandSession, DrawingEntity, DrawingHit, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
+/** @typedef {InstanceType<typeof G.Segment>} Segment */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { magnitude, vectorAngle } from '../../js/core/math.js';
@@ -49,6 +51,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         finish(L('Joined'));
     }
 
+    /** @param {DrawingHit} hit @param {Segment[]} parts */
     function splitReplace(hit, parts, replacements = new Map([[hit.index, parts]])) {
         const contours = G.replace_contour_segments(contour(hit.entity), replacements);
         store.remove([hit.entity.id]);
@@ -63,6 +66,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         );
     }
 
+    /** @param {Segment} segment @param {readonly number[]} start @param {readonly number[]} end */
     function retained(segment, start, end) {
         const t0 = G.segment_parameter(segment, start);
         const t1 = G.segment_parameter(segment, end);
@@ -71,7 +75,9 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         return G.segment_slice(segment, Math.min(t0, t1), Math.max(t0, t1));
     }
 
+    /** @param {DrawingHit} first @param {DrawingHit} second */
     function corner(first, second) {
+        if (!first.segment || !second.segment) throw Error(L('Pick two different segments'));
         if (first.entity.id === second.entity.id && first.index === second.index)
             throw Error(L('Pick two different segments'));
         const shape = G.corner_between_lines(first.segment, second.segment, first.point, second.point, inputs.value(), {
@@ -86,6 +92,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
                 const count = shapeSegments.length;
                 let index = first.index;
                 let last = second.index;
+                /** @param {number} position */
                 const next = (position) => (first.entity.closed ? (position + 1) % count : position + 1);
                 if (next(index) !== last && next(last) !== index) throw Error(L('Select adjacent contour segments'));
                 if (next(last) === index) {
@@ -103,7 +110,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
                 const updated = new G.Contour(
                     [
                         ...shapeSegments.map((segment) => [...segment.start, segment.bulge]),
-                        ...(!first.entity.closed ? [[...shapeSegments.at(-1).end, 0]] : []),
+                        ...(!first.entity.closed ? [[...shapeSegments[shapeSegments.length - 1].end, 0]] : []),
                     ],
                     first.entity.closed,
                 );
@@ -116,6 +123,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         });
     }
 
+    /** @param {Point2} point */
     function hatchAt(point) {
         const loops = hatchRegion(store.entities().filter(store.visible).flatMap(segments), point);
         const spacing = inputs.value();
@@ -135,6 +143,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         finish(L('Hatch created'));
     }
 
+    /** @param {DrawingEntity | undefined} entity @param {string} kind */
     function measure(entity, kind) {
         if (!entity) throw Error(L('Pick an object to measure'));
         const shape = entity.vertices ? contour(entity) : undefined;
@@ -148,7 +157,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             if (area === undefined) throw Error(L('Area requires a closed contour'));
             return template('Area {0} {1}²', measurements.lengthText(area, 2), measurements.displayUnit);
         }
-        if (entity.kind === 'circle' || entity.kind === 'arc') {
+        if (shape && (entity.kind === 'circle' || entity.kind === 'arc')) {
             const [edge] = shape.segments();
             const radius = G.arc_from_bulge(edge.start, edge.end, edge.bulge).radius;
             const diameter = template(
@@ -161,7 +170,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
                 : `${template('Radius {0} {1}', measurements.lengthText(radius), measurements.displayUnit)} | ${diameter} | ${template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit)}`;
         }
         if (kind === 'diameter') throw Error(L('Diameter requires a circle or arc'));
-        if (entity.kind === 'line') {
+        if (shape && entity.kind === 'line') {
             const [edge] = shape.segments();
             return `${template('Length {0} {1}', measurements.lengthText(shape.length()), measurements.displayUnit)} | ${template('Angle {0} deg', formatNumber(degrees(vectorAngle(sub(edge.end, edge.start)))))}`;
         }
@@ -177,7 +186,9 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         throw Error(L('This object has no supported measurement'));
     }
 
+    /** @param {DrawingHit} hit @param {Point2} point */
     function offset(hit, point) {
+        if (!hit.segment) throw Error(L('Select a curve segment'));
         const shape = contour(hit.entity);
         const tangent = G.segment_tangent(hit.segment);
         const side = cross(tangent, sub(point, hit.point)) >= 0 ? 'left' : 'right';
@@ -208,7 +219,9 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         finish(L('Offset created'));
     }
 
+    /** @param {DrawingHit} hit @param {Point2} point */
     function referenceLine(hit, point) {
+        if (!hit.segment) throw Error(L('Select a straight segment'));
         if (session.mode === 'Tangent line' && Math.abs(hit.segment.bulge) < 1e-12)
             throw Error(L('Select a circle or circular arc'));
         if (session.mode !== 'Tangent line' && Math.abs(hit.segment.bulge) > 1e-12)
@@ -227,7 +240,9 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         finish(L('Line created'));
     }
 
+    /** @param {DrawingHit} hit @param {Point2} point */
     function applyCurveCommand(hit, point) {
+        if (!hit.segment) throw Error(L('Select a curve segment'));
         if (session.mode === 'Break element') {
             const breakPoint = nearestSegment(hit.segment, point);
             store.change(() => {
@@ -256,6 +271,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         }
         const first = session.picks[0];
         if (session.mode === 'Trim') {
+            if (!first.segment) throw Error(L('Pick a different cutting segment'));
             if (first.entity.id === hit.entity.id && first.index === hit.index)
                 throw Error(L('Pick a different cutting segment'));
             const firstPart = G.trim_segment_to_segment(first.segment, hit.segment, first.point);

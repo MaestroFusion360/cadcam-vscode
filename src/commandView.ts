@@ -6,7 +6,7 @@ import { operations } from './adapters';
 import { commandText } from './commandText';
 import { commandApplication, commandIds, commandScope, miniCadCommandFormats } from './commands';
 import { t } from './localization';
-import { record } from './model';
+import { commandViewRequest, type CommandViewMessage } from './webviewMessages';
 
 function escapeHtml(value: string) {
     const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -129,22 +129,19 @@ export function registerCommandsView(context: vscode.ExtensionContext) {
                     const uri = activeUri();
                     const kind = uri ? fileKind(uri) : undefined;
                     const extension = uri && path.extname(uri.fsPath).slice(1).toLowerCase();
-                    await view.webview
-                        .postMessage({ type: 'activeKind', kind, extension })
-                        .then(undefined, () => undefined);
+                    const message: CommandViewMessage = { type: 'activeKind', kind, extension };
+                    await view.webview.postMessage(message).then(undefined, () => undefined);
                 };
                 const tabListener = vscode.window.tabGroups.onDidChangeTabs(() => void refreshKind());
                 const groupListener = vscode.window.tabGroups.onDidChangeTabGroups(() => void refreshKind());
                 const editorListener = vscode.window.onDidChangeActiveTextEditor(() => void refreshKind());
                 const listener = view.webview.onDidReceiveMessage(async (input: unknown) => {
-                    if (!record(input)) {
-                        return;
-                    }
-                    if (input.ready === true) {
+                    if (!commandViewRequest(input)) return;
+                    if ('ready' in input) {
                         await refreshKind();
                         return;
                     }
-                    if (typeof input.command === 'string' && commandIds.includes(input.command)) {
+                    if (commandIds.includes(input.command)) {
                         await vscode.commands.executeCommand(`cadcam.${input.command}`);
                     }
                 });

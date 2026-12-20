@@ -17,6 +17,7 @@ test('recipe WebViews share one entry and render mode-specific controls in their
         ViewColumn: { Active: 1 },
         window: {
             createWebviewPanel: () => ({
+                onDidDispose() {},
                 webview: { cspSource: 'https://webview.example', asWebviewUri: ({ fsPath }) => fsPath },
             }),
         },
@@ -28,7 +29,7 @@ test('recipe WebViews share one entry and render mode-specific controls in their
             ? vscode
             : name === '../drawingFonts'
               ? { drawingFontDirectories: () => [], drawingFontPaths: () => [], drawingFontUrls: async () => '' }
-              : require(name),
+              : require('node:module').createRequire(compiled)(name),
     );
     const extension = uri(path.resolve(__dirname, '..'));
     const layout = async (options) => {

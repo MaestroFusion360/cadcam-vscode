@@ -3,6 +3,41 @@
 /** @import { Label } from '../../types.js' */
 import { clone } from '../../js/core/math.js';
 
+/**
+ * @typedef {Omit<import('../../../../src/opCatalogTypes.js').FieldDef, 'kind' | 'fields' | 'item'> & {
+ *     kind: string,
+ *     fields?: readonly RenderFieldSpec[],
+ *     item?: RenderFieldSpec,
+ *     depth?: number,
+ *     primitive?: string,
+ *     stepIndex?: number,
+ * }} RenderFieldSpec
+ */
+/**
+ * @typedef {object} ArrayRenderOptions
+ * @property {boolean} [required]
+ * @property {boolean} [empty]
+ * @property {boolean} [ordered]
+ * @property {string} [key]
+ */
+/** @typedef {(value: unknown) => void} ValueChange */
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is unknown[]}
+ */
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+
 // Renders the recursive field schema shared by scene bodies, operations,
 // topology selectors and operation parameter maps.
 /**
@@ -14,6 +49,11 @@ import { clone } from '../../js/core/math.js';
  * @param {SceneModel} deps.model
  */
 export function createFieldRenderer({ state, L, nextId, num, model }) {
+    /**
+     * @param {string} labelText
+     * @param {boolean} [required]
+     * @returns {{ row: HTMLDivElement, label: HTMLLabelElement }}
+     */
     function fieldRow(labelText, required) {
         const row = document.createElement('div');
         row.className = 'field-row';
@@ -22,6 +62,9 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return { row, label };
     }
 
+    /**
+     * @param {string | null} text
+     */
     function hint(text) {
         if (!text) return undefined;
         const node = document.createElement('p');
@@ -30,6 +73,11 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return node;
     }
 
+    /**
+     * @param {string} label
+     * @param {() => void} action
+     * @returns {HTMLButtonElement}
+     */
     function editorButton(label, action) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -38,6 +86,12 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return button;
     }
 
+    /**
+     * @param {readonly (readonly string[])[]} entries
+     * @param {string} current
+     * @param {(value: string) => void} change
+     * @returns {HTMLSelectElement}
+     */
     function choiceInput(entries, current, change) {
         const select = document.createElement('select');
         const options =
@@ -57,6 +111,7 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
      * @param {string} current
      * @param {(name: string) => void} change
      * @param {number} [stepIndex]
+     * @returns {HTMLSelectElement}
      */
     function bodyInput(current, change, stepIndex) {
         return choiceInput(
@@ -66,22 +121,35 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         );
     }
 
+    /**
+     * @param {RenderFieldSpec} field
+     * @returns {unknown}
+     */
     function fieldDefault(field) {
         if (field.default !== undefined) return clone(field.default);
         if (field.nullable) return null;
-        if (field.kind === 'tuple') return field.fields.map(fieldDefault);
-        if (field.kind === 'group')
-            return Object.fromEntries(
-                field.fields
-                    .filter((member) => member.default !== undefined || member.required)
-                    .map((member) => [member.key, fieldDefault(member)]),
-            );
+        if (field.kind === 'tuple') return (field.fields ?? []).map(fieldDefault);
+        if (field.kind === 'group') {
+            /** @type {[string, unknown][]} */
+            const entries = [];
+            for (const member of field.fields ?? []) {
+                if (member.default === undefined && !member.required) continue;
+                entries.push([member.key, fieldDefault(member)]);
+            }
+            return Object.fromEntries(entries);
+        }
         if (field.kind === 'array') return [];
         if (field.kind === 'integer' || field.kind === 'number') return field.min ?? null;
-        if (field.kind === 'choice') return field.required ? field.choices[0]?.value : undefined;
+        if (field.kind === 'choice') return field.required ? field.choices?.[0]?.value : undefined;
         return undefined;
     }
 
+    /**
+     * @param {RenderFieldSpec} field
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @returns {HTMLDivElement}
+     */
     function renderGroup(field, value, change) {
         const box = document.createElement('div');
         box.className = 'selection-box structured-field';
@@ -103,11 +171,15 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                 );
                 return;
             }
+            if (!isRecord(current)) return;
+            const groupValue = current;
             for (const member of field.fields ?? []) {
                 box.append(
-                    renderField(member, current[member.key], (next) => {
-                        current = { ...current, [member.key]: next };
-                        if (next === undefined) delete current[member.key];
+                    renderField(member, groupValue[member.key], (next) => {
+                        const nextValue = isRecord(current) ? { ...current } : {};
+                        if (next === undefined) delete nextValue[member.key];
+                        else nextValue[member.key] = next;
+                        current = nextValue;
                         change(current);
                     }),
                 );
@@ -125,17 +197,31 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return box;
     }
 
+    /**
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @param {(item: unknown, update: ValueChange) => Node} renderItem
+     * @param {() => unknown} initial
+     * @param {ArrayRenderOptions} [options]
+     * @returns {HTMLDivElement}
+     */
     function renderArray(value, change, renderItem, initial, options = {}) {
         const box = document.createElement('div');
         box.className = 'selection-box structured-field';
-        let values = Array.isArray(value) ? [...value] : undefined;
+        /** @type {unknown[] | undefined} */
+        let values = isUnknownArray(value) ? [...value] : undefined;
+        /**
+         * @param {number} index
+         * @param {unknown} item
+         */
         const update = (index, item) => {
-            values = values.map((value, position) => (position === index ? item : value));
+            values = (values ?? []).map((value, position) => (position === index ? item : value));
             change(values);
         };
         const draw = () => {
             box.replaceChildren();
-            (values ?? []).forEach((item, index) => {
+            const list = values ?? [];
+            list.forEach((item, index) => {
                 const entry = document.createElement('div');
                 entry.className = 'array-entry';
                 entry.append(renderItem(item, (next) => update(index, next)));
@@ -148,19 +234,19 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                     ])) {
                         const target = index + delta;
                         const button = editorButton(label, () => {
-                            const next = [...values];
+                            const next = [...(values ?? [])];
                             [next[index], next[target]] = [next[target], next[index]];
                             values = next;
                             change(values);
                             draw();
                         });
-                        button.disabled = target < 0 || target >= values.length;
+                        button.disabled = target < 0 || target >= list.length;
                         actions.append(button);
                     }
                 }
                 actions.append(
                     editorButton('Delete', () => {
-                        values = values.filter((_, position) => position !== index);
+                        values = (values ?? []).filter((_, position) => position !== index);
                         change(values);
                         draw();
                     }),
@@ -196,34 +282,52 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return box;
     }
 
+    /**
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @param {number} depth
+     * @returns {HTMLDivElement}
+     */
     function renderSelector(value, change, depth) {
         const box = document.createElement('div');
         box.className = 'selection-box structured-field';
         let current = value;
         const kinds = Object.keys(state.topologySelectors);
         const draw = () => {
+            const currentKind = isRecord(current) && typeof current.kind === 'string' ? current.kind : '';
             box.replaceChildren(
-                choiceInput([['', L('Unset')], ...kinds.map((kind) => [kind, kind])], current?.kind ?? '', (kind) => {
+                choiceInput([['', L('Unset')], ...kinds.map((kind) => [kind, kind])], currentKind, (kind) => {
                     current = kind ? { kind } : undefined;
                     change(current);
                     draw();
                 }),
             );
-            if (!current) return;
+            if (!isRecord(current)) return;
             const kind = current.kind;
+            if (typeof kind !== 'string') return;
             if (depth > 32) {
-                box.append(hint(L('Selector nesting limit exceeded')));
+                const message = hint(L('Selector nesting limit exceeded'));
+                if (message) box.append(message);
                 return;
             }
+            const selectorValue = current;
+            /**
+             * @param {string} key
+             * @param {unknown} next
+             */
             const set = (key, next) => {
-                current = { ...current, [key]: next };
-                if (next === undefined) delete current[key];
+                const nextValue = isRecord(current) ? { ...current } : {};
+                if (next === undefined) delete nextValue[key];
+                else nextValue[key] = next;
+                current = nextValue;
                 change(current);
             };
             const fields = Object.hasOwn(state.topologySelectors, kind) ? state.topologySelectors[kind] : [];
             for (const field of fields) {
                 box.append(
-                    renderField({ ...field, depth: depth + 1 }, current[field.key], (next) => set(field.key, next)),
+                    renderField({ ...field, depth: depth + 1 }, selectorValue[field.key], (next) =>
+                        set(field.key, next),
+                    ),
                 );
             }
         };
@@ -231,6 +335,11 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return box;
     }
 
+    /**
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @returns {HTMLDivElement}
+     */
     function renderParameterValue(value, change) {
         const box = document.createElement('div');
         let current = value;
@@ -254,6 +363,7 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                         : typeof current === 'string'
                           ? 'text'
                           : typeof current;
+            /** @param {unknown} next */
             const set = (next) => {
                 current = next ?? null;
                 change(current);
@@ -263,7 +373,9 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                     types.map(([key, label]) => [key, L(label)]),
                     String(type),
                     (kind) => {
-                        set(clone(types.find(([key]) => key === kind)[2]));
+                        const entry = types.find(([key]) => key === kind);
+                        if (!entry) return;
+                        set(clone(entry[2]));
                         draw();
                     },
                 ),
@@ -287,10 +399,15 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return box;
     }
 
+    /**
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @returns {HTMLDivElement}
+     */
     function renderParameterMap(value, change) {
         const box = document.createElement('div');
         box.className = 'selection-box structured-field';
-        let current = { ...value };
+        let current = isRecord(value) ? { ...value } : {};
         const draw = () => {
             box.replaceChildren();
             for (const key of Object.keys(current)) {
@@ -332,6 +449,12 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
         return box;
     }
 
+    /**
+     * @param {RenderFieldSpec} field
+     * @param {unknown} value
+     * @param {ValueChange} change
+     * @returns {HTMLDivElement}
+     */
     function renderField(field, value, change) {
         const { row, label } = fieldRow(L(field.label, field.label), field.required);
         switch (field.kind) {
@@ -419,13 +542,13 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                 ];
                 row.append(
                     label,
-                    choiceInput(entries, value ?? '', (next) => change(next || undefined)),
+                    choiceInput(entries, String(value ?? ''), (next) => change(next || undefined)),
                 );
                 break;
             }
             case 'vector': {
                 const count = field.count ?? 3;
-                const current = Array.isArray(value) ? [...value] : [];
+                const current = isUnknownArray(value) ? [...value] : [];
                 const axes = ['X', 'Y', 'Z'].slice(0, count);
                 const grid = document.createElement('div');
                 grid.className = 'number-grid';
@@ -436,7 +559,8 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                     const input = document.createElement('input');
                     input.type = 'number';
                     input.step = 'any';
-                    input.value = current[index] ?? '';
+                    const component = current[index];
+                    input.value = component === undefined || component === null ? '' : String(component);
                     input.addEventListener('input', () => {
                         current[index] = num(input.value);
                         const next = Array.from({ length: count }, (_, position) => current[position] ?? null);
@@ -448,32 +572,34 @@ export function createFieldRenderer({ state, L, nextId, num, model }) {
                 row.append(label, grid);
                 break;
             }
-            case 'array':
-                row.append(
-                    label,
-                    renderArray(
-                        value,
-                        change,
-                        (item, update) => renderField(field.item, item, (next) => update(next ?? null)),
-                        () => fieldDefault(field.item),
-                        field,
-                    ),
-                );
+            case 'array': {
+                const item = field.item;
+                if (item)
+                    row.append(
+                        label,
+                        renderArray(
+                            value,
+                            change,
+                            (entry, update) => renderField(item, entry, (next) => update(next ?? null)),
+                            () => fieldDefault(item),
+                            field,
+                        ),
+                    );
                 break;
+            }
             case 'group':
                 row.append(label, renderGroup(field, value, change));
                 break;
-            case 'primitiveParameters':
-                row.append(
-                    label,
-                    renderGroup({ ...field, fields: model.primitiveDef(field.primitive)?.fields }, value, change),
-                );
+            case 'primitiveParameters': {
+                const primitiveFields = field.primitive ? model.primitiveDef(field.primitive)?.fields : undefined;
+                row.append(label, renderGroup({ ...field, fields: primitiveFields }, value, change));
                 break;
+            }
             case 'tuple': {
-                const values = Array.isArray(value) ? [...value] : [];
+                const values = isUnknownArray(value) ? [...value] : [];
                 const box = document.createElement('div');
                 box.className = 'selection-box';
-                for (const [index, member] of field.fields.entries()) {
+                for (const [index, member] of (field.fields ?? []).entries()) {
                     box.append(
                         renderField(member, values[index], (next) => {
                             values[index] = next ?? null;

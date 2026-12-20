@@ -55,6 +55,26 @@ const SCENE_SOLID_TOOLS = [
     { id: 'solid-section', icon: 'solid-section', title: 'Section', operation: 'section' },
 ];
 
+/**
+ * @typedef {{
+ *   id: string;
+ *   icon: string;
+ *   title: string;
+ *   text?: string;
+ *   mode?: string;
+ *   pressed?: boolean;
+ *   className?: string;
+ *   ariaTitle?: string;
+ *   operation?: string;
+ *   primitive?: string;
+ * }} ToolSpec
+ */
+
+/**
+ * @param {ToolSpec} spec
+ * @param {boolean} scene
+ * @param {(key: string) => string} translate
+ */
 function button(spec, scene, translate) {
     const node = document.createElement('button');
     node.id = spec.id;
@@ -73,11 +93,13 @@ function button(spec, scene, translate) {
     return node;
 }
 
+/** @param {(key: string) => string} [translate] */
 export function renderDrawingHeaderTools(translate = (key) => key) {
     const container = element('recipe-tools');
     for (const spec of DRAWING_TOOLS) container.append(button(spec, false, translate));
 }
 
+/** @param {(key: string) => string} [translate] */
 export function renderSceneHeaderTools(translate = (key) => key) {
     for (const spec of SCENE_FILE_TOOLS) element('file-tools').append(button(spec, true, translate));
     for (const spec of SCENE_SELECTION_TOOLS) element('selection-tools').append(button(spec, true, translate));

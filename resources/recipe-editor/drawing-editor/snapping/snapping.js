@@ -1,5 +1,8 @@
 // @ts-check
+/** @import { SnapCurve } from './snap-curve.js' */
 import { Geometry } from '../geometry/geometry.js';
+
+/** @typedef {readonly number[]} Coordinates */
 
 export const Snapping = (() => {
     // SPDX-License-Identifier: GPL-3.0-only
@@ -8,6 +11,10 @@ export const Snapping = (() => {
     const { min, max, hypot, abs, sqrt } = Math;
     const EPS = 1e-10;
     class Line {
+        /**
+         * @param {Coordinates} start
+         * @param {Coordinates} end
+         */
         constructor(start, end) {
             this.start = [...start];
             this.end = [...end];
@@ -24,6 +31,10 @@ export const Snapping = (() => {
         }
     }
     class Circle {
+        /**
+         * @param {Coordinates} center
+         * @param {number} radius
+         */
         constructor(center, radius) {
             this.center = [...center];
             this.radius = radius;
@@ -35,11 +46,20 @@ export const Snapping = (() => {
         }
     }
     class CircularArc extends Circle {
+        /**
+         * @param {Coordinates} center
+         * @param {number} radius
+         * @param {number} start_angle
+         * @param {number} end_angle
+         */
         constructor(center, radius, start_angle, end_angle) {
             super(center, radius);
             this.start_angle = start_angle;
             this.end_angle = end_angle;
         }
+        /**
+         * @param {number} a
+         */
         point(a) {
             return [
                 this.center[0] + this.radius * Math.cos(radians(a)),
@@ -52,6 +72,7 @@ export const Snapping = (() => {
         get end_point() {
             return this.point(this.end_angle);
         }
+        /** @param {Coordinates} p */
         contains(p) {
             const sweep = mod(this.end_angle - this.start_angle, 360);
             if (!sweep) return true;
@@ -72,57 +93,100 @@ export const Snapping = (() => {
             ];
         }
     }
+    /** @typedef {Line | InfiniteLine | Circle | CircularArc | SnapCurve} SnapShape */
+    /**
+     * @param {Line | InfiniteLine} l
+     * @param {Coordinates} p
+     */
     const line_contains = (l, p) =>
         l instanceof InfiniteLine ||
         p.every((v, i) => min(l.start[i], l.end[i]) - EPS <= v && v <= max(l.start[i], l.end[i]) + EPS);
-    function shape_intersections(first, second) {
-        if (typeof first.intersections === 'function') return first.intersections(second);
-        if (typeof second.intersections === 'function') return second.intersections(first);
-        if (first instanceof Line && second instanceof Line) {
-            const p = line_intersection(first.start, first.end, second.start, second.end);
-            return p && line_contains(first, p) && line_contains(second, p) ? [p] : [];
-        }
-        if (second instanceof Line) [first, second] = [second, first];
-        let points;
-        if (first instanceof Line) {
-            const [a, b] = [first.start, first.end],
-                dx = b[0] - a[0],
-                dy = b[1] - a[1],
-                length = hypot(dx, dy);
-            if (!length) return [];
-            const ux = dx / length,
-                uy = dy / length,
-                cx = second.center[0] - a[0],
-                cy = second.center[1] - a[1],
-                along = cx * ux + cy * uy,
-                d = abs(ux * cy - uy * cx);
-            if (d > second.radius + EPS) return [];
-            const half = sqrt(max(0, second.radius ** 2 - d ** 2)),
-                vs = abs(d - second.radius) <= EPS ? [along] : [along - half, along + half];
-            points = vs.map((v) => [a[0] + ux * v, a[1] + uy * v]).filter((p) => line_contains(first, p));
-        } else {
-            const dx = second.center[0] - first.center[0],
-                dy = second.center[1] - first.center[1],
-                d = hypot(dx, dy),
-                r = first.radius,
-                s = second.radius;
-            if (d <= EPS || d > r + s + EPS || d < abs(r - s) - EPS) return [];
-            const along = (r * r - s * s + d * d) / (2 * d),
-                h = sqrt(max(0, r * r - along * along)),
-                ux = dx / d,
-                uy = dy / d,
-                b = [first.center[0] + along * ux, first.center[1] + along * uy];
-            points =
-                h <= EPS
-                    ? [b]
-                    : [
-                          [b[0] - uy * h, b[1] + ux * h],
-                          [b[0] + uy * h, b[1] - ux * h],
-                      ];
-        }
+    /**
+     * @param {SnapShape} shape
+     * @returns {shape is SnapCurve}
+     */
+    function isSnapCurve(shape) {
+        return 'intersections' in shape && typeof shape.intersections === 'function';
+    }
+    /**
+     * @param {Line} line
+     * @param {Circle} circle
+     * @returns {Coordinates[]}
+     */
+    function line_circle_intersections(line, circle) {
+        const [a, b] = [line.start, line.end],
+            dx = b[0] - a[0],
+            dy = b[1] - a[1],
+            length = hypot(dx, dy);
+        if (!length) return [];
+        const ux = dx / length,
+            uy = dy / length,
+            cx = circle.center[0] - a[0],
+            cy = circle.center[1] - a[1],
+            along = cx * ux + cy * uy,
+            d = abs(ux * cy - uy * cx);
+        if (d > circle.radius + EPS) return [];
+        const half = sqrt(max(0, circle.radius ** 2 - d ** 2)),
+            vs = abs(d - circle.radius) <= EPS ? [along] : [along - half, along + half];
+        return vs.map((v) => [a[0] + ux * v, a[1] + uy * v]).filter((p) => line_contains(line, p));
+    }
+    /**
+     * @param {Circle} first
+     * @param {Circle} second
+     * @returns {Coordinates[]}
+     */
+    function circle_circle_intersections(first, second) {
+        const dx = second.center[0] - first.center[0],
+            dy = second.center[1] - first.center[1],
+            d = hypot(dx, dy),
+            r = first.radius,
+            s = second.radius;
+        if (d <= EPS || d > r + s + EPS || d < abs(r - s) - EPS) return [];
+        const along = (r * r - s * s + d * d) / (2 * d),
+            h = sqrt(max(0, r * r - along * along)),
+            ux = dx / d,
+            uy = dy / d,
+            b = [first.center[0] + along * ux, first.center[1] + along * uy];
+        const points =
+            h <= EPS
+                ? [b]
+                : [
+                      [b[0] - uy * h, b[1] + ux * h],
+                      [b[0] + uy * h, b[1] - ux * h],
+                  ];
         return points.filter((p) => [first, second].every((s) => !(s instanceof CircularArc) || s.contains(p)));
     }
+    /**
+     * @param {SnapShape} first
+     * @param {SnapShape} second
+     * @returns {Coordinates[]}
+     */
+    function shape_intersections(first, second) {
+        if (isSnapCurve(first)) return first.intersections(second);
+        if (isSnapCurve(second)) return second.intersections(first);
+        if (first instanceof Line) {
+            if (second instanceof Line) {
+                const p = line_intersection(first.start, first.end, second.start, second.end);
+                return p && line_contains(first, p) && line_contains(second, p) ? [p] : [];
+            }
+            return line_circle_intersections(first, second);
+        }
+        if (second instanceof Line) return line_circle_intersections(second, first);
+        return circle_circle_intersections(first, second);
+    }
+    /**
+     * @param {readonly number[]} a
+     * @param {readonly number[]} b
+     */
     const overlaps = (a, b) => !(a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1]);
+    /**
+     * @template T
+     * @typedef {[readonly number[], number, T]} IndexEntry
+     */
+    /**
+     * @template T
+     * @typedef {[readonly number[], IndexEntry<T>[], TreeNode<T> | null, TreeNode<T> | null]} TreeNode
+     */
     /** @template T */
     class SpatialIndex {
         /**
@@ -130,8 +194,14 @@ export const Snapping = (() => {
          * @param {(value: T) => readonly number[]} bounds
          */
         constructor(values, bounds) {
-            this.root = this.build(Array.from(values, (v, i) => [bounds(v), i, v]));
+            /** @type {IndexEntry<T>[]} */
+            const entries = Array.from(values, (v, i) => [bounds(v), i, v]);
+            this.root = this.build(entries);
         }
+        /**
+         * @param {IndexEntry<T>[]} entries
+         * @returns {TreeNode<T> | null}
+         */
         build(entries) {
             if (!entries.length) return null;
             const box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -147,8 +217,14 @@ export const Snapping = (() => {
             const m = Math.floor(entries.length / 2);
             return [box, [], this.build(entries.slice(0, m)), this.build(entries.slice(m))];
         }
+        /**
+         * @param {readonly number[]} bounds
+         * @returns {T[]}
+         */
         query(bounds) {
+            /** @type {[number, T][]} */
             const found = [];
+            /** @param {TreeNode<T> | null} n */
             function visit(n) {
                 if (!n || !overlaps(n[0], bounds)) return;
                 for (const [b, i, v] of n[1]) if (overlaps(b, bounds)) found.push([i, v]);
@@ -167,11 +243,14 @@ export const Snapping = (() => {
          * @returns {T | null}
          */
         nearest(point, radius, point_for, accepts = () => true, { tie_key = () => 0 } = {}) {
+            /** @type {T | null} */
             let best = null,
                 best_squared = radius * radius,
                 best_ordinal = Infinity;
+            /** @param {readonly number[]} b */
             const lb = (b) =>
                 max(b[0] - point[0], 0, point[0] - b[2]) ** 2 + max(b[1] - point[1], 0, point[1] - b[3]) ** 2;
+            /** @param {TreeNode<T> | null} n */
             function visit(n) {
                 if (!n || lb(n[0]) > best_squared) return;
                 for (const [b, i, v] of n[1]) {
@@ -191,11 +270,11 @@ export const Snapping = (() => {
                         best_ordinal = i;
                     }
                 }
-                for (const child of n
-                    .slice(2)
-                    .filter(Boolean)
-                    .sort((a, b) => lb(a[0]) - lb(b[0])))
-                    visit(child);
+                /** @type {TreeNode<T>[]} */
+                const children = [];
+                for (const child of [n[2], n[3]]) if (child) children.push(child);
+                children.sort((a, b) => lb(a[0]) - lb(b[0]));
+                for (const child of children) visit(child);
             }
             visit(this.root);
             return best;
@@ -211,17 +290,28 @@ export const Snapping = (() => {
             this.indexes = [...indexes];
             this.tie_key = tie_key;
         }
+        /** @param {readonly number[]} bounds */
         query(bounds) {
             return this.indexes.flatMap((i) => i.query(bounds));
         }
+        /**
+         * @param {readonly number[]} point
+         * @param {number} radius
+         * @param {(value: T) => readonly number[] | null} point_for
+         * @param {(value: T) => boolean} [accepts]
+         * @param {{ tie_key?: (value: T) => number }} [options]
+         * @returns {T | null}
+         */
         nearest(point, radius, point_for, accepts = () => true, { tie_key = this.tie_key } = {}) {
+            /** @type {T | null} */
             let best = null,
                 best_distance = radius * radius;
             for (const i of this.indexes) {
                 const c = i.nearest(point, radius, point_for, accepts, { tie_key });
                 if (c === null) continue;
-                const t = point_for(c),
-                    d = (t[0] - point[0]) ** 2 + (t[1] - point[1]) ** 2;
+                const t = point_for(c);
+                if (!t) continue;
+                const d = (t[0] - point[0]) ** 2 + (t[1] - point[1]) ** 2;
                 if (best === null || d < best_distance || (d === best_distance && tie_key(c) < tie_key(best))) {
                     best = c;
                     best_distance = d;
@@ -230,16 +320,26 @@ export const Snapping = (() => {
             return best;
         }
     }
+    /** @param {SnapShape} s */
     function shape_bounds(s) {
         const b = s.bounds();
         return [b[0] - 1e-9, b[1] - 1e-9, b[2] + 1e-9, b[3] + 1e-9];
     }
+    /**
+     * @param {SnapShape[]} shapes
+     * @returns {Generator<[number, number, SnapShape, SnapShape]>}
+     */
     function* intersection_pairs(shapes) {
         for (let i = 0; i < shapes.length; i++)
             if (shapes[i] instanceof InfiniteLine)
                 for (let j = 0; j < shapes.length; j++)
                     if (i !== j && (!(shapes[j] instanceof InfiniteLine) || j > i)) yield [i, j, shapes[i], shapes[j]];
-        const indexed = shapes.map((s, i) => [shape_bounds(s), i, s]).filter((e) => !(e[2] instanceof InfiniteLine));
+        /** @type {[readonly number[], number, SnapShape][]} */
+        const indexed = [];
+        for (let index = 0; index < shapes.length; index += 1) {
+            const shape = shapes[index];
+            if (!(shape instanceof InfiniteLine)) indexed.push([shape_bounds(shape), index, shape]);
+        }
         if (!indexed.length) return;
         const spreads = [0, 1].map((a) => {
                 let lo = Infinity,
@@ -253,6 +353,7 @@ export const Snapping = (() => {
             }),
             axis = spreads[1] > spreads[0] ? 1 : 0;
         indexed.sort((a, b) => a[0][axis] - b[0][axis] || a[1] - b[1]);
+        /** @type {[readonly number[], number, SnapShape][]} */
         let active = [];
         for (const [box, i, s] of indexed) {
             active = active.filter((e) => e[0][axis + 2] >= box[axis]);
@@ -260,15 +361,18 @@ export const Snapping = (() => {
             active.push([box, i, s]);
         }
     }
+    /** @param {SnapShape[]} shapes */
     function intersections(shapes) {
+        /** @type {[number, number, Coordinates[]][]} */
         const hits = [];
         for (const [i, j, a, b] of intersection_pairs(shapes)) {
             const r = shape_intersections(a, b);
             if (r.length) hits.push([i, j, r]);
         }
         hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-        const out = [],
-            seen = new Set();
+        /** @type {Coordinates[]} */
+        const out = [];
+        const seen = new Set();
         for (const [, , r] of hits)
             for (const p of r) {
                 const k = p.join(',');
@@ -280,13 +384,19 @@ export const Snapping = (() => {
         return out;
     }
     const SNAP_KINDS = ['Grid', 'Points', 'Centers', 'Midpoints', 'Ends', 'Intersections', 'Nearest'];
+    /**
+     * @param {SnapShape[]} shapes
+     * @param {Coordinates} point
+     * @returns {Coordinates | null}
+     */
     function nearest_shapes_point(shapes, point) {
+        /** @type {Coordinates[]} */
         const targets = [];
         for (const s of shapes) {
+            /** @type {Coordinates} */
             let t;
-            if (typeof s.nearest === 'function') {
-                t = s.nearest(point);
-                if (t !== null) targets.push(t);
+            if (isSnapCurve(s)) {
+                targets.push(s.nearest(point));
                 continue;
             }
             if (s instanceof Line) {

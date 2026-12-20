@@ -7,7 +7,7 @@ export {
     AcEdViewMode,
     layoutBackgroundColorFromRgb,
 } from '@mlightcad/cad-simple-viewer';
-export { AcDbDatabaseConverterManager, AcDbFileType } from '@mlightcad/data-model';
+export { AcDbDatabaseConverterManager, AcDbFileType, AcGiMTextFlowDirection } from '@mlightcad/data-model';
 export { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter';
 export { FontManager } from '@mlightcad/mtext-renderer';
 export { AcTrMTextRenderer } from '@mlightcad/three-renderer';

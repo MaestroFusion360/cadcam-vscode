@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
-import { record } from './model';
+import { pointPickerRequest, type PointPickerPoint } from './webviewMessages';
 
 function escapeHtml(value: unknown) {
     return String(value).replace(
@@ -9,7 +9,7 @@ function escapeHtml(value: unknown) {
     );
 }
 
-export async function showPointPicker(title: string, count: number): Promise<{ x: number; y: number }[] | null> {
+export async function showPointPicker(title: string, count: number): Promise<PointPickerPoint[] | null> {
     title = t(title);
     const panel = vscode.window.createWebviewPanel('cadcam.pointPicker', title, vscode.ViewColumn.Active, {
         enableScripts: true,
@@ -37,7 +37,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cancel()}
 addEventListener('resize',resize);update();resize();</script></body></html>`;
     return new Promise((resolve) => {
         let settled = false;
-        const finish = (value: { x: number; y: number }[] | null, close = true) => {
+        const finish = (value: PointPickerPoint[] | null, close = true) => {
             if (settled) return;
             settled = true;
             subscription.dispose();
@@ -45,20 +45,9 @@ addEventListener('resize',resize);update();resize();</script></body></html>`;
             resolve(value);
         };
         const subscription = panel.webview.onDidReceiveMessage((request: unknown) => {
-            if (!record(request)) return;
+            if (!pointPickerRequest(request)) return;
             if (request.type === 'cancel') finish(null);
-            if (request.type === 'done' && Array.isArray(request.points)) {
-                const points = request.points.filter(
-                    (point): point is { x: number; y: number } =>
-                        record(point) && Number.isFinite(point.x) && Number.isFinite(point.y),
-                );
-                if (
-                    (count > 0 ? request.points.length === count : request.points.length >= 2) &&
-                    points.length === request.points.length
-                ) {
-                    finish(points);
-                }
-            }
+            else if (count > 0 ? request.points.length === count : request.points.length >= 2) finish(request.points);
         });
         panel.onDidDispose(() => finish(null, false));
         panel.webview.html = html;

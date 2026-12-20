@@ -1,13 +1,7 @@
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { ArtifactCollector, resultStat, uniquePaths } from './artifactCollector';
 import * as path from 'node:path';
-import {
-    Destination,
-    assertWithinRoots,
-    cliDestinations,
-    outerDestinations,
-    requireNew,
-    reserve,
-} from './destinations';
+import { assertWithinRoots, cliDestinations, outerDestinations, requireNew, reserve } from './destinations';
 import { manifestLanguage, resolveEgpLanguage } from './egp';
 import { nativePaths } from './nativeCommands';
 import { t } from './localization';
@@ -257,34 +251,6 @@ async function simulationDesktop(job: Job, settings: Settings): Promise<Job | un
     };
 }
 
-async function collect(destination: Destination): Promise<string[]> {
-    const info = await stat(destination.path).catch(() => undefined);
-    if (info?.isFile()) {
-        return [destination.path];
-    }
-    if (!info?.isDirectory()) {
-        return [];
-    }
-    const entries = await readdir(destination.path, {
-        withFileTypes: true,
-        recursive: true,
-    });
-    return [
-        destination.path,
-        ...entries
-            .filter((entry) => entry.isFile())
-            .map((entry) => path.join(entry.parentPath, entry.name))
-            .sort(),
-    ];
-}
-
-async function fileRevision(filename: string): Promise<string | undefined> {
-    const info = await stat(filename, { bigint: true }).catch(() => undefined);
-    if (info?.isFile()) {
-        return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
-    }
-}
-
 function failure(step: StepResult) {
     const details =
         record(step.report) && typeof step.report.error === 'string'
@@ -424,19 +390,15 @@ export async function execute(
             }
             await observer?.beforeJob?.(job, context.signal);
             checkCancelled(context.signal);
-            const previousRevisions = new Map<string, string>();
-            if (job.overwrite) {
-                for (const output of outputs) {
-                    if (output.kind !== 'file') continue;
-                    const revision = await fileRevision(output.path);
-                    if (revision !== undefined) previousRevisions.set(output.path, revision);
-                }
-            }
-            const unchanged = async (filename: string) => {
-                const previous = previousRevisions.get(filename);
-                return previous !== undefined && previous === (await fileRevision(filename));
-            };
+            const artifacts = new ArtifactCollector();
+            await artifacts.snapshot(outputs);
             let jobFiles: string[] = [];
+            const collected = new Map<(typeof outputs)[number], Promise<string[]>>();
+            const collect = (output: (typeof outputs)[number]) => {
+                const pending = collected.get(output) ?? artifacts.collect(output);
+                collected.set(output, pending);
+                return pending;
+            };
             const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation') => {
                 const details =
                     mode === 'desktop'
@@ -499,22 +461,18 @@ export async function execute(
                     if (output.sidecar) {
                         continue;
                     }
-                    const info = await stat(output.path).catch(() => undefined);
+                    const info = await resultStat(output.path);
                     if (
                         !info ||
                         (output.kind === 'directory' ? !info.isDirectory() : !info.isFile()) ||
-                        (await unchanged(output.path))
+                        !(await collect(output)).length
                     ) {
                         throw new Error(t('The CLI finished without creating the expected result: {0}', output.path));
                     }
                 }
             } finally {
-                jobFiles = (
-                    await Promise.all(
-                        outputs.map(async (output) => ((await unchanged(output.path)) ? [] : collect(output))),
-                    )
-                ).flat();
-                result.files.push(...jobFiles.filter((file) => !result.files.includes(file)));
+                jobFiles = uniquePaths((await Promise.all(outputs.map(collect))).flat());
+                result.files = uniquePaths([...result.files, ...jobFiles]);
                 for (const file of jobFiles) {
                     context.log(`[output] ${file}\n`);
                 }

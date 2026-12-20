@@ -1,5 +1,5 @@
 // @ts-check
-/** @import { DrawingDocument, DrawingStore } from '../types.js' */
+/** @import { DrawingDocument, DrawingStore, Layer } from '../types.js' */
 import { element } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 
@@ -21,6 +21,10 @@ export function createLayersPanel({ store, refresh, inspecting }) {
     /** @type {Map<string, { row: HTMLDivElement, visibility: HTMLInputElement, lock: HTMLInputElement, color: HTMLInputElement, button: HTMLButtonElement }>} */
     const rows = new Map();
 
+    /**
+     * @param {string} name
+     * @param {Layer} layer
+     */
     function layerRow(name, layer) {
         const row = document.createElement('div');
         row.className = 'layer';
@@ -59,6 +63,7 @@ export function createLayersPanel({ store, refresh, inspecting }) {
         return { row, visibility, lock, color, button };
     }
 
+    /** @param {[string, Layer][]} entries */
     function buildRows(entries) {
         const list = element('layers');
         list.replaceChildren();
@@ -73,6 +78,7 @@ export function createLayersPanel({ store, refresh, inspecting }) {
         for (const [name] of entries) select.add(new Option(name, name));
     }
 
+    /** @param {[string, Layer][]} entries */
     function updateRows(entries) {
         for (const [name, layer] of entries) {
             const row = rows.get(name);
@@ -119,12 +125,15 @@ export function createLayersPanel({ store, refresh, inspecting }) {
         }
     }
 
+    /** @param {string} name */
+    function setActiveLayer(name) {
+        activeLayer = name;
+        renderedActive = undefined;
+    }
+
     return {
         getActiveLayer: () => activeLayer,
         render,
-        setActiveLayer: (name) => {
-            activeLayer = name;
-            renderedActive = undefined;
-        },
+        setActiveLayer,
     };
 }

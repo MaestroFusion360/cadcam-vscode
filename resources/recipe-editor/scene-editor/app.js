@@ -41,13 +41,17 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
     const { L, template } = createTranslator((key) =>
         Object.hasOwn(state.labels, key) ? state.labels[key] || undefined : undefined,
     );
+    /** @type {import('../types.js').Status} */
     const status = (text, kind = '') => setStatus(text || '', kind);
     const model = createSceneModel({ state, L });
     const fields = createFieldRenderer({ state, L, nextId, num: optionalNumber, model });
     const dialogs = createDialogs();
 
+    /** @type {import('./types.js').SceneHistory} */
     let history;
+    /** @type {import('./types.js').SceneView} */
     let view;
+    /** @type {ReturnType<typeof import('./vscode/bridge.js').createSceneBridge>} */
     let bridge;
 
     const draftStore = createDraftStore({
@@ -56,6 +60,16 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         setState,
         setDocument,
     });
+    let stateDraftTimer = 0;
+    const scheduleStateDraft = () => {
+        if (stateDraftTimer) return;
+        stateDraftTimer = setTimeout(() => {
+            stateDraftTimer = 0;
+            draftStore.persistDraft();
+        }, 100);
+    };
+    for (const event of ['click', 'change', 'input', 'pointerup', 'wheel', 'keydown'])
+        document.addEventListener(event, scheduleStateDraft, { passive: true });
     const nativePreview = createNativePreview({
         state,
         post,

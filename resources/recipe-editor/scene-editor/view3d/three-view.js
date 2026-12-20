@@ -78,12 +78,14 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
      * @param {import("../types.js").SceneBody} object
      */
     function primitiveMesh(THREE, object) {
+        /** @type {import('../types.js').Geometry | undefined} */
         let geometry;
         let z = 0;
-        const align = () => {
-            geometry.translate(0, 0, z);
-            if (object.axis === 'X') geometry.rotateY(Math.PI / 2);
-            else if (object.axis === 'Y') geometry.rotateX(-Math.PI / 2);
+        /** @param {import('../types.js').Geometry} target */
+        const align = (target) => {
+            target.translate(0, 0, z);
+            if (object.axis === 'X') target.rotateY(Math.PI / 2);
+            else if (object.axis === 'Y') target.rotateX(-Math.PI / 2);
         };
         /** @param {'radius' | 'height' | 'top_radius' | 'sides' | 'major_radius' | 'minor_radius'} key */
         const value = (key, fallback = 0) => (object[key] === undefined ? fallback : object[key]);
@@ -163,7 +165,8 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
             default:
                 return undefined;
         }
-        if (object.primitive !== 'box' && object.primitive !== 'sphere') align();
+        if (!geometry) return undefined;
+        if (object.primitive !== 'box' && object.primitive !== 'sphere') align(geometry);
         const material = new THREE.MeshStandardMaterial({
             color: 0xaebfd1,
             metalness: 0.15,
@@ -204,7 +207,9 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
         }
         if (transform.mirror && ['X', 'Y', 'Z'].includes(String(transform.mirror).toUpperCase())) {
             const axis = String(transform.mirror).toLowerCase();
-            target.scale[axis] *= -1;
+            if (axis === 'x') target.scale.x *= -1;
+            else if (axis === 'y') target.scale.y *= -1;
+            else target.scale.z *= -1;
         }
         const scale = Number(transform.scale);
         if (Number.isFinite(scale) && scale > 0) target.scale.multiplyScalar(scale);
@@ -251,6 +256,33 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
         set3dFrustum(view);
         controls.target.copy(center);
         controls.update();
+    }
+
+    /** @param {import('../types.js').SceneCamera} camera */
+    function restoreCamera(camera) {
+        const view = state.view3d;
+        if (!view) return;
+        /** @param {unknown} point */
+        const finitePoint = (point) =>
+            Array.isArray(point) &&
+            point.length === 3 &&
+            point.every((value) => typeof value === 'number' && Number.isFinite(value));
+        if (
+            !finitePoint(camera.position) ||
+            !finitePoint(camera.target) ||
+            !Number.isFinite(camera.zoom) ||
+            camera.zoom <= 0 ||
+            !Number.isFinite(camera.halfSpan) ||
+            camera.halfSpan <= 0
+        )
+            return;
+        view.camera.position.set(camera.position[0], camera.position[1], camera.position[2]);
+        view.controls.target.set(camera.target[0], camera.target[1], camera.target[2]);
+        view.camera.zoom = camera.zoom;
+        view.halfSpan = camera.halfSpan;
+        set3dFrustum(view);
+        view.controls.update();
+        view.invalidate?.();
     }
 
     function sync3d(forceFit = false) {
@@ -527,6 +559,9 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
             state.view3d = view;
             const listeners = new AbortController();
             const listenerOptions = { signal: listeners.signal };
+            /**
+             * @type {number[] | undefined}
+             */
             let pressed;
             const ray = new THREE.Raycaster();
             canvas.addEventListener(
@@ -595,10 +630,12 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
                             surface &&
                             hit instanceof THREE.Mesh &&
                             hit.name &&
+                            typeof surface.faceIndex === 'number' &&
                             Number.isInteger(surface.faceIndex)
                         ) {
+                            const faceIndex = surface.faceIndex;
                             const picking = pickingFor(THREE, hit);
-                            tool.pick(hit.name, picking.facePoint(surface.faceIndex), picking.face(surface.faceIndex));
+                            tool.pick(hit.name, picking.facePoint(faceIndex), picking.face(faceIndex));
                         }
                         return;
                     }
@@ -626,6 +663,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
                 },
                 listenerOptions,
             );
+            /** @type {import('../types.js').ViewCube | null} */
             let cube = null;
             const releaseScene = cleanup;
             cleanup = () => {
@@ -665,6 +703,9 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
                 set3dFrustum(view);
             };
             const observer = new ResizeObserver(resize);
+            /**
+             * @type {number | null}
+             */
             let frame = null;
             const invalidate = () => {
                 if (frame !== null || stopped || document.hidden) return;
@@ -702,7 +743,7 @@ export function createThreeView({ state, L, model, status, select, selectPlane, 
         }
     }
 
-    return { fit3d, setup3d, sync3d, syncPicking, update3dNotice };
+    return { fit3d, restoreCamera, setup3d, sync3d, syncPicking, update3dNotice };
 }
 
 /** @param {Float32Array[]} regions */

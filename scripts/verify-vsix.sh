@@ -25,6 +25,7 @@ if grep -Eiq '/gost_[ab]u\.shx$' <<< "$entries"; then
     exit 1
 fi
 require_entry extension/out/extension.js
+require_entry extension/out/preview/traceWorker.js
 require_entry extension/out/recipe-editor/app.js
 require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs
 require_entry extension/package.nls.ru.json

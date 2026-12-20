@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { oneShotWorker } from '../oneShotWorker';
+import { readBoundedFile } from '../readBoundedFile';
 import { t } from '../localization';
 import { resolvePreviewAssets } from '../preview/previewAssets';
 import { readCncDrawing } from '../minicad/zip';
@@ -99,33 +99,19 @@ async function convertDwg(extensionRoot: string, bytes: Buffer, signal?: AbortSi
     if (!assets) throw new Error(t('The DWG decoder is unavailable.'));
     const filename = path.join(assets, 'cad', 'dwg-to-dxf.mjs');
     signal?.throwIfAborted();
-    return new Promise<Buffer>((resolve, reject) => {
-        const worker = new Worker(filename, { workerData: Uint8Array.from(bytes).buffer });
-        let settled = false;
-        const finish = (error?: unknown, result?: Buffer) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', abort);
-            // Wait for worker termination before releasing the file transaction.
-            void worker.terminate().then(() => {
-                if (error) reject(error);
-                else resolve(result!);
-            }, reject);
-        };
-        const abort = () =>
-            finish(signal?.reason ?? new Error(t('The DWG decoder stopped before returning a drawing.')));
-        const timer = setTimeout(() => finish(new Error(t('DWG decoding timed out.'))), 5 * 60 * 1000);
-        worker.once('message', (result: Uint8Array) => finish(undefined, Buffer.from(result)));
-        worker.once('error', finish);
-        worker.once('exit', () => finish(new Error(t('The DWG decoder stopped before returning a drawing.'))));
-        signal?.addEventListener('abort', abort, { once: true });
-        if (signal?.aborted) abort();
-    });
+    const data = Uint8Array.from(bytes).buffer;
+    const result = await oneShotWorker<Uint8Array>(
+        filename,
+        { workerData: data, transferList: [data], resourceLimits: { maxOldGenerationSizeMb: 256 } },
+        5 * 60 * 1000,
+        { timeout: t('DWG decoding timed out.'), exit: t('The DWG decoder stopped before returning a drawing.') },
+        signal,
+    );
+    return Buffer.from(result);
 }
 
 export async function readDrawingSource(extensionRoot: string, source: string, signal?: AbortSignal) {
-    const bytes = await readFile(source, { signal });
+    const bytes = await readBoundedFile(source, 64 * 1024 * 1024, signal);
     switch (path.extname(source).toLowerCase()) {
         case '.dxf':
             return decodeDxf(bytes);

@@ -58,6 +58,351 @@ async function checkPreviewMarkup(extensionUri) {
     }
 }
 
+function recipeDebugClient(panel) {
+    let sequence = 0;
+    const pending = new Map();
+    const subscription = panel.webview.onDidReceiveMessage((message) => {
+        if (!message || message.type !== 'debug-response' || typeof message.id !== 'number') return;
+        const request = pending.get(message.id);
+        if (!request) return;
+        pending.delete(message.id);
+        clearTimeout(request.timer);
+        if (typeof message.error === 'string') request.reject(new Error(message.error));
+        else request.resolve(message.state);
+    });
+    return {
+        request(action, fields = {}, timeout = 1500) {
+            return new Promise((resolve, reject) => {
+                const id = ++sequence;
+                const timer = setTimeout(() => {
+                    pending.delete(id);
+                    reject(new Error(`Recipe editor debug request timed out: ${action}`));
+                }, timeout);
+                pending.set(id, { resolve, reject, timer });
+                void Promise.resolve(panel.webview.postMessage({ type: 'debug-request', id, action, ...fields })).catch(
+                    (error) => {
+                        const request = pending.get(id);
+                        if (!request) return;
+                        pending.delete(id);
+                        clearTimeout(timer);
+                        request.reject(error);
+                    },
+                );
+            });
+        },
+        dispose() {
+            subscription.dispose();
+            for (const request of pending.values()) {
+                clearTimeout(request.timer);
+                request.reject(new Error('Recipe editor debug client disposed.'));
+            }
+            pending.clear();
+        },
+    };
+}
+
+async function waitForRecipePanels(before, count = 1, timeout = 15000) {
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+        const panels = recipeWebviewPanels().filter((item) => !before.has(item));
+        if (panels.length >= count) return panels.slice(0, count);
+        await delay(25);
+    }
+    throw new Error('Recipe editor panel was not created.');
+}
+
+async function waitForRecipePanel(before, timeout = 15000) {
+    return (await waitForRecipePanels(before, 1, timeout))[0];
+}
+
+async function waitForRecipeState(client, predicate, timeout = 15000) {
+    const deadline = Date.now() + timeout;
+    let last;
+    while (Date.now() < deadline) {
+        try {
+            last = await client.request('snapshot', {}, 1200);
+            if (predicate(last)) return last;
+        } catch {
+            // The webview can be between document loads while it reloads.
+        }
+        await delay(60);
+    }
+    throw new Error(`Recipe editor state did not settle: ${JSON.stringify(last)}`);
+}
+
+const stateRestoreDrawing = [
+    '0',
+    'SECTION',
+    '2',
+    'ENTITIES',
+    '0',
+    'LINE',
+    '8',
+    '0',
+    '10',
+    '0',
+    '20',
+    '0',
+    '11',
+    '10',
+    '21',
+    '0',
+    '0',
+    'ENDSEC',
+    '0',
+    'EOF',
+    '',
+].join('\n');
+
+async function checkRecipeEditorMultipleDocuments(extension, root) {
+    const { openDrawingEditor } = require('../out/recipeEditor/drawing');
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const firstSource = path.join(root, 'state-restore-multi-a.dxf');
+    const secondSource = path.join(root, 'state-restore-multi-b.dxf');
+    await Promise.all([writeFile(firstSource, stateRestoreDrawing), writeFile(secondSource, stateRestoreDrawing)]);
+    const before = new Set(recipeWebviewPanels());
+    const apply = async () => ({ status: 'ok', steps: [], files: [] });
+    const firstPending = openDrawingEditor(extension.extensionUri, {
+        mode: 'edit',
+        source: firstSource,
+        apply,
+    });
+    const secondPending = openDrawingEditor(extension.extensionUri, {
+        mode: 'edit',
+        source: secondSource,
+        apply,
+    });
+    let panels = [];
+    const clients = [];
+    try {
+        panels = await waitForRecipePanels(before, 2);
+        for (const panel of panels) clients.push(recipeDebugClient(panel));
+        const initial = await Promise.all(
+            clients.map((client) => waitForRecipeState(client, (value) => value?.loaded === true)),
+        );
+        const firstIndex = initial.findIndex((value) => value.documentSource === firstSource);
+        const secondIndex = initial.findIndex((value) => value.documentSource === secondSource);
+        assert.notEqual(firstIndex, -1);
+        assert.notEqual(secondIndex, -1);
+        const firstClient = clients[firstIndex];
+        const secondClient = clients[secondIndex];
+        await firstClient.request('click', { selector: '#all' });
+        await waitForRecipeState(firstClient, (value) => value?.view?.selection?.length === 1);
+        const untouched = await waitForRecipeState(secondClient, (value) => value?.loaded === true);
+        assert.equal(untouched.view.selection.length, 0);
+        assert.equal(untouched.documentSource, secondSource);
+        panels[firstIndex].dispose();
+        await firstPending;
+        const remaining = await waitForRecipeState(secondClient, (value) => value?.loaded === true);
+        assert.equal(remaining.documentSource, secondSource);
+        assert.equal(remaining.document.entities.length, 1);
+        assert.equal(recipeWebviewPanels().filter((panel) => !before.has(panel)).length, 1);
+    } finally {
+        for (const client of clients) client.dispose();
+        for (const panel of panels) panel.dispose();
+        await Promise.all([firstPending.catch(() => undefined), secondPending.catch(() => undefined)]);
+    }
+}
+
+async function checkRecipeEditorLoadFailure(extension, root) {
+    const { openDrawingEditor } = require('../out/recipeEditor/drawing');
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const source = path.join(root, 'state-restore-broken.json');
+    await writeFile(source, '{');
+    const before = new Set(recipeWebviewPanels());
+    const pending = openDrawingEditor(extension.extensionUri, {
+        mode: 'edit',
+        source,
+        apply: async () => ({ status: 'ok', steps: [], files: [] }),
+    });
+    let panel;
+    let debug;
+    try {
+        panel = await waitForRecipePanel(before);
+        debug = recipeDebugClient(panel);
+        const failed = await waitForRecipeState(debug, (value) => value?.loaded === false);
+        assert.equal(failed.mode, 'edit');
+        await writeFile(source, JSON.stringify({ format: 'MiniCAD-JS', version: 1, dxf: stateRestoreDrawing }));
+        await vscode.commands.executeCommand('workbench.action.webview.reloadWebviewAction');
+        const recovered = await waitForRecipeState(
+            debug,
+            (value) => value?.loaded === true && value?.document?.entities?.length === 1,
+        );
+        assert.equal(recovered.documentSource, source);
+        assert.equal(recovered.dirty, false);
+    } finally {
+        debug?.dispose();
+        panel?.dispose();
+        await pending;
+    }
+}
+
+async function checkRecipeEditorStateRestoration(extension, root) {
+    const { openDrawingEditor } = require('../out/recipeEditor/drawing');
+    const { openSceneEditor } = require('../out/recipeEditor/scene');
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const source = path.join(root, 'state-restore.dxf');
+    await writeFile(source, stateRestoreDrawing);
+    const before = new Set(recipeWebviewPanels());
+    const pending = openDrawingEditor(extension.extensionUri, {
+        mode: 'edit',
+        source,
+        apply: async () => ({ status: 'ok', steps: [], files: [] }),
+    });
+    let panel;
+    let debug;
+    try {
+        panel = await waitForRecipePanel(before);
+        debug = recipeDebugClient(panel);
+        let state = await waitForRecipeState(
+            debug,
+            (value) => value?.loaded === true && value?.document?.entities?.length === 1,
+        );
+        const initialZoom = state.view.view.zoom;
+        await debug.request('click', { selector: '#all' });
+        state = await waitForRecipeState(debug, (value) => value?.view?.selection?.length === 1);
+        await debug.request('click', { selector: '[data-mode="Line"]' });
+        state = await waitForRecipeState(debug, (value) => value?.view?.tool === 'Line');
+        await debug.request('click-at', { selector: '#canvas', x: 180, y: 180 });
+        await debug.request('click-at', { selector: '#canvas', x: 360, y: 180 });
+        state = await waitForRecipeState(
+            debug,
+            (value) => value?.dirty === true && value?.document?.entities?.length === 2,
+        );
+        assert.ok(state.view.history.undo.length > 0);
+        assert.ok(state.view.history.nextId > 2);
+        const editedCount = state.document.entities.length;
+        await debug.request('click', { selector: '#undo' });
+        await waitForRecipeState(debug, (value) => value?.document?.entities?.length === editedCount - 1);
+        await debug.request('click', { selector: '#redo' });
+        await waitForRecipeState(debug, (value) => value?.document?.entities?.length === editedCount);
+        await debug.request('click', { selector: '[data-mode="Line"]' });
+        await waitForRecipeState(debug, (value) => value?.view?.tool === 'Line');
+        await debug.request('click', { selector: '#all' });
+        await waitForRecipeState(debug, (value) => value?.view?.selection?.length === editedCount);
+        await debug.request('set-value', { selector: '#drawing-units', value: 'in' });
+        await waitForRecipeState(debug, (value) => value?.view?.displayUnit === 'in');
+        await debug.request('click', { selector: '#grid' });
+        await waitForRecipeState(debug, (value) => value?.view?.grid === false);
+        await debug.request('wheel', { selector: '#canvas', deltaY: -400 });
+        state = await waitForRecipeState(debug, (value) => value?.view?.view?.zoom !== initialZoom);
+        const beforeReload = state.view;
+        await waitForRecipeState(
+            debug,
+            (value) =>
+                value?.draft?.dirty === true &&
+                value?.draft?.selection?.length === editedCount &&
+                value?.draft?.displayUnit === 'in' &&
+                value?.draft?.tool === 'Line',
+        );
+        await vscode.commands.executeCommand('workbench.action.webview.reloadWebviewAction');
+        state = await waitForRecipeState(
+            debug,
+            (value) =>
+                value?.loaded === true &&
+                value?.document?.entities?.length === editedCount &&
+                value?.view?.selection?.length === editedCount,
+        );
+        assert.equal(state.dirty, true);
+        assert.equal(state.view.tool, 'Line');
+        assert.equal(state.view.displayUnit, 'in');
+        assert.equal(state.view.grid, false);
+        assert.equal(state.view.view.zoom, beforeReload.view.zoom);
+        assert.equal(state.view.view.ox, beforeReload.view.ox);
+        assert.equal(state.view.view.oy, beforeReload.view.oy);
+        assert.equal(state.view.history.undo.length, beforeReload.history.undo.length);
+        assert.equal(state.view.history.redo.length, beforeReload.history.redo.length);
+        assert.deepEqual(state.view.selection, beforeReload.selection);
+        const note = path.join(root, 'state-restore-note.txt');
+        await writeFile(note, 'state\n');
+        await vscode.window.showTextDocument(vscode.Uri.file(note), {
+            viewColumn: vscode.ViewColumn.Active,
+            preview: true,
+        });
+        panel.reveal(vscode.ViewColumn.Active);
+        state = await waitForRecipeState(debug, (value) => value?.loaded === true);
+        assert.equal(state.dirty, true);
+        assert.equal(state.document.entities.length, editedCount);
+        assert.equal(state.view.selection.length, editedCount);
+        await debug.request('click', { selector: '#undo' });
+        await waitForRecipeState(debug, (value) => value?.document?.entities?.length === editedCount - 1);
+        assert.equal(state.view.history.nextId, beforeReload.history.nextId);
+        await waitForRecipeState(
+            debug,
+            (value) =>
+                value?.draft?.dirty === true && value?.draft?.history?.undo === value?.view?.history?.undo?.length,
+        );
+        const originalSaveDialog = vscode.window.showSaveDialog;
+        const saveDialog = Promise.withResolvers();
+        vscode.window.showSaveDialog = () => saveDialog.promise;
+        try {
+            await debug.request('click', { selector: '#save' });
+            await delay(50);
+            await vscode.commands.executeCommand('workbench.action.webview.reloadWebviewAction');
+            await delay(100);
+            saveDialog.resolve(undefined);
+            state = await waitForRecipeState(
+                debug,
+                (value) => value?.loaded === true && value?.document?.entities?.length === editedCount - 1,
+            );
+            assert.equal(state.dirty, true);
+            assert.equal(state.documentSource, source);
+        } finally {
+            vscode.window.showSaveDialog = originalSaveDialog;
+        }
+    } finally {
+        debug?.dispose();
+        panel?.dispose();
+        await pending;
+    }
+
+    const sceneSource = path.join(root, 'state-restore-scene.json');
+    await writeFile(sceneSource, '{}\n');
+    const sceneBefore = new Set(recipeWebviewPanels());
+    const scenePending = openSceneEditor(extension.extensionUri, {
+        inspect: async () => ({}),
+        workingDirectory: root,
+        workspaceFolder: root,
+    });
+    let scenePanel;
+    let sceneDebug;
+    try {
+        scenePanel = await waitForRecipePanel(sceneBefore);
+        sceneDebug = recipeDebugClient(scenePanel);
+        let state = await waitForRecipeState(sceneDebug, (value) => value?.loading === false);
+        await scenePanel.webview.postMessage({
+            type: 'loaded',
+            kind: 'scene',
+            document: { version: 1, objects: [{ name: 'Body A' }, { name: 'Body B' }] },
+            base: '',
+            errors: [],
+        });
+        state = await waitForRecipeState(sceneDebug, (value) => value?.objects?.length === 2);
+        await sceneDebug.request('click', { selector: '#all' });
+        state = await waitForRecipeState(sceneDebug, (value) => value?.selection?.length === 2);
+        await sceneDebug.request('set-value', { selector: '#operation-kind', value: 'section' });
+        state = await waitForRecipeState(sceneDebug, (value) => value?.operation === 'section');
+        await waitForRecipeState(
+            sceneDebug,
+            (value) => value?.draft?.operation === 'section' && value?.draft?.selection?.length === 2,
+        );
+        const beforeReload = state;
+        await vscode.commands.executeCommand('workbench.action.webview.reloadWebviewAction');
+        state = await waitForRecipeState(
+            sceneDebug,
+            (value) => value?.loading === false && value?.objects?.length === 2 && value?.selection?.length === 2,
+        );
+        assert.equal(state.operation, 'section');
+        assert.deepEqual(state.selection, beforeReload.selection);
+        assert.equal(state.selected, beforeReload.selected);
+    } finally {
+        sceneDebug?.dispose();
+        scenePanel?.dispose();
+        await scenePending;
+    }
+}
+
 exports.run = async function () {
     const extension = vscode.extensions.getExtension('MaestroFusion360.cadcam-vscode');
     assert.ok(extension);
@@ -712,6 +1057,9 @@ process.stdout.write(JSON.stringify(report));
         [...tested].sort(),
         extension.packageJSON.contributes.commands.map(({ command }) => command).sort(),
     );
+    await checkRecipeEditorStateRestoration(extension, root);
+    await checkRecipeEditorMultipleDocuments(extension, root);
+    await checkRecipeEditorLoadFailure(extension, root);
     if (process.env.CADCAM_TEST_COMPLETION) {
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }

@@ -1,8 +1,37 @@
 import { drawInscription, strokeRun } from './fonts.js';
 // @ts-check
-/** @import { DrawingStore, EntityGeometry, NativeView, Viewport } from '../types.js' */
+/** @import { DrawingDrag, DrawingStore, EntityGeometry, NativeView, RenderInput, Shape, SnapTarget, Viewport } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 
-/** @typedef {import('../types.js').RenderInput} RenderInput */
+/**
+ * @typedef {{
+ *   p: Point2;
+ *   height: number;
+ *   text: string;
+ *   width?: number;
+ *   align?: string;
+ *   angle?: number;
+ *   attachment?: number;
+ *   top?: boolean;
+ *   bold?: boolean;
+ *   italic?: boolean;
+ *   underline?: boolean;
+ *   gostFont?: string;
+ *   stack?: { top: string; bottom: string; scale: number; end: string };
+ * }} DrawableText
+ */
+/**
+ * @typedef {{
+ *   context: CanvasRenderingContext2D,
+ *   draw: (entity: Shape & { layer?: string }, highlight?: boolean, ghost?: boolean) => void,
+ *   fillTriangle: (triangle: Point2[]) => void,
+ *   path: (entity: Shape) => void,
+ *   render: (options?: RenderInput) => void,
+ *   screen: (point: readonly number[]) => Point2,
+ *   strokeLine: (start: Point2, end: Point2) => void,
+ *   textDraw: (entity: DrawableText) => void,
+ * }} RendererSurface
+ */
 
 import { gostText } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
@@ -15,6 +44,16 @@ const { add, mul, mod, TAU } = G;
 // MiniCAD app/ui/theme.py and app/ui/rendering/selection.py.
 const textSelection = '#00ff66';
 const selection = '#ffffff';
+
+/**
+ * @param {string | undefined} value
+ * @returns {CanvasTextAlign}
+ */
+function canvasTextAlign(value) {
+    if (value === 'center' || value === 'end' || value === 'left' || value === 'right' || value === 'start')
+        return value;
+    return 'left';
+}
 
 // Draws the document, native references, command previews and canvas overlays.
 // It never mutates editor state: every input arrives through the render call.
@@ -41,10 +80,16 @@ export function createRenderer({
     getDefaultGridStep,
     getGridVisible,
 }) {
+    /** @type {((renderer: RendererSurface) => void) | undefined} */
     let previewPainter;
 
+    /**
+     * @param {readonly number[]} point
+     * @returns {Point2}
+     */
     const screen = (point) => viewport.screen(point);
 
+    /** @param {Shape} entity */
     function path(entity) {
         if (!entity.vertices) return;
         const segments = entities.segments(entity);
@@ -66,6 +111,10 @@ export function createRenderer({
         if (entity.closed) context.closePath();
     }
 
+    /**
+     * @param {Point2} start
+     * @param {Point2} end
+     */
     function strokeLine(start, end) {
         context.beginPath();
         context.moveTo(...screen(start));
@@ -73,6 +122,7 @@ export function createRenderer({
         context.stroke();
     }
 
+    /** @param {Point2[]} triangle */
     function fillTriangle(triangle) {
         const [a, b, c] = triangle;
         context.beginPath();
@@ -83,6 +133,7 @@ export function createRenderer({
         context.fill();
     }
 
+    /** @param {DrawableText} entity */
     function textDraw(entity) {
         const lines = entities.textLines(entity).map((line) => line.replace(/%%c|[\u2300\u2205]/gi, '\u00d8'));
         const offset = (entity.width || 0) * (entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0);
@@ -105,7 +156,8 @@ export function createRenderer({
             context.beginPath();
             lines.forEach((line, index) => {
                 const width =
-                    gostText({ ...entity, text: line })?.width * viewport.zoom || context.measureText(line).width;
+                    (gostText({ ...entity, text: line })?.width ?? 0) * viewport.zoom ||
+                    context.measureText(line).width;
                 const x = offset * viewport.zoom - align * width;
                 const y = size * ((entity.top ? 1 : 0) + 0.15 + index * 1.25);
                 context.moveTo(x, y);
@@ -113,13 +165,14 @@ export function createRenderer({
             });
             context.stroke();
         }
-        const runs = entity.gostFont && lines.map((text) => gostText({ ...entity, text }));
+        const runs = entity.gostFont ? lines.map((text) => gostText({ ...entity, text })) : undefined;
         if (runs && runs.every(Boolean)) {
             const align = entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0;
             const row = Math.floor(((entity.attachment ?? 7) - 1) / 3);
             const first = (1 - row / 2) * entity.height - (row / 2) * (runs.length - 1) * entity.height * 1.25;
             context.beginPath();
             for (const [line, run] of runs.entries()) {
+                if (!run) continue;
                 strokeRun(context, run, viewport.zoom, offset - align * run.width, first + line * entity.height * 1.25);
             }
             context.stroke();
@@ -128,7 +181,7 @@ export function createRenderer({
         }
         context.font = `${entity.bold ? 'bold ' : ''}${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
         context.fillStyle = context.strokeStyle;
-        context.textAlign = entity.align || 'left';
+        context.textAlign = canvasTextAlign(entity.align);
         context.textBaseline = entity.top ? 'top' : entity.attachment === 5 ? 'middle' : 'alphabetic';
         const stack = entity.stack;
         if (stack) {
@@ -160,9 +213,14 @@ export function createRenderer({
         context.restore();
     }
 
+    /**
+     * @param {Shape & { layer?: string }} entity
+     * @param {boolean} [highlight]
+     * @param {boolean} [ghost]
+     */
     function draw(entity, highlight = false, ghost = false) {
         context.save();
-        const layerColor = store.document.layers[entity.layer]?.color;
+        const layerColor = entity.layer ? store.document.layers[entity.layer]?.color : undefined;
         const normal = !layerColor || layerColor === '#e4e6eb' ? '#ffffff' : layerColor;
         const selected = entity.kind === 'text' ? textSelection : selection;
         context.strokeStyle = ghost ? '#8bc5dd' : highlight ? selected : normal;
@@ -191,8 +249,8 @@ export function createRenderer({
         } else if (entity.kind === 'text') textDraw(entity);
         else if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
-            parts.lines.forEach((line) => strokeLine(...line));
-            if (parts.arc) {
+            parts.lines.forEach(([start, end]) => strokeLine(start, end));
+            if ('arc' in parts && parts.arc) {
                 const { center, radius, start, sweep } = parts.arc;
                 context.beginPath();
                 context.arc(...screen(center), radius * viewport.zoom, -start, -start - sweep, true);
@@ -205,14 +263,16 @@ export function createRenderer({
             }
             textDraw(parts.text);
         } else if (entity.kind === 'leader') {
-            const { lines, head, headStyle, text } = leaderDrawing(entity);
+            const drawing = leaderDrawing(entity);
+            const { lines, head, text } = drawing;
+            const headStyle = 'headStyle' in drawing ? drawing.headStyle : undefined;
             for (const [start, end] of lines) strokeLine(start, end);
             if (head.length) {
                 const [tip, left, right] = head;
                 if (headStyle === 'filled') fillTriangle(head);
                 else if (headStyle === 'dot') {
                     context.beginPath();
-                    context.arc(...screen(tip), (entity.arrowWidth * viewport.zoom) / 2, 0, TAU);
+                    context.arc(...screen(tip), ((entity.arrowWidth ?? Number.NaN) * viewport.zoom) / 2, 0, TAU);
                     context.fill();
                 } else if (headStyle !== 'none') {
                     strokeLine(tip, left);
@@ -238,7 +298,7 @@ export function createRenderer({
                 const [x0, y0, x1, y1] = entities.bounds(entity);
                 const center = [(x0 + x1) / 2, (y0 + y1) / 2];
                 const radius = Math.hypot(x1 - x0, y1 - y0) / 2;
-                const step = Math.max(entity.spacing, 3 / viewport.zoom);
+                const step = Math.max(entity.spacing ?? Number.NaN, 3 / viewport.zoom);
                 const direction = rotate([1, 0], entity.angle || 0);
                 const normal = rotate(direction, Math.PI / 2);
                 for (let offset = -radius; offset <= radius; offset += step) {
@@ -348,6 +408,7 @@ export function createRenderer({
         }
     }
 
+    /** @param {DrawingDrag | undefined} drag */
     function drawWindow(drag) {
         if (drag?.type !== 'window') return;
         const [x, y] = drag.start;
@@ -360,6 +421,10 @@ export function createRenderer({
         context.setLineDash([]);
     }
 
+    /**
+     * @param {Point2 | undefined} mouse
+     * @param {SnapTarget | undefined} snapPoint
+     */
     function drawCursor(mouse, snapPoint) {
         if (!mouse) return;
         const [x, y] = screen(mouse);
@@ -381,7 +446,7 @@ export function createRenderer({
     }
 
     /**
-     * @param {RenderInput} options
+     * @param {RenderInput} [options]
      */
     function render({ drag, mouse, snapPoint } = {}) {
         if (!viewport.width) return;
@@ -412,6 +477,11 @@ export function createRenderer({
         drawCursor(mouse, snapPoint);
     }
 
+    /** @param {(renderer: RendererSurface) => void} painter */
+    function setPreviewPainter(painter) {
+        previewPainter = painter;
+    }
+
     const renderer = {
         context,
         draw,
@@ -419,9 +489,7 @@ export function createRenderer({
         path,
         render,
         screen,
-        setPreviewPainter: (painter) => {
-            previewPainter = painter;
-        },
+        setPreviewPainter,
         strokeLine,
         textDraw,
     };

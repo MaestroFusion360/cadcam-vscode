@@ -32,7 +32,7 @@ export function createEntityGeometry({ measureLine }) {
      * @param {{ vertices?: readonly (readonly number[])[], closed?: boolean }} entity
      */
     function contour(entity) {
-        return new G.Contour(entity.vertices, entity.closed);
+        return new G.Contour(entity.vertices ?? [], entity.closed);
     }
 
     /**
@@ -147,6 +147,7 @@ export function createEntityGeometry({ measureLine }) {
     // Clamped cubic B-spline, matching the control-point construction in MiniCAD.
     /**
      * @param {Point2[]} points
+     * @returns {(t: number) => Point2}
      */
     function splineEvaluator(points) {
         const n = points.length - 1;
@@ -154,11 +155,15 @@ export function createEntityGeometry({ measureLine }) {
         const knots = Array.from({ length: n + k + 2 }, (_, index) =>
             index <= k ? 0 : index >= n + 1 ? 1 : (index - k) / (n + 1 - k),
         );
-        return (t) => {
+        return (/** @type {number} */ t) => {
             if (t === 1) return points[n];
             let j = k;
             while (j < n && t >= knots[j + 1]) j += 1;
-            const values = Array.from({ length: k + 1 }, (_, r) => points[j - k + r].slice());
+            /** @type {Point2[]} */
+            const values = Array.from({ length: k + 1 }, (_, r) => {
+                const point = points[j - k + r];
+                return [point[0], point[1]];
+            });
             for (let r = 1; r <= k; r += 1)
                 for (let q = k; q >= r; q -= 1) {
                     const weight = (t - knots[j - k + q]) / (knots[j + 1 + q - r] - knots[j - k + q]);
@@ -181,10 +186,11 @@ export function createEntityGeometry({ measureLine }) {
      * @param {{ text?: string, width?: number, height?: number }} entity
      */
     function textLines(entity) {
+        const height = entity.height || 3;
         return wrapText(
-            entity.text,
+            entity.text ?? '',
             entity.width,
-            (line) => gostText({ ...entity, text: line })?.width ?? measureLine(line, entity.height),
+            (line) => gostText({ ...entity, text: line, height })?.width ?? measureLine(line, height),
         );
     }
 
@@ -220,7 +226,7 @@ export function createEntityGeometry({ measureLine }) {
         if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
             const paths = [...parts.lines, ...parts.arrows, textBox(parts.text)];
-            if (parts.arc) {
+            if ('arc' in parts && parts.arc) {
                 const { center, radius, start, sweep } = parts.arc;
                 const count = Math.ceil(sweep * 32);
                 paths.push(
@@ -352,6 +358,7 @@ export function createEntityGeometry({ measureLine }) {
     function rectIntersects(entity, box) {
         const extent = bounds(entity);
         if (extent[2] < box[0] || extent[0] > box[2] || extent[3] < box[1] || extent[1] > box[3]) return false;
+        /** @param {readonly number[]} point */
         const inside = (point) => point[0] >= box[0] && point[0] <= box[2] && point[1] >= box[1] && point[1] <= box[3];
         const corners = [
             [box[0], box[1]],
@@ -392,8 +399,9 @@ export function createEntityGeometry({ measureLine }) {
                 vertex[2] * (mirrored ? -1 : 1),
             ]);
         if (result.kind === 'ellipse') {
-            result.center = map(entity.center);
-            result.major = sub(map(add(entity.center, entity.major)), result.center);
+            const tip = add(result.center, result.major);
+            result.center = map(result.center);
+            result.major = sub(map(tip), result.center);
         }
         if (result.points) result.points = result.points.map(map);
         if (result.p) result.p = map(result.p);
@@ -421,7 +429,7 @@ export function createEntityGeometry({ measureLine }) {
         }
         if (result.kind === 'dimension') {
             if (result.dim === 'angular') {
-                result.center = map(entity.center);
+                result.center = map(result.center);
                 if (mirrored) [result.a, result.b] = [result.b, result.a];
             } else if (theta !== 0 && ['horizontal', 'vertical'].includes(result.dim)) result.dim = 'aligned';
         }

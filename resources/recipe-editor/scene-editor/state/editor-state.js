@@ -48,6 +48,7 @@ export function createEditorState() {
         operation: 'primitives',
         primitivePlane: '',
         showPrimitivePlanes: false,
+        pendingCamera: undefined,
     };
 }
 

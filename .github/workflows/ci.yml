@@ -51,6 +51,8 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 20
+        env:
+            NATIVE_CHECK: ${{ matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CADCAM_MINICAD_REPOSITORY != '' }}
         strategy:
             fail-fast: false
             matrix:
@@ -71,11 +73,49 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
-            - name: Run host and Recipe Editor static checks
+            - name: Check host and both webviews
               run: npm run check
 
             - name: Run unit tests
-              run: npm test
+              run: node scripts/run-tests.cjs
+
+            # Only trusted main builds may read the optional private MiniCAD checkout.
+            - name: Check out MiniCAD for native integration
+              if: env.NATIVE_CHECK == 'true'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  repository: ${{ vars.CADCAM_MINICAD_REPOSITORY }}
+                  ref: ${{ vars.CADCAM_MINICAD_REVISION }}
+                  token: ${{ secrets.CADCAM_MINICAD_READ_TOKEN || github.token }}
+                  persist-credentials: false
+                  path: tmp/native/minicad
+
+            - name: Check out EGP for native integration
+              if: env.NATIVE_CHECK == 'true'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  repository: MaestroFusion360/easy_gcode_plot
+                  ref: a365fa443cee572d0e9ee44dcf2b9dc8cf785a08
+                  persist-credentials: false
+                  path: tmp/native/egp
+
+            - name: Set up native test environments
+              if: env.NATIVE_CHECK == 'true'
+              uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+              with:
+                  python-version: '3.13'
+
+            - name: Verify native workflows before packaging
+              if: env.NATIVE_CHECK == 'true'
+              env:
+                  MINICAD_REVISION: ${{ vars.CADCAM_MINICAD_REVISION }}
+              run: |
+                  if ($env:MINICAD_REVISION -notmatch '^[0-9a-f]{40}$') { throw 'Set CADCAM_MINICAD_REVISION to a full commit SHA' }
+                  uv sync --locked --no-dev --project tmp/native/minicad
+                  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+                  uv sync --locked --no-dev --project tmp/native/egp
+                  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+                  node scripts/run-tests.cjs --native tmp/native/minicad tmp/native/egp
 
     vscode-host:
         name: Extension host tests

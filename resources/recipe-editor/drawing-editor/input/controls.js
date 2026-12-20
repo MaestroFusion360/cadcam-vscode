@@ -45,7 +45,9 @@ export function bindEditorControls({
     tell,
     requestNew,
 }) {
+    /** @type {ReturnType<DrawingStore["selectedEntities"]> | null} */
     let clipboard = null;
+    /** @param {() => void | Promise<void>} action */
     const safely = (action) => runSafely(action, (error) => tell(errorMessage(error), true));
     const selectAll = () => {
         store.setSelection(
@@ -66,13 +68,14 @@ export function bindEditorControls({
     };
     const pasteSelection = () =>
         safely(() => {
-            if (!clipboard?.length) return;
-            const bounds = entities.unionBounds(clipboard);
+            const copied = clipboard;
+            if (!copied?.length) return;
+            const bounds = entities.unionBounds(copied);
             const target = pointer.mouse || [0, 0];
             const delta = sub(target, bounds.slice(0, 2));
             store.change(() => {
                 store.clearSelection();
-                clipboard.forEach((entity) =>
+                copied.forEach((entity) =>
                     store.selection.add(
                         store.put(
                             entities.transform(entity, (point) => add(point, delta)),

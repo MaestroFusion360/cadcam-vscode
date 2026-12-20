@@ -4,14 +4,24 @@ import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
 import { Snapping } from '../snapping/snapping.js';
 
+/** @typedef {InstanceType<typeof G.Segment>} Segment */
+/** @typedef {InstanceType<typeof G.Contour>} Contour */
+/** @typedef {import('../../types.js').Point2} Point2 */
+/** @typedef {import('../../types.js').Bounds2} Bounds2 */
+/** @typedef {{ start: number, end: number, part: Segment }} Edge */
+
+/** @param {Segment[]} segments */
 function splitBoundaries(segments) {
+    /** @type {Set<number>[]} */
     const parameters = segments.map(() => new Set([0, 1]));
-    const boxes = segments.map((segment) =>
-        new G.Contour([
+    /** @type {Bounds2[]} */
+    const boxes = segments.map((segment) => {
+        const [minX, minY, maxX, maxY] = new G.Contour([
             [...segment.start, segment.bulge],
             [...segment.end, 0],
-        ]).bounds(),
-    );
+        ]).bounds();
+        return [minX, minY, maxX, maxY];
+    });
     const spatial = new Snapping.SpatialIndex(boxes.keys(), (index) => boxes[index]);
     segments.forEach((first, i) => {
         const [x0, y0, x1, y1] = boxes[i];
@@ -37,7 +47,9 @@ function splitBoundaries(segments) {
         }
     });
     const nodes = new G.Nodes(G.JOIN_TOL);
+    /** @type {Set<string>} */
     const seen = new Set();
+    /** @type {Edge[]} */
     const edges = [];
     segments.forEach((segment, index) => {
         const values = [...parameters[index]].sort((a, b) => a - b);
@@ -57,26 +69,32 @@ function splitBoundaries(segments) {
     return edges;
 }
 
+/** @param {Segment[]} segments */
 function boundedFaces(segments) {
     let edges = splitBoundaries(segments);
     for (;;) {
+        /** @type {Map<number, number>} */
         const degrees = new Map();
         for (const { start, end } of edges) {
             degrees.set(start, (degrees.get(start) ?? 0) + 1);
             degrees.set(end, (degrees.get(end) ?? 0) + 1);
         }
-        const kept = edges.filter(({ start, end }) => degrees.get(start) > 1 && degrees.get(end) > 1);
+        const kept = edges.filter(({ start, end }) => (degrees.get(start) ?? 0) > 1 && (degrees.get(end) ?? 0) > 1);
         if (kept.length === edges.length) break;
         edges = kept;
     }
 
+    /** @type {Segment[]} */
     const directed = [];
+    /** @type {Map<number, { angle: number, index: number }[]>} */
     const around = new Map();
     for (const { start, end, part } of edges) {
-        for (const [source, segment] of [
+        /** @type {[number, Segment][]} */
+        const directions = [
             [start, part],
             [end, part.flipped()],
-        ]) {
+        ];
+        for (const [source, segment] of directions) {
             const siblings = around.get(source) ?? [];
             around.set(source, siblings);
             const [dx, dy] = G.sub(segment.end, segment.start);
@@ -85,6 +103,9 @@ function boundedFaces(segments) {
             directed.push(segment);
         }
     }
+    /**
+     * @type {number[]}
+     */
     const previous = [];
     for (const siblings of around.values()) {
         siblings.sort((a, b) => a.angle - b.angle);
@@ -92,7 +113,9 @@ function boundedFaces(segments) {
             previous[index] = siblings[(position - 1 + siblings.length) % siblings.length].index;
         });
     }
+    /** @type {Set<number>} */
     const visited = new Set();
+    /** @type {Contour[]} */
     const faces = [];
     for (const initial of directed.keys()) {
         if (visited.has(initial)) continue;
@@ -111,7 +134,10 @@ function boundedFaces(segments) {
     return faces;
 }
 
-/** @param {readonly number[]} point */
+/**
+ * @param {Contour} contour
+ * @param {readonly number[]} point
+ */
 function containsPoint(contour, point) {
     const [x, y] = point;
     let winding = 0;

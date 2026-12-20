@@ -3,9 +3,15 @@ import { element } from '../../js/core/dom.js';
 
 // Confirmation modal used by destructive actions and a shared focus trap.
 export function createDialogs() {
+    /** @type {(() => void) | null} */
     let pendingConfirm = null;
+    /** @type {Element | null} */
     let previousFocus = null;
 
+    /**
+     * @param {string} message
+     * @param {() => void} action
+     */
     function confirmDialog(message, action) {
         pendingConfirm = action;
         if (element('confirm').hidden) previousFocus = document.activeElement;
@@ -14,6 +20,7 @@ export function createDialogs() {
         element('confirm-cancel').focus();
     }
 
+    /** @param {boolean} run */
     function closeConfirm(run) {
         const action = pendingConfirm;
         pendingConfirm = null;
@@ -23,10 +30,24 @@ export function createDialogs() {
         if (run && action) action();
     }
 
+    /**
+     * @param {Element} node
+     * @returns {node is HTMLElement}
+     */
+    function isFocusable(node) {
+        if (!(node instanceof HTMLElement)) return false;
+        const disabled = 'disabled' in node && Boolean(node.disabled);
+        return !disabled && node.offsetParent !== null;
+    }
+
+    /**
+     * @param {HTMLElement} container
+     * @param {KeyboardEvent} event
+     */
     function trapFocus(container, event) {
         const focusable = [
             ...container.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'),
-        ].filter((node) => !node.disabled && node.offsetParent !== null);
+        ].filter(isFocusable);
         if (!focusable.length) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];

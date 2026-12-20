@@ -1,9 +1,20 @@
 // @ts-check
-/** @import { SceneState } from '../types.js' */
+/** @import { SceneAction, SceneBody, SceneClipboard, SceneState } from '../types.js' */
 /** @import { Label } from '../../types.js' */
 import { clone } from '../../js/core/math.js';
 
 export const booleanLabels = { union: 'Union', cut: 'Subtract', intersection: 'Intersect' };
+
+/** @param {unknown} op */
+function isCopyOrCreate(op) {
+    return op === 'copy' || op === 'create';
+}
+
+/** @param {string | undefined} kind */
+function booleanLabel(kind) {
+    if (kind === 'union' || kind === 'cut' || kind === 'intersection') return booleanLabels[kind];
+    return undefined;
+}
 
 /**
  * @param {{name?: string} | null | undefined} body
@@ -12,7 +23,7 @@ const bodyName = (body) => (typeof body?.name === 'string' ? body.name.trim() : 
 
 /** @param {import("../types.js").SceneAction | undefined} action */
 export function producesBody(action) {
-    return ['copy', 'create'].includes(action?.op) && Boolean(bodyName(action));
+    return isCopyOrCreate(action?.op) && Boolean(bodyName(action));
 }
 
 // Derived scene data and selection rules shared by the UI and the commands.
@@ -48,14 +59,16 @@ export function createSceneModel({ state, L }) {
      * @param {import("../types.js").SceneBody} object
      */
     function sceneSummary(object) {
-        if (state.inspecting)
-            return L(primitiveDef(object.kind)?.label ?? booleanLabels[object.kind] ?? object.kind ?? '');
+        if (state.inspecting) {
+            const kind = typeof object.kind === 'string' ? object.kind : '';
+            return L(primitiveDef(kind)?.label ?? booleanLabel(kind) ?? object.kind ?? '');
+        }
         if (object.primitive !== undefined) {
             const primitive = primitiveDef(object.primitive);
             return primitive ? L(primitive.label, primitive.label) : String(object.primitive);
         }
         if (object.source !== undefined) return object.source || L('STEP or STL source');
-        const operation = booleanLabels[object.boolean] ?? object.boolean ?? '';
+        const operation = booleanLabel(object.boolean) ?? object.boolean ?? '';
         return `${L(operation, operation)} · ${object.base ?? ''} + ${object.tool ?? ''}`;
     }
 
@@ -63,8 +76,8 @@ export function createSceneModel({ state, L }) {
     function referenceNames(stepIndex) {
         const names = new Set(state.objects.map(bodyName).filter(Boolean));
         for (const action of state.actions.slice(0, stepIndex)) {
-            if (action?.op === 'boolean') names.delete(action.tool);
-            if (action?.op === 'delete') names.delete(action.object);
+            if (action?.op === 'boolean' && action.tool) names.delete(action.tool);
+            if (action?.op === 'delete' && action.object) names.delete(action.object);
             if (producesBody(action)) names.add(bodyName(action));
         }
         if (stepIndex === undefined) {
@@ -89,33 +102,47 @@ export function createSceneModel({ state, L }) {
         return `Body ${index}`;
     }
 
+    /**
+     * @param {SceneClipboard} clipboard
+     * @returns {{ bodies: SceneBody[], selected: Set<string> }}
+     */
     function pastedBodies(clipboard) {
         const names = new Set(
-            [...state.objects, ...state.actions.filter((action) => ['copy', 'create'].includes(action?.op))].map(
-                bodyName,
-            ),
+            [...state.objects, ...state.actions.filter((action) => isCopyOrCreate(action?.op))].map(bodyName),
         );
         const existing = new Set(state.objects.map(bodyName));
-        const source = new Map(clipboard.bodies.map((body) => [bodyName(body), body]));
+        /** @type {Map<string, SceneBody>} */
+        const source = new Map();
+        for (const body of clipboard.bodies) source.set(bodyName(body), body);
         const originals = clipboard.items.map((item) => (bodyName(item) ? (source.get(bodyName(item)) ?? item) : item));
         const planned = new Set(originals);
+        /** @type {Map<SceneBody | SceneAction, string>} */
         const copies = new Map();
+        /** @type {SceneBody[]} */
         const bodies = [];
+        /**
+         * @param {SceneBody | SceneAction} original
+         * @returns {string}
+         */
         function append(original) {
-            if (copies.has(original)) return copies.get(original);
+            const copied = copies.get(original);
+            if (copied !== undefined) return copied;
+            /** @type {SceneBody} */
             const body = clone(original);
-            body.name = uniqueName(names);
-            names.add(body.name);
-            copies.set(original, body.name);
+            const name = uniqueName(names);
+            body.name = name;
+            names.add(name);
+            copies.set(original, name);
             if (body.boolean) {
                 for (const key of ['base', 'tool']) {
-                    const reference = source.get(body[key]);
-                    if (reference && (planned.has(reference) || !existing.has(body[key])))
-                        body[key] = append(reference);
+                    const value = body[key];
+                    if (typeof value !== 'string') continue;
+                    const reference = source.get(value);
+                    if (reference && (planned.has(reference) || !existing.has(value))) body[key] = append(reference);
                 }
             }
             bodies.push(body);
-            return body.name;
+            return name;
         }
         const selected = new Set(originals.map(append));
         return { bodies, selected };
@@ -130,13 +157,22 @@ export function createSceneModel({ state, L }) {
                     bodyName(body) && (body.primitive || body.boolean || /\.(step|stp)$/i.test(body.source ?? '')),
             )
             .map(bodyName);
-        if (Array.isArray(calculated))
-            return [...calculated.filter((body) => body.kind !== 'stl').map((body) => body.name), ...newBodies];
+        if (Array.isArray(calculated)) {
+            /** @type {string[]} */
+            const calculatedNames = [];
+            for (const body of calculated) {
+                if (body.kind !== 'stl' && typeof body.name === 'string') calculatedNames.push(body.name);
+            }
+            return [...calculatedNames, ...newBodies];
+        }
         const names = new Set(newBodies);
         for (const action of state.actions) {
-            if (action?.op === 'boolean') names.delete(action.tool);
-            else if (action?.op === 'delete') names.delete(action.object);
-            else if (action?.op === 'create' || (action?.op === 'copy' && names.has(action.object))) {
+            if (action?.op === 'boolean' && action.tool) names.delete(action.tool);
+            else if (action?.op === 'delete' && action.object) names.delete(action.object);
+            else if (
+                action?.op === 'create' ||
+                (action?.op === 'copy' && typeof action.object === 'string' && names.has(action.object))
+            ) {
                 if (bodyName(action)) names.add(bodyName(action));
             }
         }
@@ -149,7 +185,8 @@ export function createSceneModel({ state, L }) {
     function groupBodyNames(selection) {
         const names = new Set(selection);
         for (const body of state.nativePreview?.report?.objects ?? []) {
-            if (names.has(body.assembly?.path?.[0])) names.add(body.name);
+            const first = body.assembly?.path?.[0];
+            if (first !== undefined && names.has(first) && typeof body.name === 'string') names.add(body.name);
         }
         return names;
     }

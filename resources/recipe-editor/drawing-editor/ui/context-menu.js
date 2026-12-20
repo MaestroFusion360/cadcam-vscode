@@ -1,5 +1,6 @@
 // @ts-check
-/** @import { CommandSession, DrawingCommands, DrawingStore, EntityGeometry, Measurements, Viewport } from '../types.js' */
+/** @import { AnnotationDialogs, CommandSession, DrawingCommands, DrawingStore, EntityGeometry, Measurements, Viewport } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
 import { L } from '../i18n.js';
@@ -9,6 +10,7 @@ const MENU_ID = 'canvas-context-menu';
 /**
  * @typedef {{ label: string, shortcut?: string, checked?: boolean, disabled?: boolean, action?: () => void }} MenuItem
  * @typedef {MenuItem | { separator: true }} MenuEntry
+ * @typedef {{ shortcut?: string, checked?: boolean, disabled?: boolean }} MenuOptions
  */
 
 /**
@@ -25,8 +27,8 @@ const MENU_ID = 'canvas-context-menu';
  * @param {() => void} deps.toggleGrid
  * @param {() => void} deps.refresh
  * @param {(text: string, error?: boolean) => void} deps.tell
- * @param {(entity: import("../types.js").DrawingEntity) => void} deps.openText
- * @param {(entity: import("../types.js").DrawingEntity) => void} deps.openTolerance
+ * @param {AnnotationDialogs["openText"]} deps.openText
+ * @param {AnnotationDialogs["openTolerance"]} deps.openTolerance
  */
 export function createCanvasContextMenu({
     store,
@@ -56,8 +58,15 @@ export function createCanvasContextMenu({
     });
     host.append(menu);
     let open = false;
+    /** @type {Element | null} */
     let previousFocus = null;
 
+    /**
+     * @param {string} label
+     * @param {(() => void) | undefined} action
+     * @param {MenuOptions} [options]
+     * @returns {MenuItem}
+     */
     const item = (label, action, options = {}) => ({ label: L(label), action, ...options });
 
     /** @returns {MenuEntry[]} */
@@ -98,6 +107,9 @@ export function createCanvasContextMenu({
         );
     }
 
+    /**
+     * @param {number} position
+     */
     function focusItem(position) {
         const buttons = focusable();
         if (!buttons.length) return;
@@ -109,9 +121,16 @@ export function createCanvasContextMenu({
         open = false;
         menu.hidden = true;
         menu.replaceChildren();
-        if (restoreFocus) previousFocus?.focus?.();
+        if (restoreFocus && previousFocus && 'focus' in previousFocus && typeof previousFocus.focus === 'function')
+            previousFocus.focus();
     }
 
+    /**
+     * @param {number} clientX
+     * @param {number} clientY
+     * @param {Point2} worldPoint
+     * @param {boolean} [additive]
+     */
     function openAt(clientX, clientY, worldPoint, additive = false) {
         const found = session.mode === 'Select' ? hit(worldPoint) : null;
         if (found && store.editable(found.entity) && !store.selection.has(found.entity.id)) {
@@ -200,8 +219,18 @@ export function createCanvasContextMenu({
     });
     globalThis.window?.addEventListener?.('resize', () => close());
 
+    /**
+     * @param {number} clientX
+     * @param {number} clientY
+     * @param {Point2} worldPoint
+     * @param {boolean} [additive]
+     */
+    function openMenu(clientX, clientY, worldPoint, additive = false) {
+        openAt(clientX, clientY, worldPoint, additive);
+    }
+
     return {
-        open: (clientX, clientY, worldPoint, additive = false) => openAt(clientX, clientY, worldPoint, additive),
+        open: openMenu,
         close,
     };
 }

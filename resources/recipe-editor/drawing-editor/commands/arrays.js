@@ -1,5 +1,6 @@
 // @ts-check
-/** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
+/** @import { CommandInputs, CommandSession, DrawingEntity, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { rotate } from '../../js/core/math.js';
@@ -20,6 +21,11 @@ const { add, sub, radians } = G;
  * @param {() => void} deps.cancel
  */
 export function createArrayCommands({ store, session, inputs, measurements, entities, finish, cancel }) {
+    /**
+     * @param {DrawingEntity[]} selection
+     * @param {Point2 | null} [cursor]
+     * @returns {Generator<DrawingEntity>}
+     */
     function* copies(selection, cursor) {
         if (!selection.length) throw Error(L('Select entities'));
         const count = inputs.count();
@@ -31,6 +37,7 @@ export function createArrayCommands({ store, session, inputs, measurements, enti
             const center = [(x0 + x1) / 2, (y0 + y1) / 2];
             for (const angle of circularArrayAngles(count, numberField('sweep'), selection.length)) {
                 const theta = radians(angle);
+                /** @param {readonly number[]} point */
                 const spin = (point) => add(pivot, rotate(sub(point, pivot), theta));
                 const displacement = sub(spin(center), center);
                 for (const entity of selection)

@@ -15,6 +15,11 @@ import { booleanLabels } from '../document/scene-model.js';
  * @param {() => void} deps.renderAll
  */
 export function createBooleanOperation({ state, L, model, history, status, renderAll }) {
+    /**
+     * @param {'boolean-operation' | 'boolean-base' | 'boolean-tool'} id
+     * @param {readonly (readonly string[])[]} choices
+     * @param {string} value
+     */
     function setSelectOptions(id, choices, value) {
         const select = element(id);
         select.replaceChildren(...choices.map(([key, text]) => new Option(text, key)));
@@ -63,7 +68,9 @@ export function createBooleanOperation({ state, L, model, history, status, rende
             operation,
             base:
                 state.booleanEdit?.base ??
-                (model.isBodyList() ? model.bodyName(selected) : state.actions[state.selected]?.object),
+                (model.isBodyList() ? model.bodyName(selected) : state.actions[state.selected]?.object) ??
+                '',
+            tool: state.booleanEdit?.tool ?? '',
         };
         state.tab = 'params';
         renderAll();

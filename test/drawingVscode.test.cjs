@@ -122,7 +122,7 @@ const MINIMAL_DXF = [
     '',
 ].join('\n');
 
-async function startEditor() {
+async function startEditor(state) {
     const elements = new Map();
     const find = (node, id) => {
         if (node.id === id) return node;
@@ -183,6 +183,11 @@ async function startEditor() {
     let receive;
     const { startDrawingEditor } = await import('../resources/recipe-editor/drawing-editor/vscode/editor-adapter.js');
     startDrawingEditor({
+        getState: () => state?.value,
+        setState: (value) => {
+            if (state) state.value = value;
+            return value;
+        },
         post: (value) => posted.push(value),
         onMessage: (callback) => {
             receive = callback;
@@ -366,4 +371,32 @@ test('abort stops a hanging DWG worker', async () => {
         controller.abort();
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test('drawing reload restores a dirty draft and cancel keeps the discard decision with the host', async () => {
+    const state = {};
+    const first = await startEditor(state);
+    const init = { type: 'init', mode: 'edit', title: 'Drawing', documentSource: 'a.dxf', labels: first.labels };
+    first.receive(init);
+    first.receive({ type: 'loaded', documentSource: 'a.dxf', drawing: MINIMAL_DXF });
+    first.receive({ type: 'open-finished' });
+    first.element('all').onclick();
+    const [, , bulge] = firstVertexFields(first.element);
+    bulge.value = '0.5';
+    bulge.onchange();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(state.value.dirty, true);
+    const next = await startEditor(state);
+    next.receive(init);
+    next.receive({ type: 'loaded', documentSource: 'a.dxf', drawing: MINIMAL_DXF });
+    next.receive({ type: 'open-finished' });
+    next.element('close-drawing').onclick();
+    assert.deepEqual(next.posted.at(-1), { type: 'cancel', dirty: true });
+    next.receive({ type: 'cancel-finished' });
+    next.element('open').onclick();
+    assert.deepEqual(next.posted.at(-1), { type: 'open', dirty: true });
+    next.receive({ type: 'loaded', documentSource: 'bad.json', document: { entities: [] } });
+    next.receive({ type: 'open-finished' });
+    assert.equal(state.value.source, 'a.dxf');
+    assert.ok(!next.posted.some((m) => m.type === 'opened' && m.documentSource === 'bad.json'));
 });

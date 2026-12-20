@@ -1,3 +1,4 @@
+import { sceneRequest } from './requests';
 import { readFile, stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -338,6 +339,7 @@ function sceneInit(
         catalog: localizedCatalog(),
         three: resources ? resource(resources.three) : '',
         cube: resources?.cube ? resource(resources.cube) : '',
+        ...(process.env.CADCAM_RECIPE_TEST === '1' ? { debug: true } : {}),
     };
 }
 
@@ -358,19 +360,22 @@ export async function openSceneInspector(
     const controller = new AbortController();
     const inspect = scopedInspect(host, controller.signal);
     let ready = false;
+    let preview: ReturnType<typeof nativeModelPreview> | undefined;
     let disposed = false;
     let saving = false;
     const subscription = panel.webview.onDidReceiveMessage(async (request: unknown) => {
-        if (!record(request)) return;
+        if (disposed || !sceneRequest(request)) return;
         if (request.type === 'cancel') panel.dispose();
-        else if (request.type === 'ready' && !ready) {
+        else if (request.type === 'ready') {
             ready = true;
             post({ ...sceneInit(title, resources, resource), mode: 'inspect', source, report });
             if (!resources) return;
             try {
-                const result = await nativeModelPreview(inspect, source, report, object);
+                preview ??= nativeModelPreview(inspect, source, report, object);
+                const result = await preview;
                 if (!disposed) post({ type: 'inspection-preview', ...result });
             } catch (error) {
+                preview = undefined;
                 if (!disposed) post({ type: 'inspection-preview', error: message(error) });
             }
         } else if (request.type === 'save' && ready && !saving) {
@@ -421,29 +426,25 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
         resolveGroupTransforms(inspect, rebaseScene(document, base), check);
 
     return new Promise<SceneEditorResult | null>((resolve) => {
-        let sent = false;
-        let applying = false;
-        let previewing = false;
-        let fileBusy = false;
+        let operation: 'apply' | 'preview' | 'file' | undefined;
         let disposed = false;
         let approved: { id: number; recipe: JsonRecord } | undefined;
         const subscription = panel.webview.onDidReceiveMessage(async (payload: unknown) => {
-            if (!record(payload) || disposed) return;
+            if (!sceneRequest(payload) || disposed) return;
             const fileRequest = payload.type === 'save' || payload.type === 'open' || payload.type === 'import-model';
-            if (fileRequest && (fileBusy || applying || previewing)) {
+            if (fileRequest && operation) {
                 post({ type: 'file-finished', id: payload.id, error: t('Another editor operation is running.') });
                 return;
             }
             if (fileRequest) {
-                fileBusy = true;
+                operation = 'file';
                 approved = undefined;
             }
             let fileError: string | undefined;
             try {
                 switch (payload.type) {
                     case 'ready':
-                        if (sent) return;
-                        sent = true;
+                        approved = undefined;
                         post({
                             ...sceneInit(title, resources, resource),
                             mode: 'scene',
@@ -456,11 +457,11 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                     case 'apply': {
                         const { id, document } = payload;
                         if (typeof id !== 'number' || !record(document)) return;
-                        if (applying || fileBusy || previewing) {
+                        if (operation) {
                             post({ type: 'apply-checked', id, error: t('Applying…') });
                             return;
                         }
-                        applying = true;
+                        operation = 'apply';
                         approved = undefined;
                         try {
                             const recipe = await resolveDocument(document, baseDirectory(payload));
@@ -472,7 +473,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         } catch (error) {
                             post({ type: 'apply-checked', id, error: message(error) });
                         } finally {
-                            applying = false;
+                            operation = undefined;
                         }
                         break;
                     }
@@ -527,11 +528,11 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                     case 'native-preview': {
                         const { id, document, selection, worldPivot } = payload;
                         if (typeof id !== 'number' || !Number.isSafeInteger(id) || !record(document)) return;
-                        if (previewing || applying || fileBusy) {
+                        if (operation) {
                             post({ type: 'native-preview', id, error: t('Building MiniCAD preview…') });
                             return;
                         }
-                        previewing = true;
+                        operation = 'preview';
                         approved = undefined;
                         try {
                             const inputActions = Array.isArray(document.actions) ? document.actions : [];
@@ -583,7 +584,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         } catch (error) {
                             post({ type: 'native-preview', id, error: message(error) });
                         } finally {
-                            previewing = false;
+                            operation = undefined;
                         }
                         break;
                     }
@@ -681,7 +682,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                 else post({ type: 'error', message: message(error) });
             } finally {
                 if (fileRequest) {
-                    fileBusy = false;
+                    operation = undefined;
                     if (!disposed) post({ type: 'file-finished', id: payload.id, error: fileError });
                 }
             }

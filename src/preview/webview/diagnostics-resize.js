@@ -1,6 +1,21 @@
+/**
+ * @typedef {Record<string, unknown>} PreviewState
+ */
+
+/**
+ * @param {HTMLElement} handle
+ * @param {HTMLElement} panel
+ * @param {readonly HTMLElement[]} controls
+ * @param {PreviewState} state
+ * @param {() => void} save
+ * @returns {(visible: boolean) => void}
+ */
 export function diagnosticsResize(handle, panel, controls, state, save) {
+    /** @type {{ id: number, y: number, height: number } | undefined} */
     let drag;
-    let preferredHeight = Number.isFinite(state.diagnosticsHeight) ? state.diagnosticsHeight : undefined;
+    const storedHeight = state.diagnosticsHeight;
+    /** @type {number | undefined} */
+    let preferredHeight = typeof storedHeight === 'number' && Number.isFinite(storedHeight) ? storedHeight : undefined;
 
     function limits() {
         const height = document.body.clientHeight;
@@ -22,6 +37,7 @@ export function diagnosticsResize(handle, panel, controls, state, save) {
         handle.setAttribute('aria-valuenow', String(Math.max(min, Math.min(max, panel.offsetHeight))));
     }
 
+    /** @param {number} height */
     function setHeight(height) {
         const { min, max } = limits();
         preferredHeight = Math.max(min, Math.min(max, height));
@@ -55,15 +71,17 @@ export function diagnosticsResize(handle, panel, controls, state, save) {
             Home: min,
             End: max,
         };
-        if (!Object.hasOwn(heights, event.key)) return;
+        const key = event.key;
+        if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
         event.preventDefault();
-        setHeight(heights[event.key]);
+        setHeight(heights[key]);
         persist();
     });
     const observer = new ResizeObserver(layout);
     for (const element of [document.body, ...controls]) observer.observe(element);
     window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
 
+    /** @param {boolean} visible */
     return (visible) => {
         handle.hidden = !visible;
         if (visible) layout();

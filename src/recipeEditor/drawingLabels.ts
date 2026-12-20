@@ -1,4 +1,4 @@
-﻿// English source strings used by the drawing recipe editor.
+// English source strings used by the drawing recipe editor.
 // Keep in sync with resources/recipe-editor/drawing-editor so every visible
 // label is translated through the VS Code l10n bundle.
 export const drawingLabelKeys = [
@@ -146,6 +146,7 @@ export const drawingLabelKeys = [
     'Dimension created',
     'Dimension text override',
     'Dimension style',
+    'Dimension style is unavailable',
     'Dimension tolerance',
     'Dimension tolerance set',
     'Dimension tolerance updated',
@@ -156,6 +157,7 @@ export const drawingLabelKeys = [
     'Double-click to reset panel size',
     'Dot',
     'Draw',
+    'Drawing canvas is unavailable.',
     'Drawing properties',
     'DXF exported',
     'Edit',
@@ -219,6 +221,7 @@ export const drawingLabelKeys = [
     'Add layer',
     'Layers',
     'leader',
+    'Leader points are unavailable',
     'Leader',
     'Left',
     'Length',
@@ -331,6 +334,8 @@ export const drawingLabelKeys = [
     'Select',
     'Select a circle or circular arc',
     'Select a closed contour first',
+    'Select a curve segment',
+    'Select a dimension',
     'Select a nonzero straight line',
     'Select a straight segment',
     'Select adjacent contour segments',

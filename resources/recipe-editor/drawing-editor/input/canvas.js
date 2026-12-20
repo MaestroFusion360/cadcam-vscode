@@ -40,6 +40,7 @@ export function bindCanvas({
     tell,
     onContextMenu,
 }) {
+    /** @type {{ start: Point2, origin: Point2, pointerId: number, panning: boolean } | null} */
     let rightPress = null;
 
     canvas.addEventListener('pointerdown', (event) => {
@@ -97,8 +98,9 @@ export function bindCanvas({
         if (drag?.type === 'window') drag.end = position;
         const raw = viewport.world(position);
         pointer.setRawMouse(raw);
-        pointer.setMouse(snap.snap(raw));
-        measurements.updateCoordinates(pointer.mouse);
+        const snapped = snap.snap(raw);
+        pointer.setMouse(snapped);
+        measurements.updateCoordinates(snapped);
         render();
     });
 

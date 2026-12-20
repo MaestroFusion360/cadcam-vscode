@@ -1,32 +1,43 @@
 // @ts-check
 import { ShxFont } from '@mlightcad/shx-parser';
 
+/** @type {Map<string, ShxFont>} */
 const fonts = new Map();
 
-export function registerDrawingFont(bytes, name, aliases) {
+/** @param {ArrayBuffer} bytes @param {string} _name @param {string[]} aliases */
+export function registerDrawingFont(bytes, _name, aliases) {
     const font = new ShxFont(bytes);
     for (const alias of aliases) fonts.set(alias.toLowerCase(), font);
 }
 
 // KOMPAS unifonts store the engineering diameter at U+2205.
+/** @param {ShxFont} font @param {string} text */
 export function gostGlyphs(font, text) {
     const normalized = text
         .replace(/%%c|[\u2300\u00d8]/gi, '\u2205')
         .replace(/%%p/gi, '\u00b1')
         .replace(/%%d/gi, '\u00b0');
-    const glyphs = Array.from(normalized, (char) => font.getCharShape(char.codePointAt(0), 1));
-    if (glyphs.some((g) => !(g?.lastPoint?.x > 0))) return;
+    const glyphs = [];
+    for (const char of normalized) {
+        const code = char.codePointAt(0);
+        const glyph = code === undefined ? undefined : font.getCharShape(code, 1);
+        if (!glyph?.lastPoint || !(glyph.lastPoint.x > 0)) return;
+        glyphs.push({ polylines: glyph.polylines, lastPoint: glyph.lastPoint });
+    }
     const advance = glyphs.reduce((sum, g) => sum + g.lastPoint.x, 0);
     const cap = font.getCharShape(72, 1)?.bbox.maxY ?? 0.75;
     if (cap > 0) return { glyphs, advance, cap };
 }
 
+/** @param {string} name */
 export function hasStrokeFont(name) {
     return fonts.has(name.toLowerCase());
 }
 
+/** @param {{ gostFont?: string, text?: string, height: number, widthFactor?: number, oblique?: number }} entity */
 export function gostText(entity) {
-    const font = fonts.get(entity.gostFont?.split(/[\\/]/).at(-1).toLowerCase());
+    const name = entity.gostFont?.split(/[\\/]/).at(-1);
+    const font = name === undefined ? undefined : fonts.get(name.toLowerCase());
     if (!font || !entity.text || entity.text.includes('\n')) return;
     const run = gostGlyphs(font, entity.text);
     if (!run) return;

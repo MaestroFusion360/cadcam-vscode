@@ -18,14 +18,17 @@ export function setTab(state, tab) {
 /** @param {import('../types.js').SceneState} state */
 export function bindTabs(state) {
     const buttons = Array.from(/** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-tab]')));
+    /** @param {HTMLButtonElement} button */
     function activate(button) {
-        setTab(state, button.dataset.tab);
+        const tab = button.dataset.tab;
+        if (tab !== undefined) setTab(state, tab);
     }
     for (const [index, button] of buttons.entries()) {
         button.addEventListener('click', () => activate(button));
         button.addEventListener('keydown', (event) => {
             if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             const last = buttons.length - 1;
+            /** @type {Record<string, number>} */
             const indices = {
                 Home: 0,
                 End: last,

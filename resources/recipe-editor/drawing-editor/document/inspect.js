@@ -13,6 +13,7 @@ export function createInspector({ store, entities }) {
         const display = [...documentEntities, ...store.references()];
         const layers = Object.entries(store.document.layers).map(([name, layer]) => {
             const members = documentEntities.filter((entity) => entity.layer === name);
+            /** @type {Record<string, number>} */
             const types = {};
             for (const entity of members) types[entity.kind] = (types[entity.kind] ?? 0) + 1;
             const native = retained.filter((entity) => entity.layer === name);

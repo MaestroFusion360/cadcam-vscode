@@ -25,6 +25,9 @@ export interface Annotation {
     dimlfac?: number;
     unit?: string;
     tolerance_decimals?: number;
+    tolerance_scale?: number;
+    suffix_text?: string;
+    underline?: boolean;
 }
 
 export interface DimensionTolerance {
@@ -90,6 +93,13 @@ export type ContourShape = ShapeFields & {
 };
 export type TextShape = ShapeFields & { kind: 'text'; p: Point2; height: number; text: string };
 export type LeaderShape = ShapeFields & { kind: 'leader'; points: Point2[]; height: number; text: string };
+export type DimensionKind = 'horizontal' | 'vertical' | 'aligned' | 'radius' | 'diameter' | 'angular';
+export type DimensionShape = ShapeFields & {
+    kind: 'dimension';
+    a: Point2;
+    b: Point2;
+    p: Point2;
+} & ({ dim: 'horizontal' | 'vertical' | 'aligned' | 'radius' | 'diameter' } | { dim: 'angular'; center: Point2 });
 export type Shape = ShapeFields &
     (
         | ContourShape
@@ -98,11 +108,49 @@ export type Shape = ShapeFields &
         | { kind: 'point'; p: Point2 }
         | { kind: 'ellipse'; center: Point2; major: Point2; ratio: number }
         | { kind: 'spline'; points: Point2[] }
-        | { kind: 'dimension'; a: Point2; b: Point2 }
+        | DimensionShape
         | { kind: 'hatch'; loops: ContourShape[] }
     );
 export type DrawingEntity = Shape & { id: number; layer: string };
-export type TextDraft = Partial<TextShape | LeaderShape> & { kind: 'text' | 'leader'; id?: number; boxHeight?: number };
+export interface DrawingView {
+    zoom: number;
+    ox: number;
+    oy: number;
+}
+export interface DrawingHistoryChange {
+    id: number;
+    before?: string;
+    after?: string;
+}
+export interface DrawingHistoryEntry {
+    changes: DrawingHistoryChange[];
+    beforeOrder?: number[];
+    afterOrder?: number[];
+    beforeFields?: string;
+    afterFields?: string;
+    bytes: number;
+}
+export interface DrawingHistoryState {
+    undo: DrawingHistoryEntry[];
+    redo: DrawingHistoryEntry[];
+    nextId: number;
+}
+export interface DrawingEditorState {
+    selection?: number[];
+    view?: DrawingView;
+    tool?: string;
+    grid?: boolean;
+    gridStep?: string;
+    displayUnit?: string;
+    snap?: string[];
+    layer?: string;
+    history?: DrawingHistoryState;
+}
+export type TextAppearance = { bold: boolean; italic: boolean; underline: boolean };
+export type TextStyleKey = keyof TextAppearance;
+export type TextDraft =
+    | (Partial<Omit<TextShape, 'kind'>> & { kind: 'text'; id?: number; boxHeight?: number })
+    | (Partial<Omit<LeaderShape, 'kind'>> & { kind: 'leader'; id?: number; boxHeight?: number; points: Point2[] });
 
 export interface DrawingDocument {
     units?: number;
@@ -168,7 +216,8 @@ export type DrawingHit = {
 export type DrawingDrag =
     | { type: 'pan'; start: Point2; origin: Point2 }
     | { type: 'window'; start: Point2; end: Point2; add: boolean; subtract: boolean };
-export type RenderInput = { drag?: DrawingDrag; mouse?: Point2; snapPoint?: Point2 };
+export type SnapTarget = { point: readonly number[]; kind: string };
+export type RenderInput = { drag?: DrawingDrag; mouse?: Point2; snapPoint?: SnapTarget };
 
 export type AnnotationDialogs = ReturnType<typeof import('./commands/annotations.js').createAnnotationDialogs>;
 export type ArrayCommands = ReturnType<typeof import('./commands/arrays.js').createArrayCommands>;

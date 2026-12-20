@@ -48,6 +48,7 @@ export const Geometry = (() => {
     const near = (a, b, tolerance = 1e-5) => dist(a, b) <= tolerance;
     /**
      * @param {string} s
+     * @returns {never}
      */
     const fail = (s) => {
         throw new RangeError(L(s));
@@ -301,6 +302,7 @@ export const Geometry = (() => {
             }
             return new Contour(vs, this.closed);
         }
+        /** @param {string} o */
         oriented(o) {
             if (!['keep', 'ccw', 'cw'].includes(o)) throw new ContourError(template('Unknown orientation: {0}', o));
             if (o === 'keep' || !this.closed) return this;
@@ -371,6 +373,7 @@ export const Geometry = (() => {
      * @param {Point2[]} points
      */
     const unique = (points) => {
+        /** @type {Point2[]} */
         const r = [];
         for (const p of points) if (!r.some((q) => near(p, q))) r.push(p);
         return r;
@@ -472,6 +475,7 @@ export const Geometry = (() => {
      */
     function segment_distance(first, second) {
         if (segment_intersections(first, second).length) return 0;
+        /** @param {Segment} s @param {Coordinates} p */
         const nearest = (s, p) => segment_point(s, clamp(segment_parameter(s, p)));
         let d = Math.min(
             ...[
@@ -479,10 +483,10 @@ export const Geometry = (() => {
                 [second, first],
             ].flatMap(([s, o]) => [s.start, s.end].map((p) => dist(p, nearest(o, p)))),
         );
-        const arcs = [first, second].map((s) => (abs(s.bulge) > E ? arc_from_bulge(s.start, s.end, s.bulge) : null));
-        if (arcs.every(Boolean)) {
-            const [a, b] = arcs,
-                delta = sub(b.center, a.center),
+        const a = abs(first.bulge) > E ? arc_from_bulge(first.start, first.end, first.bulge) : null;
+        const b = abs(second.bulge) > E ? arc_from_bulge(second.start, second.end, second.bulge) : null;
+        if (a && b) {
+            const delta = sub(b.center, a.center),
                 l = hypot(...delta);
             if (l > E) {
                 const radial = mul(delta, 1 / l);
@@ -495,11 +499,13 @@ export const Geometry = (() => {
                     }
                 }
             }
-        } else if (arcs.some(Boolean)) {
-            const [a, curve, line] = arcs[0] ? [arcs[0], first, second] : [arcs[1], second, first];
+        } else {
+            const arc = a ?? b;
+            if (!arc) return d;
+            const [curve, line] = a ? [first, second] : [second, first];
             const [tx, ty] = segment_tangent(line);
             for (const sign of [-1, 1]) {
-                const p = add(a.center, [-ty * sign * a.radius, tx * sign * a.radius]);
+                const p = add(arc.center, [-ty * sign * arc.radius, tx * sign * arc.radius]);
                 if (dist(p, nearest(curve, p)) <= TOL) d = Math.min(d, dist(p, nearest(line, p)));
             }
         }
@@ -529,8 +535,11 @@ export const Geometry = (() => {
     /**
      * @param {Segment[]} run
      */
-    const fromSegments = (run, closed = false) =>
-        new Contour([...run.map((s) => [...s.start, s.bulge]), ...(!closed ? [[...run.at(-1).end, 0]] : [])], closed);
+    const fromSegments = (run, closed = false) => {
+        const last = run.at(-1);
+        if (!last) fail('A contour must contain at least two vertices');
+        return new Contour([...run.map((s) => [...s.start, s.bulge]), ...(!closed ? [[...last.end, 0]] : [])], closed);
+    };
     /**
      * @param {Contour} c
      * @param {number} index
@@ -606,13 +615,19 @@ export const Geometry = (() => {
         let i = 0;
         for (const s of c.segments()) {
             for (const part of replacements.get(i++) ?? [s]) {
-                if (!runs.length || !near(runs.at(-1).at(-1).end, part.start, TOL)) runs.push([]);
-                runs.at(-1).push(part);
+                const run = runs.at(-1);
+                const last = run?.at(-1);
+                if (run && last && near(last.end, part.start, TOL)) run.push(part);
+                else runs.push([part]);
             }
         }
-        if (c.closed && runs.length > 1 && near(runs.at(-1).at(-1).end, runs[0][0].start, TOL))
-            runs[0] = [...runs.pop(), ...runs[0]];
-        return runs.map((r) => fromSegments(r, c.closed && near(r[0].start, r.at(-1).end, TOL)));
+        const lastRun = runs.at(-1);
+        const lastPart = lastRun?.at(-1);
+        if (c.closed && lastRun && lastPart && runs.length > 1 && near(lastPart.end, runs[0][0].start, TOL)) {
+            runs.pop();
+            runs[0] = [...lastRun, ...runs[0]];
+        }
+        return runs.map((r) => fromSegments(r, c.closed && near(r[0].start, r[r.length - 1].end, TOL)));
     }
     /**
      * @param {Contour} first
@@ -627,6 +642,7 @@ export const Geometry = (() => {
                     r = [...b.segments()],
                     s1 = l.at(-1),
                     s2 = r[0];
+                if (!s1 || !s2) continue;
                 if (abs(s1.bulge) > E || abs(s2.bulge) > E) continue;
                 if (abs(s1.end[0] - s2.start[0]) > JOIN_TOL && abs(s1.end[1] - s2.start[1]) > JOIN_TOL) continue;
                 const c = line_intersection(s1.start, s1.end, s2.start, s2.end);
@@ -696,6 +712,11 @@ export const Geometry = (() => {
         }
         return new Segment(c.connector_start, c.connector_end, b);
     }
+    /**
+     * @param {Segment} s1 @param {Segment} s2
+     * @param {Coordinates} keep_a @param {Coordinates} keep_b @param {number} amount
+     * @param {{ fillet?: boolean, infinite_first?: boolean, infinite_second?: boolean }} options
+     */
     function corner_between_lines(
         s1,
         s2,
@@ -710,6 +731,7 @@ export const Geometry = (() => {
         if (!p) fail('Lines are parallel');
         if (!(Number.isFinite(amount) && amount > TOL)) fail('Fillet radius / chamfer length must be positive');
         if ((infinite_first || infinite_second) && !fillet) fail('Infinite supports are only available for fillets');
+        /** @param {Segment} s @param {Coordinates} pick @param {boolean} inf */
         const kept = (s, pick, inf) =>
             inf
                 ? segment_point(s, segment_parameter(s, pick))
@@ -789,6 +811,11 @@ export const Geometry = (() => {
     function between(v, a, b) {
         return Math.min(a, b) - 1e-7 <= v && v <= Math.max(a, b) + 1e-7;
     }
+    /**
+     * @param {Segment} first @param {Segment} second
+     * @param {Coordinates} ka @param {Coordinates} kb @param {number} amount
+     * @param {{ fillet: boolean, infinite_first: boolean, infinite_second: boolean }} options
+     */
     function corner_with_arcs(first, second, ka, kb, amount, { fillet, infinite_first, infinite_second }) {
         if (infinite_first || infinite_second) fail('Infinite supports are only available for straight-line fillets');
         if (!(Number.isFinite(amount) && amount > TOL)) fail('Fillet radius / chamfer length must be positive');
@@ -804,10 +831,12 @@ export const Geometry = (() => {
             se = sk < sc ? 0 : 1;
         if (!fillet) {
             const tangents = [];
-            for (const [s, c, k] of [
+            /** @type {[Segment, number, number][]} */
+            const supports = [
                 [first, fc, fe],
                 [second, sc, se],
-            ]) {
+            ];
+            for (const [s, c, k] of supports) {
                 const l = segment_length(s),
                     room = abs(k - c) * l;
                 if (amount > room + TOL) throw new CornerSizeError(amount, room, room);
@@ -846,11 +875,17 @@ export const Geometry = (() => {
         return new Corner([segment_point(first, fe), a], [segment_point(second, se), b], a, b, [c, amount, a1, a2]);
     }
     class Nodes {
+        /**
+         * @param {number} tol
+         */
         constructor(tol) {
             this.tol = tol;
+            /** @type {Coordinates[]} */
             this.points = [];
+            /** @type {Map<string, number[]>} */
             this.cells = new Map();
         }
+        /** @param {Coordinates} p */
         node(p) {
             const cx = Math.floor(p[0] / this.tol),
                 cy = Math.floor(p[1] / this.tol);
@@ -861,8 +896,9 @@ export const Geometry = (() => {
             const i = this.points.length;
             this.points.push(p);
             const k = `${cx},${cy}`;
-            if (!this.cells.has(k)) this.cells.set(k, []);
-            this.cells.get(k).push(i);
+            const cell = this.cells.get(k);
+            if (cell) cell.push(i);
+            else this.cells.set(k, [i]);
             return i;
         }
     }
@@ -876,7 +912,10 @@ export const Geometry = (() => {
             endpoints = new Map();
         contours.forEach((c, i) => {
             if (c.closed) return;
-            const pair = [nodes.node(c.vertices[0].slice(0, 2)), nodes.node(c.vertices.at(-1).slice(0, 2))];
+            const pair = [
+                nodes.node(c.vertices[0].slice(0, 2)),
+                nodes.node(c.vertices[c.vertices.length - 1].slice(0, 2)),
+            ];
             endpoints.set(i, pair);
             for (const n of pair) {
                 if (!incident.has(n)) incident.set(n, []);
@@ -913,14 +952,15 @@ export const Geometry = (() => {
      */
     function build_contour_chains(contours, tol = JOIN_TOL) {
         if (!(tol > 0 && Number.isFinite(tol))) throw new ContourError('Join tolerance must be positive');
-        const nodes = new Nodes(tol),
-            complete = contours.filter((c) => c.closed),
-            edges = [];
+        const nodes = new Nodes(tol);
+        const complete = contours.filter((c) => c.closed);
+        /** @type {[number, number, Contour][]} */
+        const edges = [];
         let dropped = 0;
         for (const c of contours) {
             if (c.closed) continue;
             const a = nodes.node(c.vertices[0].slice(0, 2)),
-                b = nodes.node(c.vertices.at(-1).slice(0, 2));
+                b = nodes.node(c.vertices[c.vertices.length - 1].slice(0, 2));
             if (a === b) {
                 if (c.segment_count > 1) complete.push(new Contour(c.vertices.slice(0, -1), true));
                 else dropped++;
@@ -928,12 +968,17 @@ export const Geometry = (() => {
             }
             edges.push([a, b, c]);
         }
+        /** @type {number[][]} */
         const incident = nodes.points.map(() => []);
         edges.forEach(([a, b], i) => {
             incident[a].push(i);
             incident[b].push(i);
         });
         const visited = edges.map(() => false);
+        /**
+         * @param {number} first_node
+         * @param {number} edge
+         */
         function walk(first_node, edge) {
             let node = first_node,
                 path = [],
@@ -1014,9 +1059,12 @@ export const Geometry = (() => {
      * @param {number} signed
      */
     function raw_cut_offset(c, signed, corner = 'cut') {
-        const ss = [],
-            refs = [],
-            source = [];
+        /** @type {Segment[]} */
+        const ss = [];
+        /** @type {Coordinates[]} */
+        const refs = [];
+        /** @type {Segment[]} */
+        const source = [];
         for (const s of c.segments()) {
             if (dist(s.start, s.end) <= TOL) continue;
             if (abs(s.bulge) <= E) {
@@ -1041,6 +1089,7 @@ export const Geometry = (() => {
             source.push(s);
         }
         if (!ss.length) throw new ContourError('Contour is degenerate after removing duplicate vertices');
+        /** @type {Map<number, Segment>} */
         const connectors = new Map();
         for (let i = 0; i < (c.closed ? ss.length : ss.length - 1); i++) {
             const j = (i + 1) % ss.length,
@@ -1064,15 +1113,20 @@ export const Geometry = (() => {
             }
         }
         return offset_result(
-            ss.flatMap((s, i) => (connectors.has(i) ? [s, connectors.get(i)] : [s])),
+            ss.flatMap((s, i) => {
+                const next = connectors.get(i);
+                return next ? [s, next] : [s];
+            }),
             c.closed,
             true,
         );
     }
+    /** @param {Segment} s @param {boolean} end */
     const tangent = (s, end) => {
         if (abs(s.bulge) <= E && dist(s.start, s.end) <= TOL) return [0, 0];
         return segment_tangent(s, end);
     };
+    /** @param {Segment} a @param {Segment} b */
     const tangent_gap = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(tangent(a, true), tangent(b, false)))));
     /**
      * @param {Contour} c

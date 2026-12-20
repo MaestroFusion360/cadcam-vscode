@@ -1,5 +1,6 @@
 import type { WebviewPanel } from 'vscode';
-import { message, record } from '../model';
+import { message } from '../model';
+import { recipeLifecycleRequest } from './requests';
 
 /** A dedicated read-only panel: never overwrite the user's editor or undo history. */
 export async function playFrames(
@@ -14,7 +15,7 @@ export async function playFrames(
     let pending: { id: number; complete: () => void } | undefined;
     let sequence = 0;
     const subscription = panel.webview.onDidReceiveMessage((request: unknown) => {
-        if (!record(request)) return;
+        if (!recipeLifecycleRequest(request)) return;
         if (request.type === 'cancel') panel.dispose();
         if (request.type === 'ready' && pending?.id === 0) pending.complete();
         if (request.type === 'live-rendered' && pending && request.id === pending.id) pending.complete();

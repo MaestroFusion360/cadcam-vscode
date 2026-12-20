@@ -1,12 +1,21 @@
 import { drawingFontDirectories, drawingFontUrls } from '../drawingFonts';
 import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
+import { t } from '../localization';
+import { message, record } from '../model';
 
 type EditorLayout =
     | { editor: 'scene'; mode: 'scene' | 'inspect'; fontResource?: vscode.Uri }
     | { editor: 'drawing'; mode: 'create' | 'edit' | 'inspect'; fontResource?: vscode.Uri };
 
 type Slots = Record<string, string>;
+
+const activeRecipeWebviews = new Set<vscode.WebviewPanel>();
+
+/** Active recipe editor panels, used by extension-host integration tests. */
+export function recipeWebviewPanels(): readonly vscode.WebviewPanel[] {
+    return [...activeRecipeWebviews];
+}
 
 function render(template: string, slots: Slots) {
     return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
@@ -25,7 +34,7 @@ function readSlots(layout: string): Slots {
     return slots;
 }
 
-export async function createRecipeWebview(
+export async function createRecipeWebview<Message extends { type: string } = { type: string; [key: string]: unknown }>(
     extension: vscode.Uri,
     title: string,
     options: EditorLayout & { resources?: vscode.Uri[] },
@@ -111,6 +120,34 @@ export async function createRecipeWebview(
             .join('\n    '),
         script: resource(vscode.Uri.joinPath(bundle, 'app.js')),
     });
-    const post = (value: unknown) => void Promise.resolve(panel.webview.postMessage(value)).catch(() => undefined);
+    let disposed = false;
+    let deliveryReported = false;
+    activeRecipeWebviews.add(panel);
+    panel.onDidDispose(() => {
+        disposed = true;
+        activeRecipeWebviews.delete(panel);
+    });
+    const post = (value: Message) => {
+        if (disposed) return Promise.resolve(false);
+        return Promise.resolve()
+            .then(() => panel.webview.postMessage(value))
+            .then((delivered) => {
+                if (!delivered && !disposed) throw new Error('Webview rejected the message.');
+                return delivered;
+            })
+            .catch((error: unknown) => {
+                if (!disposed) {
+                    const type = record(value) ? String(value.type) : 'unknown';
+                    console.error(`CAD/CAM: could not deliver ${type}: ${message(error)}`);
+                    if (!deliveryReported) {
+                        deliveryReported = true;
+                        void vscode.window.showErrorMessage(
+                            t('Could not deliver editor message {0}. Reload the editor. {1}', type, message(error)),
+                        );
+                    }
+                }
+                return false;
+            });
+    };
     return { panel, html, resource, post };
 }

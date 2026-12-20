@@ -23,12 +23,14 @@ const DISABLED_MODES = new Set(['Select', 'Hatch', 'Trim', 'Trim segment', 'Fill
 export function createSnapController({ store, session, measurements, viewport, pointer, entities, render }) {
     const enabled = new Set(S.SNAP_KINDS);
     let index;
+    /** @type {import('../types.js').SnapTarget | null} */
     let snapPoint = null;
 
     function invalidate() {
         index = undefined;
     }
 
+    /** @param {import('../../types.js').Point2} point @returns {import('../../types.js').Point2} */
     function snap(point) {
         if (
             DISABLED_MODES.has(session.mode) ||
@@ -42,7 +44,7 @@ export function createSnapController({ store, session, measurements, viewport, p
             [
                 ...store.entities().flatMap(
                     /** @returns {(import('../types.js').Shape & {layer: string})[]} */ (entity) => {
-                        if (!['leader', 'dimension'].includes(entity.kind)) return [entity];
+                        if (entity.kind !== 'leader' && entity.kind !== 'dimension') return [entity];
                         const { lines } = entity.kind === 'leader' ? leaderDrawing(entity) : dimensionParts(entity);
                         return lines
                             .filter(([start, end]) => G.dist(start, end) > G.TOL)
@@ -60,31 +62,46 @@ export function createSnapController({ store, session, measurements, viewport, p
             entities.splineEvaluator,
         );
         const step = measurements.lengthField('gridStep');
-        snapPoint = snapAt(
-            index,
-            point,
-            10 / viewport.zoom,
-            enabled,
-            session.points,
-            element('grid').checked ? step : 0,
-        );
-        return snapPoint?.point ?? point;
+        snapPoint =
+            snapAt(index, point, 10 / viewport.zoom, enabled, session.points, element('grid').checked ? step : 0) ??
+            null;
+        return snapPoint ? [snapPoint.point[0], snapPoint.point[1]] : point;
     }
 
+    function refreshButtons() {
+        // The toolbar populates snap-tools exclusively with buttons.
+        const buttons = /** @type {HTMLCollectionOf<HTMLButtonElement>} */ (element('snap-tools').children);
+        for (const button of buttons) {
+            const type = button.dataset.snap;
+            if (!type || !S.SNAP_KINDS.includes(type)) continue;
+            const active = enabled.has(type);
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        }
+    }
+
+    /**
+     * @param {string} kind
+     */
     function setSnap(kind) {
         if (kind === 'All') S.SNAP_KINDS.forEach((value) => enabled.add(value));
         else if (kind === 'None') enabled.clear();
         else if (!enabled.delete(kind)) enabled.add(kind);
         if ((kind === 'Grid' || kind === 'All') && enabled.has('Grid')) element('grid').checked = true;
-        // The toolbar populates snap-tools exclusively with buttons.
-        const buttons = /** @type {HTMLCollectionOf<HTMLButtonElement>} */ (element('snap-tools').children);
-        for (const button of buttons) {
-            const type = button.dataset.snap;
-            if (!S.SNAP_KINDS.includes(type)) continue;
-            const active = enabled.has(type);
-            button.classList.toggle('active', active);
-            button.setAttribute('aria-pressed', String(active));
-        }
+        refreshButtons();
+        if (pointer.rawMouse) pointer.setMouse(snap(pointer.rawMouse));
+        render();
+    }
+
+    function getSnapKinds() {
+        return [...enabled];
+    }
+
+    /** @param {readonly string[]} kinds */
+    function setSnapKinds(kinds) {
+        enabled.clear();
+        for (const kind of S.SNAP_KINDS) if (kinds.includes(kind)) enabled.add(kind);
+        refreshButtons();
         if (pointer.rawMouse) pointer.setMouse(snap(pointer.rawMouse));
         render();
     }
@@ -97,9 +114,11 @@ export function createSnapController({ store, session, measurements, viewport, p
         get snapPoint() {
             return snapPoint;
         },
+        getSnapKinds,
         invalidate,
         refreshPointer,
         setSnap,
+        setSnapKinds,
         snap,
     };
 }

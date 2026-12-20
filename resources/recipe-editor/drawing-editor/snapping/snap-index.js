@@ -1,5 +1,8 @@
 // @ts-check
 // Point priority and capture rules follow MiniCAD's canvas_picking.py and dxf/adapters/snapping.py.
+/** @import { Point2 } from '../../types.js' */
+/** @typedef {import('../types.js').Shape & { layer: string }} SnapEntity */
+/** @typedef {readonly number[]} Coordinates */
 import { Geometry as G } from '../geometry/geometry.js';
 import { Snapping as S } from './snapping.js';
 import { SnapCurve, SnapEllipse } from './snap-curve.js';
@@ -17,11 +20,24 @@ export const snapButtons = [
 ];
 
 const priority = ['Points', 'Centers', 'Midpoints', 'Ends'];
+/** @param {Coordinates} point @param {number} r */
 const queryBox = ([x, y], r) => [x - r, y - r, x + r, y + r];
 
+/**
+ * @typedef {{ kind: string; point: Coordinates }} SnapPoint
+ * @typedef {InstanceType<typeof S.Line> | InstanceType<typeof S.Circle> | SnapCurve} SnapShape
+ */
+
+/**
+ * @param {SnapEntity[]} entities
+ * @param {(points: Point2[]) => (t: number) => Point2} splineEvaluator
+ */
 export function createSnapIndex(entities, splineEvaluator) {
+    /** @type {SnapPoint[]} */
     const points = [];
+    /** @type {SnapShape[]} */
     const shapes = [];
+    /** @param {string} kind @param {Coordinates} point */
     const mark = (kind, point) => points.push({ kind, point });
     for (const entity of entities) {
         const { kind } = entity;
@@ -29,6 +45,7 @@ export function createSnapIndex(entities, splineEvaluator) {
             mark('Points', entity.p);
         } else if (kind === 'ellipse') {
             const [dx, dy] = entity.major;
+            /** @type {Point2} */
             const minor = [-dy * entity.ratio, dx * entity.ratio];
             if (Math.hypot(...minor) > G.TOL) shapes.push(new SnapEllipse(entity.center, entity.major, minor));
             mark('Centers', entity.center);
@@ -97,11 +114,23 @@ export function createSnapIndex(entities, splineEvaluator) {
     };
 }
 
+/**
+ * @param {number} value
+ */
 function gridRound(value) {
     const lower = Math.floor(value);
     return value - lower === 0.5 ? lower + (Math.abs(lower) % 2) : Math.round(value);
 }
 
+/**
+ * @param {ReturnType<typeof createSnapIndex>} index
+ * @param {Coordinates} point
+ * @param {number} tolerance
+ * @param {Set<string>} enabled
+ * @param {Point2[]} construction
+ * @param {number} gridStep
+ * @returns {SnapPoint | null}
+ */
 export function snapAt(index, point, tolerance, enabled, construction, gridStep) {
     let best = index.points.nearest(
         point,
@@ -111,6 +140,7 @@ export function snapAt(index, point, tolerance, enabled, construction, gridStep)
         { tie_key: (entry) => priority.indexOf(entry.kind) },
     );
     let distance = best ? G.dist(best.point, point) : tolerance;
+    /** @param {Coordinates} candidate @param {string} kind */
     const offer = (candidate, kind) => {
         const next = G.dist(candidate, point);
         if (next <= distance && (!best || next < distance)) {

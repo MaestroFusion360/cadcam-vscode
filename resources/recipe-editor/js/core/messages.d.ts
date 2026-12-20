@@ -1,5 +1,11 @@
+import type { DrawingRequest, SceneRequest } from './requests.js';
 import type { Point3 } from '../../types.js';
-import type { DrawingDocument, EditableDrawingFile, NativeDrawingResources } from '../../drawing-editor/types.js';
+import type {
+    DrawingDocument,
+    DrawingEditorState,
+    EditableDrawingFile,
+    NativeDrawingResources,
+} from '../../drawing-editor/types.js';
 import type {
     CanvasTopologySelection,
     NativePreview,
@@ -25,27 +31,49 @@ type Init = {
     title: string;
     locale?: string;
     labels?: Record<string, string>;
+    /** Enables the extension-host test probe; never set in normal editor sessions. */
+    debug?: boolean;
 };
-type ReadyOrCancel = { type: 'ready' | 'cancel' } | { type: 'live-rendered'; id: number };
+
+export type DebugHostMessage = {
+    type: 'debug-request';
+    id: number;
+    action: 'snapshot' | 'click' | 'set-value' | 'click-at' | 'wheel';
+    selector?: string;
+    value?: string;
+    deltaY?: number;
+    x?: number;
+    y?: number;
+};
+
+export type DebugWebviewMessage = {
+    type: 'debug-response';
+    id: number;
+    state?: unknown;
+    error?: string;
+};
 
 export type DrawingHostMessage =
-    | (Init & { mode: 'create' | 'edit' | 'inspect'; native?: NativeDrawingResources })
-    | ({ type: 'loaded'; source?: string; liveFrame?: number } & (
+    | (Init & { mode: 'create' | 'edit' | 'inspect'; native?: NativeDrawingResources; documentSource?: string })
+    | ({ type: 'loaded'; source?: string; documentSource?: string; liveFrame?: number } & (
           { drawing: string; document?: never } | { drawing?: never; document: DrawingDocument | EditableDrawingFile }
       ))
     | { type: 'new-approved' }
-    | { type: 'open-finished' | 'save-finished' | 'apply-finished'; error?: string }
+    | { type: 'open-finished' | 'save-finished' | 'apply-finished' | 'cancel-finished'; error?: string }
     | { type: 'saved'; path: string }
-    | { type: 'live-error'; message: string };
+    | { type: 'live-error'; message: string }
+    | DebugHostMessage;
 export type DrawingWebviewMessage =
-    | ReadyOrCancel
-    | { type: 'open' | 'new'; dirty: boolean }
-    | {
-          type: 'save';
-          document: EditableDrawingFile | ReturnType<ReturnType<typeof createInspector>['inspectDocument']>;
-      }
-    | { type: 'apply'; dxf: string };
-export type DrawingBridge = WebviewBridge<DrawingHostMessage, DrawingWebviewMessage>;
+    | DrawingRequest<EditableDrawingFile | ReturnType<ReturnType<typeof createInspector>['inspectDocument']>>
+    | DebugWebviewMessage;
+export type DrawingDraft = {
+    version: 1;
+    mode: 'drawing';
+    source: string;
+    file: EditableDrawingFile;
+    dirty: boolean;
+} & DrawingEditorState;
+export type DrawingBridge = WebviewBridge<DrawingHostMessage, DrawingWebviewMessage, DrawingDraft>;
 
 export type LoadedScene = { kind: 'scene'; document: SceneDocument; base?: string; errors?: string[] };
 export type SceneHostMessage =
@@ -70,14 +98,8 @@ export type SceneHostMessage =
     | { type: 'file-finished'; id: number; error?: string }
     | { type: 'saved'; id?: number; path: string; snapshot: string }
     | { type: 'report-saved'; path: string }
-    | { type: 'live-error'; message: string };
+    | { type: 'live-error'; message: string }
+    | DebugHostMessage;
 
-type DocumentRequest = { id: number; base: string; document: SceneDocument };
-export type SceneWebviewMessage =
-    | ReadyOrCancel
-    | ({ type: 'apply' } & DocumentRequest)
-    | ({ type: 'native-preview'; selection?: CanvasTopologySelection; worldPivot?: boolean } & DocumentRequest)
-    | ({ type: 'topology'; object: string; kind: string } & DocumentRequest)
-    | { type: 'confirm-apply' | 'reject-apply' | 'open' | 'import-model'; id: number }
-    | ({ type: 'save' } & Partial<DocumentRequest>);
+export type SceneWebviewMessage = SceneRequest<SceneDocument, CanvasTopologySelection> | DebugWebviewMessage;
 export type SceneBridge = WebviewBridge<SceneHostMessage, SceneWebviewMessage, SceneDraft>;

@@ -4,6 +4,9 @@ import { Geometry as G } from './geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { encodeMText } from './text.js';
 
+/** @import { Point2 } from '../../types.js' */
+/** @import { DimensionShape, DimensionStyle } from '../types.js' */
+
 // MiniCAD app/ui/settings/annotation_defaults.py and app/ui/operations/dimensions.py.
 export const dimensionDefaults = {
     height: 5,
@@ -23,9 +26,14 @@ export function dimensionStyleValues(entity = {}) {
     const height = Number(entity.height) > 0 ? Number(entity.height) : dimensionDefaults.height;
     const arrowSize = Number(entity.arrowSize) > 0 ? Number(entity.arrowSize) : dimensionDefaults.arrowSize;
     const arrowWidth = Number(entity.arrowWidth) > 0 ? Number(entity.arrowWidth) : arrowSize / 3;
-    const offset = (value, fallback) => (Number.isFinite(value) && value >= 0 ? value : fallback);
+    /** @param {number | undefined} value @param {number} fallback */
+    const offset = (value, fallback) =>
+        value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
     const decimals =
-        Number.isInteger(entity.decimals) && entity.decimals >= 0 && entity.decimals <= 8
+        entity.decimals !== undefined &&
+        Number.isInteger(entity.decimals) &&
+        entity.decimals >= 0 &&
+        entity.decimals <= 8
             ? entity.decimals
             : dimensionDefaults.decimals;
     return {
@@ -48,8 +56,10 @@ export function dimensionStyleValues(entity = {}) {
  */
 export function dimensionTolerance(format, upper, lower) {
     if (format === 'none') return { format, upper: 0, lower: 0 };
-    if (format === 'symmetric') lower = -upper;
+    if (format === 'symmetric' && upper !== undefined) lower = -upper;
     if (
+        upper === undefined ||
+        lower === undefined ||
         !['symmetric', 'deviations', 'limits'].includes(format) ||
         !Number.isFinite(upper) ||
         !Number.isFinite(lower) ||
@@ -77,6 +87,7 @@ export function linearDimensionFromDxf(tags, value) {
     if (!native && value(3)?.trim().toUpperCase() !== 'STANDARD') return;
     const override = tags.findIndex(([code, text]) => code === 1000 && text.trim() === 'DSTYLE');
     if (override < 0) return;
+    /** @type {Map<number, number>} */
     const options = new Map();
     for (let i = override + 2; i < tags.length && tags[i][0] === 1070; i += 2) {
         options.set(Number(tags[i][1]), Number(tags[i + 1][1]));
@@ -85,15 +96,25 @@ export function linearDimensionFromDxf(tags, value) {
     const height = options.get(140);
     const arrowSize = options.get(41);
     const decimals = options.get(271);
-    if (!(height > 0) || !(arrowSize > 0) || !(decimals >= 0 && decimals <= 8 && Number.isInteger(decimals))) return;
+    if (
+        height === undefined ||
+        arrowSize === undefined ||
+        decimals === undefined ||
+        !(height > 0) ||
+        !(arrowSize > 0) ||
+        !(decimals >= 0 && decimals <= 8 && Number.isInteger(decimals))
+    )
+        return;
     const dimzin = options.get(78);
     if (dimzin !== undefined && (!Number.isInteger(dimzin) || dimzin < 0)) return;
+    /** @param {number} code @param {number} fallback */
     const option = (code, fallback) => {
         const raw = options.get(code);
         if (raw === undefined) return fallback;
         if (!Number.isFinite(raw) || raw < 0) throw Error(L('Invalid dimension style'));
         return raw;
     };
+    /** @param {string} key @param {number} fallback */
     const nativeValue = (key, fallback) => {
         const source = native?.[key];
         if (source === undefined || source === null || source === '') return fallback;
@@ -126,7 +147,7 @@ export function linearDimensionFromDxf(tags, value) {
             : point(radial ? 11 : 10);
     const center = angular ? point(15) : undefined;
     if (
-        angular &&
+        center &&
         (!center.every(Number.isFinite) ||
             G.dist(center, p) <= G.TOL ||
             G.dist(center, a) <= G.TOL ||
@@ -136,7 +157,7 @@ export function linearDimensionFromDxf(tags, value) {
     if (radial && G.dist(a, p) <= G.TOL) return;
     if (![...a, ...b, ...p].every(Number.isFinite) || G.dist(a, b) <= G.TOL) return;
     const label = native ? native.override : value(1);
-    const textPosition = native && point(11);
+    const textPosition = point(11);
     const nativeAngle = Number(value(53) ?? rotation);
     return {
         kind: 'dimension',
@@ -151,18 +172,20 @@ export function linearDimensionFromDxf(tags, value) {
         textGap,
         decimals,
         trimZeros,
-        ...(angular && { center }),
-        dim: angular
-            ? 'angular'
-            : flag === 35
-              ? 'diameter'
-              : flag === 36
-                ? 'radius'
-                : flag === 33
-                  ? 'aligned'
-                  : rotation === 90
-                    ? 'vertical'
-                    : 'horizontal',
+        ...(center
+            ? { center, dim: /** @type {const} */ ('angular') }
+            : {
+                  dim:
+                      flag === 35
+                          ? 'diameter'
+                          : flag === 36
+                            ? 'radius'
+                            : flag === 33
+                              ? 'aligned'
+                              : rotation === 90
+                                ? 'vertical'
+                                : 'horizontal',
+              }),
         ...(label && label !== '<>' ? { override: label } : {}),
         ...(native
             ? {
@@ -178,21 +201,21 @@ export function linearDimensionFromDxf(tags, value) {
     };
 }
 
+const dxfSymbols = new Map([
+    ['%%c', '\u2300'],
+    ['%%d', '\u00b0'],
+    ['%%p', '\u00b1'],
+]);
+/** @param {unknown} value */
 const symbols = (value) =>
-    String(value ?? '').replace(
-        /%%[cdp]/gi,
-        (code) =>
-            ({
-                '%%c': '\u2300',
-                '%%d': '\u00b0',
-                '%%p': '\u00b1',
-            })[code.toLowerCase()],
-    );
+    String(value ?? '').replace(/%%[cdp]/gi, (code) => dxfSymbols.get(code.toLowerCase()) ?? code);
+/** @param {number} value @param {number} decimals */
 const numberText = (value, decimals, trimZeros = true) => {
     const text = value.toFixed(decimals);
     return trimZeros ? Number(text).toString() : text;
 };
 
+/** @param {Partial<DimensionStyle>} entity @param {number} measured */
 export function dimensionLabel(entity, measured) {
     const source = entity.annotation ?? {};
     const nominal =
@@ -218,6 +241,7 @@ export function dimensionLabel(entity, measured) {
         bottom = '';
     if (format === 'symmetric' && upper) body += ' \u00b1' + numberText(upper, precision, trimZeros);
     if (format === 'deviations') {
+        /** @param {number} value */
         const signed = (value) =>
             Number(value.toFixed(precision)) ? (value > 0 ? '+' : '') + numberText(value, precision, trimZeros) : '';
         top = signed(upper);
@@ -252,11 +276,13 @@ export function dimensionLabel(entity, measured) {
     };
 }
 
+/** @param {DimensionShape} entity */
 function curvedParts(entity) {
     const { add, sub, mul, dist, unit } = G;
     const { a, b, p, dim } = entity;
     const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
         dimensionStyleValues(entity);
+    /** @param {Point2} tip @param {Point2} direction */
     function arrow(tip, direction) {
         const base = add(tip, mul(direction, arrowSize));
         const half = mul([-direction[1], direction[0]], arrowWidth / 2);
@@ -275,10 +301,12 @@ function curvedParts(entity) {
         const start = Math.atan2(first[1], first[0]);
         position = p;
         arc = { center, radius, start, sweep };
-        for (const [point, ray, sign] of [
+        /** @type {[Point2, Point2, number][]} */
+        const rays = [
             [a, first, 1],
             [b, second, -1],
-        ]) {
+        ];
+        for (const [point, ray, sign] of rays) {
             const tip = add(center, mul(ray, radius));
             const side = radius >= dist(point, center) ? 1 : -1;
             const line = [add(point, mul(ray, side * extensionOffset)), add(tip, mul(ray, side * extensionOvershoot))];
@@ -310,7 +338,7 @@ function curvedParts(entity) {
         arrows,
         arc,
         text: {
-            kind: 'text',
+            kind: /** @type {const} */ ('text'),
             gostFont: entity.annotation?.gostFont,
             p: midpoint,
             ...label,
@@ -322,6 +350,7 @@ function curvedParts(entity) {
     };
 }
 
+/** @param {DimensionShape} entity */
 export function dimensionParts(entity) {
     if (['radius', 'diameter', 'angular'].includes(entity.dim)) return curvedParts(entity);
     const { add, sub, mul, dot } = G;
@@ -336,10 +365,12 @@ export function dimensionParts(entity) {
     const b1 = add(b, mul(normal, bOffset));
     const measured = dot(sub(b1, a1), axis);
     const direction = mul(axis, Math.sign(measured) || 1);
+    /** @param {Point2} start @param {Point2} end @param {number} offset */
     const extension = (start, end, offset) => {
         const side = Math.sign(offset) || 1;
         return [add(start, mul(normal, side * extensionOffset)), add(end, mul(normal, side * extensionOvershoot))];
     };
+    /** @param {Point2} tip @param {number} sign */
     const arrow = (tip, sign) => {
         const base = add(tip, mul(direction, sign * arrowSize));
         const halfWidth = mul(normal, arrowWidth / 2);
@@ -357,7 +388,7 @@ export function dimensionParts(entity) {
         lines: [extension(a, a1, d), extension(b, b1, bOffset), [a1, b1]],
         arrows: [arrow(a1, 1), arrow(b1, -1)],
         text: {
-            kind: 'text',
+            kind: /** @type {const} */ ('text'),
             gostFont: entity.annotation?.gostFont,
             p: entity.textPosition ?? add(mul(add(a1, b1), 0.5), mul(normal, textGap * textSide)),
             ...dimensionLabel(entity, Math.abs(measured)),

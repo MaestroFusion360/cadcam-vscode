@@ -112,10 +112,12 @@ export function createSceneCommands({
         const start = isBody || after < 0 ? list.length : after + 1;
         if (isBody) {
             const { bodies, selected } = model.pastedBodies(clipboard);
-            const indices = bodies.flatMap((body, index) => (selected.has(body.name) ? [start + index] : []));
+            const indices = bodies.flatMap((body, index) =>
+                typeof body.name === 'string' && selected.has(body.name) ? [start + index] : [],
+            );
             state.sceneList = clipboard.kind;
             state.tab = 'params';
-            history.commit(() => list.push(...bodies), indices.at(-1), null, indices);
+            history.commit(() => state.objects.push(...bodies), indices.at(-1) ?? -1, null, indices);
         } else {
             const items = clone(clipboard.items);
             if (
@@ -132,7 +134,8 @@ export function createSceneCommands({
             const renamed = new Map();
             for (const action of items) {
                 for (const { owner, key } of bodyReferences(action, true)) {
-                    const name = typeof owner[key] === 'string' ? owner[key].trim() : '';
+                    const value = owner[key];
+                    const name = typeof value === 'string' ? value.trim() : '';
                     if (renamed.has(name)) owner[key] = renamed.get(name);
                 }
                 const name = model.bodyName(action);
@@ -149,7 +152,7 @@ export function createSceneCommands({
             const indices = items.map((_, index) => start + index);
             state.sceneList = clipboard.kind;
             state.tab = 'params';
-            history.commit(() => list.splice(start, 0, ...items), indices.at(-1), null, indices);
+            history.commit(() => list.splice(start, 0, ...items), indices.at(-1) ?? -1, null, indices);
         }
         if (!state.nativePreviewRequest) status(template('Pasted {0} items', clipboard.items.length), 'ok');
     }
@@ -186,6 +189,7 @@ export function createSceneCommands({
         );
         return model.uniqueName(names);
     }
+    /** @param {Record<string, unknown>} properties */
     function addSceneItem(properties) {
         if (state.applyRequest || state.nativePreviewRequest) return;
         const at = state.objects.length;
@@ -196,6 +200,9 @@ export function createSceneCommands({
         if (!state.nativePreviewRequest) status('');
     }
 
+    /**
+     * @param {number} delta
+     */
     function moveItem(delta) {
         const list = model.currentList();
         const target = state.selected + delta;

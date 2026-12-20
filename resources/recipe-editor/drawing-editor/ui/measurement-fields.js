@@ -32,6 +32,8 @@ const LENGTH_FIELD_IDS = /** @type {const} */ ([
     'dimension-text-gap',
 ]);
 
+/** @typedef {(typeof LENGTH_FIELD_IDS)[number] | 'value'} LengthFieldId */
+
 // Converts between the document's model units and the unit shown in the
 // editor fields. The model document itself always stays in DXF units.
 /**
@@ -44,29 +46,41 @@ export function createMeasurementFields({ store, getMode, onUnitChanged = () => 
     /** @type {keyof typeof DISPLAY_MILLIMETERS} */
     let displayUnit = 'mm';
 
-    const dxfUnits = () => store.document.units;
+    const dxfUnits = () => store.document.units ?? 0;
     const factor = () => displayFactor(dxfUnits(), displayUnit);
+    /** @param {LengthFieldId} id */
     const lengthField = (id) => numberField(id) / factor();
     /**
-     * @param {typeof LENGTH_FIELD_IDS[number] | "value"} id
+     * @param {LengthFieldId} id
      * @param {number} value
      */
     const setLengthField = (id, value) => {
         element(id).value = String(fieldValue(value * factor()));
     };
+    /** @param {number} value */
     const mmToModel = (value) => toModel(value, dxfUnits());
+    /**
+     * @param {number} value
+     * @param {number} [power]
+     */
     const lengthText = (value, power = 1) => formatLength(value, dxfUnits(), displayUnit, power);
     const leaderSizes = () => buildLeaderSizes(dxfUnits());
 
+    /** @param {import("../../types.js").Point2} point */
     function updateCoordinates([x, y]) {
         element('coords').textContent = `X ${lengthText(x)}   Y ${lengthText(y)} ${displayUnit}`;
     }
 
     function updateLengthLabels() {
-        for (const label of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-length-label]')))
-            label.textContent = `${L(label.dataset.lengthLabel)} (${displayUnit})`;
+        for (const label of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-length-label]'))) {
+            const key = label.dataset.lengthLabel;
+            if (key) label.textContent = `${L(key)} (${displayUnit})`;
+        }
     }
 
+    /**
+     * @param {string} unit
+     */
     function setDisplayUnit(unit) {
         if (!isDisplayUnit(unit) || unit === displayUnit) return;
         const ratio = DISPLAY_MILLIMETERS[displayUnit] / DISPLAY_MILLIMETERS[unit];

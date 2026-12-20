@@ -143,6 +143,30 @@ function arcPoints(start: Point, end: Point, arc: unknown, orientation: unknown)
     return points;
 }
 
+// Each segment contributes two XYZ points. Fixed-size pages avoid growing boxed arrays.
+class TraceVertices {
+    private static readonly pageSize = 6 * 4096;
+    private readonly pages: Float64Array[] = [];
+    length = 0;
+    append(start: Point, end: Point) {
+        const offset = this.length % TraceVertices.pageSize;
+        if (!offset) this.pages.push(new Float64Array(TraceVertices.pageSize));
+        const page = this.pages[this.pages.length - 1];
+        page.set(start, offset);
+        page.set(end, offset + 3);
+        this.length += 6;
+    }
+    finish() {
+        const data = new Float64Array(this.length);
+        for (const [index, page] of this.pages.entries()) {
+            const offset = index * TraceVertices.pageSize;
+            data.set(page.subarray(0, this.length - offset), offset);
+        }
+        this.pages.length = 0;
+        return data.buffer;
+    }
+}
+
 export function previewTrace(report: unknown, turning?: boolean) {
     if (!record(report) || !Array.isArray(report.motions)) {
         throw new Error(t('EGP did not return a motion trace.'));
@@ -156,8 +180,8 @@ export function previewTrace(report: unknown, turning?: boolean) {
     if (report.motions.length && (!language || (turning !== undefined && turning !== (language === 'fanuc_turn')))) {
         return invalidGeometry();
     }
-    const cutting: number[] = [];
-    const rapid: number[] = [];
+    const cutting = new TraceVertices();
+    const rapid = new TraceVertices();
     const progress = new Uint32Array((report.motions.length + 1) * 2);
     const lines = new Uint32Array(report.motions.length);
     const toolIndices = new Uint32Array(report.motions.length);
@@ -196,16 +220,21 @@ export function previewTrace(report: unknown, turning?: boolean) {
         const isArc = motion.move === 2 || motion.move === 3;
         if (isArc !== Boolean(motion.arc)) return invalidGeometry();
         const machinePoints = isArc ? arcPoints(start, end, motion.arc, motion.orientation) : [start, end];
-        const points = turning ? machinePoints.map(([x, y, z]) => [z, x, y]) : machinePoints;
+        const points = turning ? machinePoints.map(([x, y, z]): Point => [z, x, y]) : machinePoints;
         const added = (points.length - 1) * 2;
         if ((cutting.length + rapid.length) / 3 + added > maxVertices) {
             throw new Error(t('EGP returned a trajectory that is too large.'));
         }
         const vertices = motion.move === 0 ? rapid : cutting;
         for (let index = 1; index < points.length; index++) {
-            vertices.push(...points[index - 1], ...points[index]);
+            vertices.append(points[index - 1], points[index]);
         }
-        if (finite(motion.source_block) && Number.isSafeInteger(motion.source_block) && motion.source_block >= 0) {
+        if (
+            finite(motion.source_block) &&
+            Number.isSafeInteger(motion.source_block) &&
+            motion.source_block >= 0 &&
+            motion.source_block < 0xffffffff
+        ) {
             lines[motionIndex] = motion.source_block + 1;
         }
         if (typeof motion.tool === 'string' && motion.tool.length <= 128 && motion.tool.trim()) {
@@ -233,8 +262,8 @@ export function previewTrace(report: unknown, turning?: boolean) {
         progress[motionIndex * 2 + 1] = cutting.length / 3;
     }
     return {
-        cutting: new Float64Array(cutting).buffer,
-        rapid: new Float64Array(rapid).buffer,
+        cutting: cutting.finish(),
+        rapid: rapid.finish(),
         progress: progress.buffer,
         lines: lines.buffer,
         tools,

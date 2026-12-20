@@ -1,5 +1,5 @@
-// @ts-check
-/** @import { FormPanel, ListPanel, SceneHistory, SceneModel, SceneState, ThreeView } from '../types.js' */
+﻿// @ts-check
+/** @import { FormPanel, ListPanel, SceneHistory, SceneModel, SceneState, SelectionModifiers, ThreeView } from '../types.js' */
 /** @import { Label, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
@@ -88,13 +88,17 @@ export function createSceneView({
         threeView.sync3d();
     }
 
+    /**
+     * @param {number} index
+     * @param {SelectionModifiers} [modifiers]
+     */
     function select(index, modifiers) {
         history.flushEdit();
         state.showProperties = index >= 0 && (state.sceneList === 'actions' || state.operation === 'primitives');
         const extend =
             !state.inspecting && (modifiers?.altKey || modifiers?.shiftKey || modifiers?.ctrlKey || modifiers?.metaKey);
         if (extend) {
-            if (index < 0) return;
+            if (index < 0 || !modifiers) return;
             const indices = new Set(state.selection);
             if (modifiers.altKey || ((modifiers.ctrlKey || modifiers.metaKey) && indices.has(index)))
                 indices.delete(index);

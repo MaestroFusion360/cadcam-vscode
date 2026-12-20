@@ -1,0 +1,15 @@
+{
+    "extends": "./tsconfig.recipe-editor.json",
+    "compilerOptions": {
+        "types": ["three", "node"],
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "skipLibCheck": true,
+        "rootDirs": ["src/preview/webview", "types/preview"]
+    },
+    "include": [
+        "types/preview/**/*.d.ts",
+        "src/preview/webview/**/*.js",
+        "src/preview/webview/**/*.mjs",
+        "src/preview/webview/**/*.d.ts"
+    ]
+}

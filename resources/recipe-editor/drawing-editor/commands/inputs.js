@@ -45,7 +45,9 @@ export function createCommandInputs({ measurements, session, entities }) {
     }
 
     function dimensionStyle() {
+        /** @param {number} millimetres */
         const defaultLength = (millimetres) => measurements.mmToModel(millimetres);
+        /** @param {Parameters<Measurements["lengthField"]>[0]} id @param {number} fallback */
         const length = (id, fallback, allowZero = false) => {
             const raw = String(element(id)?.value ?? '').trim();
             if (!raw) return fallback;
@@ -88,9 +90,12 @@ export function createCommandInputs({ measurements, session, entities }) {
         };
     }
 
+    /** @param {Partial<DimensionStyle> | undefined} style */
     function setDimensionStyle(style) {
         const source = style ?? {};
-        const sourceLength = (value, fallback) => (Number.isFinite(value) && value >= 0 ? value : fallback);
+        /** @param {number | undefined} value @param {number} fallback */
+        const sourceLength = (value, fallback) =>
+            value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
         const height = sourceLength(source.height, measurements.mmToModel(dimensionDefaults.height));
         const arrowSize = sourceLength(source.arrowSize, measurements.mmToModel(dimensionDefaults.arrowSize));
         measurements.setLengthField('value', height);
@@ -103,13 +108,17 @@ export function createCommandInputs({ measurements, session, entities }) {
         );
         measurements.setLengthField('dimension-text-gap', sourceLength(source.textGap, height * 0.25));
         element('dimension-decimals').value = String(
-            Number.isInteger(source.decimals) && source.decimals >= 0 && source.decimals <= 8
+            source.decimals !== undefined &&
+                Number.isInteger(source.decimals) &&
+                source.decimals >= 0 &&
+                source.decimals <= 8
                 ? source.decimals
                 : dimensionDefaults.decimals,
         );
         element('dimension-trim-zeros').checked = source.trimZeros !== false;
     }
 
+    /** @param {number} [measured] @param {string} [dim] */
     function dimensionFields(measured = undefined, dim = '') {
         const angular = dim === 'angular';
         const factor = angular ? 1 : measurements.factor();
@@ -149,7 +158,8 @@ export function createCommandInputs({ measurements, session, entities }) {
             fields.annotation?.fit &&
             fields.annotation.automatic !== false &&
             !fields.annotation.numeric_override &&
-            fields.tolerance?.format !== 'none'
+            fields.tolerance &&
+            fields.tolerance.format !== 'none'
         ) {
             const fit = lookupFit(measured / measurements.mmToModel(1), fields.annotation.fit);
             if (!fit) throw Error(L('Select a size between 0 and 500 mm for a fit'));

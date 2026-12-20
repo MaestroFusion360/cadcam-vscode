@@ -37,6 +37,29 @@
  * @typedef {{handle: string, type: string, layer: string, segments: (LineSegment | ArcSegment | EllipseSegment)[],
  *   native: boolean, localEditable: boolean, locked: boolean, closed: boolean, bounds?: Bounds2}} AdaptedEntity
  * @typedef {{handle: string, native?: boolean, modified?: boolean, actionIndex?: number}} NativeEntityState
+ * @typedef {{
+ *   cadScene: unknown,
+ *   activeLayoutView: {
+ *     render: (scene: unknown) => void,
+ *     setViewOrientation: (orientation: {directionFromTarget: {x: number, y: number, z: number},
+ *       up: {x: number, y: number, z: number}}) => void,
+ *     internalCamera: {top: number, bottom: number, updateMatrixWorld: (force?: boolean) => void},
+ *     flyTo: (target: {x: number, y: number}, zoom: number) => void,
+ *   },
+ *   waitUntilIdle: () => Promise<void>,
+ *   backgroundColor: number,
+ *   mode: unknown,
+ *   setEntitySceneVisible: (id: unknown, visible: boolean) => boolean,
+ *   unhighlight: (ids: unknown[]) => void,
+ *   highlight: (ids: unknown[]) => void,
+ *   worldToScreen: (point: {x: number, y: number}) => unknown,
+ *   pickFromScreen: (screen: unknown, tolerance: number, includeHidden: boolean) => {id: unknown}[],
+ * }} CadView
+ * @typedef {{
+ *   getLayers: () => {name: string, isOn: boolean, isFrozen: boolean, isLocked?: boolean}[],
+ *   setLayerFrozen: (name: string, frozen: boolean) => unknown,
+ *   setLayerOn: (name: string, on: boolean) => unknown,
+ * }} CadLayerStore
  */
 const DEG = 180 / Math.PI;
 const units = [
@@ -74,8 +97,9 @@ const units = [
 const xy = (p, unit) => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? [p.x * unit, p.y * unit] : undefined);
 /**
  * @param {CadPoint | undefined} p
+ * @returns {boolean}
  */
-const inXY = (p) => p && (p.z === undefined || p.z === 0);
+const inXY = (p) => !!p && (p.z === undefined || p.z === 0);
 /**
  * @param {Point2} p
  * @param {Point2} center
@@ -123,6 +147,8 @@ export function bulgeSegment(start, end, bulge) {
 // MLightCAD and are never approximated as editable edges.
 /**
  * @param {CadEntity} entity
+ * @param {number} [unit]
+ * @param {boolean} [locked]
  * @returns {AdaptedEntity}
  */
 export function adaptEntity(entity, unit = 1, locked = false) {
@@ -152,7 +178,7 @@ export function adaptEntity(entity, unit = 1, locked = false) {
     try {
         const normal = entity.normal;
         if (!planar(normal)) return result;
-        const sign = normal?.z < 0 ? -1 : 1;
+        const sign = (normal?.z ?? Number.NaN) < 0 ? -1 : 1;
         if (type === 'LINE') {
             if (!inXY(entity.startPoint) || !inXY(entity.endPoint)) return result;
             const start = xy(entity.startPoint, unit),
@@ -162,7 +188,7 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             if (!inXY(entity.center) || (type === 'ARC' && (!inXY(entity.startPoint) || !inXY(entity.endPoint))))
                 return result;
             const center = xy(entity.center, unit),
-                radius = entity.radius * unit;
+                radius = (entity.radius ?? Number.NaN) * unit;
             if (!center || !Number.isFinite(radius) || radius <= 0) return result;
             const full = type === 'CIRCLE';
             /** @type {Point2 | undefined} */
@@ -187,11 +213,24 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             // getPoint3dAt is the WCS API used by MLightCAD's own dimension tools.
             // Never use raw OCS vertices or invent a segment index for unsupported polylines.
             const count = entity.numberOfVertices;
-            if (!Number.isSafeInteger(count) || count < 2 || typeof entity.getPoint3dAt !== 'function') return result;
-            const world = Array.from({ length: count }, (_, i) => entity.getPoint3dAt(i));
+            const getPoint = entity.getPoint3dAt;
+            if (
+                typeof count !== 'number' ||
+                !Number.isSafeInteger(count) ||
+                count < 2 ||
+                typeof getPoint !== 'function'
+            )
+                return result;
+            const world = Array.from({ length: count }, (_, i) => getPoint.call(entity, i));
             if (!world.every(inXY)) return result;
-            const points = world.map((point) => xy(point, unit));
-            if (points.some((p) => !p)) return result;
+            /** @type {Point2[]} */
+            const points = [];
+            for (const point of world) {
+                const mapped = xy(point, unit);
+                if (!mapped) return result;
+                points.push(mapped);
+            }
+            /** @type {(LineSegment | ArcSegment)[]} */
             const segments = [];
             for (let i = 0; i < count - (entity.closed ? 0 : 1); i++) {
                 segments.push(bulgeSegment(points[i], points[(i + 1) % count], (entity.getBulgeAt?.(i) ?? 0) * sign));
@@ -202,8 +241,8 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             if (!inXY(entity.center) || !inXY(entity.majorAxis)) return result;
             const center = xy(entity.center, unit),
                 axis = xy(entity.majorAxis, 1);
-            const major = entity.majorAxisRadius * unit,
-                minor = entity.minorAxisRadius * unit;
+            const major = (entity.majorAxisRadius ?? Number.NaN) * unit,
+                minor = (entity.minorAxisRadius ?? Number.NaN) * unit;
             if (!center || !axis || !Number.isFinite(major) || !Number.isFinite(minor) || major <= 0 || minor <= 0)
                 return result;
             const length = Math.hypot(...axis);
@@ -212,8 +251,8 @@ export function adaptEntity(entity, unit = 1, locked = false) {
             const u = [(axis[0] / length) * major, (axis[1] / length) * major];
             /** @type {Point2} */
             const v = [(-axis[1] / length) * minor * sign, (axis[0] / length) * minor * sign];
-            const startAngle = entity.startAngle * DEG;
-            let endAngle = entity.endAngle * DEG;
+            const startAngle = (entity.startAngle ?? Number.NaN) * DEG;
+            let endAngle = (entity.endAngle ?? Number.NaN) * DEG;
             if (!Number.isFinite(startAngle) || !Number.isFinite(endAngle)) return result;
             if (Math.abs(endAngle - startAngle) < 1e-9) endAngle = startAngle + 360;
             /** @type {(a: number) => Point2} */
@@ -259,6 +298,7 @@ function bytes(encoded) {
  */
 export async function createRecipeDrawing(host, uri, options = {}) {
     const assets = new URL('.', uri);
+    /** @param {string} name */
     const font = async (name) => {
         const response = await fetch(new URL(name, assets));
         if (!response.ok) throw new Error(`Font ${name}: ${response.status}`);
@@ -296,18 +336,35 @@ export async function createRecipeDrawing(host, uri, options = {}) {
         await manager.destroy();
         throw error;
     }
-    let view,
-        store,
-        unit,
-        roots = new Map(),
-        entities = [],
-        layers = new Map(),
-        loadedDrawingFonts = new Set();
-    let hidden = new Set(),
-        highlighted = new Set(),
-        cameraKey = '',
-        opened = false;
-    const redraw = () => view.activeLayoutView.render(view.cadScene);
+    /**
+     * @param {ArrayBuffer} fontData
+     * @param {string} name
+     * @param {string[]} aliases
+     */
+    const cacheFont = (fontData, name, aliases) => fonts.cacheFont(fontData, name, aliases);
+    /** @type {CadView | undefined} */
+    let view;
+    /** @type {CadLayerStore | undefined} */
+    let store;
+    /** @type {number | undefined} */
+    let unit;
+    /** @type {Map<string, unknown>} */
+    let roots = new Map();
+    /** @type {AdaptedEntity[]} */
+    let entities = [];
+    /** @type {Map<string, {visible: boolean, locked: boolean}>} */
+    let layers = new Map();
+    /** @type {Set<string>} */
+    let loadedDrawingFonts = new Set();
+    /** @type {Set<string>} */
+    let hidden = new Set();
+    /** @type {Set<unknown>} */
+    let highlighted = new Set();
+    let cameraKey = '';
+    let opened = false;
+    const redraw = () => {
+        if (view) view.activeLayoutView.render(view.cadScene);
+    };
     return {
         /**
          * @param {ArrayBuffer | string} data
@@ -322,12 +379,7 @@ export async function createRecipeDrawing(host, uri, options = {}) {
             // GOST SHX/LFF fonts as the preview and text dialog before opening
             // the DXF, so imported text keeps its font, width and slant.
             const dxfText = typeof data === 'string' ? data : new TextDecoder().decode(data);
-            await engine.loadDrawingFonts(
-                (fontData, name, aliases) => fonts.cacheFont(fontData, name, aliases),
-                undefined,
-                dxfText.toLowerCase(),
-                loadedDrawingFonts,
-            );
+            await engine.loadDrawingFonts(cacheFont, undefined, dxfText.toLowerCase(), loadedDrawingFonts);
             if (
                 !(await manager.openDocument('drawing.dxf', typeof data === 'string' ? bytes(data) : data, {
                     mode: engine.AcEdOpenMode.Read,
@@ -340,6 +392,7 @@ export async function createRecipeDrawing(host, uri, options = {}) {
                 throw new Error('MLightCAD could not open the drawing.');
             opened = true;
             view = manager.curView;
+            if (!view) throw new Error('MLightCAD could not open the drawing.');
             await view.waitUntilIdle();
             view.backgroundColor = background;
             view.mode = engine.AcEdViewMode.PAN;
@@ -350,20 +403,20 @@ export async function createRecipeDrawing(host, uri, options = {}) {
             });
             const { database, layerStore } = manager.curDocument;
             store = layerStore;
-            unit = units[database.insunits] ?? 1;
-            layers = new Map(
-                store.getLayers().map((layer) => [
-                    layer.name,
-                    {
-                        visible: layer.isOn && !layer.isFrozen,
-                        locked: !!layer.isLocked,
-                    },
-                ]),
-            );
+            if (!store) throw new Error('MLightCAD could not open the drawing.');
+            const drawingUnit = units[database.insunits] ?? 1;
+            unit = drawingUnit;
+            layers = new Map();
+            for (const layer of store.getLayers()) {
+                layers.set(layer.name, {
+                    visible: layer.isOn && !layer.isFrozen,
+                    locked: !!layer.isLocked,
+                });
+            }
             roots = new Map();
             entities = [];
             for (const entity of database.tables.blockTable.modelSpace.newIterator()) {
-                const adapted = adaptEntity(entity, unit, layers.get(entity.layer)?.locked);
+                const adapted = adaptEntity(entity, drawingUnit, layers.get(entity.layer)?.locked);
                 if (!adapted.handle) continue;
                 roots.set(adapted.handle, entity.objectId);
                 entities.push(adapted);
@@ -371,7 +424,7 @@ export async function createRecipeDrawing(host, uri, options = {}) {
             hidden = new Set();
             highlighted = new Set();
             cameraKey = '';
-            return { entities, unit, layers: [...layers].map(([name, value]) => ({ name, ...value })) };
+            return { entities, unit: drawingUnit, layers: [...layers].map(([name, value]) => ({ name, ...value })) };
         },
         /**
          * @param {{entities: NativeEntityState[]}} result
@@ -383,7 +436,7 @@ export async function createRecipeDrawing(host, uri, options = {}) {
          * @param {number} height
          */
         sync(result, hiddenLayers, selection, pan, scale, width, height) {
-            if (!opened || !width || !height) return;
+            if (!opened || !view || !store || unit === undefined || !width || !height) return;
             let changed = false;
             // Restore only the native objects that were suppressed by our recipe.
             // Geometry removed/modified by local actions is represented by the overlay.
@@ -437,7 +490,7 @@ export async function createRecipeDrawing(host, uri, options = {}) {
          * @param {{x: number,y: number}} point
          */
         pick(point) {
-            if (!opened) return [];
+            if (!opened || !view || unit === undefined) return [];
             const screen = view.worldToScreen({ x: point.x / unit, y: point.y / unit });
             return view.pickFromScreen(screen, 8, false).map(({ id }) => String(id).toUpperCase());
         },

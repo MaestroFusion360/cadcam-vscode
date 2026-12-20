@@ -1,5 +1,6 @@
 import { libreCadFont } from './lff.js';
 
+/** @param {string} filename @param {ReadonlySet<string>} available */
 export function fontAliases(filename, available) {
     const base = filename.replace(/\.(shx|lff)$/i, '').toLowerCase();
     const aliases = [base, filename.toLowerCase()];
@@ -13,10 +14,23 @@ export function fontAliases(filename, available) {
     return [...new Set(aliases)];
 }
 
+/** @returns {[string, string][]} */
 export function drawingFontFiles() {
-    return JSON.parse(decodeURIComponent(document.body?.dataset?.drawingFonts || '[]'));
+    /** @type {unknown} */
+    const files = JSON.parse(decodeURIComponent(document.body?.dataset?.drawingFonts || '[]'));
+    if (!Array.isArray(files)) return [];
+    return files.filter(
+        (/** @type {unknown} */ file) =>
+            Array.isArray(file) && file.length === 2 && typeof file[0] === 'string' && typeof file[1] === 'string',
+    );
 }
 
+/**
+ * @param {(bytes: ArrayBuffer, name: string, aliases: string[]) => unknown} register
+ * @param {AbortSignal | undefined} signal
+ * @param {string | undefined} drawing
+ * @param {Set<string>} loaded
+ */
 export async function loadDrawingFonts(register, signal, drawing, loaded = new Set()) {
     const files = drawingFontFiles();
     const names = new Set(files.map(([name]) => name.toLowerCase()));

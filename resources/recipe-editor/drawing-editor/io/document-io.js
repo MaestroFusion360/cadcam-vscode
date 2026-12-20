@@ -11,6 +11,43 @@ import { DEFAULT_LAYER } from '../document/document-store.js';
 
 const LAYER_COLORS = ['#e4e6eb', '#e65353', '#e6cc53', '#57d676', '#5ad5d5', '#557de6', '#cc64d5'];
 const SUPPORTED_KINDS = new Set(['point', 'text', 'ellipse', 'spline', 'dimension', 'hatch', 'leader']);
+const CONTOUR_KINDS = new Set(['line', 'arc', 'circle', 'polyline', 'rectangle']);
+
+/**
+ * @param {unknown} layer
+ * @returns {layer is { color: string, visible: boolean, locked: boolean }}
+ */
+function isLayer(layer) {
+    return (
+        !!layer &&
+        typeof layer === 'object' &&
+        'color' in layer &&
+        typeof layer.color === 'string' &&
+        /^#[0-9a-f]{6}$/i.test(layer.color) &&
+        'visible' in layer &&
+        typeof layer.visible === 'boolean' &&
+        'locked' in layer &&
+        typeof layer.locked === 'boolean'
+    );
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is import('../types.js').DrawingDocument}
+ */
+function isDocument(value) {
+    return (
+        !!value &&
+        (typeof value === 'object' || typeof value === 'function') &&
+        'entities' in value &&
+        Array.isArray(value.entities) &&
+        'layers' in value &&
+        !!value.layers &&
+        typeof value.layers === 'object' &&
+        !Array.isArray(value.layers) &&
+        Object.hasOwn(value.layers, '0')
+    );
+}
 
 // Opens, validates and exports drawing documents. The store keeps the editable
 // state; this module owns the file formats and the source DXF bookkeeping.
@@ -26,28 +63,37 @@ const SUPPORTED_KINDS = new Set(['point', 'text', 'ellipse', 'spline', 'dimensio
  * @param {() => void} deps.refresh
  */
 export function createDocumentIo({ store, entities, reader, writer, nativeView, viewport, cancel, refresh }) {
+    /**
+     * @param {unknown} value
+     * @returns {import('../types.js').DrawingDocument}
+     */
     function validate(value) {
-        if (
-            !value ||
-            !Array.isArray(value.entities) ||
-            !value.layers ||
-            typeof value.layers !== 'object' ||
-            Array.isArray(value.layers) ||
-            !Object.hasOwn(value.layers, '0')
-        )
-            throw Error(L('Invalid document'));
+        if (!isDocument(value)) throw Error(L('Invalid document'));
         const ids = new Set();
         for (const layer of Object.values(value.layers)) {
-            if (
-                !layer ||
-                typeof layer !== 'object' ||
-                !/^#[0-9a-f]{6}$/i.test(layer.color) ||
-                typeof layer.visible !== 'boolean' ||
-                typeof layer.locked !== 'boolean'
-            )
-                throw Error(L('Invalid layer'));
+            if (!isLayer(layer)) throw Error(L('Invalid layer'));
         }
+        /**
+         * @param {unknown} p
+         * @returns {boolean}
+         */
         const point = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+        /**
+         * @param {import('../types.js').Shape} shape
+         */
+        const contour = (shape) => {
+            if (
+                !shape ||
+                !CONTOUR_KINDS.has(shape.kind) ||
+                !Array.isArray(shape.vertices) ||
+                shape.vertices.length < 2 ||
+                typeof shape.closed !== 'boolean' ||
+                !shape.vertices.every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))
+            )
+                throw Error(L('Invalid document'));
+            if ([...entities.contour(shape).segments()].some((segment) => G.segment_length(segment) < 1e-8))
+                throw Error(L('Zero-length geometry'));
+        };
         for (const entity of value.entities) {
             if (!entity || !Number.isSafeInteger(entity.id) || entity.id < 1 || ids.has(entity.id))
                 throw Error(L('Invalid document'));
@@ -66,33 +112,86 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 (!Array.isArray(entity.points) || entity.points.length < 4 || !entity.points.every(point))
             )
                 throw Error(L('Invalid document'));
-            if (entity.kind === 'text' && (!point(entity.p) || !Number.isFinite(entity.height) || entity.height <= 0))
+            if (
+                entity.kind === 'text' &&
+                (!point(entity.p) ||
+                    typeof entity.text !== 'string' ||
+                    !Number.isFinite(entity.height) ||
+                    entity.height <= 0)
+            )
                 throw Error(L('Invalid document'));
-            if (entity.vertices) {
-                const shape = entities.contour(entity);
-                if ([...shape.segments()].some((segment) => G.segment_length(segment) < 1e-8))
-                    throw Error(L('Zero-length geometry'));
-            } else if (!SUPPORTED_KINDS.has(entity.kind)) throw Error(template('Unsupported entity {0}', entity.kind));
+            if (entity.kind === 'dimension') {
+                if (
+                    !['horizontal', 'vertical', 'aligned', 'radius', 'diameter', 'angular'].includes(entity.dim) ||
+                    !point(entity.a) ||
+                    !point(entity.b) ||
+                    !point(entity.p) ||
+                    G.dist(entity.a, entity.b) <= G.TOL ||
+                    (entity.dim === 'angular' &&
+                        (!point(entity.center) ||
+                            [entity.a, entity.b, entity.p].some((p) => G.dist(p, entity.center) <= G.TOL)))
+                )
+                    throw Error(L('Invalid document'));
+            }
+            if (
+                entity.kind === 'leader' &&
+                (!Array.isArray(entity.points) ||
+                    entity.points.length < (entity.arrowLength === undefined ? 2 : 3) ||
+                    !entity.points.every(point) ||
+                    typeof entity.text !== 'string' ||
+                    !Number.isFinite(entity.height) ||
+                    entity.height <= 0)
+            )
+                throw Error(L('Invalid document'));
+            if (entity.kind === 'hatch') {
+                if (!Array.isArray(entity.loops) || !entity.loops.length) throw Error(L('Invalid document'));
+                for (const loop of entity.loops) {
+                    contour(loop);
+                    if (!loop.closed) throw Error(L('Invalid document'));
+                }
+                if (entity.spacing !== undefined && (!Number.isFinite(entity.spacing) || entity.spacing <= 0))
+                    throw Error(L('Invalid document'));
+            }
+            if (CONTOUR_KINDS.has(entity.kind)) contour(entity);
+            else if (!SUPPORTED_KINDS.has(entity.kind)) throw Error(template('Unsupported entity {0}', entity.kind));
             if (!Object.hasOwn(value.layers, entity.layer)) throw Error(L('Invalid layer'));
+            // Exercise the same geometry used by fitting before replacing the store.
+            if (!entities.bounds(entity).every(Number.isFinite)) throw Error(L('Invalid document'));
         }
+        return value;
     }
 
     function fit() {
         viewport.fit([...store.entities(), ...store.references()].filter(store.visible));
     }
 
+    /**
+     * @param {unknown} value
+     * @param {import('../types.js').ImportedDrawing} [drawing]
+     */
     function load(value, drawing) {
-        validate(value);
-        store.load(value, drawing);
-        nativeView.open(drawing);
-        cancel();
-        refresh();
-        fit();
+        const document = validate(value);
+        const previous = store.imported;
+        try {
+            store.load(document, drawing, () => {
+                nativeView.open(drawing);
+                refresh();
+                fit();
+                cancel();
+            });
+        } catch (error) {
+            nativeView.open(previous);
+            throw error;
+        }
     }
 
+    /**
+     * @param {string} text
+     */
     function openDxf(text) {
         const source = readDxfDocument(text);
         const defaultLayer = { ...DEFAULT_LAYER };
+        /** @type {Record<string, import('../types.js').Layer>} */
         const layers = Object.assign(Object.create(null), { 0: defaultLayer });
         for (const { tags } of source.layerTable?.entries ?? []) {
             const name = tagValue(tags, 2)?.trim();
@@ -108,7 +207,9 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 locked: Boolean(flags & 4),
             };
         }
+        /** @type {import('../types.js').DrawingEntity[]} */
         const documentEntities = [];
+        /** @type {import('../types.js').DrawingReference[]} */
         const references = [];
         /** @type {RetainedEntity[]} */
         const retained = [];
@@ -121,7 +222,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             } else {
                 retained.push({ layer, type: record.type });
                 const reference = reader.referenceDrawing(source, record);
-                if (reference?.incomplete) retained.at(-1).incomplete = true;
+                if (reference?.incomplete) retained[retained.length - 1].incomplete = true;
                 if (reference && (reference.paths.length || reference.texts.length)) references.push(reference);
             }
         }
@@ -142,8 +243,21 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         };
     }
 
+    /**
+     * @param {unknown} value
+     */
     function openJson(value) {
-        if (value?.format === 'MiniCAD-JS' && value.version === 1 && typeof value.dxf === 'string') openDxf(value.dxf);
+        if (
+            value &&
+            (typeof value === 'object' || typeof value === 'function') &&
+            'format' in value &&
+            value.format === 'MiniCAD-JS' &&
+            'version' in value &&
+            value.version === 1 &&
+            'dxf' in value &&
+            typeof value.dxf === 'string'
+        )
+            openDxf(value.dxf);
         else load(value);
     }
 

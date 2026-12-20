@@ -1,6 +1,6 @@
 import { link, mkdtemp, open, rmdir, unlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { oneShotWorker } from '../oneShotWorker';
 import { t } from '../localization';
 import { record } from '../model';
 
@@ -41,28 +41,17 @@ export async function inspectPdf(
     }
 
     signal.throwIfAborted();
-    return new Promise<unknown>((resolve, reject) => {
-        const worker = new Worker(path.join(extensionRoot, 'out', 'preview', 'pdfjs', 'inspect.mjs'), {
+    return oneShotWorker<unknown>(
+        path.join(extensionRoot, 'out', 'preview', 'pdfjs', 'inspect.mjs'),
+        {
             workerData: { data: data.buffer, page, scale, gostStrokes, fontDirectories },
             transferList: [data.buffer],
             resourceLimits: { maxOldGenerationSizeMb: 256 },
-        });
-        let settled = false;
-        const finish = (error?: unknown, result?: unknown) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            signal.removeEventListener('abort', abort);
-            void worker.terminate().then(() => (error ? reject(error) : resolve(result)), reject);
-        };
-        const abort = () => finish(signal.reason);
-        const timer = setTimeout(() => finish(new Error(t('PDF inspection timed out.'))), 30000);
-        worker.once('message', (result: unknown) => finish(undefined, result));
-        worker.once('error', finish);
-        worker.once('exit', () => finish(new Error(t('PDF inspection stopped before returning a result.'))));
-        signal.addEventListener('abort', abort, { once: true });
-        if (signal.aborted) abort();
-    });
+        },
+        30000,
+        { timeout: t('PDF inspection timed out.'), exit: t('PDF inspection stopped before returning a result.') },
+        signal,
+    );
 }
 
 export async function convertPdfToDxf(

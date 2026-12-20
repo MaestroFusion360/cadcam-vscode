@@ -1,13 +1,16 @@
 // @ts-check
-/** @import { ApplyGroupTransform, BooleanPanel, FieldRenderer, FormPanel, SceneCommands, SceneModel, SceneState, SceneView } from '../types.js' */
-/** @import { Label, Status } from '../../types.js' */
+/** @import { ApplyGroupTransform, BooleanPanel, FieldRenderer, FormPanel, SceneAction, SceneCommands, SceneModel, SceneState, SceneView, SolidTransform } from '../types.js' */
+/** @import { Label, Point3, Status } from '../../types.js' */
 import { element } from '../../js/core/dom.js';
 import { clone } from '../../js/core/math.js';
 import { isArraySource } from '../document/scene-document.js';
 import { primitivePlacement } from '../scene/primitive-planes.js';
 
+/** @typedef {Record<string, unknown> & { size?: unknown[] }} PrimitiveParameters */
+
 const boxDimensions = ['Width', 'Length', 'Height'];
 const lengthLabels = { height: 'Height', radius: 'Bottom radius', top_radius: 'Top radius' };
+/** @type {readonly (readonly [string, string])[]} */
 const operations = [
     ['pivot', 'Base point'],
     ['position', 'Position'],
@@ -20,6 +23,7 @@ const operations = [
     ['section', 'Section'],
     ['hole', 'Holes'],
 ];
+/** @type {Record<'transform' | 'feature', readonly (readonly [string, string])[]>} */
 const operationTools = {
     transform: [
         ['rotate', 'Rotate'],
@@ -31,12 +35,92 @@ const operationTools = {
         ['chamfer', 'Chamfer'],
     ],
 };
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function coordinateOrZero(value) {
+    if (value === null || value === undefined) return 0;
+    return typeof value === 'number' ? value : Number(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is unknown[]}
+ */
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+
+/** @param {SceneAction} action @returns {SolidTransform} */
+function positionTransform(action) {
+    const { point } = action;
+    if (!isUnknownArray(point)) return { translate: undefined };
+    const [x, y, z] = point;
+    /** @type {Point3} */
+    const translate = [coordinateOrZero(x), coordinateOrZero(y), coordinateOrZero(z)];
+    return { translate };
+}
+
+/** @param {SceneAction} action @returns {SolidTransform} */
+function rotateTransform(action) {
+    const { axis, angle } = action;
+    /** @type {[string, number]} */
+    const rotation = [typeof axis === 'string' ? axis : '', typeof angle === 'number' ? angle : NaN];
+    return { rotate: [rotation] };
+}
+
+/** @param {SceneAction} action @returns {SolidTransform} */
+function mirrorTransform(action) {
+    const { axis } = action;
+    return { mirror: typeof axis === 'string' ? axis : undefined };
+}
+
+/** @param {SceneAction} action @returns {SolidTransform} */
+function scaleTransform(action) {
+    const { factor } = action;
+    return { scale: typeof factor === 'number' ? factor : NaN };
+}
+
 const groupTransforms = {
-    position: ({ point }) => ({ translate: point?.map((coordinate) => coordinate ?? 0) }),
-    rotate: ({ axis, angle }) => ({ rotate: [[axis, angle]] }),
-    mirror: ({ axis }) => ({ mirror: axis }),
-    scale: ({ factor }) => ({ scale: factor }),
+    position: positionTransform,
+    rotate: rotateTransform,
+    mirror: mirrorTransform,
+    scale: scaleTransform,
 };
+
+/**
+ * @param {string} op
+ * @returns {op is keyof typeof operationTools}
+ */
+function isOperationTool(op) {
+    return Object.hasOwn(operationTools, op);
+}
+
+/**
+ * @param {string} op
+ * @returns {op is keyof typeof groupTransforms}
+ */
+function isGroupTransformKey(op) {
+    return Object.hasOwn(groupTransforms, op);
+}
+
+/**
+ * @param {string} key
+ * @returns {key is keyof typeof lengthLabels}
+ */
+function isLengthLabelKey(key) {
+    return Object.hasOwn(lengthLabels, key);
+}
+
+/**
+ * @param {readonly unknown[]} values
+ * @returns {values is Point3}
+ */
+function isFinitePoint3(values) {
+    return values.length === 3 && values.every((value) => typeof value === 'number' && Number.isFinite(value));
+}
 
 /**
  * @param {object} deps
@@ -66,15 +150,21 @@ export function createOperationPanel({
     status,
 }) {
     let primitiveId = 'box';
+    /** @type {Map<string, PrimitiveParameters>} */
     const dimensions = new Map();
-    /** @type {import("../../types.js").Point3} */
+    /** @type {unknown[]} */
     const offsets = [0, 0, 0];
     /** @type {import('../types.js').SceneAction} */
     let draft = { op: '' };
+    /** @type {string | undefined} */
     let selectedBody = '';
     let worldPivot = false;
 
-    function selectOperation(operation, tool = operationTools[operation]?.[0][0] ?? operation) {
+    /**
+     * @param {string | undefined} operation
+     * @param {string} [tool]
+     */
+    function selectOperation(operation, tool) {
         state.showProperties = false;
         if (!operation) {
             if (state.operation === 'measure') state.operation = 'primitives';
@@ -82,12 +172,13 @@ export function createOperationPanel({
             view.renderAll();
             return;
         }
+        const selectedTool = tool ?? (isOperationTool(operation) ? operationTools[operation][0][0] : operation);
         if (operation === 'boolean') return booleanPanel.openBoolean();
-        if (state.operation !== operation || draft.op !== tool) {
-            draft = actionDraft(tool);
+        if (state.operation !== operation || draft.op !== selectedTool) {
+            draft = actionDraft(selectedTool);
             worldPivot = false;
         }
-        if (['circular_array', 'rectangular_array'].includes(tool)) {
+        if (['circular_array', 'rectangular_array'].includes(selectedTool)) {
             delete draft.source_action;
             delete draft.object;
             const source = state.actions[state.selected];
@@ -103,6 +194,11 @@ export function createOperationPanel({
         view.renderAll();
     }
 
+    /**
+     * @param {string} op
+     * @param {string | undefined} [object]
+     * @returns {SceneAction}
+     */
     function actionDraft(op, object) {
         const definition = model.opDef(op);
         const action = Object.fromEntries(
@@ -119,7 +215,7 @@ export function createOperationPanel({
         };
     }
 
-    /** @param {string} body @param {import('../../types.js').Point3} point */
+    /** @param {string | undefined} body @param {import('../../types.js').Point3} point */
     function pickPivot(body, point) {
         state.sceneList = 'objects';
         model.setSelection(state.objects.findIndex((item) => model.bodyName(item) === body));
@@ -154,7 +250,7 @@ export function createOperationPanel({
             });
         }
         for (const button of element('transform-tools').children) {
-            const tool = 'dataset' in button && /** @type {HTMLElement} */ (button).dataset.bodyTransform;
+            const tool = button instanceof HTMLElement ? button.dataset.bodyTransform : undefined;
             button.addEventListener('click', () =>
                 selectOperation(tool === 'position' ? 'position' : 'transform', tool),
             );
@@ -202,8 +298,11 @@ export function createOperationPanel({
         else if (state.operation !== 'boolean') renderAction(form);
     }
 
+    /**
+     * @param {HTMLElement} form
+     */
     function renderAction(form) {
-        const tools = operationTools[state.operation];
+        const tools = isOperationTool(state.operation) ? operationTools[state.operation] : undefined;
         if (tools) {
             const tool = fields.choiceInput(
                 tools.map(([op, label]) => [op, L(label)]),
@@ -217,7 +316,8 @@ export function createOperationPanel({
                 },
             );
             tool.id = 'operation-tool';
-            tool.setAttribute('aria-label', L(operations.find(([key]) => key === state.operation)[1]));
+            const operationLabel = operations.find(([key]) => key === state.operation)?.[1] ?? state.operation;
+            tool.setAttribute('aria-label', L(operationLabel));
             form.append(tool);
         }
         const feature = ['feature', 'hole', 'measure'].includes(state.operation);
@@ -235,7 +335,7 @@ export function createOperationPanel({
         for (const key of Object.keys(action)) {
             if (action[key] === undefined) delete action[key];
         }
-        const toGroupTransform = groupTransforms[action.op];
+        const toGroupTransform = isGroupTransformKey(action.op) ? groupTransforms[action.op] : undefined;
         const group = Boolean(toGroupTransform && model.isBodyList() && state.selection.size > 1);
         /** @param {string} key @param {unknown} value */
         const change = (key, value) => {
@@ -283,7 +383,7 @@ export function createOperationPanel({
                 fields.editorButton('Pick on canvas', () => {
                     canvasPicking.activatePoint(
                         action.op === 'pivot' ? 'pivot' : 'position',
-                        action.object,
+                        action.object ?? '',
                         (point) => {
                             if (action.op === 'pivot') return pickPivot(action.object, point);
                             change('point', point);
@@ -305,8 +405,9 @@ export function createOperationPanel({
             operationButton(
                 action.op === 'pivot' ? 'Set base point' : action.op === 'measure' ? 'Measure' : 'Apply',
                 () => {
-                    if (group) applyGroupTransform(toGroupTransform(action));
-                    else {
+                    if (group) {
+                        if (toGroupTransform) applyGroupTransform(toGroupTransform(action));
+                    } else {
                         const tool = state.canvasPick;
                         commands.applyOperation(
                             action,
@@ -319,6 +420,11 @@ export function createOperationPanel({
         );
     }
 
+    /**
+     * @param {string} label
+     * @param {() => void} action
+     * @returns {HTMLButtonElement}
+     */
     function operationButton(label, action) {
         const button = fields.editorButton(label, action);
         button.id = 'run-operation';
@@ -327,6 +433,13 @@ export function createOperationPanel({
         return button;
     }
 
+    /**
+     * @param {string} label
+     * @param {unknown} value
+     * @param {(value: unknown) => void} change
+     * @param {Partial<import('../../../../src/opCatalogTypes.js').FieldDef>} [spec]
+     * @returns {HTMLDivElement}
+     */
     function numericRow(label, value, change, spec = {}) {
         const row = fields.renderField(
             { key: label, label, kind: 'number', ...spec, required: false, step: 1 },
@@ -340,6 +453,9 @@ export function createOperationPanel({
         return row;
     }
 
+    /**
+     * @param {string} title
+     */
     function group(title) {
         const section = document.createElement('section');
         const heading = document.createElement('h3');
@@ -348,6 +464,9 @@ export function createOperationPanel({
         return section;
     }
 
+    /**
+     * @param {HTMLElement} form
+     */
     function renderPrimitive(form) {
         const primitive = model.primitiveDef(primitiveId) ?? state.primitives[0];
         if (!primitive) return;
@@ -368,14 +487,14 @@ export function createOperationPanel({
         const size = group('Dimensions');
         for (const field of primitive.fields) {
             if (field.key === 'size') {
-                parameters.size ??= [0, 0, 0];
+                const sizeValues = (parameters.size ??= [0, 0, 0]);
                 boxDimensions.forEach((label, index) => {
                     size.append(
                         numericRow(
                             label,
-                            parameters.size[index],
+                            sizeValues[index],
                             (value) => {
-                                parameters.size[index] = value;
+                                sizeValues[index] = value;
                             },
                             index === 2 ? {} : { min: 0 },
                         ),
@@ -387,7 +506,9 @@ export function createOperationPanel({
                         ? 'Sides'
                         : field.key === 'radius' && primitive.id !== 'cone'
                           ? 'Radius'
-                          : (lengthLabels[field.key] ?? field.label);
+                          : isLengthLabelKey(field.key)
+                            ? lengthLabels[field.key]
+                            : field.label;
                 const spec = { ...field, label, min: field.min ?? field.exclusiveMin };
                 size.append(
                     numericRow(
@@ -466,15 +587,27 @@ export function createOperationPanel({
         );
     }
 
+    /**
+     * @param {import('../../../../src/opCatalogTypes.js').ScenePrimitiveDef} primitive
+     * @param {PrimitiveParameters} parameters
+     */
     function createPrimitive(primitive, parameters) {
+        /** @type {Record<string, unknown>} */
         const values = {};
         for (const field of primitive.fields) {
             const value = parameters[field.key] ?? (Object.hasOwn(parameters, field.key) ? undefined : 0);
             if (field.key === 'size') {
+                if (!isUnknownArray(value)) return status(L('Enter valid primitive dimensions.'), 'error');
                 const [width, length, height] = value;
-                if (!(width > 0 && length > 0 && Number.isFinite(height) && height !== 0))
+                if (
+                    typeof width !== 'number' ||
+                    typeof length !== 'number' ||
+                    typeof height !== 'number' ||
+                    !(width > 0 && length > 0 && Number.isFinite(height) && height !== 0)
+                )
                     return status(L('Enter valid primitive dimensions.'), 'error');
             } else if (
+                typeof value !== 'number' ||
                 !Number.isFinite(value) ||
                 (field.key === 'height' && value === 0) ||
                 (field.kind === 'integer' && !Number.isInteger(value)) ||
@@ -488,10 +621,13 @@ export function createOperationPanel({
         }
         if (
             (primitive.id === 'cone' && !values.radius && !values.top_radius) ||
-            (primitive.id === 'torus' && values.minor_radius >= values.major_radius)
+            (primitive.id === 'torus' &&
+                typeof values.minor_radius === 'number' &&
+                typeof values.major_radius === 'number' &&
+                values.minor_radius >= values.major_radius)
         )
             return status(L('Enter valid primitive dimensions.'), 'error');
-        if (!offsets.every(Number.isFinite)) return status(L('Recipe dimensions must be finite.'), 'error');
+        if (!isFinitePoint3(offsets)) return status(L('Recipe dimensions must be finite.'), 'error');
         if (state.primitivePlane === 'face') {
             const tool = state.canvasPick;
             commands.applyOperation(

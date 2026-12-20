@@ -20,6 +20,10 @@ import { documentSnapshot, documentValue } from '../document/scene-document.js';
 export function createSceneActions({ state, post, L, history, dialogs, receiveRecipe, status, updateButtons }) {
     const busy = () => state.loading || state.applyRequest || state.nativePreviewRequest || state.fileRequest;
 
+    /**
+     * @param {import('../types.js').FileOperation} type
+     * @param {{ document?: import('../types.js').SceneDocument, base?: string }} [fields]
+     */
     function requestFile(type, fields = {}) {
         if (busy()) return;
         const refreshAfter = Boolean(state.editSnapshot);
@@ -28,7 +32,8 @@ export function createSceneActions({ state, post, L, history, dialogs, receiveRe
         state.fileRequest = { type, id, refreshAfter, snapshot: documentSnapshot(state), base: state.recipeBase };
         updateButtons();
         try {
-            post({ type, id, ...fields });
+            if (type === 'save') post({ type, id, ...fields });
+            else post({ type, id });
         } catch (error) {
             state.fileRequest = null;
             updateButtons();

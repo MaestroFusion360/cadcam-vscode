@@ -1,9 +1,29 @@
 import { Vector3 } from './three-view.js';
 import { ViewCube } from './vendor/navigation-cube/index.js';
 
+/**
+ * @typedef {import('three').Camera} Camera
+ * @typedef {{ x: number, y: number, z: number }} ViewDirection
+ * @typedef {{
+ *     object: Camera & { zoom: number },
+ *     target: Vector3,
+ *     enableDamping: boolean,
+ *     update(): void,
+ * }} CadOrbitControls
+ * @typedef {{ host: HTMLDivElement, cube: ViewCube, select: ((position: Vector3) => void) | undefined, rotate: ((x: number, y: number) => void) | undefined }} ViewCubeBinding
+ */
+
+/** @type {ViewCubeBinding | undefined} */
 let documentCube;
 
-export function orientCadView(controls, position, { center = controls.target, distance, zoom } = {}) {
+/**
+ * @param {CadOrbitControls} controls
+ * @param {ViewDirection} position
+ * @param {{ center?: Vector3, distance?: number, zoom?: number }} [options]
+ * @returns {void}
+ */
+export function orientCadView(controls, position, options = {}) {
+    const { center = controls.target, distance, zoom } = options;
     const camera = controls.object;
     const target = center.clone();
     const direction = new Vector3(position.x, position.y, position.z).normalize();
@@ -24,11 +44,15 @@ export function orientCadView(controls, position, { center = controls.target, di
     controls.enableDamping = damping;
 }
 
+/**
+ * @returns {ViewCubeBinding}
+ */
 function createCube() {
     const host = document.createElement('div');
     host.className = 'view-cube';
     host.setAttribute('role', 'group');
-    host.setAttribute('aria-label', document.body.dataset.viewCube);
+    const label = document.body.dataset.viewCube ?? '';
+    host.setAttribute('aria-label', label);
     const container = document.createElement('div');
     host.append(container);
     const cube = new ViewCube({
@@ -40,8 +64,10 @@ function createCube() {
         font: { family: 'Arial Narrow, sans-serif', size: 54 },
     });
     const canvas = host.querySelector('canvas');
-    canvas.title = document.body.dataset.viewCube;
-    canvas.setAttribute('aria-label', document.body.dataset.viewCube);
+    if (!canvas) throw new Error('View cube canvas was not created');
+    canvas.title = label;
+    canvas.setAttribute('aria-label', label);
+    /** @type {ViewCubeBinding} */
     const binding = { host, cube, select: undefined, rotate: undefined };
     cube.on('faceClick', (_face, { position }) => binding.select?.(position));
     cube.on('drag', (x, y) => binding.rotate?.(x, y));
@@ -49,6 +75,12 @@ function createCube() {
     return binding;
 }
 
+/**
+ * @param {HTMLElement} viewport
+ * @param {(position: Vector3) => void} select
+ * @param {(x: number, y: number) => void} rotate
+ * @returns {{ draw(camera: Camera): void, dispose(): void }}
+ */
 export function viewCube(viewport, select, rotate) {
     const binding = (documentCube ??= createCube());
     binding.select = select;

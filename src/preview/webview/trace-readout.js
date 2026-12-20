@@ -1,3 +1,26 @@
+/**
+ * @typedef {object} TraceReadoutSource
+ * @property {ArrayBuffer} rapid
+ * @property {ArrayBuffer} cutting
+ * @property {ArrayBuffer} progress
+ * @property {ArrayBuffer} toolIndices
+ * @property {ArrayBuffer} motionValues
+ * @property {boolean} turningAxes
+ * @property {string[]} [tools]
+ */
+
+/**
+ * @typedef {object} TraceReadoutValue
+ * @property {number[]} xyz
+ * @property {Float64Array} values
+ * @property {boolean} rapid
+ * @property {string | undefined} tool
+ */
+
+/**
+ * @param {TraceReadoutSource} trace
+ * @returns {(position: number) => TraceReadoutValue}
+ */
 export function traceReadout(trace) {
     const rapid = new Float64Array(trace.rapid);
     const cutting = new Float64Array(trace.cutting);

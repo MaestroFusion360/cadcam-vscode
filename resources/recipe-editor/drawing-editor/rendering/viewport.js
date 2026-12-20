@@ -19,6 +19,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     let oy = 0;
     let width = 0;
     let height = 0;
+    let pendingView = false;
 
     /**
      * @param {readonly number[]} point
@@ -45,8 +46,11 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         const rect = canvas.getBoundingClientRect();
         const ratio = devicePixelRatio || 1;
         if (!width) {
-            ox = rect.width / 2;
-            oy = rect.height / 2;
+            if (!pendingView) {
+                ox = rect.width / 2;
+                oy = rect.height / 2;
+            }
+            pendingView = false;
         }
         width = rect.width;
         height = rect.height;
@@ -97,6 +101,19 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         oy = y;
     }
 
+    /**
+     * @param {{ zoom: number, ox: number, oy: number }} view
+     */
+    function setView(view) {
+        if (!Number.isFinite(view.zoom) || view.zoom <= 0 || !Number.isFinite(view.ox) || !Number.isFinite(view.oy))
+            return;
+        zoom = clamp(view.zoom, MIN_ZOOM, MAX_ZOOM);
+        ox = view.ox;
+        oy = view.oy;
+        if (width) onChange();
+        else pendingView = true;
+    }
+
     return {
         canvasPoint,
         fit,
@@ -112,6 +129,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         resize,
         screen,
         setOffset,
+        setView,
         get width() {
             return width;
         },

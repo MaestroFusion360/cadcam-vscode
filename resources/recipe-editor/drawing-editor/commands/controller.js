@@ -27,6 +27,7 @@ const EDIT_MODES = new Set([
 
 const TWO_POINT_DISTANCE_COMMANDS = new Set(['Measure']);
 
+/** @param {string} mode */
 const isDimensionMode = (mode) => mode === 'Dimension' || mode.includes('dimension');
 
 // Runs the interactive command state machine: activation, point picking,
@@ -136,6 +137,9 @@ export function createCommandController({
         tell(promptFor());
     }
 
+    /**
+     * @param {string} [text]
+     */
     function finish(text) {
         session.resetPoints();
         session.setPicks([]);
@@ -159,6 +163,9 @@ export function createCommandController({
         render();
     }
 
+    /**
+     * @param {string} nextMode
+     */
     function activate(nextMode) {
         if (nextMode === 'Delete') {
             if (store.selectedEntities().length)
@@ -213,6 +220,7 @@ export function createCommandController({
         render();
     }
 
+    /** @param {Point2} point @param {Point2} [raw] */
     function pick(point, raw = point) {
         try {
             if (TRANSFORM_COMMANDS.has(session.mode) && !store.selectedEntities().length) {
@@ -241,7 +249,7 @@ export function createCommandController({
                     const area = textArea(session.points[0], point);
                     if (area.width < 1e-8 || area.boxHeight < 1e-8)
                         throw Error(L('Pick two opposite corners of the text area'));
-                    annotations.openText(area);
+                    annotations.openText({ ...area, kind: 'text' });
                 }
                 return;
             }

@@ -53,11 +53,11 @@ export function createListPanel({ state, L, model, onSelect }) {
                     byName.set(name, item);
                     return;
                 }
+                const stepObject = step?.object;
+                const selection = step?.selection;
                 const owner =
-                    byName.get(step?.object) ??
-                    (Array.isArray(step?.selection)
-                        ? step.selection.map((body) => byName.get(body)).find(Boolean)
-                        : undefined);
+                    (stepObject === undefined ? undefined : byName.get(stepObject)) ??
+                    (Array.isArray(selection) ? selection.map((body) => byName.get(body)).find(Boolean) : undefined);
                 (owner?.steps ?? unassigned).push(index);
             });
         }

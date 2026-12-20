@@ -48,11 +48,7 @@ async function browserAssets() {
     // VS Code requires a same-origin Blob worker. Inject the WASM Blob URL at runtime.
     const dwg = 'libredwg-parser-worker.js';
     const script = readFileSync(dependency('@mlightcad/libredwg-converter', 'dist', dwg), 'utf8');
-    const worker = script.replace(
-        /new URL\("libredwg-web\.wasm",\s*import\.meta\.url\)\.href/,
-        '"__CADCAM_DWG_WASM_URL__"',
-    );
-    if (worker === script) throw new Error('Unsupported LibreDWG worker build');
+    const worker = require('./dwg-worker.cjs').prepareDwgWorker(script);
     assets.set(path.join('cad', dwg), Buffer.from(worker));
     assets.set(
         path.join('cad', 'libredwg-web.wasm'),
@@ -144,7 +140,8 @@ async function prepare() {
     });
     cpSync(resources, builtAssets, {
         recursive: true,
-        filter: (file) => !['occt-import-js.js', 'unzip.min.js'].includes(path.basename(file)),
+        filter: (file) =>
+            !file.endsWith('.d.ts') && !['occt-import-js.js', 'unzip.min.js'].includes(path.basename(file)),
     });
     for (const [file, contents] of assets) {
         const destination = path.join(builtAssets, file);

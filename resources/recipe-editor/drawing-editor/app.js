@@ -34,21 +34,27 @@ import { bindKeyboard } from './input/keyboard.js';
 import { bindEditorControls } from './input/controls.js';
 import { renderDrawingHeaderTools } from '../js/ui/header-toolbar.js';
 import { L } from './i18n.js';
+import { isDisplayUnit } from './document/units.js';
 
 // Composition root: builds the drawing editor services, wires their callbacks
 // and exposes the small API used by the VS Code adapter and the tests.
-/** @param {{ inspecting?: boolean, onNew?: () => void }} options */
-export function initializeDrawing({ inspecting = false, onNew } = {}) {
+/** @param {{ inspecting?: boolean, onNew?: () => void, onChange?: () => void }} options */
+export function initializeDrawing({ inspecting = false, onNew, onChange = () => {} } = {}) {
     const canvas = element('canvas');
     const context = canvas.getContext('2d');
+    if (!context) throw new Error(L('Drawing canvas is unavailable.'));
     const nativeView = createNativeDrawingView(element('native-drawing'), () => render());
+    /** @param {string} text */
     const tell = (text, bad = false) => setStatus(text, bad ? 'error' : '');
 
     let render = () => {};
     let refresh = () => {};
     let invalidateSnap = () => {};
+    /** @type {ReturnType<typeof createCommandController>} */
     let commands;
+    /** @type {ReturnType<typeof createSnapController>} */
     let snapController;
+    /** @type {ReturnType<typeof createCanvasContextMenu> | undefined} */
     let contextMenu;
 
     const entities = createEntityGeometry({
@@ -63,7 +69,10 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
     const session = createCommandSession();
     const pointer = createPointer();
     const store = createDrawingStore({
-        onChange: () => refresh(),
+        onChange: () => {
+            refresh();
+            onChange();
+        },
         onInvalidate: () => invalidateSnap(),
         onRestore: () => commands.cancel(),
     });
@@ -100,6 +109,7 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
         refresh: () => refresh(),
     });
     const inputs = createCommandInputs({ measurements, session, entities });
+    /** @param {Parameters<ReturnType<typeof createCommandController>['finish']>[0]} text */
     const finish = (text) => commands.finish(text);
     const transforms = createTransformCommands({ store, session, inputs, entities, finish });
     const arrays = createArrayCommands({
@@ -154,6 +164,7 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
         onSnap: (kind) => snapController.setSnap(kind),
     });
     const toolPanel = createToolPanel({ toolbar });
+    /** @param {Parameters<typeof entities.hit>[0]} point */
     const hit = (point, onlySegments = false) =>
         entities.hit(point, {
             entities: store.entities(),
@@ -204,9 +215,9 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
     );
     render = () =>
         renderer.render({
-            drag: pointer.drag,
-            mouse: pointer.mouse,
-            snapPoint: snapController.snapPoint,
+            drag: pointer.drag ?? undefined,
+            mouse: pointer.mouse ?? undefined,
+            snapPoint: snapController.snapPoint ?? undefined,
         });
     const writer = createDxfWriter({ store, entities });
     const reader = createDxfReader({ entities });
@@ -286,11 +297,75 @@ export function initializeDrawing({ inspecting = false, onNew } = {}) {
     const drawing = {
         getDocument: () => clone(store.document),
         getEditableFile: io.editableFile,
-        setNativeDrawing: (resources) => nativeView.configure(resources),
+        setNativeDrawing: (/** @type {Parameters<typeof nativeView.configure>[0]} */ resources) =>
+            nativeView.configure(resources),
         isDirty: () => store.dirty,
         markSaved: store.markSaved,
+        markUnsaved: store.markUnsaved,
         newDrawing,
         getSelection: () => [...store.selection],
+        getViewState: () => ({
+            selection: [...store.selection],
+            view: { zoom: viewport.zoom, ox: viewport.ox, oy: viewport.oy },
+            tool: session.mode,
+            grid: element('grid').checked,
+            gridStep: element('gridStep').value,
+            displayUnit: measurements.displayUnit,
+            snap: snapController.getSnapKinds(),
+            layer: layersPanel.getActiveLayer(),
+            history: store.getHistoryState(),
+        }),
+        /** @param {unknown} value */
+        restoreViewState: (value) => {
+            if (!value || typeof value !== 'object') return;
+            const state = /** @type {Record<string, unknown>} */ (value);
+            if (Array.isArray(state.selection)) {
+                const selection = state.selection.filter(
+                    (id) =>
+                        typeof id === 'number' &&
+                        Number.isSafeInteger(id) &&
+                        store.entities().some((entity) => entity.id === id && store.visible(entity)),
+                );
+                store.setSelection(selection);
+            }
+            if (typeof state.displayUnit === 'string' && isDisplayUnit(state.displayUnit)) {
+                element('drawing-units').value = state.displayUnit;
+                measurements.setDisplayUnit(state.displayUnit);
+            }
+            if (
+                typeof state.gridStep === 'string' &&
+                Number.isFinite(Number(state.gridStep)) &&
+                Number(state.gridStep) > 0
+            )
+                element('gridStep').value = state.gridStep;
+            if (typeof state.grid === 'boolean') element('grid').checked = state.grid;
+            if (Array.isArray(state.snap) && state.snap.every((kind) => typeof kind === 'string'))
+                snapController.setSnapKinds(state.snap);
+            if (typeof state.layer === 'string' && Object.hasOwn(store.document.layers, state.layer))
+                layersPanel.setActiveLayer(state.layer);
+            if (state.view && typeof state.view === 'object') {
+                const view = /** @type {Record<string, unknown>} */ (state.view);
+                if (typeof view.zoom === 'number' && typeof view.ox === 'number' && typeof view.oy === 'number')
+                    viewport.setView({ zoom: view.zoom, ox: view.ox, oy: view.oy });
+            }
+            if (
+                typeof state.tool === 'string' &&
+                state.tool !== 'Delete' &&
+                state.tool !== 'Join' &&
+                (state.tool === 'Select' ||
+                    TOOL_GROUPS.some(([, items]) => items.some(([name]) => name === state.tool)))
+            ) {
+                try {
+                    if (session.mode !== state.tool) commands.activate(state.tool);
+                } catch {
+                    /* A restored draft may refer to a command that is no longer available. */
+                }
+            }
+            store.restoreHistoryState(state.history);
+            refresh();
+            render();
+            commands.updateTool();
+        },
         load: io.load,
         exportDXF: io.exportDxf,
         openDXF: io.openDxf,

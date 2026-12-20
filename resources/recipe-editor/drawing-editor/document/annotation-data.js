@@ -31,6 +31,6 @@ export function annotationTags(kind, parameters) {
     if (json.length > 12000) throw Error(L('Annotation text is too long'));
     return [
         [1001, annotationApp],
-        ...json.match(/.{1,240}/g).map((chunk) => /** @type {import('../types.js').DxfTag} */ ([1000, chunk])),
+        ...(json.match(/.{1,240}/g) ?? []).map((chunk) => /** @type {import('../types.js').DxfTag} */ ([1000, chunk])),
     ];
 }

@@ -5,21 +5,92 @@ import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
 
 import { element, setStatus } from '../../js/core/dom.js';
 import { applyStaticLabels, L, setLabels, template } from '../i18n.js';
+import { performDebugAction } from '../../js/core/test-probe.js';
+
+/**
+ * @param {unknown} value
+ * @returns {value is import("../types.js").EditableDrawingFile}
+ */
+function isEditableDrawingFile(value) {
+    if (!value || typeof value !== 'object') return false;
+    if (!('format' in value) || value.format !== 'MiniCAD-JS') return false;
+    if (!('version' in value) || value.version !== 1) return false;
+    if ('dxf' in value) return typeof value.dxf === 'string';
+    return (
+        'entities' in value &&
+        Array.isArray(value.entities) &&
+        'layers' in value &&
+        !!value.layers &&
+        typeof value.layers === 'object' &&
+        !Array.isArray(value.layers)
+    );
+}
+
+/**
+ * @param {unknown} value
+ * @returns {import("../types.js").EditableDrawingFile}
+ */
+function editableDrawingFile(value) {
+    if (!isEditableDrawingFile(value)) throw Error(L('Invalid document'));
+    return value;
+}
 
 /**
  * @param {import("../../js/core/messages.js").DrawingBridge} bridge
  */
-export function startDrawingEditor({ post: send, onMessage }) {
+export function startDrawingEditor({ post: send, onMessage, getState = () => undefined, setState = (state) => state }) {
+    /** @type {ReturnType<typeof initializeDrawing> | undefined} */
     let drawing;
+    /**
+     * @type {string}
+     */
     let mode;
     let live = false;
-    let applying = false;
     let loaded = false;
-    let opening = false;
-    let saving = false;
-    const busy = () => opening || applying || saving;
+    /** @type {'open'|'apply'|'save'|'cancel'|undefined} */
+    let operation;
+    const busy = () => operation !== undefined;
+    /** @type {HTMLButtonElement | undefined} */
     let applyButton;
+    let documentSource = '';
+    let restored = false;
+    let debug = false;
+    /**
+     * @type {number | undefined}
+     */
+    let draftTimer;
+    function persistDraft() {
+        clearTimeout(draftTimer);
+        if (!drawing || !loaded || live || mode === 'inspect') return;
+        try {
+            setState({
+                version: 1,
+                mode: 'drawing',
+                source: documentSource,
+                file: editableDrawingFile(drawing.getEditableFile()),
+                dirty: drawing.isDirty(),
+                ...drawing.getViewState(),
+            });
+        } catch (error) {
+            console.error('Could not persist the drawing draft:', error);
+        }
+    }
+    const scheduleDraft = () => {
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(persistDraft, 250);
+    };
+    window.addEventListener('pagehide', persistDraft);
+    window.addEventListener('beforeunload', persistDraft);
+    document.addEventListener?.('visibilitychange', () => {
+        if (document.hidden) persistDraft();
+    });
+    for (const event of ['click', 'change', 'input', 'pointerup', 'wheel', 'keydown'])
+        document.addEventListener?.(event, scheduleDraft, { passive: true });
 
+    /**
+     * @param {string} text
+     * @param {boolean} [error]
+     */
     const status = (text, error = false) => setStatus(text, error ? 'error' : '');
     const watch = createRequestWatchdog(() =>
         status(L('The operation is still pending. Cancel it in VS Code or close the editor.'), true),
@@ -29,12 +100,12 @@ export function startDrawingEditor({ post: send, onMessage }) {
         if (element('text-dialog').open || element('tolerance-dialog').open) return;
         if (live || !drawing || !loaded || busy()) return;
         try {
-            const payload = mode === 'inspect' ? drawing.inspect() : drawing.getEditableFile();
-            saving = true;
+            const payload = mode === 'inspect' ? drawing.inspect() : editableDrawingFile(drawing.getEditableFile());
+            operation = 'save';
             updateButtons();
             send({ type: 'save', document: payload });
         } catch (error) {
-            saving = false;
+            operation = undefined;
             updateButtons();
             status(errorMessage(error), true);
         }
@@ -45,28 +116,28 @@ export function startDrawingEditor({ post: send, onMessage }) {
         if (!drawing || !loaded || busy()) return;
         try {
             const dxf = drawing.exportDXF();
-            applying = true;
+            operation = 'apply';
             updateButtons();
             send({ type: 'apply', dxf });
         } catch (error) {
-            applying = false;
+            operation = undefined;
             updateButtons();
             status(errorMessage(error), true);
         }
     }
 
     /**
-     * @param {"open" | "new"} type
+     * @param {"open" | "new" | "cancel"} type
      */
     function requestDocument(type) {
         if (element('text-dialog').open || element('tolerance-dialog').open) return;
         if (!drawing || busy()) return;
-        opening = true;
+        operation = type === 'cancel' ? 'cancel' : 'open';
         updateButtons();
         try {
             send({ type, dirty: drawing.isDirty() });
         } catch (error) {
-            opening = false;
+            operation = undefined;
             updateButtons();
             status(errorMessage(error), true);
         }
@@ -84,15 +155,65 @@ export function startDrawingEditor({ post: send, onMessage }) {
     }
 
     /**
+     * @param {Extract<import("../../js/core/messages.js").DrawingHostMessage, { type: "debug-request" }>} request
+     */
+    function debugRequest(request) {
+        if (!debug) return;
+        try {
+            if (request.action !== 'snapshot') performDebugAction(request);
+            const draft = getState();
+            send({
+                type: 'debug-response',
+                id: request.id,
+                state: {
+                    mode,
+                    loaded,
+                    live,
+                    documentSource,
+                    dirty: drawing?.isDirty(),
+                    view: drawing?.getViewState(),
+                    document: drawing?.getDocument(),
+                    draft: draft
+                        ? {
+                              version: draft.version,
+                              mode: draft.mode,
+                              source: draft.source,
+                              dirty: draft.dirty,
+                              selection: draft.selection,
+                              tool: draft.tool,
+                              grid: draft.grid,
+                              displayUnit: draft.displayUnit,
+                              history: draft.history
+                                  ? {
+                                        undo: draft.history.undo.length,
+                                        redo: draft.history.redo.length,
+                                    }
+                                  : undefined,
+                          }
+                        : null,
+                },
+            });
+        } catch (error) {
+            send({ type: 'debug-response', id: request.id, error: errorMessage(error) });
+        }
+    }
+
+    /**
      * @param {Extract<import("../../js/core/messages.js").DrawingHostMessage, { type: "init" }>} data
      */
     function init(data) {
         mode = data.mode;
         live = data.live === true;
+        debug = data.debug === true;
         setLabels(data.labels);
         document.documentElement.lang = data.locale || 'en';
         applyStaticLabels();
-        drawing = initializeDrawing({ inspecting: mode === 'inspect', onNew: () => requestDocument('new') });
+        documentSource = data.documentSource ?? '';
+        drawing = initializeDrawing({
+            inspecting: mode === 'inspect',
+            onNew: () => requestDocument('new'),
+            onChange: scheduleDraft,
+        });
         drawing.setNativeDrawing(data.native);
         document.title = data.title;
         element('mode-title').textContent = data.title;
@@ -105,7 +226,7 @@ export function startDrawingEditor({ post: send, onMessage }) {
         element('open').onclick = () => requestDocument('open');
         const closeButton = element('close-drawing');
         closeButton.textContent = mode === 'inspect' ? L('Close') : L('Cancel');
-        closeButton.onclick = () => send({ type: 'cancel' });
+        closeButton.onclick = () => requestDocument('cancel');
         closeButton.hidden = false;
         if (mode === 'inspect') setInspectionMode();
         else {
@@ -116,7 +237,22 @@ export function startDrawingEditor({ post: send, onMessage }) {
         }
         if (data.live) element('save').hidden = true;
         loaded = mode === 'create' || data.live === true;
-        opening = !loaded;
+        operation = loaded ? undefined : 'open';
+        if (!live && mode !== 'inspect') {
+            const draft = getState();
+            if (draft?.version === 1 && draft.mode === 'drawing' && draft.source === documentSource) {
+                try {
+                    drawing.openJSON(draft.file);
+                    if (draft.dirty) drawing.markUnsaved();
+                    loaded = true;
+                    operation = undefined;
+                    restored = Boolean(data.documentSource);
+                    drawing.restoreViewState(draft);
+                } catch (error) {
+                    status(errorMessage(error), true);
+                }
+            }
+        }
         updateButtons();
     }
 
@@ -133,10 +269,18 @@ export function startDrawingEditor({ post: send, onMessage }) {
      * @param {Extract<import("../../js/core/messages.js").DrawingHostMessage, { type: "loaded" }>} data
      */
     function receiveDrawing(data) {
+        if (restored) {
+            restored = false;
+            return;
+        }
+        if (!drawing) return;
         try {
             if (typeof data.drawing === 'string') drawing.openDXF(data.drawing);
             else drawing.openJSON(data.document);
             loaded = true;
+            documentSource = data.documentSource ?? documentSource;
+            if (data.documentSource) send({ type: 'opened', documentSource });
+            persistDraft();
             updateButtons();
             const report = drawing.inspect();
             const retained = report.retained_entities?.join(', ');
@@ -209,6 +353,10 @@ export function startDrawingEditor({ post: send, onMessage }) {
             return;
         }
         if (!drawing) return;
+        if (data.type === 'debug-request') {
+            debugRequest(data);
+            return;
+        }
         switch (data.type) {
             case 'live-error':
                 status(data.message, true);
@@ -219,27 +367,25 @@ export function startDrawingEditor({ post: send, onMessage }) {
                 break;
             case 'new-approved':
                 drawing.newDrawing();
+                documentSource = '';
                 loaded = true;
+                persistDraft();
                 status('');
                 break;
             case 'open-finished':
-                opening = false;
-                updateButtons();
-                if (data.error) status(data.error, true);
-                break;
+            case 'cancel-finished':
             case 'save-finished':
-                saving = false;
-                updateButtons();
-                if (data.error) status(data.error, true);
-                break;
             case 'apply-finished':
-                applying = false;
+                if (data.type === 'open-finished') restored = false;
+                if (operation && data.type !== operation + '-finished') break;
+                operation = undefined;
                 updateButtons();
                 if (data.error) status(data.error, true);
                 break;
             case 'saved':
-                if (!saving) break;
+                if (operation !== 'save') break;
                 if (mode !== 'inspect') drawing.markSaved();
+                persistDraft();
                 status(template('Saved JSON to {0}', data.path));
                 break;
         }

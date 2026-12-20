@@ -44,9 +44,16 @@ export function createPreviewPainter({
         const mouse = pointer.mouse;
         if (session.mode === 'Leader' && session.points.length && (session.textDraft || mouse)) {
             try {
-                const end = session.points.length === 1 ? add(mouse, [measurements.mmToModel(20), 0]) : mouse;
                 const points =
-                    session.textDraft?.points ?? leaderPlacement(session.points[0], session.points[1] ?? mouse, end);
+                    session.textDraft?.points ??
+                    (mouse &&
+                        leaderPlacement(
+                            session.points[0],
+                            session.points[1] ?? mouse,
+                            session.points.length === 1 ? add(mouse, [measurements.mmToModel(20), 0]) : mouse,
+                        ));
+                if (!points) return;
+                /** @type {import('../types.js').LeaderShape} */
                 const leader = { ...measurements.leaderSizes(), kind: 'leader', points, text: 'A' };
                 if (session.textDraft)
                     Object.assign(leader, {
@@ -73,11 +80,15 @@ export function createPreviewPainter({
             return;
         }
         if (session.mode === 'Text' && session.points.length && (session.textDraft || mouse)) {
-            const { p, width, boxHeight } = session.textDraft ?? textArea(session.points[0], mouse);
+            const area = session.textDraft ?? (mouse && textArea(session.points[0], mouse));
+            if (!area) return;
+            const { p, width, boxHeight } = area;
+            if (!p) return;
             context.save();
             context.strokeStyle = '#8bc5dd';
             context.setLineDash([6, 4]);
-            context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
+            if (width !== undefined && boxHeight !== undefined)
+                context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
             context.restore();
             if (session.textDraft) {
                 const text = element('text-content').value;
@@ -136,7 +147,8 @@ export function createPreviewPainter({
                     context.strokeStyle = '#58b6df';
                     for (let index = 1; index < session.points.length; index += 1)
                         renderer.strokeLine(session.points[index - 1], session.points[index]);
-                    renderer.strokeLine(session.points.at(-1), mouse);
+                    const last = session.points.at(-1);
+                    if (last) renderer.strokeLine(last, mouse);
                 } else renderer.draw(inputs.construct([...session.points, mouse]), false, true);
             }
             if (
@@ -144,7 +156,8 @@ export function createPreviewPainter({
                 radialMode(session.mode) ||
                 (session.mode === 'Dimension' && session.picks.length)
             ) {
-                for (const pick of session.picks) renderer.draw(entities.segmentEntity(pick.segment), true, true);
+                for (const { segment } of session.picks)
+                    if (segment) renderer.draw(entities.segmentEntity(segment), true, true);
                 if (session.points.length === 3 || session.picks.length === (angularMode(session.mode) ? 2 : 1))
                     renderer.draw(placedDimension(session, inputs, mouse), false, true);
                 else if (session.points.length) {
@@ -177,10 +190,11 @@ export function createPreviewPainter({
                     renderer.strokeLine(session.points[0], mouse);
                 }
             }
-            if (session.picks.length) {
+            const segment = session.picks[0]?.segment;
+            if (segment) {
                 context.strokeStyle = '#ffd064';
                 context.lineWidth = 3;
-                renderer.draw(entities.segmentEntity(session.picks[0].segment), true, true);
+                renderer.draw(entities.segmentEntity(segment), true, true);
             }
         } catch {
             // Invalid intermediate input simply has no preview.
