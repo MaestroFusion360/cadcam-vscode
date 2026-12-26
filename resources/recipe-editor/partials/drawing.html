@@ -32,6 +32,12 @@ id="toolbox"
     <div class="toolTitle" data-i18n="Parameters">Parameters</div>
     <div class="field" id="coordinate-field" hidden><label for="coordinate" data-i18n="Coordinates">Coordinates</label>{{panelCoordinate}}</div>
     <div id="parameter-status" class="hint">{{panelFeedback}}</div>
+    <label id="infinite-field" hidden data-i18n-title="Construction line (XLINE)"><input id="infinite" type="checkbox" /> XLINE</label>
+    <div class="field" id="parallel-offset-field" hidden>
+        <label for="parallel-offset" data-length-label="Offset">Offset (mm)</label>
+        <input id="parallel-offset" type="number" min="0" step="any" placeholder="By point" data-i18n-placeholder="By point" />
+    </div>
+    <label id="parallel-both-field" hidden><input id="parallel-both" type="checkbox" /> <span data-i18n="Both sides">Both sides</span></label>
     <div class="field" id="value-field">
         <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" value="5" />
     </div>
@@ -108,6 +114,20 @@ id="toolbox"
             <option value="1" data-i18n="Left">Left</option>
             <option value="-1" data-i18n="Right">Right</option>
         </select>
+    </div>
+    <div class="field" id="offset-side-field">
+        <label for="offset-side" data-i18n="Offset side">Offset side</label>
+        <select id="offset-side">
+            <option value="left" data-i18n="Left">Left</option>
+            <option value="right" data-i18n="Right">Right</option>
+            <option value="both" data-i18n="Both">Both</option>
+            <option value="inside" data-i18n="Inside">Inside</option>
+            <option value="outside" data-i18n="Outside">Outside</option>
+        </select>
+    </div>
+    <div class="field" id="offset-right-field" hidden>
+        <label for="offset-right-distance" data-length-label="Right distance">Right distance (mm)</label>
+        <input id="offset-right-distance" type="number" min="0" step="any" value="3" />
     </div>
     <div class="field" id="offset-corner-field">
         <label for="offset-corner" data-i18n="Offset corners">Offset corners</label>

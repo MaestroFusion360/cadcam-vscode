@@ -15,6 +15,8 @@ const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line',
 // renderer between the document and the cursor overlay.
 /**
  * @param {object} deps
+ * @param {import('../types.js').EditingCommands} deps.editing
+ * @param {(point: import('../../types.js').Point2, onlySegments?: boolean) => import('../types.js').DrawingHit | null} deps.hit
  * @param {Renderer} deps.renderer
  * @param {Viewport} deps.viewport
  * @param {DrawingStore} deps.store
@@ -27,6 +29,8 @@ const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line',
  * @param {EntityGeometry} deps.entities
  */
 export function createPreviewPainter({
+    hit,
+    editing,
     renderer,
     viewport,
     store,
@@ -40,7 +44,12 @@ export function createPreviewPainter({
 }) {
     const { context, screen } = renderer;
 
+    // Moving along the same contour does not change its offset.
+    /** @type {{revision: DrawingStore['revision'], id: number, key: string, parts: ReturnType<typeof editing.offsetResult>['created']} | undefined} */
+    let offsetPreview;
+
     return function paintPreview() {
+        if (session.mode !== 'Offset') offsetPreview = undefined;
         const mouse = pointer.mouse;
         if (session.mode === 'Leader' && session.points.length && (session.textDraft || mouse)) {
             try {
@@ -91,12 +100,8 @@ export function createPreviewPainter({
             if (!area) return;
             const { p, width, boxHeight } = area;
             if (!p) return;
-            context.save();
-            context.strokeStyle = '#8bc5dd';
-            context.setLineDash([6, 4]);
             if (width !== undefined && boxHeight !== undefined)
                 context.strokeRect(...screen(p), width * viewport.zoom, boxHeight * viewport.zoom);
-            context.restore();
             if (session.textDraft) {
                 const text = element('text-content').value;
                 const height = measurements.lengthField('text-height');
@@ -124,6 +129,36 @@ export function createPreviewPainter({
         }
         if (!mouse) return;
         try {
+            if (editing.referenceCommands.has(session.mode) && session.picks.length) {
+                for (const candidate of editing.referenceCandidates(session.picks[0], mouse, pointer.rawMouse ?? mouse))
+                    renderer.draw(candidate, false, true);
+                return;
+            }
+            if (session.mode === 'Offset') {
+                if (!pointer.rawMouse || pointer.drag) return;
+                const found = hit(pointer.rawMouse, true);
+                if (!found?.segment || !store.editable(found.entity)) return;
+                const key = [
+                    element('offset-side').value,
+                    element('offset-corner').value,
+                    element('value').value,
+                    element('offset-right-distance').value,
+                    measurements.displayUnit,
+                ].join('|');
+                const { revision } = store;
+                const { id } = found.entity;
+                if (
+                    !offsetPreview ||
+                    offsetPreview.revision !== revision ||
+                    offsetPreview.id !== id ||
+                    offsetPreview.key !== key
+                ) {
+                    offsetPreview = { revision, id, key, parts: [] };
+                    offsetPreview.parts = editing.offsetResult(found).created;
+                }
+                for (const part of offsetPreview.parts) renderer.draw(part, false, true);
+                return;
+            }
             if (
                 TRANSFORM_COMMANDS.has(session.mode) &&
                 session.points.length &&
@@ -151,7 +186,6 @@ export function createPreviewPainter({
                     (session.mode === 'Spline' && session.points.length < 3) ||
                     (TRIPLE_POINT_COMMANDS.has(session.mode) && session.points.length < 2)
                 ) {
-                    context.strokeStyle = '#58b6df';
                     for (let index = 1; index < session.points.length; index += 1)
                         renderer.strokeLine(session.points[index - 1], session.points[index]);
                     const last = session.points.at(-1);
@@ -193,14 +227,11 @@ export function createPreviewPainter({
                         true,
                     );
                 else if (session.points.length === 1) {
-                    context.strokeStyle = '#58b6df';
                     renderer.strokeLine(session.points[0], mouse);
                 }
             }
             const segment = session.picks[0]?.segment;
             if (segment) {
-                context.strokeStyle = '#ffd064';
-                context.lineWidth = 3;
                 renderer.draw(entities.segmentEntity(segment), true, true);
             }
         } catch {

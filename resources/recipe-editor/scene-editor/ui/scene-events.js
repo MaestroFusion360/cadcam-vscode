@@ -2,7 +2,7 @@
 /** @import { BooleanPanel, Dialogs, JsonPanel, NativePreviewController, SceneActions, SceneCommands, SceneHistory, SceneState, SceneView, ThreeView } from '../types.js' */
 /** @import { Label } from '../../types.js' */
 /** @import { SceneBridge } from '../../js/core/messages.js' */
-import { element, inputField } from '../../js/core/dom.js';
+import { element, inputField, shortcutKey } from '../../js/core/dom.js';
 import { bindTabs } from './tabs.js';
 
 // Wires every scene-editor DOM control, including the shared keyboard map.
@@ -169,7 +169,7 @@ export function bindSceneEvents({
             ['Delete', 'Backspace'].includes(event.key)
         )
             return;
-        const key = event.key.toLowerCase();
+        const key = shortcutKey(event);
         if (event.ctrlKey || event.metaKey) {
             if (key === 'z') {
                 if (event.shiftKey) history.redo();

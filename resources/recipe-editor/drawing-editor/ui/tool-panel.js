@@ -1,6 +1,7 @@
 // @ts-check
 /** @import { Toolbar } from '../types.js' */
 import { element } from '../../js/core/dom.js';
+import { LINE_MODES } from '../commands/catalog.js';
 import { L } from '../i18n.js';
 
 const dimensionModes = [
@@ -13,6 +14,9 @@ const dimensionModes = [
     'Three-point dimension',
 ];
 const PARAMETER_MODES = {
+    'infinite-field': LINE_MODES,
+    'parallel-offset-field': ['Parallel line'],
+    'parallel-both-field': ['Parallel line'],
     'value-field': [
         'Rotate',
         'Scale',
@@ -37,6 +41,7 @@ const PARAMETER_MODES = {
     'center-y-field': ['Circular Array'],
     'measure-kind-field': ['Measure'],
     'arc-side-field': ['Arc 2 points + R'],
+    'offset-side-field': ['Offset'],
     'offset-corner-field': ['Offset'],
     'copy-field': ['Move', 'Rotate', 'Scale', 'Mirror', 'Offset'],
     'solid-field': ['Hatch'],
@@ -54,6 +59,18 @@ const PARAMETER_MODES = {
  * @param {Toolbar} deps.toolbar
  */
 export function createToolPanel({ toolbar }) {
+    function syncLength() {
+        if (!element('infinite-field').hidden && PARAMETER_MODES['value-field'].includes(activeMode))
+            element('value-field').hidden = element('infinite').checked;
+    }
+    let activeMode = '';
+    element('infinite').addEventListener('change', syncLength);
+    function syncOffsetSide() {
+        element('offset-right-field').hidden =
+            element('offset-side-field').hidden || element('offset-side').value !== 'both';
+    }
+    element('offset-side').addEventListener('change', syncOffsetSide);
+
     /** @param {string} mode */
     function sync(mode) {
         toolbar.setActiveMode(mode);
@@ -61,6 +78,9 @@ export function createToolPanel({ toolbar }) {
         if (indicator) indicator.textContent = L(mode);
         else element('coordinate-field').hidden = mode === 'Select';
         for (const [id, modes] of Object.entries(PARAMETER_MODES)) element(id).hidden = !modes.includes(mode);
+        activeMode = mode;
+        syncLength();
+        syncOffsetSide();
         element('count-label').textContent = L(
             mode === 'Rectangular Array' ? 'Columns' : mode === 'Regular polygon' ? 'Sides' : 'Count',
         );

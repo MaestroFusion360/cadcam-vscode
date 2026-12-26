@@ -11,7 +11,7 @@ import { isModelEntity, mergeDxfDrawing, readDxfDocument, tagValue } from '../do
 import { DEFAULT_LAYER } from '../document/document-store.js';
 
 const LAYER_COLORS = ['#e4e6eb', '#e65353', '#e6cc53', '#57d676', '#5ad5d5', '#557de6', '#cc64d5'];
-const SUPPORTED_KINDS = new Set(['point', 'text', 'ellipse', 'spline', 'dimension', 'hatch', 'leader']);
+const SUPPORTED_KINDS = new Set(['xline', 'point', 'text', 'ellipse', 'spline', 'dimension', 'hatch', 'leader']);
 const CONTOUR_KINDS = new Set(['line', 'arc', 'circle', 'polyline', 'rectangle']);
 
 /**
@@ -99,6 +99,15 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             if (!entity || !Number.isSafeInteger(entity.id) || entity.id < 1 || ids.has(entity.id))
                 throw Error(L('Invalid document'));
             ids.add(entity.id);
+            if (
+                entity.kind === 'xline' &&
+                (!point(entity.p) ||
+                    !point(entity.direction) ||
+                    Math.abs(Math.hypot(...entity.direction) - 1) > 1e-8 ||
+                    (entity.segmentLength !== undefined &&
+                        (!Number.isFinite(entity.segmentLength) || entity.segmentLength <= G.TOL)))
+            )
+                throw Error(L('Invalid document'));
             if (entity.kind === 'point' && !point(entity.p)) throw Error(L('Invalid document'));
             if (
                 entity.kind === 'ellipse' &&
@@ -163,7 +172,11 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
     }
 
     function fit() {
-        viewport.fit([...store.entities(), ...store.references()].filter(store.visible));
+        viewport.fit(
+            [...store.entities(), ...store.references()].filter(
+                (entity) => entity.kind !== 'xline' && store.visible(entity),
+            ),
+        );
     }
 
     /**

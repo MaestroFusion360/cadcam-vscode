@@ -265,8 +265,33 @@ export const Construction = (() => {
         fail(template('Unknown tool: {0}', mode));
     }
 
+    /**
+     * Keep the snapped position along the reference. A snap onto the reference
+     * itself must not switch the side of an explicitly dimensioned parallel.
+     * @param {InstanceType<typeof Geometry.Segment>} reference
+     * @param {Point2} point
+     * @param {Point2} raw
+     * @param {{offset?: number, both: boolean}} options
+     * @returns {Point2[]}
+     */
+    function parallel_origins(reference, point, raw, { offset, both }) {
+        if (offset === undefined && !both) return [point];
+        const { unit, sub, add, mul, dot } = Geometry;
+        const [dx, dy] = unit(sub(reference.end, reference.start));
+        /** @type {Point2} */
+        const normal = [-dy, dx];
+        const signed = dot(sub(point, reference.start), normal);
+        const distance = offset ?? Math.abs(signed);
+        if (distance <= TOL) fail('Offset distance must be positive');
+        const foot = sub(point, mul(normal, signed));
+        const delta = mul(normal, distance);
+        if (both) return [add(foot, delta), sub(foot, delta)];
+        return [dot(sub(raw, reference.start), normal) < 0 ? sub(foot, delta) : add(foot, delta)];
+    }
+
     return {
         ConstructionParameters,
+        parallel_origins,
         numeric_construction_points,
         resolve_numeric_point,
         numeric_construction_size,

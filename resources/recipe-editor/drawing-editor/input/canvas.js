@@ -149,7 +149,11 @@ export function bindCanvas({
                     const bounds = entities.bounds(entity);
                     const inside =
                         position[0] >= drag.start[0]
-                            ? bounds[0] >= box[0] && bounds[1] >= box[1] && bounds[2] <= box[2] && bounds[3] <= box[3]
+                            ? entity.kind !== 'xline' &&
+                              bounds[0] >= box[0] &&
+                              bounds[1] >= box[1] &&
+                              bounds[2] <= box[2] &&
+                              bounds[3] <= box[3]
                             : entities.rectIntersects(entity, box);
                     if (!inside) continue;
                     if (drag.subtract) store.selection.delete(entity.id);
@@ -159,6 +163,13 @@ export function bindCanvas({
             refresh();
             tell(commands.promptFor());
         }
+        render();
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+        if (session.mode !== 'Offset' || pointer.drag) return;
+        pointer.setRawMouse(null);
+        pointer.setMouse(null);
         render();
     });
 
@@ -177,7 +188,13 @@ export function bindCanvas({
         'wheel',
         (event) => {
             event.preventDefault();
-            viewport.zoomAt(viewport.canvasPoint(event), event.deltaY);
+            const position = viewport.canvasPoint(event);
+            viewport.zoomAt(position, event.deltaY);
+            if (session.mode === 'Offset') {
+                const raw = viewport.world(position);
+                pointer.setRawMouse(raw);
+                pointer.setMouse(snap.snap(raw));
+            }
             render();
         },
         { passive: false },

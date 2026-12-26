@@ -168,7 +168,9 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     const hit = (point, onlySegments = false) =>
         entities.hit(point, {
             entities: store.entities(),
-            visible: store.visible,
+            visible: (entity) =>
+                store.visible(entity) &&
+                (!onlySegments || entity.kind !== 'xline' || editing.referenceCommands.has(session.mode)),
             zoom: viewport.zoom,
             onlySegments,
         });
@@ -201,6 +203,8 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     });
     renderer.setPreviewPainter(
         createPreviewPainter({
+            hit,
+            editing,
             renderer,
             viewport,
             store,

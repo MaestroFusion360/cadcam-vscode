@@ -136,24 +136,7 @@ export const Snapping = (() => {
      * @returns {Coordinates[]}
      */
     function circle_circle_intersections(first, second) {
-        const dx = second.center[0] - first.center[0],
-            dy = second.center[1] - first.center[1],
-            d = hypot(dx, dy),
-            r = first.radius,
-            s = second.radius;
-        if (d <= EPS || d > r + s + EPS || d < abs(r - s) - EPS) return [];
-        const along = (r * r - s * s + d * d) / (2 * d),
-            h = sqrt(max(0, r * r - along * along)),
-            ux = dx / d,
-            uy = dy / d,
-            b = [first.center[0] + along * ux, first.center[1] + along * uy];
-        const points =
-            h <= EPS
-                ? [b]
-                : [
-                      [b[0] - uy * h, b[1] + ux * h],
-                      [b[0] + uy * h, b[1] - ux * h],
-                  ];
+        const points = Geometry.circle_circle_intersections(first.center, first.radius, second.center, second.radius);
         return points.filter((p) => [first, second].every((s) => !(s instanceof CircularArc) || s.contains(p)));
     }
     /**

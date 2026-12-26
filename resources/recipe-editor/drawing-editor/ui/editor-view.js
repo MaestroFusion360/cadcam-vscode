@@ -164,6 +164,60 @@ export function createEditorView({
     /** @param {() => void} change */
     const commit = (change) => store.change(change);
 
+    /** @param {HTMLElement} panel @param {import('../types.js').DrawingEntity} entity @param {boolean} disabled */
+    function addLineType(panel, entity, disabled) {
+        const label = document.createElement('label');
+        label.title = L('Construction line (XLINE)');
+        const infinite = document.createElement('input');
+        infinite.id = 'property-infinite';
+        infinite.type = 'checkbox';
+        infinite.checked = entity.kind === 'xline';
+        infinite.disabled = disabled;
+        label.append(infinite, ' XLINE');
+        panel.append(label);
+
+        // A native DXF XLINE has no finite extent. Ask for a length only
+        // when there is no previous segment to restore.
+        const lengthField = document.createElement('label');
+        lengthField.className = 'property-layer';
+        lengthField.hidden = true;
+        lengthField.textContent = L('Length') + ' (' + measurements.displayUnit + ')';
+        const length = document.createElement('input');
+        length.type = 'number';
+        length.id = 'property-segment-length';
+        length.step = 'any';
+        length.min = '0';
+        lengthField.append(length);
+        panel.append(lengthField);
+
+        function convert() {
+            if (disabled || !store.editable(entity)) return;
+            const index = store.entities().indexOf(entity);
+            if (index < 0) return;
+            lengthField.hidden = true;
+            if (infinite.checked === (entity.kind === 'xline')) return;
+            const { id, layer } = entity;
+            try {
+                const shape = entities.convertLine(entity, Number(length.value) / measurements.factor());
+                store.change(() => {
+                    store.entities()[index] = { ...shape, id, layer, attributeSourceId: entity.attributeSourceId };
+                });
+            } catch (error) {
+                infinite.checked = entity.kind === 'xline';
+                tell(errorMessage(error), true);
+            }
+        }
+        infinite.onchange = () => {
+            if (!infinite.checked && entity.kind === 'xline' && entity.segmentLength === undefined) {
+                lengthField.hidden = false;
+                length.focus();
+                return;
+            }
+            convert();
+        };
+        length.onchange = convert;
+    }
+
     function renderProperties() {
         const panel = element('properties');
         panel.replaceChildren();
@@ -200,6 +254,11 @@ export function createEditorView({
         };
         layerField.append(layers);
         panel.append(layerField);
+        if (
+            entity.kind === 'xline' ||
+            (entity.kind === 'line' && !entity.closed && entity.vertices.length === 2 && !entity.vertices[0][2])
+        )
+            addLineType(panel, entity, disabled);
         if (entity.vertices) {
             const originalVertices = entity.vertices;
             const shape = entities.contour(entity);
@@ -264,17 +323,18 @@ export function createEditorView({
                 panel.append(row);
             });
         }
-        if (entity.kind === 'text' && entity.p) {
+        if (entity.kind === 'text' || entity.kind === 'xline') {
+            const prefix = entity.kind + '-position-';
             const row = document.createElement('div');
             row.className = 'dimension-property-grid';
             entity.p.forEach((value, axis) => {
                 const label = document.createElement('label');
                 label.textContent = (axis ? 'Y' : 'X') + ' (' + measurements.displayUnit + ')';
                 const input = document.createElement('input');
-                input.id = label.htmlFor = 'text-position-' + axis;
+                input.id = label.htmlFor = prefix + axis;
                 input.type = 'number';
                 input.step = 'any';
-                input.disabled = disabled;
+                input.disabled = disabled || entity.kind === 'xline';
                 input.value = measurements.lengthText(value);
                 input.onchange = () => {
                     if (!input.value.trim() || !Number.isFinite(Number(input.value))) {
@@ -289,14 +349,20 @@ export function createEditorView({
             angle.type = 'number';
             angle.step = 'any';
             angle.disabled = disabled;
-            angle.value = formatNumber(G.degrees(entity.angle ?? 0));
+            const radians =
+                entity.kind === 'xline' ? Math.atan2(entity.direction[1], entity.direction[0]) : (entity.angle ?? 0);
+            angle.value = formatNumber(G.degrees(radians));
             angle.onchange = () => {
-                if (Number.isFinite(angle.valueAsNumber))
-                    store.change(() => (entity.angle = G.radians(angle.valueAsNumber)));
+                if (!Number.isFinite(angle.valueAsNumber)) return;
+                const next = G.radians(angle.valueAsNumber);
+                store.change(() => {
+                    if (entity.kind === 'xline') entity.direction = [Math.cos(next), Math.sin(next)];
+                    else entity.angle = next;
+                });
             };
             const caption = document.createElement('label');
             caption.textContent = L('Rotation (\u00b0)');
-            caption.htmlFor = angle.id = 'text-position-angle';
+            caption.htmlFor = angle.id = prefix + 'angle';
             row.append(caption, angle);
             panel.append(row);
         }

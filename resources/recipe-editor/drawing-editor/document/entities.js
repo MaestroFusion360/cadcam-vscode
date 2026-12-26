@@ -233,7 +233,7 @@ export function createEntityGeometry({ measureLine }) {
         if (entity.kind === 'reference') return entity.paths;
         if (entity.kind === 'spline') return [splinePoints(entity.points)];
         if (entity.vertices || entity.kind === 'ellipse') return [curvePoints(entity)];
-        if (entity.kind === 'point') return [[entity.p]];
+        if (entity.kind === 'point' || entity.kind === 'xline') return [[entity.p]];
         if (entity.kind === 'text') return [textBox(entity)];
         if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
@@ -332,6 +332,20 @@ export function createEntityGeometry({ measureLine }) {
         let distance = 9 / zoom;
         for (const entity of entities.slice().reverse()) {
             if (!visible(entity)) continue;
+            if (entity.kind === 'xline') {
+                const nearest = add(entity.p, mul(entity.direction, G.dot(sub(point, entity.p), entity.direction)));
+                const candidate = dist(nearest, point);
+                if (candidate < distance) {
+                    distance = candidate;
+                    best = {
+                        entity,
+                        point: nearest,
+                        index: 0,
+                        segment: new G.Segment(entity.p, add(entity.p, entity.direction)),
+                    };
+                }
+                continue;
+            }
             let shapeSegments = segments(entity);
             if (!shapeSegments.length && !onlySegments) {
                 shapeSegments = outlines(entity)
@@ -374,6 +388,14 @@ export function createEntityGeometry({ measureLine }) {
      * @param {import("../../types.js").Bounds2} box
      */
     function rectIntersects(entity, box) {
+        if (entity.kind === 'xline') {
+            const center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+            const [dx, dy] = entity.direction;
+            return (
+                Math.abs(G.cross(entity.direction, sub(center, entity.p))) * 2 <=
+                Math.abs(dy) * (box[2] - box[0]) + Math.abs(dx) * (box[3] - box[1])
+            );
+        }
         const extent = bounds(entity);
         if (extent[2] < box[0] || extent[0] > box[2] || extent[3] < box[1] || extent[1] > box[3]) return false;
         /** @param {readonly number[]} point */
@@ -426,6 +448,10 @@ export function createEntityGeometry({ measureLine }) {
         result.points?.forEach((point, index, points) => {
             points[index] = map(point);
         });
+        if (result.kind === 'xline') {
+            result.direction = G.unit(sub(map(add(result.p, result.direction)), map(result.p)));
+            if (result.segmentLength !== undefined) result.segmentLength *= Math.abs(scale);
+        }
         if (result.p) result.p = map(result.p);
         if (result.a) result.a = map(result.a);
         if (result.b) result.b = map(result.b);
@@ -461,7 +487,29 @@ export function createEntityGeometry({ measureLine }) {
         return result;
     }
 
+    /**
+     * @param {Shape} entity
+     * @param {number} length
+     * @returns {Shape}
+     */
+    function convertLine(entity, length) {
+        if (entity.kind === 'line') {
+            const [start, end] = entity.vertices;
+            return {
+                kind: 'xline',
+                p: [start[0], start[1]],
+                direction: G.unit(sub(end, start)),
+                segmentLength: dist(start, end),
+            };
+        }
+        if (entity.kind !== 'xline') throw Error(L('Select a straight segment'));
+        const size = entity.segmentLength ?? length;
+        if (!Number.isFinite(size) || size <= G.TOL) throw Error(L('Use a positive finite line length'));
+        return segmentEntity(new G.Segment(entity.p, add(entity.p, mul(entity.direction, size))));
+    }
+
     return {
+        convertLine,
         bounds,
         contour,
         contourEntity,

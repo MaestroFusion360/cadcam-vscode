@@ -148,6 +148,12 @@ export function bindEditorControls({
         render();
     };
     for (const id of [
+        'infinite',
+        'parallel-offset',
+        'parallel-both',
+        'offset-side',
+        'offset-corner',
+        'offset-right-distance',
         'count',
         'rows',
         'spacing-x',

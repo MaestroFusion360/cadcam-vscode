@@ -51,6 +51,7 @@ export interface DimensionStyle {
 }
 
 interface ShapeBase {
+    attributeSourceId?: number;
     angle?: number;
 }
 interface Lettering extends ShapeBase {
@@ -115,6 +116,7 @@ export type Shape = Exclusive<
     | DimensionShape
     | HatchShape
     | (ShapeBase & { kind: 'point'; p: Point2 })
+    | (ShapeBase & { kind: 'xline'; p: Point2; direction: Point2; segmentLength?: number })
     | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
     | (ShapeBase & { kind: 'spline'; points: [Point2, Point2, Point2, Point2, ...Point2[]] })
 >;

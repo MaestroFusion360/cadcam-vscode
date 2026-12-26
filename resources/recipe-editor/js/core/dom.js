@@ -1,4 +1,15 @@
 // @ts-check
+/** Keep Latin shortcuts layout-aware and recognize Undo/Redo on non-Latin layouts.
+ * @param {KeyboardEvent} event
+ */
+export function shortcutKey(event) {
+    const key = event.key.toLowerCase();
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || /^[a-z]$/.test(key)) return key;
+    if (event.code === 'KeyZ') return 'z';
+    if (event.code === 'KeyY') return 'y';
+    return key;
+}
+
 // Specialized IDs declared in the editor HTML templates and host action markup.
 /**
  * @typedef {object} EditorElements
@@ -34,6 +45,9 @@
  * @property {HTMLButtonElement} confirm-cancel
  * @property {HTMLButtonElement} confirm-ok
  * @property {HTMLInputElement} coordinate
+ * @property {HTMLInputElement} infinite
+ * @property {HTMLInputElement} parallel-offset
+ * @property {HTMLInputElement} parallel-both
  * @property {HTMLInputElement} copy
  * @property {HTMLButtonElement} copy-json
  * @property {HTMLInputElement} count
@@ -54,6 +68,8 @@
  * @property {HTMLInputElement} leader-length
  * @property {HTMLInputElement} leader-width
  * @property {HTMLSelectElement} measure-kind
+ * @property {HTMLSelectElement} offset-side
+ * @property {HTMLInputElement} offset-right-distance
  * @property {HTMLSelectElement} offset-corner
  * @property {HTMLSelectElement} operation-kind
  * @property {HTMLInputElement} rotate-items

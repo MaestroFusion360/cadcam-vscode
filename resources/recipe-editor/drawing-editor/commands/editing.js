@@ -1,4 +1,5 @@
 // @ts-check
+import { uniformWidth } from '../document/dxf-document.js';
 import { closedLoops } from '../document/closed-loops.js';
 /** @import { CommandInputs, CommandSession, DrawingEntity, DrawingHit, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
@@ -11,7 +12,7 @@ import { Construction } from '../geometry/construction.js';
 import { formatNumber } from '../document/units.js';
 import { L, template } from '../i18n.js';
 
-const { sub, cross, dist, degrees, radians } = G;
+const { sub, dist, degrees, radians } = G;
 
 const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Tangent line']);
 
@@ -28,7 +29,7 @@ const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Ta
  * @param {(text?: string) => void} deps.finish
  */
 export function createEditingCommands({ store, session, inputs, measurements, entities, getActiveLayer, finish }) {
-    const { contour, contourEntity, makeCircle, nearestSegment, segmentEntity, segments } = entities;
+    const { contour, contourEntity, nearestSegment, segmentEntity, segments } = entities;
 
     function join() {
         const selection = store.selectedEntities();
@@ -187,41 +188,54 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         throw Error(L('This object has no supported measurement'));
     }
 
-    /** @param {DrawingHit} hit @param {Point2} point */
-    function offset(hit, point) {
+    /** @param {DrawingHit} hit */
+    function offsetResult(hit) {
         if (!hit.segment) throw Error(L('Select a curve segment'));
         const shape = contour(hit.entity);
-        const tangent = G.segment_tangent(hit.segment);
-        const side = cross(tangent, sub(point, hit.point)) >= 0 ? 'left' : 'right';
-        const distance = G.signed_distance(shape, inputs.value(), side);
-        const circle = G.circle_geometry(shape);
-        let created;
-        if (circle) {
-            const radius = circle[1] - distance * (shape.orientation === 'ccw' ? 1 : -1);
-            if (radius <= 1e-6) throw Error(L('Offset radius collapses'));
-            created = makeCircle(circle[0], radius);
-        } else {
-            for (const segment of shape.segments())
-                if (
-                    Math.abs(segment.bulge) > 1e-12 &&
-                    G.arc_from_bulge(segment.start, segment.end, segment.bulge).radius <=
-                        Math.sign(segment.bulge) * distance
-                )
-                    throw Error(L('Offset collapses an arc'));
-            const offsetShape = G.raw_cut_offset(shape, distance, element('offset-corner').value);
-            if (shape.closed && offsetShape.orientation !== shape.orientation)
-                throw Error(L('Offset collapses the contour'));
-            created = contourEntity(offsetShape);
-        }
-        store.change(() => {
-            if (!inputs.copyOriginal()) store.remove([hit.entity.id]);
-            store.put(created, hit.entity.layer);
+        const sourceId = hit.entity.attributeSourceId ?? hit.entity.id;
+        const original = store.imported?.source.entities.find((record) => record.id === sourceId);
+        const width = original?.type === 'LWPOLYLINE' ? uniformWidth(original.tags) : 0;
+        const side = element('offset-side').value;
+        const directions = side === 'both' ? ['left', 'right'] : [side];
+        const circle = !width && G.circle_geometry(shape);
+        let usedRoundFallback = false;
+        const created = directions.flatMap((direction) => {
+            const amount =
+                side === 'both' && direction === 'right'
+                    ? measurements.lengthField('offset-right-distance')
+                    : inputs.value();
+            const distance = G.signed_distance(shape, amount, direction);
+            if (circle) {
+                const radius = circle[1] - distance * (shape.orientation === 'ccw' ? 1 : -1);
+                if (radius <= 1e-6) throw Error(L('Offset radius collapses'));
+                return [contourEntity(G.circle_contour(circle[0], radius).oriented(shape.orientation), 'circle')];
+            }
+            const result = G.offset_contour_result(shape, distance, element('offset-corner').value);
+            usedRoundFallback ||= result.usedRoundFallback;
+            return result.contours.map((part) =>
+                !width && !part.closed && part.segment_count === 1
+                    ? segmentEntity([...part.segments()][0])
+                    : contourEntity(part),
+            );
         });
-        finish(L('Offset created'));
+        return {
+            created: original ? created.map((item) => ({ ...item, attributeSourceId: sourceId })) : created,
+            usedRoundFallback,
+        };
     }
 
-    /** @param {DrawingHit} hit @param {Point2} point */
-    function referenceLine(hit, point) {
+    /** @param {DrawingHit} hit */
+    function offset(hit) {
+        const { created, usedRoundFallback } = offsetResult(hit);
+        store.change(() => {
+            if (!inputs.copyOriginal()) store.remove([hit.entity.id]);
+            created.forEach((entity) => store.put(entity, hit.entity.layer));
+        });
+        finish(L(usedRoundFallback ? 'Offset created using Round because Cut was not possible' : 'Offset created'));
+    }
+
+    /** @param {DrawingHit} hit @param {Point2} point @param {Point2} raw */
+    function referenceCandidates(hit, point, raw) {
         if (!hit.segment) throw Error(L('Select a straight segment'));
         if (session.mode === 'Tangent line' && Math.abs(hit.segment.bulge) < 1e-12)
             throw Error(L('Select a circle or circular arc'));
@@ -231,14 +245,30 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             Math.abs(hit.segment.bulge) > 1e-12
                 ? G.arc_from_bulge(hit.segment.start, hit.segment.end, hit.segment.bulge)
                 : undefined;
-        const points = Construction.reference_line_points(session.mode, point, inputs.value(), {
+        const options = {
             direction: sub(hit.segment.end, hit.segment.start),
             center: arc?.center,
             radius: arc?.radius,
+        };
+        const starts =
+            session.mode === 'Parallel line'
+                ? Construction.parallel_origins(hit.segment, point, raw, inputs.parallelOptions())
+                : [point];
+        const length = inputs.infinite() ? 1 : inputs.value();
+        return starts.map((start) => {
+            const points = Construction.reference_line_points(session.mode, start, length, options);
+            return inputs.line(...points);
         });
-        if (!points) throw Error(L('Invalid reference'));
-        store.change(() => store.put(segmentEntity(new G.Segment(points[0], points[1])), getActiveLayer()));
-        finish(L('Line created'));
+    }
+
+    /** @param {DrawingHit} hit @param {Point2} point @param {Point2} raw */
+    function referenceLine(hit, point, raw) {
+        const lines = referenceCandidates(hit, point, raw);
+        const layer = getActiveLayer();
+        store.change(() => {
+            for (const line of lines) store.put(line, layer);
+        });
+        finish(L(lines.length === 2 ? 'Parallel lines created' : 'Line created'));
     }
 
     /** @param {DrawingHit} hit @param {Point2} point */
@@ -308,7 +338,9 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         join,
         measure,
         offset,
+        offsetResult,
         referenceCommands: REFERENCE_LINE_MODES,
+        referenceCandidates,
         referenceLine,
     };
 }

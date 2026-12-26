@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 72.249 72.249" role="img" aria-label="Вертикальный размер">
+    <title>Вертикальный размер</title>
+    <g fill="none" stroke="#3b82f6" stroke-width="3" stroke-linecap="square">
+        <path d="M34.5 12.25 H58.5 M34.5 60 H58.5 M46.5 13.8 V58.4"/>
+    </g>
+    <path fill="#3b82f6" d="M46.5 13.8 L40.6 24.2 H52.4 Z M46.5 58.4 L40.6 48 H52.4 Z"/>
+    <text x="22" y="45" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="25.5" fill="#dddddd">A</text>
+</svg>

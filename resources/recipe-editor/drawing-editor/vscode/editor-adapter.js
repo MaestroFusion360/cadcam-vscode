@@ -4,7 +4,7 @@ import { errorMessage } from '../../js/core/errors.js';
 import { initializeDrawing } from '../app.js';
 import { createRequestWatchdog } from '../../js/core/request-watchdog.js';
 
-import { element, setStatus } from '../../js/core/dom.js';
+import { element, setStatus, shortcutKey } from '../../js/core/dom.js';
 import { applyStaticLabels, L, setLabels, template } from '../i18n.js';
 import { performDebugAction } from '../../js/core/test-probe.js';
 
@@ -360,7 +360,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
                 event.stopImmediatePropagation();
                 return;
             }
-            const key = event.key.toLowerCase();
+            const key = shortcutKey(event);
             const modified = event.ctrlKey || event.metaKey;
             if ((element('text-dialog').open || element('tolerance-dialog').open) && modified && key === 's') {
                 event.preventDefault();

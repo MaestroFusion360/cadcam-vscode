@@ -94,7 +94,9 @@ export function createNativeDrawingView(host, onReady) {
             // width factor and group-51 oblique angle, matching the text dialog
             // and MiniCAD; the native layer only draws the surrounding geometry.
             // Use the editable overlay for MiniCAD's selection colors and line widths.
-            if (entity.kind === 'text' || selected.has(entity.id)) continue;
+            // Points use a fixed screen radius even when zooming imported drawings.
+            if (entity.kind === 'text' || entity.kind === 'point' || entity.kind === 'xline' || selected.has(entity.id))
+                continue;
             const handle = handles.get(entity.id);
             if (
                 !handle ||

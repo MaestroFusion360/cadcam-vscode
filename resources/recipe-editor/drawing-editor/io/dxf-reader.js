@@ -64,7 +64,10 @@ export function createDxfReader({ entities }) {
         /** @type {import("../types.js").Shape | undefined} */
         let entity;
         if (type === 'LINE') entity = segmentEntity(new G.Segment(point(10), point(11)));
-        else if (type === 'DIMENSION') entity = linearDimensionFromDxf(tags, get);
+        else if (type === 'XLINE') {
+            if (![...point(10), ...point(11)].every(Number.isFinite) || magnitude(point(11)) <= G.TOL) return;
+            entity = { kind: 'xline', p: point(10), direction: G.unit(point(11)) };
+        } else if (type === 'DIMENSION') entity = linearDimensionFromDxf(tags, get);
         else if (type === 'INSERT') {
             const data = annotationData(tags);
             const native = data?.parameters;

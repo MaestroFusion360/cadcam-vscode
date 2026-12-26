@@ -15,6 +15,8 @@ import {
 } from '../document/units.js';
 
 const LENGTH_FIELD_IDS = /** @type {const} */ ([
+    'offset-right-distance',
+    'parallel-offset',
     'gridStep',
     'spacing-x',
     'spacing-y',

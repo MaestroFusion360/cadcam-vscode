@@ -1,4 +1,3 @@
-import { L } from '../i18n.js';
 import { drawInscription, strokeRun } from './fonts.js';
 // @ts-check
 /** @import { DrawingDrag, DrawingStore, EntityGeometry, NativeView, RenderInput, Shape, SnapTarget, Viewport } from '../types.js' */
@@ -41,6 +40,7 @@ import { leaderDrawing } from '../document/leader-shape.js';
 import { rotate } from '../../js/core/math.js';
 
 const { add, mul, mod, TAU } = G;
+const PREVIEW_COLOR = '#3b82f6';
 
 // MiniCAD app/ui/theme.py and app/ui/rendering/selection.py.
 const textSelection = '#00ff66';
@@ -224,11 +224,19 @@ export function createRenderer({
         const layerColor = entity.layer ? store.document.layers[entity.layer]?.color : undefined;
         const normal = !layerColor || layerColor === '#e4e6eb' ? '#ffffff' : layerColor;
         const selected = entity.kind === 'text' ? textSelection : selection;
-        context.strokeStyle = ghost ? '#8bc5dd' : highlight ? selected : normal;
+        context.strokeStyle = ghost ? PREVIEW_COLOR : highlight ? selected : normal;
         context.fillStyle = context.strokeStyle;
-        context.lineWidth = highlight && entity.kind !== 'text' ? 2.65 : 1.15;
-        if (ghost) context.setLineDash([6, 4]);
-        if (entity.vertices) {
+        context.lineWidth = ghost ? 1 : highlight && entity.kind !== 'text' ? 2.65 : 1.15;
+        if (entity.kind === 'xline') {
+            if (!highlight && !ghost) context.strokeStyle = '#ff80c0';
+            const center = viewport.world([viewport.width / 2, viewport.height / 2]);
+            const along = G.dot(G.sub(center, entity.p), entity.direction);
+            const radius = Math.hypot(viewport.width, viewport.height) / (2 * viewport.zoom);
+            strokeLine(
+                add(entity.p, mul(entity.direction, along - radius)),
+                add(entity.p, mul(entity.direction, along + radius)),
+            );
+        } else if (entity.vertices) {
             context.beginPath();
             path(entity);
             context.stroke();
@@ -242,10 +250,8 @@ export function createRenderer({
         } else if (entity.kind === 'point') {
             const [x, y] = screen(entity.p);
             context.beginPath();
-            context.moveTo(x - 4, y);
-            context.lineTo(x + 4, y);
-            context.moveTo(x, y - 4);
-            context.lineTo(x, y + 4);
+            context.arc(x, y, 3, 0, TAU);
+            context.fill();
             context.stroke();
         } else if (entity.kind === 'text') textDraw(entity);
         else if (entity.kind === 'dimension') {
@@ -429,6 +435,14 @@ export function createRenderer({
     function drawCursor(mouse, snapPoint) {
         if (!mouse) return;
         const [x, y] = screen(mouse);
+        if (snapPoint) {
+            context.strokeStyle = PREVIEW_COLOR;
+            context.lineWidth = 1;
+            context.beginPath();
+            context.arc(x, y, 5, 0, TAU);
+            context.stroke();
+            return;
+        }
         context.strokeStyle = '#7d8897';
         context.lineWidth = 1;
         context.beginPath();
@@ -437,13 +451,6 @@ export function createRenderer({
         context.moveTo(x, y - 12);
         context.lineTo(x, y + 12);
         context.stroke();
-        if (snapPoint) {
-            context.strokeStyle = '#ffce55';
-            context.strokeRect(x - 5, y - 5, 10, 10);
-            context.font = '11px Arial';
-            context.fillStyle = '#ffce55';
-            context.fillText(L(snapPoint.kind), x + 10, y - 9);
-        }
     }
 
     /**
@@ -473,7 +480,14 @@ export function createRenderer({
         for (const entity of store.entities())
             if (store.visible(entity) && !drawn?.has(entity.id)) draw(entity, store.selection.has(entity.id));
         drawAxes();
-        previewPainter?.(renderer);
+        if (previewPainter) {
+            context.save();
+            context.strokeStyle = PREVIEW_COLOR;
+            context.lineWidth = 1;
+            context.setLineDash([4, 2]);
+            previewPainter(renderer);
+            context.restore();
+        }
         drawWindow(drag);
         drawCursor(mouse, snapPoint);
     }

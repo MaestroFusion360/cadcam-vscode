@@ -24,6 +24,7 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 
 /** @type {Record<string, string>} */
 const acdbClasses = {
+    XLINE: 'AcDbXline',
     LINE: 'AcDbLine',
     CIRCLE: 'AcDbCircle',
     ARC: 'AcDbCircle',
@@ -115,7 +116,9 @@ export function createDxfWriter({ store, entities }) {
                 [5, (handle++).toString(16).toUpperCase()],
             ];
             if (owner) tags.push([330, owner]);
-            tags.push([100, 'AcDbEntity'], [8, layer], [100, required(acdbClasses[type])]);
+            tags.push([100, 'AcDbEntity'], [8, layer]);
+            if (type === 'XLINE') tags.push([420, 0xff80c0], [370, 13]);
+            tags.push([100, required(acdbClasses[type])]);
             pairs(...tags);
         };
 
@@ -126,7 +129,11 @@ export function createDxfWriter({ store, entities }) {
          */
         function emit(entity, layer = entity.layer || '0', owner) {
             const kind = entity.kind;
-            if (entity.kind === 'line' && entity.vertices.length === 2) {
+            if (entity.kind === 'xline') {
+                start('XLINE', layer, owner);
+                xy(10, entity.p);
+                xy(11, entity.direction);
+            } else if (entity.kind === 'line' && entity.vertices.length === 2) {
                 start('LINE', layer, owner);
                 xy(10, required(entity.vertices[0]));
                 xy(11, required(entity.vertices[1]));

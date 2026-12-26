@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 72.249 72.249" role="img" aria-label="Дуга по двум точкам и радиусу">
+    <title>Дуга по двум точкам и радиусу</title>
+    <path d="M9 46 A27 27 0 0 1 63 46 M36 46 L17 27" fill="none" stroke="#3b82f6" stroke-width="3"/>
+    <path d="M17 27 L28 30 L20 38 Z" fill="#3b82f6"/>
+    <g fill="#dddddd">
+        <circle cx="9" cy="46" r="5"/>
+        <circle cx="63" cy="46" r="5"/>
+        <text x="35" y="62" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="25.5">R</text>
+    </g>
+</svg>

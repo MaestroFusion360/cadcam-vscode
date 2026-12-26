@@ -94,7 +94,7 @@ export function createCommandController({
             return L('Click the portion to remove; all other visible curves act as cutters.');
         if (session.mode === 'Fillet' || session.mode === 'Chamfer')
             return L(session.picks.length ? 'Pick the second kept segment.' : 'Pick the first kept segment.');
-        if (session.mode === 'Offset') return L('Pick a curve, then the offset side. Set distance in Value.');
+        if (session.mode === 'Offset') return L('Set the distance and side, then pick a curve.');
         if (session.mode === 'Hatch') return L('Click inside a closed boundary. Set spacing and angle.');
         if (session.mode === 'Text')
             return L(
@@ -112,6 +112,8 @@ export function createCommandController({
         if (session.mode === 'Rectangular Array')
             return L('Set the spacing or pick two points, then finish the array.');
         if (session.mode === 'Break element') return L('Pick a segment at the break point.');
+        if (session.mode === 'Parallel line' && session.picks.length)
+            return L('Pick the start point. A fixed offset uses the side you pick.');
         if (
             session.mode === 'Parallel line' ||
             session.mode === 'Perpendicular line' ||
@@ -185,6 +187,11 @@ export function createCommandController({
                 } catch {
                     /* Keep the last valid style. */
                 }
+            }
+            element('infinite').checked = false;
+            if (nextMode === 'Parallel line') {
+                element('parallel-offset').value = '';
+                element('parallel-both').checked = false;
             }
             session.mode = nextMode;
             session.resetPoints();
@@ -287,16 +294,16 @@ export function createCommandController({
                     session.setPicks([]);
                     throw Error(L('Pick an editable curve'));
                 }
-                if (session.mode === 'Offset' && session.picks.length) {
-                    editing.offset(session.picks[0], raw);
-                    return;
-                }
                 if (editing.referenceCommands.has(session.mode) && session.picks.length) {
-                    editing.referenceLine(session.picks[0], point);
+                    editing.referenceLine(session.picks[0], point, raw);
                     return;
                 }
                 const found = hit(raw, true);
                 if (!found || !store.editable(found.entity)) throw Error(L('Pick an editable curve'));
+                if (session.mode === 'Offset') {
+                    editing.offset(found);
+                    return;
+                }
                 if (editing.applyCurveCommand(found, point)) return;
                 tell(promptFor());
                 render();

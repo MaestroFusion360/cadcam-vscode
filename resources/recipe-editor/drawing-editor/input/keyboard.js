@@ -1,6 +1,6 @@
 // @ts-check
 /** @import { CommandSession, DrawingCommands, DrawingStore } from '../types.js' */
-import { element } from '../../js/core/dom.js';
+import { element, shortcutKey } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
 
 const SHORTCUTS = new Map(
@@ -49,7 +49,7 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
         )
             return;
         if (event.ctrlKey || event.metaKey) {
-            const key = event.key.toLowerCase();
+            const key = shortcutKey(event);
             if (['z', 'y', 'a', 'o', 'c', 'v'].includes(key)) event.preventDefault();
             if (key === 'z') store.travel(!event.shiftKey);
             if (key === 'y') store.travel(false);

@@ -83,7 +83,7 @@ const context = {
     lineTo: (...args) => calls.push(['lineTo', ...args]),
     arc: (...args) => calls.push(['arc', ...args]),
     closePath: () => calls.push(['closePath']),
-    stroke: () => calls.push(['stroke']),
+    stroke: () => calls.push(['stroke', context.strokeStyle, context.lineWidth]),
     fill: (...args) => calls.push(['fill', ...args]),
     fillRect: (...args) => calls.push(['fillRect', ...args]),
     strokeRect: (...args) => calls.push(['strokeRect', ...args]),
@@ -101,6 +101,24 @@ const context = {
 };
 
 const resizeCallbacks = [];
+
+test('drawing tools have distinct SVG icons and Russian labels', async () => {
+    const { readFile } = require('node:fs/promises');
+    const path = require('node:path');
+    const { TOOL_GROUPS } = await import('../resources/recipe-editor/drawing-editor/commands/catalog.js');
+    const ru = require('../l10n/bundle.l10n.ru.json');
+    const icons = new Map();
+    for (const [group, commands] of TOOL_GROUPS) {
+        assert.ok(ru[group], group);
+        for (const [command, icon] of commands) {
+            assert.ok(ru[command], command);
+            assert.ok(!icons.has(icon), `${command} shares ${icon} with ${icons.get(icon)}`);
+            icons.set(icon, command);
+            const file = path.join(__dirname, '../resources/recipe-editor/icons', icon + '.svg');
+            assert.match(await readFile(file, 'utf8'), /<svg[\s>]/, command);
+        }
+    }
+});
 
 test('drawing renderer draws geometry, grid, text, selection and command previews', async () => {
     const elements = new Map();
@@ -227,13 +245,154 @@ test('drawing renderer draws geometry, grid, text, selection and command preview
 
     calls.length = 0;
     const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
-    tools.find((button) => button.dataset.mode === 'Line').onclick();
-    const coordinate = element('coordinate');
-    coordinate.value = '1,2';
-    coordinate.events.keydown[0]({ key: 'Enter', target: coordinate, preventDefault() {} });
-    element('canvas').events.pointermove[0]({ clientX: 200, clientY: 200 });
-    assert.ok(names().has('lineTo'));
-    assert.ok(names().has('setLineDash'));
+    for (const mode of ['Line', 'Rectangle']) {
+        tools.find((button) => button.dataset.mode === mode).onclick();
+        const coordinate = element('coordinate');
+        coordinate.value = '1,2';
+        coordinate.events.keydown[0]({ key: 'Enter', target: coordinate, preventDefault() {} });
+        calls.length = 0;
+        element('canvas').events.pointermove[0]({ clientX: 200, clientY: 200 });
+        assert.ok(names().has('lineTo'));
+        assert.ok(calls.some(([op, dash]) => op === 'setLineDash' && dash.join() === '4,2'));
+        assert.ok(calls.some(([op, , , radius]) => op === 'arc' && radius === 5));
+        assert.ok(
+            calls.filter(([op, color, width]) => op === 'stroke' && color === '#3b82f6' && width === 1).length >= 2,
+        );
+        assert.ok(!calls.some(([op, label]) => op === 'fillText' && label === 'Grid'));
+        assert.ok(!names().has('strokeRect'));
+    }
+
+    drawing.load({
+        entities: [
+            {
+                id: 1,
+                kind: 'polyline',
+                closed: true,
+                layer: '0',
+                vertices: [
+                    [0, 0, 0],
+                    [20, 0, 0],
+                    [20, 20, 0],
+                    [0, 20, 0],
+                ],
+            },
+        ],
+        layers: { 0: { color: '#e4e6eb', visible: true, locked: false } },
+    });
+    tools.find((button) => button.dataset.mode === 'Offset').onclick();
+    const before = drawing.getRevision();
+    element('offset-side').value = 'outside';
+    element('offset-corner').value = 'cut';
+    element('value').value = '3';
+    const [clientX, clientY] = drawing.worldToScreen([10, 0]);
+    const canvas = element('canvas');
+    const hasCorner = (distance) => {
+        const [x, y] = drawing.worldToScreen([distance, distance]);
+        return calls.some(([op, a, b]) => ['moveTo', 'lineTo'].includes(op) && Math.hypot(a - x, b - y) < 1e-6);
+    };
+    calls.length = 0;
+    canvas.events.pointermove[0]({ clientX, clientY });
+    assert.ok(hasCorner(-3));
+    calls.length = 0;
+    element('offset-side').value = 'both';
+    element('offset-right-distance').value = '2';
+    element('offset-side').events.input[0]();
+    assert.ok(hasCorner(3) && hasCorner(-2));
+    assert.ok(!hasCorner(-3));
+    calls.length = 0;
+    canvas.events.pointerleave[0]();
+    assert.ok(!hasCorner(3) && !hasCorner(-2));
+    assert.equal(drawing.getRevision(), before);
+
+    const finite = {
+        id: 1,
+        kind: 'line',
+        vertices: [
+            [0, 0, 0],
+            [10, 10, 0],
+        ],
+        closed: false,
+        layer: '0',
+    };
+    const layers = { 0: { color: '#e4e6eb', visible: true, locked: false } };
+    drawing.load({ entities: [finite], layers });
+    const fitted = drawing.getViewState().view;
+    drawing.load({
+        entities: [finite, { id: 2, kind: 'xline', p: [100000, 5], direction: [1, 0], layer: '0' }],
+        layers,
+    });
+    assert.deepEqual(drawing.getViewState().view, fitted);
+    for (const deltaY of [-120, 240]) {
+        calls.length = 0;
+        canvas.events.wheel[0]({ clientX: 400, clientY: 300, deltaY, preventDefault() {} });
+        const stroke = calls.findIndex(([op, color]) => op === 'stroke' && color === '#ff80c0');
+        assert.ok(stroke > 1);
+        assert.ok(calls[stroke - 2][1] <= 0 && calls[stroke - 1][1] >= 800);
+        assert.equal(calls[stroke - 1][2], drawing.worldToScreen([0, 5])[1]);
+    }
+
+    // The cursor is within snap tolerance of the source. The fixed distance
+    // must use the actual side of the pointer, even after snapping to the line.
+    drawing.load({
+        entities: [
+            {
+                ...finite,
+                vertices: [
+                    [0, 0, 0],
+                    [20, 0, 0],
+                ],
+            },
+        ],
+        layers,
+    });
+    tools.find((button) => button.dataset.mode === 'Parallel line').onclick();
+    element('infinite').checked = true;
+    element('infinite').events.change[0]();
+    element('parallel-offset').value = '3';
+    const [px, py] = drawing.worldToScreen([10, 0]);
+    const pick = { button: 0, clientX: px, clientY: py };
+    canvas.events.pointerdown[0](pick);
+    const revision = drawing.getRevision();
+    calls.length = 0;
+    canvas.events.pointermove[0]({ ...pick, clientY: py + 2 });
+    const previewAt = (y) =>
+        calls.some(
+            ([op, x, sy], i) =>
+                op === 'lineTo' &&
+                x >= 800 &&
+                Math.abs(sy - drawing.worldToScreen([0, y])[1]) < 1e-6 &&
+                calls[i + 1]?.[1] === '#3b82f6',
+        );
+    assert.ok(previewAt(-3));
+    assert.ok(!previewAt(3));
+    calls.length = 0;
+    element('parallel-both').checked = true;
+    element('parallel-both').events.input[0]();
+    assert.ok(previewAt(-3) && previewAt(3));
+    assert.equal(drawing.getRevision(), revision);
+    canvas.events.pointerdown[0]({ ...pick, clientY: py + 2 });
+    assert.deepEqual(
+        drawing
+            .getDocument()
+            .entities.slice(1)
+            .map((e) => e.p[1]),
+        [3, -3],
+    );
+
+    const point = [5, 10];
+    drawing.load({
+        entities: [{ id: 1, kind: 'point', p: point, layer: '0' }],
+        layers: { 0: { color: '#e4e6eb', visible: true, locked: false } },
+    });
+    for (const deltaY of [-120, 240]) {
+        calls.length = 0;
+        canvas.events.wheel[0]({ clientX: 0, clientY: 0, deltaY, preventDefault() {} });
+        const [x, y] = drawing.worldToScreen(point);
+        const index = calls.findIndex(([op, a, b, radius]) => op === 'arc' && a === x && b === y && radius === 3);
+        assert.ok(index >= 0);
+        assert.equal(calls[index + 1][0], 'fill');
+        assert.equal(calls[index + 2][0], 'stroke');
+    }
 });
 
 test('native drawing layer leaves imported text for the editable canvas', async (t) => {

@@ -41,7 +41,9 @@ export function createSnapIndex(entities, splineEvaluator) {
     const mark = (kind, point) => points.push({ kind, point });
     for (const entity of entities) {
         const { kind } = entity;
-        if (kind === 'point') {
+        if (kind === 'xline') {
+            shapes.push(new S.InfiniteLine(entity.p, G.add(entity.p, entity.direction)));
+        } else if (kind === 'point') {
             mark('Points', entity.p);
         } else if (kind === 'ellipse') {
             const [dx, dy] = entity.major;

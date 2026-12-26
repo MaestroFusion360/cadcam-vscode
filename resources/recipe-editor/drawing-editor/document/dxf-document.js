@@ -234,6 +234,24 @@ function replaceDimensionLabel(original, generated) {
 }
 
 /**
+ * @param {DxfTag[]} tags
+ */
+export function uniformWidth(tags) {
+    const width = Number(tagValue(tags, 43));
+    if (width) return width;
+    /** @type {number[][]} */
+    const widths = [];
+    for (const [code, value] of tags) {
+        if (code === 10) widths.push([0, 0]);
+        if ((code === 40 || code === 41) && widths.length) required(widths.at(-1))[code - 40] = Number(value);
+    }
+    if (!(Number(tagValue(tags, 70)) & 1)) widths.pop();
+    const values = new Set(widths.flat());
+    if (values.size > 1) throw Error(L('Variable polyline widths cannot be preserved by this operation'));
+    return values.values().next().value ?? 0;
+}
+
+/**
  * @param {OutputDxfTag[]} tags
  */
 function serialize(tags) {
@@ -261,6 +279,8 @@ export const originalDxfText = ({ tags }) => serialize(tags);
  * @param {(entities: DrawingEntity[], layers: Record<string, Layer>) => string} encode
  */
 export function mergeDxfDrawing(source, initial, current, encode) {
+    let modern = false;
+    const originals = new Map(source.entities.map((record) => [record.id, record]));
     const { tags, entities, entitiesSection, layerTable, tablesSection, blockTable, appidTable, blocksSection } =
         source;
     /** @type {Map<number, { end: number, tags: OutputDxfTag[] }>} */
@@ -306,6 +326,12 @@ export function mergeDxfDrawing(source, initial, current, encode) {
      */
     const entityTags = (entity, record) => {
         const generated = readDxfDocument(encode([entity], {}));
+        if (
+            generated.entities.some((e) =>
+                ['XLINE', 'LWPOLYLINE', 'ELLIPSE', 'SPLINE', 'HATCH', 'MTEXT'].includes(e.type),
+            )
+        )
+            modern = true;
         for (const entry of generated.styleTable?.entries ?? []) {
             const name = tagValue(entry.tags, 2)?.trim().toUpperCase();
             if (name && !source.textStyles.has(name)) addedStyles.set(name, entry);
@@ -366,9 +392,14 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             const oldHandle = index === 0 && record ? tagValue(record.tags, 5) : undefined;
             setTag(tags, 5, oldHandle ?? nextHandle(), 0);
             if (modelOwner) setTag(tags, 330, modelOwner, 5);
-            if (record && index === 0) {
+            const attributes = record ?? originals.get(entity.attributeSourceId ?? -1);
+            if (attributes && index === 0) {
+                if (attributes.type === 'LWPOLYLINE' && tagValue(tags, 0) === 'LWPOLYLINE') {
+                    const width = uniformWidth(attributes.tags);
+                    if (width) setTag(tags, 43, width, 70);
+                }
                 for (const code of [6, 48, 60, 62, 370, 420, 430, 440]) {
-                    const value = tagValue(record.tags, code);
+                    const value = tagValue(attributes.tags, code);
                     if (value !== undefined) setTag(tags, code, value, 8);
                 }
             }
@@ -536,6 +567,29 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             }
         }
         output.push(required(tags[index]));
+    }
+    if (modern) {
+        const version = output.findIndex((tag) => isTag(tag, 9, '$ACADVER'));
+        if (version >= 0 && String(required(output[version + 1])[1]).trim() >= 'AC1018') return serialize(output);
+        // Legacy TABLE headers have no handles. Modern DXF readers require them on rewrite.
+        for (let i = output.length - 1; i >= 0; i--) {
+            if (!isTag(required(output[i]), 0, 'TABLE')) continue;
+            let j = i + 1;
+            while (j < output.length && required(output[j])[0] !== 0) j++;
+            if (!output.slice(i, j).some(([code]) => code === 5))
+                output.splice(i + 2, 0, [5, nextHandle()], [330, '0'], [100, 'AcDbSymbolTable']);
+        }
+        if (seed >= 0) {
+            const index = output.findIndex((tag) => isTag(tag, 9, '$HANDSEED'));
+            if (index >= 0 && required(output[index + 1])[0] === 5)
+                output[index + 1] = [5, handle.toString(16).toUpperCase()];
+        }
+        if (version >= 0) output[version + 1] = [1, 'AC1018'];
+        else if (version < 0) {
+            const header = output.findIndex((tag) => isTag(tag, 2, 'HEADER'));
+            if (header >= 0) output.splice(header + 1, 0, [9, '$ACADVER'], [1, 'AC1018']);
+            else output.unshift([0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1018'], [0, 'ENDSEC']);
+        }
     }
     return serialize(output);
 }

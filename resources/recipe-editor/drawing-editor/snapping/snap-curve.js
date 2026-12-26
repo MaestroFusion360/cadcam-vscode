@@ -16,6 +16,10 @@ export class SnapCurve {
     constructor(evaluate, bounds, segments = 96) {
         /** @type {InstanceType<typeof S.SpatialIndex<InstanceType<typeof S.Line>>> | undefined} */
         this.lines = undefined;
+        // A snap index owns immutable curves. Reuse pair intersections across
+        // pointer moves until a geometry edit invalidates the index.
+        /** @type {WeakMap<SnapShape, Coordinates[]>} */
+        this.crossings = new WeakMap();
         this.evaluate = evaluate;
         this.box = bounds;
         this.points = Array.from({ length: segments + 1 }, (_, index) => evaluate(index / segments));
@@ -50,21 +54,38 @@ export class SnapCurve {
     }
 
     flattened() {
-        this.lines ??= new S.SpatialIndex(
-            this.points.slice(1).map((point, index) => new S.Line(this.points[index], point)),
-            S.shape_bounds,
-        );
+        if (this.lines) return this.lines;
+        /** @type {InstanceType<typeof S.Line>[]} */
+        const pieces = [];
+        // Refine only for intersections. The coarse samples still seed nearest-point search.
+        /** @param {number} lo @param {number} hi @param {Point2} a @param {Point2} b @param {number} depth */
+        const split = (lo, hi, a, b, depth) => {
+            const mid = (lo + hi) / 2;
+            const p = this.evaluate(mid);
+            if (depth < 14 && G.dist(p, G.mul(G.add(a, b), 0.5)) > 1e-5) {
+                split(lo, mid, a, p, depth + 1);
+                split(mid, hi, p, b, depth + 1);
+            } else pieces.push(new S.Line(a, b));
+        };
+        const count = this.points.length - 1;
+        for (let i = 0; i < count; i++) split(i / count, (i + 1) / count, this.points[i], this.points[i + 1], 0);
+        this.lines = new S.SpatialIndex(pieces, S.shape_bounds);
         return this.lines;
     }
 
     /** @param {SnapShape} other @returns {Coordinates[]} */
     intersections(other) {
+        const cached = this.crossings.get(other);
+        if (cached) return cached;
         const parts = other instanceof SnapCurve ? other.flattened().query(this.box) : [other];
-        return parts.flatMap((part) =>
+        const result = parts.flatMap((part) =>
             this.flattened()
                 .query(S.shape_bounds(part))
                 .flatMap((line) => S.shape_intersections(line, part)),
         );
+        this.crossings.set(other, result);
+        if (other instanceof SnapCurve) other.crossings.set(this, result);
+        return result;
     }
 }
 

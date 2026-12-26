@@ -1,5 +1,6 @@
 // @ts-check
 import { required } from '../document/required.js';
+import { createOffsetOperations } from './offset.js';
 
 /** @typedef {import('../../types.js').Point2} Point2 */
 
@@ -9,7 +10,7 @@ import { L, template } from '../i18n.js';
 
 /** @typedef {readonly number[]} Coordinates */
 
-export const Geometry = (() => {
+export const GeometryCore = (() => {
     // Model coordinates are millimetres. Arc sweeps are signed radians, DXF angles degrees.
     const TOL = 1e-6,
         JOIN_TOL = 1e-4,
@@ -131,12 +132,14 @@ export const Geometry = (() => {
     function circle_circle_intersections(c0, r0, c1, r1) {
         const d = dist(c0, c1);
         if (d <= TOL || d > r0 + r1 + TOL || d < abs(r0 - r1) - TOL) return [];
-        const a = (r0 * r0 - r1 * r1 + d * d) / (2 * d),
+        const a = ((r0 - r1) * (r0 + r1) + d * d) / (2 * d),
             h = sqrt(Math.max(0, r0 * r0 - a * a)),
             v = unit(sub(c1, c0)),
             base = add(c0, mul(v, a)),
             off = [-v[1] * h, v[0] * h];
-        return h <= TOL ? [add(base, off)] : [add(base, off), sub(base, off)];
+        // Nearly concentric circles can have a tiny radial gap but a long common chord.
+        if (h <= TOL) return [add(c0, mul(v, a < 0 ? -r0 : r0))];
+        return [add(base, off), sub(base, off)];
     }
     /**
      * @param {Coordinates} a
@@ -181,8 +184,12 @@ export const Geometry = (() => {
      */
     function circular_arc_two_points(a, b, r, ccw = true) {
         const d = dist(a, b);
-        if (d === 0 || r <= 0 || d > 2 * r) fail('Radius is too small for the two arc points');
-        const h = sqrt(Math.max(0, r * r - (d * d) / 4)),
+        // A few ULPs at the chord/diameter scale cover arithmetic such as
+        // 0.1 + 0.2, without accepting a physically undersized radius.
+        const tolerance = 8 * Number.EPSILON * Math.max(d, 2 * r);
+        if (!Number.isFinite(d) || !Number.isFinite(r) || d === 0 || r <= 0 || d - 2 * r > tolerance)
+            fail('Radius is too small for the two arc points');
+        const h = abs(d - 2 * r) <= tolerance ? 0 : sqrt(Math.max(0, r * r - (d * d) / 4)),
             s = ccw ? 1 : -1,
             /** @type {Point2} */
             c = [
@@ -1034,196 +1041,6 @@ export const Geometry = (() => {
         };
     }
     /**
-     * @param {Contour} c
-     * @param {number} d
-     * @param {string} side
-     */
-    function signed_distance(c, d, side) {
-        if (!['left', 'right', 'inside', 'outside'].includes(side))
-            throw new ContourError(template('Unknown offset side: {0}', side));
-        if (!(Number.isFinite(d) && d > 0)) throw new ContourError('Offset distance must be positive');
-        if (side === 'left') return d;
-        if (side === 'right') return -d;
-        if (!c.closed) throw new ContourError('Open contour: use Left or Right');
-        if (!['ccw', 'cw'].includes(c.orientation))
-            throw new ContourError('Could not determine contour direction (zero area)');
-        const inward = c.orientation === 'ccw' ? d : -d;
-        return side === 'inside' ? inward : -inward;
-    }
-    /**
-     * @param {Segment} a
-     * @param {Segment} b
-     * @param {Coordinates} p
-     */
-    function support_intersection(a, b, p) {
-        const [, , ps] = segment_support_intersections(a, b);
-        return ps.length ? minBy(ps, (q) => dist(q, p)) : null;
-    }
-    /**
-     * @param {Segment} s
-     * @param {Coordinates} a
-     * @param {Coordinates} b
-     */
-    function trim_support(s, a, b) {
-        if (abs(s.bulge) <= E || dist(a, b) <= TOL) return new Segment(a, b);
-        const arc = arc_from_bulge(s.start, s.end, s.bulge),
-            d = Math.sign(s.bulge),
-            sweep = d * mod(d * (angle(b, arc.center) - angle(a, arc.center)), TAU);
-        return new Segment(a, b, Math.tan(sweep / 4));
-    }
-    /**
-     * @param {Segment[]} ss
-     * @param {boolean} closed
-     */
-    function offset_result(ss, closed, keep = false) {
-        if (!keep) ss = ss.filter((s) => dist(s.start, s.end) > TOL);
-        if (!ss.length) throw new ContourError('Offset collapsed to zero-length geometry');
-        return fromSegments(ss, closed);
-    }
-    /**
-     * @param {Contour} c
-     * @param {number} signed
-     */
-    function raw_cut_offset(c, signed, corner = 'cut') {
-        /** @type {Segment[]} */
-        const ss = [];
-        /** @type {Coordinates[]} */
-        const refs = [];
-        /** @type {Segment[]} */
-        const source = [];
-        for (const s of c.segments()) {
-            if (dist(s.start, s.end) <= TOL) continue;
-            if (abs(s.bulge) <= E) {
-                const [dx, dy] = sub(s.end, s.start),
-                    l = hypot(dx, dy);
-                if (l <= TOL) continue;
-                const shift = [(-dy * signed) / l, (dx * signed) / l];
-                ss.push(new Segment(add(s.start, shift), add(s.end, shift)));
-            } else {
-                const a = arc_from_bulge(s.start, s.end, s.bulge),
-                    r = a.radius - Math.sign(a.sweep) * signed,
-                    k = r / a.radius;
-                ss.push(
-                    new Segment(
-                        add(a.center, mul(sub(s.start, a.center), k)),
-                        add(a.center, mul(sub(s.end, a.center), k)),
-                        abs(r) > TOL ? s.bulge : 0,
-                    ),
-                );
-            }
-            refs.push(s.end);
-            source.push(s);
-        }
-        if (!ss.length) throw new ContourError('Contour is degenerate after removing duplicate vertices');
-        /** @type {Map<number, Segment>} */
-        const connectors = new Map();
-        for (let i = 0; i < (c.closed ? ss.length : ss.length - 1); i++) {
-            const j = (i + 1) % ss.length,
-                a = required(ss[i]),
-                b = required(ss[j]);
-            if (dist(a.end, b.start) <= TOL) continue;
-            if (corner === 'round') {
-                const incoming = segment_tangent(required(source[i]), true);
-                const outgoing = segment_tangent(required(source[j]));
-                const turn = Math.atan2(cross(incoming, outgoing), dot(incoming, outgoing));
-                if (turn * signed < -TOL) {
-                    connectors.set(i, new Segment(a.end, b.start, Math.tan(turn / 4)));
-                    continue;
-                }
-            }
-            const p = support_intersection(a, b, required(refs[i]));
-            if (!p) connectors.set(i, new Segment(a.end, b.start));
-            else {
-                ss[i] = trim_support(a, a.start, p);
-                ss[j] = trim_support(b, p, b.end);
-            }
-        }
-        return offset_result(
-            ss.flatMap((s, i) => {
-                const next = connectors.get(i);
-                return next ? [s, next] : [s];
-            }),
-            c.closed,
-            true,
-        );
-    }
-    /** @param {Segment} s @param {boolean} end */
-    const tangent = (s, end) => {
-        if (abs(s.bulge) <= E && dist(s.start, s.end) <= TOL) return [0, 0];
-        return segment_tangent(s, end);
-    };
-    /** @param {Segment} a @param {Segment} b */
-    const tangent_gap = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(tangent(a, true), tangent(b, false)))));
-    /**
-     * @param {Contour} c
-     */
-    function trim_offset_loops(c) {
-        const ss = [...c.segments()];
-        let i = 0;
-        while (i + 2 < ss.length) {
-            const a = required(ss[i]),
-                m = required(ss[i + 1]),
-                b = required(ss[i + 2]);
-            if (
-                abs(m.bulge) <= E &&
-                dist(a.end, m.start) <= TOL &&
-                dist(m.end, b.start) <= TOL &&
-                tangent_gap(a, m) > 1e-3 &&
-                tangent_gap(m, b) > 1e-3
-            ) {
-                const p = support_intersection(a, b, segment_point(m, 0.5));
-                if (p && dist(p, a.end) > TOL) {
-                    ss[i] = trim_support(a, a.start, p);
-                    ss[i + 2] = trim_support(b, p, b.end);
-                    ss.splice(i + 1, 1);
-                    continue;
-                }
-            }
-            i++;
-        }
-        return offset_result(ss, c.closed, true);
-    }
-    /**
-     * @param {Contour} result
-     * @param {Contour} source
-     * @param {number} distance
-     * @param {number} eps
-     */
-    function cut_round_joins(result, source, distance, eps) {
-        const ss = [...result.segments()];
-        let i = 0;
-        while (i < ss.length) {
-            const s = required(ss[i]);
-            if (abs(s.bulge) <= E || ss.length < 3 || (!result.closed && (i === 0 || i === ss.length - 1))) {
-                i++;
-                continue;
-            }
-            const a = arc_from_bulge(s.start, s.end, s.bulge),
-                ps = source.vertices.map((v) => v.slice(0, 2));
-            if (
-                abs(a.radius - distance) > eps ||
-                !ps.some((v) => dist(a.center, v) <= eps) ||
-                [s.start, s.end].some((e) => ps.some((v) => dist(e, v) <= eps))
-            ) {
-                i++;
-                continue;
-            }
-            const before = (i - 1 + ss.length) % ss.length,
-                after = (i + 1) % ss.length,
-                f = required(ss[before]),
-                b = required(ss[after]),
-                p = support_intersection(f, b, a.center);
-            if (!p) {
-                ss[i++] = new Segment(s.start, s.end);
-                continue;
-            }
-            ss[before] = trim_support(f, f.start, p);
-            ss[after] = trim_support(b, p, b.end);
-            ss.splice(i, 1);
-        }
-        return offset_result(ss, result.closed);
-    }
-    /**
      * @param {Coordinates} origin
      * @param {number} width
      * @param {number} height
@@ -1317,6 +1134,7 @@ export const Geometry = (() => {
         segment_length,
         segment_distance,
         segment_slice,
+        fromSegments,
         break_contour,
         remove_segment_interval,
         trim_segment_to_segment,
@@ -1330,10 +1148,6 @@ export const Geometry = (() => {
         connected_indices,
         build_chains,
         build_contour_chains,
-        signed_distance,
-        raw_cut_offset,
-        trim_offset_loops,
-        cut_round_joins,
         rectangle_vertices,
         rectangle_frame,
         resize_rectangle_corner,
@@ -1346,3 +1160,6 @@ export const Geometry = (() => {
         near,
     };
 })();
+
+// Keep the existing Geometry API; Offset is a separate implementation.
+export const Geometry = { ...GeometryCore, ...createOffsetOperations(GeometryCore) };

@@ -5,6 +5,8 @@
 
 import { lookupFit } from '../geometry/fits.js';
 import { defaultDrawingFont } from '../geometry/font-programs.js';
+import { LINE_MODES } from './catalog.js';
+import { Geometry as G } from '../geometry/geometry.js';
 import { Construction } from '../geometry/construction.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { dimensionDefaults, dimensionTolerance } from '../geometry/dimension.js';
@@ -23,6 +25,21 @@ export function createCommandInputs({ measurements, session, entities }) {
     const value = () => (isDimensionless(session.mode) ? numberField('value') : measurements.lengthField('value'));
     const value2 = () => Number(element('value2').value);
     const count = () => Number(element('count').value);
+    const infinite = () => LINE_MODES.includes(session.mode) && element('infinite').checked;
+    function parallelOptions() {
+        const field = element('parallel-offset');
+        const offset =
+            field.value === '' && !field.validity?.badInput ? undefined : measurements.lengthField('parallel-offset');
+        if (offset !== undefined && (!Number.isFinite(offset) || offset <= 0))
+            throw Error(L('Offset distance must be positive'));
+        return { offset, both: element('parallel-both').checked };
+    }
+    /** @param {import('../../types.js').Point2} a @param {import('../../types.js').Point2} b
+     * @returns {import('../types.js').Shape} */
+    function line(a, b) {
+        if (infinite()) return { kind: 'xline', p: a, direction: G.unit(G.sub(b, a)) };
+        return entities.segmentEntity(new G.Segment(a, b));
+    }
     const copyOriginal = () => element('copy').checked;
 
     function parameters() {
@@ -41,7 +58,9 @@ export function createCommandInputs({ measurements, session, entities }) {
      */
     function construct(points, closed = false) {
         if (session.mode === 'Point') return { kind: 'point', p: points[0] };
-        return entities.fromSpec(Construction.geometry_spec(session.mode, points, parameters(), closed));
+        const spec = Construction.geometry_spec(session.mode, points, parameters(), closed);
+        if (spec[0] === 'LINE') return line(...spec[1]);
+        return entities.fromSpec(spec);
     }
 
     function dimensionStyle() {
@@ -175,6 +194,9 @@ export function createCommandInputs({ measurements, session, entities }) {
     }
 
     return {
+        infinite,
+        parallelOptions,
+        line,
         construct,
         copyOriginal,
         count,

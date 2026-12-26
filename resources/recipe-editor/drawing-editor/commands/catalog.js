@@ -7,6 +7,9 @@ export const TOOL_GROUPS = [
             ['Line', 'line_2p'],
             ['Horizontal', 'line_horizontal'],
             ['Vertical', 'line_vertical'],
+            ['Parallel line', 'line_parallel_p'],
+            ['Perpendicular line', 'line_perpendicular'],
+            ['Tangent line', 'line_tangent_pc'],
             ['Polyline', 'polylines_polyline'],
             ['Rectangle', 'line_rectangle'],
             ['Rectangle from center', 'line_rectangle_cen'],
@@ -15,14 +18,11 @@ export const TOOL_GROUPS = [
             ['Circle 2 points', 'circle_2_points'],
             ['Circle 3 points', 'circle_3_points'],
             ['Arc 3 points', 'arc_3_points'],
-            ['Arc 2 points + R', 'arc_3_points'],
+            ['Arc 2 points + R', 'arc_2_points_radius'],
             ['Arc angles', 'arc_center_point_angle'],
             ['Ellipse', 'ellipse_center_3_points'],
             ['Spline', 'spline_points'],
             ['Point', 'points'],
-            ['Tangent line', 'line_tangent_pc'],
-            ['Parallel line', 'line_parallel_p'],
-            ['Perpendicular line', 'line_perpendicular'],
         ],
     ],
     [
@@ -51,7 +51,7 @@ export const TOOL_GROUPS = [
             ['Hatch', 'hatch'],
             ['Dimension', 'dim_aligned'],
             ['Horizontal dimension', 'dim_horizontal'],
-            ['Vertical dimension', 'dim_horizontal'],
+            ['Vertical dimension', 'dim_vertical'],
             ['Diameter dimension', 'dim_diameter'],
             ['Radius dimension', 'dim_radius'],
             ['Angular dimension', 'dim_angle'],
@@ -61,6 +61,8 @@ export const TOOL_GROUPS = [
         ],
     ],
 ];
+
+export const LINE_MODES = ['Line', 'Horizontal', 'Vertical', 'Parallel line', 'Perpendicular line', 'Tangent line'];
 
 export const DRAW_COMMANDS = new Set(TOOL_GROUPS[0][1].map(([name]) => name));
 
