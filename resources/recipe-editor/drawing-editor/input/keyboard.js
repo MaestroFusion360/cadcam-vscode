@@ -27,7 +27,13 @@ const SHORTCUTS = new Map(
  */
 export function bindKeyboard({ session, store, commands, setSnap, tell }) {
     window.addEventListener('keydown', (event) => {
-        if (event.defaultPrevented || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (
+            event.defaultPrevented ||
+            element('sheet-dialog').open ||
+            element('text-dialog').open ||
+            element('tolerance-dialog').open
+        )
+            return;
         const typing =
             ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName ?? '') ||
             (document.activeElement &&

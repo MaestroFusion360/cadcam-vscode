@@ -52,16 +52,7 @@ export async function createRecipeWebview<Message extends { type: string } = { t
     ]);
     const slots = readSlots(layout);
     const inspect = options.mode === 'inspect';
-    if (options.editor === 'drawing') {
-        slots.actions = render(slots.actions, { headerGrid: inspect ? slots.grid : '' });
-        slots.right = render(slots.right, {
-            panelGrid: inspect ? '' : slots.grid,
-            settingsHidden: inspect ? ' hidden' : '',
-            panelCoordinate: inspect ? '' : slots.coordinate,
-            panelFeedback: inspect ? '' : slots.feedback,
-        });
-        slots.status = render(slots.status, { commandBar: inspect ? render(slots.commandBar, slots) : '' });
-    } else {
+    if (options.editor === 'scene') {
         const inspection = {
             loading: escapeText(t('Loading…')),
             inspectionTabs: inspect ? slots.inspectionTabs : '',

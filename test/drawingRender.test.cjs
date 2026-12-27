@@ -379,6 +379,17 @@ test('drawing renderer draws geometry, grid, text, selection and command preview
         [3, -3],
     );
 
+    drawing.load({ entities: [], layers });
+    tools.find((button) => button.dataset.mode === 'Line').onclick();
+    for (const p of [
+        [10, 20],
+        [30, 40],
+    ]) {
+        const [x, y] = drawing.worldToScreen(p);
+        canvas.events.pointerdown[0]({ button: 0, clientX: x, clientY: y });
+    }
+    assert.deepEqual([Number(element('coordinate').value), Number(element('coordinate-y').value)], [10, 20]);
+
     const point = [5, 10];
     drawing.load({
         entities: [{ id: 1, kind: 'point', p: point, layer: '0' }],

@@ -129,7 +129,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     );
 
     function save() {
-        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
         if (live || !drawing || !loaded || busy()) return;
         try {
             const payload = mode === 'inspect' ? drawing.inspect() : editableDrawingFile(drawing.getEditableFile());
@@ -144,7 +144,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     }
 
     function apply() {
-        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
         if (!drawing || !loaded || busy()) return;
         try {
             const dxf = drawing.exportDXF();
@@ -162,7 +162,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
      * @param {"open" | "new" | "cancel"} type
      */
     function requestDocument(type) {
-        if (element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
         if (!drawing || busy()) return;
         operation = type === 'cancel' ? 'cancel' : 'open';
         updateButtons();
@@ -271,6 +271,10 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
         loaded = mode === 'create' || data.live === true;
         operation = loaded ? undefined : 'open';
         if (!live && mode !== 'inspect') {
+            if (mode === 'create') {
+                drawing.applyDefaults();
+                status('');
+            }
             const stored = getState();
             const draft = views.restore(stored);
             if (draft?.version === 1 && draft.mode === 'drawing' && draft.source === documentSource) {
@@ -362,7 +366,11 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             }
             const key = shortcutKey(event);
             const modified = event.ctrlKey || event.metaKey;
-            if ((element('text-dialog').open || element('tolerance-dialog').open) && modified && key === 's') {
+            if (
+                (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) &&
+                modified &&
+                key === 's'
+            ) {
                 event.preventDefault();
                 return;
             }

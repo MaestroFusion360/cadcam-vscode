@@ -108,12 +108,29 @@ async function browserPort() {
     globalThis.ResizeObserver = class {
         observe() {}
     };
-    globalThis.window = { addEventListener() {} };
+    const keys = [];
+    globalThis.window = {
+        addEventListener(name, cb) {
+            if (name === 'keydown') keys.push(cb);
+        },
+    };
     const { initializeDrawing } = await import(port + 'app.js');
     const MiniCAD = initializeDrawing();
     const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
     browserPortInstance = {
         tools,
+        editor: MiniCAD,
+        key(key) {
+            globalThis.document.activeElement = element('canvas');
+            const event = {
+                key,
+                target: globalThis.document.activeElement,
+                preventDefault() {
+                    this.defaultPrevented = true;
+                },
+            };
+            keys.forEach((callback) => callback(event));
+        },
         document: MiniCAD.getDocument,
         selection: MiniCAD.getSelection,
         exportDXF: MiniCAD.exportDXF,
@@ -352,6 +369,119 @@ test('automatic circular dimensions and angular sector survive DXF exchange', as
     }
 });
 
+test('command controls follow activation, Enter, Apply and cancellation', async () => {
+    const ui = await browserPort();
+    ui.load();
+    const visible = (id) => !ui.element(id).hidden;
+    ui.tool('Parallel line');
+    assert.ok(visible('infinite-field') && visible('parallel-offset-field') && visible('value-field'));
+    assert.equal(Number(ui.element('value').value), 10);
+    ui.tool('Offset');
+    assert.ok(visible('offset-side-field') && visible('copy-field'));
+    assert.ok(!visible('parallel-offset-field') && !visible('offset-right-field'));
+    assert.equal(ui.element('copy').checked, true);
+    assert.equal(Number(ui.element('value').value), 3);
+    ui.element('offset-side').value = 'both';
+    ui.element('offset-side').events.change();
+    assert.ok(visible('offset-right-field'));
+    ui.tool('Circular Array');
+    assert.ok(visible('center-x-field') && visible('apply') && !visible('offset-right-field'));
+    assert.equal(Number(ui.element('sweep').value), 360);
+    ui.tool('Horizontal dimension');
+    assert.ok(visible('dimension-style-fields') && visible('tolerance-setup'));
+    ui.tool('Polyline');
+    assert.ok(!visible('dimension-style-fields') && visible('closePoly'));
+    ui.points([
+        [0, 0],
+        [5, 0],
+    ]);
+    ui.click('apply');
+    assert.equal(ui.document().entities.length, 1);
+    ui.points([
+        [0, 1],
+        [5, 1],
+    ]);
+    ui.key('Enter');
+    assert.equal(ui.document().entities.length, 2);
+    ui.points([[1, 1]]);
+    ui.key('Escape');
+    assert.equal(ui.document().entities.length, 2);
+    assert.ok(!visible('closePoly') && !visible('apply'));
+    ui.tool('Line');
+    ui.points([[0, 0]]);
+    ui.click('select');
+    assert.equal(ui.document().entities.length, 2);
+    assert.ok(!visible('infinite-field'));
+});
+
+test('command schema covers the catalog and keeps numeric defaults in model units', async () => {
+    const { TOOL_GROUPS } = await import(port + 'commands/catalog.js');
+    const { commandFields } = await import(port + 'ui/tool-panel.js');
+    assert.deepEqual(
+        Object.keys(commandFields).sort(),
+        ['Select', ...TOOL_GROUPS.flatMap(([, tools]) => tools.map(([mode]) => mode))].sort(),
+    );
+    const ui = await browserPort();
+    ui.load();
+    const unit = (value) => ui.element('drawing-units').onchange({ target: { value } });
+    const value = (id) => Number(ui.element(id).value);
+    unit('in');
+    try {
+        ui.tool('Offset');
+        assert.ok(Math.abs(value('value') * 25.4 - 3) < 1e-5);
+        assert.ok(Math.abs(value('offset-right-distance') * 25.4 - 3) < 1e-5);
+        ui.tool('Rectangular Array');
+        assert.equal(value('rows'), 2);
+        assert.equal(value('count'), 2);
+        assert.ok(Math.abs(value('spacing-x') * 25.4 - 10) < 1e-5);
+        ui.tool('Arc angles');
+        assert.equal(value('value2'), 0);
+        assert.equal(value('sweep'), 90);
+        ui.tool('Rotate');
+        assert.equal(value('value'), 90);
+    } finally {
+        unit('mm');
+    }
+    assert.equal(value('value'), 90);
+    ui.tool('Point');
+    ui.element('coordinate').value = '8,9';
+    ui.click('apply');
+    assert.equal(ui.document().entities.length, 1);
+    assert.equal(ui.element('coordinate').value, '');
+    ui.click('command-cancel');
+});
+
+test('split X and Y accept absolute and relative points and follow display units', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.tool('Line');
+    const x = ui.element('coordinate'),
+        y = ui.element('coordinate-y');
+    assert.equal(ui.element('coordinate-x-label').textContent, 'Start X');
+    x.value = '25.4';
+    y.value = '50.8';
+    const unit = (value) => ui.element('drawing-units').onchange({ target: { value } });
+    unit('in');
+    try {
+        assert.equal(x.value, '1');
+        assert.equal(y.value, '2');
+        y.events.keydown({ key: 'Enter', preventDefault() {} });
+        assert.equal(ui.element('coordinate-y-label').textContent, 'End Y');
+        x.value = '@1';
+        y.value = '0';
+        ui.click('apply');
+        assert.deepEqual(linePoints(ui.document().entities[0]), [
+            [25.4, 50.8],
+            [50.8, 50.8],
+        ]);
+        assert.equal(ui.element('coordinate-x-label').textContent, 'Start X');
+        assert.deepEqual([x.value, y.value], ['1', '2']);
+    } finally {
+        unit('mm');
+        ui.click('command-cancel');
+    }
+});
+
 test('the six line tools create editable XLINEs with a DXF round trip', async () => {
     const ui = await browserPort();
     const modes = ['Line', 'Horizontal', 'Vertical', 'Parallel line', 'Perpendicular line', 'Tangent line'];
@@ -417,6 +547,10 @@ test('the six line tools create editable XLINEs with a DXF round trip', async ()
                 Buffer.from(dxf).toString('base64'),
             ]);
         }
+        ui.tool(mode);
+        assert.equal(checkbox.checked, true);
+        checkbox.checked = false;
+        checkbox.events.change();
         ui.openDXF(dxf);
         const restored = ui.document().entities.at(-1);
         assert.equal(restored.kind, 'xline');
@@ -513,6 +647,9 @@ test('parallel distance and length are independent for segments and XLINEs', asy
             [12, -4],
         ],
     );
+    ui.tool('Parallel line');
+    ui.element('infinite').checked = false;
+    ui.element('infinite').events.change();
     ui.tool('Perpendicular line');
     assert.equal(ui.element('parallel-offset-field').hidden, true);
     assert.equal(ui.element('parallel-both-field').hidden, true);
@@ -662,16 +799,16 @@ test('all 44 drawing toolbar tools execute through their normal controls', async
                 command === 'Parallel line'
                     ? [
                           [24, 0],
-                          [29, 0],
+                          [34, 0],
                       ]
                     : command === 'Perpendicular line'
                       ? [
                             [24, 0],
-                            [24, 5],
+                            [24, 10],
                         ]
                       : [
                             [20, 0],
-                            [20, 5],
+                            [20, 10],
                         ];
             assert.deepEqual(linePoints(entities()[1]), expected);
         });
@@ -747,11 +884,13 @@ test('all 44 drawing toolbar tools execute through their normal controls', async
         ui.points([[10, 0]]);
         assert.equal(entities().length, 2, status());
         assert.deepEqual(linePoints(entities()[1]), [
-            [0, 5],
-            [30, 5],
+            [0, 3],
+            [30, 3],
         ]);
         ui.load([square(0, 20)]);
         ui.tool('Offset');
+        assert.equal(ui.element('offset-corner').value, 'cut');
+        ui.element('offset-corner').value = 'round';
         ui.element('offset-side').value = 'outside';
         ui.points([[9, 0]]);
         assert.equal(entities()[1].vertices.filter((vertex) => vertex[2] !== 0).length, 4);
@@ -826,7 +965,7 @@ test('all 44 drawing toolbar tools execute through their normal controls', async
             assert.equal(entities()[2].kind, command === 'Fillet' ? 'arc' : 'line');
             assert.deepEqual(linePoints(entities()[0]), [
                 [0, 0],
-                [25, 0],
+                [27, 0],
             ]);
         });
     }
@@ -2884,3 +3023,158 @@ test('indexed offset validates existing drawing template contours in both corner
     }
     assert.ok(count >= 20);
 });
+
+test('sheet edits preserve active geometry, titles, numbering and JSON/DXF exchange', async () => {
+    const ui = await browserPort();
+    ui.load([line([10, 20], [80, 20])]);
+    const { sheets, openJSON, getEditableFile, isDirty } = ui.editor;
+    sheets.apply({ type: 'change', id: 'legacy', format: 'a4-vertical', form: 'first', enabled: true });
+    assert.equal(isDirty(), true);
+    const first = sheets.inspect().active;
+    const values = {
+        DRAWING_NAME: '\u0412\u0430\u043b\nA',
+        DRAWING_NUMBER: '123',
+        SCALE: '1:2',
+        MATERIAL: 'Steel',
+        MASS: '0',
+        DEVELOPED_DATE: '27.12.2026',
+        DEVELOPED_BY: 'Smith',
+    };
+    ui.tool('Line');
+    ui.points([
+        [20, 30],
+        [30, 40],
+    ]);
+    const beforeTitle = ui.editor.getViewState();
+    sheets.apply({ type: 'title', values });
+    assert.deepEqual(ui.editor.getViewState(), beforeTitle);
+    ui.click('undo');
+    assert.equal(ui.document().entities.length, 1);
+    assert.equal(sheets.inspect().sheets[0].title.DRAWING_NUMBER, '123');
+    sheets.apply({ type: 'add', format: 'a3-horizontal' });
+    const second = sheets.inspect().active;
+    assert.equal(ui.document().entities.length, 0);
+    ui.tool('Line');
+    ui.points([
+        [20, 30],
+        [30, 40],
+    ]);
+    sheets.apply({ type: 'activate', id: first });
+    assert.deepEqual(linePoints(ui.document().entities[0]), [
+        [10, 20],
+        [80, 20],
+    ]);
+    const file = getEditableFile();
+    ui.load();
+    openJSON(file);
+    assert.equal(sheets.inspect().sheets[1].title.DRAWING_NUMBER, '123');
+    sheets.apply({ type: 'change', id: first, format: 'a1-horizontal', form: 'next', enabled: true });
+    const state = sheets.inspect();
+    assert.equal(state.sheets[0].form, 'first');
+    for (const [k, v] of Object.entries(values)) assert.equal(state.sheets[0].title[k], v);
+    sheets.apply({ type: 'activate', id: second });
+    assert.deepEqual(linePoints(ui.document().entities[0]), [
+        [20, 30],
+        [30, 40],
+    ]);
+    assert.equal(sheets.inspect().sheets[1].form, 'next');
+    const before = ui.exportDXF();
+    const clean = sheets.exportGeometry();
+    assert.doesNotMatch(clean, /MINICAD_SHEETS|MC_SHEET_|OSN_NADPIS|MINICAD_FRAME\n1000/);
+    assert.match(clean, /LINE/);
+    assert.equal(ui.exportDXF(), before);
+    assert.throws(() => sheets.apply({ type: 'title', values: { SCALE: '1:0' } }));
+    assert.throws(() => sheets.apply({ type: 'title', values: { CHECKED_DATE: '31.02.2026' } }));
+    assert.equal(ui.exportDXF(), before);
+    sheets.apply({ type: 'remove', id: second });
+    assert.equal(sheets.inspect().active, first);
+    assert.throws(() => sheets.apply({ type: 'remove', id: first }));
+    sheets.apply({ type: 'change', id: first, format: 'a1-horizontal', form: 'first', enabled: false });
+    assert.equal(sheets.inspect().sheets[0].enabled, false);
+    assert.equal(ui.document().entities.length, 1);
+});
+test(
+    'all seven frame templates round-trip through native MiniCAD',
+    { skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON },
+    async (t) => {
+        const fs = require('node:fs/promises');
+        const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'cad-sheets-'));
+        t.after(() => fs.rm(dir, { recursive: true, force: true }));
+        const ui = await browserPort();
+        ui.load([line([1, 2], [3, 4])]);
+        const { sheets } = ui.editor;
+        sheets.apply({ type: 'change', id: 'legacy', format: 'a4-vertical', form: 'first', enabled: true });
+        sheets.apply({ type: 'title', values: { DRAWING_NAME: '\u0412\u0430\u043b\nA', DRAWING_NUMBER: '123' } });
+        for (const format of [
+            'a4-vertical',
+            'a3-horizontal',
+            'a3-vertical',
+            'a2-horizontal',
+            'a1-horizontal',
+            'a3-horizontal',
+        ])
+            sheets.apply({ type: 'add', format });
+        sheets.apply({
+            type: 'change',
+            id: sheets.inspect().active,
+            format: 'a3-horizontal',
+            form: 'first',
+            enabled: true,
+        });
+        const file = path.join(dir, 'sheets.dxf');
+        await fs.writeFile(file, ui.exportDXF());
+        await promisify(execFile)(
+            process.env.CADCAM_MINICAD_PYTHON,
+            [
+                '-B',
+                '-c',
+                [
+                    'import sys,ezdxf',
+                    'from app.dxf.document.sheets import *',
+                    'doc=ezdxf.readfile(sys.argv[1])',
+                    'audit=doc.audit()',
+                    'assert not audit.errors, audit.errors',
+                    'entries=sheet_entries(doc)',
+                    'assert len(entries)==7',
+                    'for i,e in enumerate(entries):',
+                    ' t,=find_title_blocks(doc,sheet_layout(doc,e))',
+                    ' assert t.values()["SHEET_COUNT"]=="7" and t.values()["SHEET_NUMBER"]==str(i+1)',
+                    ' assert t.values()["DRAWING_NUMBER"]=="123"',
+                    'activate_sheet(doc,entries[0]["id"])',
+                    't,=find_title_blocks(doc)',
+                    'assert t.values()["DRAWING_NAME"]=="\\u0412\\u0430\\u043b\\nA"',
+                    't.set_values({"MATERIAL":"Steel"})',
+                    'doc.saveas(sys.argv[1])',
+                ].join('\n'),
+                file,
+            ],
+            { cwd: process.env.CADCAM_MINICAD_SOURCE },
+        );
+        ui.openDXF(await fs.readFile(file, 'utf8'));
+        assert.equal(sheets.inspect().sheets[0].title.MATERIAL, 'Steel');
+        assert.deepEqual(linePoints(ui.document().entities[0]), [
+            [1, 2],
+            [3, 4],
+        ]);
+    },
+);
+
+test(
+    'direct MiniCAD R12 frame templates retain editable ATTRIBs without replacing user geometry',
+    { skip: !process.env.CADCAM_MINICAD_SOURCE },
+    async () => {
+        const fs = require('node:fs/promises');
+        const bytes = await fs.readFile(
+            path.join(process.env.CADCAM_MINICAD_SOURCE, 'app/resources/frames/a4-vertical.dxf'),
+        );
+        const ui = await browserPort();
+        ui.openDXF(new TextDecoder('windows-1251').decode(bytes));
+        const { sheets } = ui.editor;
+        assert.ok(sheets.inspect().sheets[0].custom);
+        const count = ui.document().entities.length;
+        sheets.apply({ type: 'title', values: { DRAWING_NAME: 'Shaft\nDetail', DRAWING_NUMBER: 'MC-123' } });
+        assert.equal(sheets.inspect().sheets[0].title.DRAWING_NAME, 'Shaft\nDetail');
+        assert.equal(ui.document().entities.length, count);
+        assert.doesNotMatch(ui.exportDXF(), /MINICAD_FRAME/);
+    },
+);

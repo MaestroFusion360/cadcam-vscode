@@ -21,6 +21,7 @@ import { createPreviewPainter } from './commands/preview.js';
 import { TOOL_GROUPS } from './commands/catalog.js';
 import { createDxfWriter } from './io/dxf-writer.js';
 import { createDxfReader } from './io/dxf-reader.js';
+import { createSheetPanel } from './sheets/panel.js';
 import { createDocumentIo } from './io/document-io.js';
 import { createToolbar } from './ui/toolbar.js';
 import { createToolPanel } from './ui/tool-panel.js';
@@ -97,6 +98,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         store,
         getMode: () => session.mode,
         onUnitChanged: () => {
+            toolPanel.updateLabels();
             annotations.updateToleranceFields();
             snapController.refreshPointer();
             measurements.updateCoordinates(pointer.mouse ?? [0, 0]);
@@ -163,7 +165,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             ),
         onSnap: (kind) => snapController.setSnap(kind),
     });
-    const toolPanel = createToolPanel({ toolbar });
+    const toolPanel = createToolPanel({ toolbar, measurements });
     /** @param {Parameters<typeof entities.hit>[0]} point */
     const hit = (point, onlySegments = false) =>
         entities.hit(point, {
@@ -217,12 +219,14 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             entities,
         }),
     );
-    render = () =>
+    render = () => {
+        toolPanel.updateCoordinates(session.points.length);
         renderer.render({
             drag: pointer.drag ?? undefined,
             mouse: pointer.mouse ?? undefined,
             snapPoint: snapController.snapPoint ?? undefined,
         });
+    };
     const writer = createDxfWriter({ store, entities });
     const reader = createDxfReader({ entities });
     const io = createDocumentIo({
@@ -236,10 +240,22 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         refresh: () => refresh(),
     });
     const inspector = createInspector({ store, entities });
-    const newDrawing = () => io.load({ entities: [], layers: { 0: { ...DEFAULT_LAYER } } });
+    function newDrawing() {
+        io.load({ entities: [], layers: { 0: { ...DEFAULT_LAYER } } });
+        applyDefaults();
+    }
+    function applyDefaults() {
+        const text = io.exportDxf();
+        const next = sheets.decorate(text, true);
+        if (next !== text) io.openDxf(next);
+    }
 
     annotations.bindDialogs();
     renderDrawingHeaderTools(L);
+    const sheets = createSheetPanel({ io, store, onChange, inspecting, tell });
+    canvas.addEventListener('dblclick', (event) => {
+        if (session.mode === 'Select') sheets.openAt(viewport.world(viewport.canvasPoint(event)));
+    });
     bindCanvas({
         canvas,
         viewport,
@@ -309,6 +325,8 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         markSaved: store.markSaved,
         markUnsaved: store.markUnsaved,
         newDrawing,
+        sheets,
+        applyDefaults,
         getSelection: () => [...store.selection],
         getRevision: () => store.revision,
         getViewState: (includeHistory = true) => ({
@@ -375,7 +393,11 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         },
         load: io.load,
         exportDXF: io.exportDxf,
-        openDXF: io.openDxf,
+        openDXF: (/** @type {string} */ text) => {
+            const next = sheets.decorate(text);
+            io.openDxf(next);
+            if (next !== text) store.markUnsaved();
+        },
         openJSON: io.openJson,
         inspect: inspector.inspectDocument,
         worldToScreen: viewport.screen,

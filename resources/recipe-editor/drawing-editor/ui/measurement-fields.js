@@ -74,6 +74,7 @@ export function createMeasurementFields({ store, getMode, onUnitChanged = () => 
     }
 
     function updateLengthLabels() {
+        for (const unit of document.querySelectorAll('[data-command-unit]')) unit.textContent = displayUnit;
         for (const label of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-length-label]'))) {
             const key = label.dataset.lengthLabel;
             if (key) label.textContent = `${L(key)} (${displayUnit})`;
@@ -99,14 +100,19 @@ export function createMeasurementFields({ store, getMode, onUnitChanged = () => 
         if (draft)
             coordinate.value =
                 (draft.relative ? '@' : '') + draft.point.map((value) => fieldValue(value * ratio)).join(',');
+        else {
+            const prefix = coordinate.value.startsWith('@') ? '@' : '';
+            const x = coordinate.value.slice(prefix.length).trim();
+            if (x && Number.isFinite(Number(x))) coordinate.value = prefix + fieldValue(Number(x) * ratio);
+        }
+        const y = numberField('coordinate-y');
+        if (Number.isFinite(y)) element('coordinate-y').value = String(fieldValue(y * ratio));
         displayUnit = unit;
         updateLengthLabels();
-        element('unit-status').textContent = L('Local geometry') + ' · ' + displayUnit;
         onUnitChanged();
     }
 
     updateLengthLabels();
-    element('unit-status').textContent = L('Local geometry') + ' · ' + displayUnit;
 
     return {
         factor,

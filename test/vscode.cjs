@@ -238,6 +238,48 @@ async function checkRecipeEditorLoadFailure(extension, root) {
     }
 }
 
+async function checkDrawingSheets(extension, root) {
+    const { openDrawingEditor } = require('../out/recipeEditor/drawing');
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const before = new Set(recipeWebviewPanels());
+    const pending = openDrawingEditor(extension.extensionUri, {
+        mode: 'create',
+        apply: async () => ({ status: 'ok', steps: [], files: [] }),
+    });
+    const oldDialog = vscode.window.showSaveDialog;
+    const file = path.join(root, 'sheets.json');
+    let panel, debug;
+    try {
+        panel = await waitForRecipePanel(before);
+        debug = recipeDebugClient(panel);
+        await waitForRecipeState(debug, (state) => state?.loaded);
+        const click = (selector) => debug.request('click', { selector });
+        await click('#sheet-manager');
+        await click('.sheet-grid input');
+        await click('.sheet-grid input');
+        await click('#sheet-dialog .primary');
+        await waitForRecipeState(debug, (state) => state?.dirty && state.document?.layers?.FRAME);
+        await click('#sheet-title');
+        await debug.request('set-value', { selector: '[name="DRAWING_NUMBER"]', value: 'MC-123' });
+        await click('#sheet-dialog .primary');
+        await click('#sheet-manager');
+        await click('.sheet-body > button');
+        await click('#sheet-dialog .primary');
+        vscode.window.showSaveDialog = async () => vscode.Uri.file(file);
+        await click('#save');
+        await waitForRecipeState(debug, (state) => state?.loaded && !state.dirty);
+        const saved = JSON.parse(await readFile(file, 'utf8'));
+        assert.match(saved.dxf, /MINICAD_SHEETS/);
+        assert.ok(saved.dxf.split('MC-123').length >= 5);
+        assert.match(saved.dxf, /a4-vertical2/);
+    } finally {
+        vscode.window.showSaveDialog = oldDialog;
+        debug?.dispose();
+        panel?.dispose();
+        await pending;
+    }
+}
+
 async function checkRecipeEditorStateRestoration(extension, root) {
     const { openDrawingEditor } = require('../out/recipeEditor/drawing');
     const { openSceneEditor } = require('../out/recipeEditor/scene');
@@ -1053,6 +1095,7 @@ process.stdout.write(JSON.stringify(report));
         [...tested].sort(),
         extension.packageJSON.contributes.commands.map(({ command }) => command).sort(),
     );
+    await checkDrawingSheets(extension, root);
     await checkRecipeEditorStateRestoration(extension, root);
     await checkRecipeEditorMultipleDocuments(extension, root);
     await checkRecipeEditorLoadFailure(extension, root);

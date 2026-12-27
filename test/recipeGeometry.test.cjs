@@ -54,20 +54,25 @@ test('recipe WebViews share one entry and render mode-specific controls in their
         return html;
     };
 
-    for (const mode of ['create', 'edit']) {
+    for (const mode of ['create', 'edit', 'inspect']) {
         const html = await layout({ editor: 'drawing', mode });
         assert.match(
             html,
             /id="properties"[\s\S]*id="grid-toggle"[\s\S]*id="grid-step-field"[\s\S]*id="drawing-units"/,
         );
         assert.match(html, /id="left-splitter"[^>]*>[\s\S]*id="drawing-stage"[\s\S]*id="right-splitter"/);
-        assert.match(html, /id="coordinate-field"[^>]*>[^\n]*id="coordinate"/);
-        assert.match(html, /id="parameter-status"[^>]*>[^\n]*id="status"/);
-        assert.doesNotMatch(html, /id="command-bar"/);
+        assert.match(html, /id="coordinate-field"[^>]*>[\s\S]*id="coordinate"[\s\S]*id="coordinate-y"/);
+        const footer = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
+        assert.match(footer, /id="status"[\s\S]*id="selection"[\s\S]*id="coords"/);
+        assert.equal(html.split('id="status"').length, 2);
+        assert.match(html, /id="command-bar"[\s\S]*id="command-cancel"[\s\S]*id="canvas"/);
+        for (const id of ['grid', 'drawing-units', 'coordinate', 'command-bar'])
+            assert.equal(html.split('id="' + id + '"').length, 2);
+        assert.doesNotMatch(
+            html.slice(html.indexOf('id="recipe-right-panel"'), html.indexOf('</footer>')),
+            /id="command-parameters"|id="unit-status"/,
+        );
     }
-    const drawingInspection = await layout({ editor: 'drawing', mode: 'inspect' });
-    assert.match(drawingInspection, /id="grid-toggle"[\s\S]*<\/header>/);
-    assert.match(drawingInspection, /id="command-bar"[\s\S]*id="coordinate"[\s\S]*id="status"/);
     const sceneEditor = await layout({ editor: 'scene', mode: 'scene' });
     assert.match(sceneEditor, /class="toolTitle" id="scene-parameters-title" data-i18n="Parameters">Parameters</);
     assert.match(sceneEditor, /id="transform-tools"[^>]*><\/div>\s*<div[^>]*id="boolean-tools"/);

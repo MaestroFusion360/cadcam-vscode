@@ -2,7 +2,6 @@
 <!-- slot:tools -->
 
 <!-- slot:actions -->
-{{headerGrid}}
 <button type="button" id="close-drawing" hidden></button>
 <button type="button" id="apply-drawing" class="primary" data-i18n="Apply" hidden></button>
 
@@ -18,6 +17,130 @@ id="toolbox"
 <section id="inspection-summary" hidden></section>
 
 <!-- slot:stage -->
+<section id="command-bar" aria-label="Command" data-i18n-aria="Command">
+    <strong id="mode" data-i18n="Select">Select</strong>
+    <div id="command-parameters" hidden>
+        <div id="coordinate-field" hidden>
+            <div class="field"><label id="coordinate-x-label" for="coordinate">X</label><input id="coordinate" autocomplete="off" data-i18n-title="X,Y or @dX,dY" /><span data-command-unit>mm</span></div>
+            <div class="field"><label id="coordinate-y-label" for="coordinate-y">Y</label><input id="coordinate-y" type="number" step="any" /><span data-command-unit>mm</span></div>
+        </div>
+        <label id="infinite-field" hidden data-i18n-title="Construction line (XLINE)"><input id="infinite" type="checkbox" /> <span data-i18n="Infinite">Infinite</span></label>
+        <div class="field" id="parallel-offset-field" hidden>
+            <label for="parallel-offset" data-i18n="Distance">Distance</label>
+            <input id="parallel-offset" type="number" min="0" step="any" placeholder="By point" data-i18n-placeholder="By point" /><span data-command-unit>mm</span>
+        </div>
+        <label id="parallel-both-field" hidden><input id="parallel-both" type="checkbox" /> <span data-i18n="Both sides">Both sides</span></label>
+        <div class="field" id="value-field">
+            <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" /><span id="value-unit"></span>
+        </div>
+        <div id="dimension-style-fields" hidden>
+            <div class="field">
+                <label for="dimension-arrow-size" data-i18n="Arrow size">Arrow size</label>
+                <input id="dimension-arrow-size" type="number" min="0.001" step="any" /><span data-command-unit>mm</span>
+            </div>
+            <div class="field">
+                <label for="dimension-arrow-width" data-i18n="Arrow width">Arrow width</label>
+                <input id="dimension-arrow-width" type="number" min="0.001" step="any" /><span data-command-unit>mm</span>
+            </div>
+            <div class="field">
+                <label for="dimension-extension-offset" data-i18n="Extension offset">Extension offset</label>
+                <input id="dimension-extension-offset" type="number" min="0" step="any" /><span data-command-unit>mm</span>
+            </div>
+            <div class="field">
+                <label for="dimension-extension-overshoot" data-i18n="Extension beyond">Extension beyond</label>
+                <input id="dimension-extension-overshoot" type="number" min="0" step="any" /><span data-command-unit>mm</span>
+            </div>
+            <div class="field">
+                <label for="dimension-text-gap" data-i18n="Text gap">Text gap</label>
+                <input id="dimension-text-gap" type="number" min="0" step="any" /><span data-command-unit>mm</span>
+            </div>
+            <div class="field">
+                <label for="dimension-decimals" data-i18n="Precision">Precision</label>
+                    <input id="dimension-decimals" type="number" min="0" max="8" step="1" value="2" />
+            </div>
+            <label class="check-field">
+                    <input id="dimension-trim-zeros" type="checkbox" checked />
+                <span data-i18n="Suppress trailing zeros">Suppress trailing zeros</span>
+            </label>
+        </div>
+        <div class="field" id="angle-field">
+            <label for="value2" id="angle-label">Angle</label><input id="value2" type="number" step="any" value="0" /><span>°</span>
+        </div>
+        <div class="field" id="sweep-field">
+            <label for="sweep" data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" /><span>°</span>
+        </div>
+        <div class="field" id="count-field">
+            <label id="count-label" for="count">Items</label
+            ><input id="count" type="number" min="1" max="10000" value="6" />
+        </div>
+        <div class="field" id="rows-field">
+            <label for="rows" data-i18n="Rows">Rows</label><input id="rows" type="number" min="1" value="2" />
+        </div>
+        <div class="field" id="spacing-x-field">
+            <label for="spacing-x" data-i18n="dX">dX</label>
+            <input id="spacing-x" type="number" step="any" value="10" /><span data-command-unit>mm</span>
+        </div>
+        <div class="field" id="spacing-y-field">
+            <label for="spacing-y" data-i18n="dY">dY</label>
+            <input id="spacing-y" type="number" step="any" value="10" /><span data-command-unit>mm</span>
+        </div>
+        <div class="field" id="center-x-field">
+            <label for="center-x" data-i18n="Center X">Center X</label>
+            <input id="center-x" type="number" step="any" value="0" /><span data-command-unit>mm</span>
+        </div>
+        <div class="field" id="center-y-field">
+            <label for="center-y" data-i18n="Center Y">Center Y</label>
+            <input id="center-y" type="number" step="any" value="0" /><span data-command-unit>mm</span>
+        </div>
+        <div class="field" id="measure-kind-field">
+            <label for="measure-kind" data-i18n="Measurement">Measurement</label>
+            <select id="measure-kind">
+                <option value="distance" data-i18n="Two-point distance">Two-point distance</option>
+                <option value="object" data-i18n="Object">Object</option>
+                <option value="diameter" data-i18n="Diameter">Diameter</option>
+                <option value="area" data-i18n="Area">Area</option>
+            </select>
+        </div>
+        <div class="field" id="arc-side-field">
+            <label for="arc-side" data-i18n="Arc center side">Arc center side</label>
+            <select id="arc-side">
+                <option value="1" data-i18n="Left">Left</option>
+                <option value="-1" data-i18n="Right">Right</option>
+            </select>
+        </div>
+        <div class="field" id="offset-side-field">
+            <label for="offset-side" data-i18n="Offset side">Offset side</label>
+            <select id="offset-side">
+                <option value="left" data-i18n="Left">Left</option>
+                <option value="right" data-i18n="Right">Right</option>
+                <option value="both" data-i18n="Both">Both</option>
+                <option value="inside" data-i18n="Inside">Inside</option>
+                <option value="outside" data-i18n="Outside">Outside</option>
+            </select>
+        </div>
+        <div class="field" id="offset-right-field" hidden>
+            <label for="offset-right-distance" data-i18n="Right distance">Right distance</label>
+            <input id="offset-right-distance" type="number" min="0" step="any" value="3" /><span data-command-unit>mm</span>
+        </div>
+        <div class="field" id="offset-corner-field">
+            <label for="offset-corner" data-i18n="Corners">Corners</label>
+            <select id="offset-corner">
+                <option value="round" data-i18n="Round">Round</option>
+                <option value="cut" data-i18n="Cut corner">Cut corner</option>
+            </select>
+        </div>
+        <label id="copy-field"><input id="copy" type="checkbox" /> <span data-i18n="Keep original">Keep original</span></label>
+        <label id="solid-field"><input id="solid" type="checkbox" /> <span data-i18n="Solid hatch">Solid hatch</span></label>
+        <label id="trim-both-field"><input id="trim-both" type="checkbox" /> <span data-i18n="Trim both segments">Trim both segments</span></label>
+        <label id="rotate-items-field"
+            ><input id="rotate-items" type="checkbox" checked /> <span data-i18n="Rotate items">Rotate items</span></label
+        >
+        <button id="closePoly" data-i18n="Close polyline">Close polyline</button>
+        <button id="tolerance-setup" type="button" data-i18n="Dimension" hidden>Dimension</button>
+        <button id="apply" class="command-action" type="button" data-i18n-title="Apply" data-i18n-aria="Apply"></button>
+        <button id="command-cancel" class="command-action" type="button" data-i18n-title="Cancel" data-i18n-aria="Cancel"></button>
+    </div>
+</section>
 <div id="left-splitter" class="recipe-splitter" role="separator" aria-orientation="vertical" aria-label="Resize tool panel" data-i18n-aria="Resize tool panel" data-i18n-title="Double-click to reset panel size" title="Double-click to reset panel size" tabindex="0"></div>
 <section id="drawing-stage" class="recipe-stage">
     <div id="native-drawing" aria-hidden="true"></div>
@@ -28,127 +151,6 @@ id="toolbox"
 <!-- slot:rightAttributes -->
 <!-- slot:right -->
 <div id="drawing-panel-scroll">
-<section id="command-parameters">
-    <div class="toolTitle" data-i18n="Parameters">Parameters</div>
-    <div class="field" id="coordinate-field" hidden><label for="coordinate" data-i18n="Coordinates">Coordinates</label>{{panelCoordinate}}</div>
-    <div id="parameter-status" class="hint">{{panelFeedback}}</div>
-    <label id="infinite-field" hidden data-i18n-title="Construction line (XLINE)"><input id="infinite" type="checkbox" /> XLINE</label>
-    <div class="field" id="parallel-offset-field" hidden>
-        <label for="parallel-offset" data-length-label="Offset">Offset (mm)</label>
-        <input id="parallel-offset" type="number" min="0" step="any" placeholder="By point" data-i18n-placeholder="By point" />
-    </div>
-    <label id="parallel-both-field" hidden><input id="parallel-both" type="checkbox" /> <span data-i18n="Both sides">Both sides</span></label>
-    <div class="field" id="value-field">
-        <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" value="5" />
-    </div>
-    <div id="dimension-style-fields" hidden>
-        <div class="toolTitle" data-i18n="Dimension style">Dimension style</div>
-        <div class="field">
-            <label for="dimension-arrow-size" data-length-label="Arrow size">Arrow size (mm)</label>
-            <input id="dimension-arrow-size" type="number" min="0.001" step="any" />
-        </div>
-        <div class="field">
-            <label for="dimension-arrow-width" data-length-label="Arrow width">Arrow width (mm)</label>
-            <input id="dimension-arrow-width" type="number" min="0.001" step="any" />
-        </div>
-        <div class="field">
-            <label for="dimension-extension-offset" data-length-label="Extension offset">Extension offset (mm)</label>
-            <input id="dimension-extension-offset" type="number" min="0" step="any" />
-        </div>
-        <div class="field">
-            <label for="dimension-extension-overshoot" data-length-label="Extension beyond">Extension beyond (mm)</label>
-            <input id="dimension-extension-overshoot" type="number" min="0" step="any" />
-        </div>
-        <div class="field">
-            <label for="dimension-text-gap" data-length-label="Text gap">Text gap (mm)</label>
-            <input id="dimension-text-gap" type="number" min="0" step="any" />
-        </div>
-        <div class="field">
-            <label for="dimension-decimals" data-i18n="Precision">Precision</label>
-            <input id="dimension-decimals" type="number" min="0" max="8" step="1" value="2" />
-        </div>
-        <label class="check-field">
-            <input id="dimension-trim-zeros" type="checkbox" checked />
-            <span data-i18n="Suppress trailing zeros">Suppress trailing zeros</span>
-        </label>
-    </div>
-    <div class="field" id="angle-field">
-        <label for="value2" data-i18n="Angle / start">Angle / start</label><input id="value2" type="number" step="any" value="0" />
-    </div>
-    <div class="field" id="sweep-field">
-        <label for="sweep" data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" />
-    </div>
-    <div class="field" id="count-field">
-        <label id="count-label" for="count">Count</label
-        ><input id="count" type="number" min="1" max="10000" value="6" />
-    </div>
-    <div class="field" id="rows-field">
-        <label for="rows" data-i18n="Rows">Rows</label><input id="rows" type="number" min="1" value="3" />
-    </div>
-    <div class="field" id="spacing-x-field">
-        <label for="spacing-x" data-i18n="X spacing">X spacing</label
-        ><input id="spacing-x" type="number" step="any" value="10" />
-    </div>
-    <div class="field" id="spacing-y-field">
-        <label for="spacing-y" data-i18n="Y spacing">Y spacing</label
-        ><input id="spacing-y" type="number" step="any" value="10" />
-    </div>
-    <div class="field" id="center-x-field">
-        <label for="center-x" data-i18n="Center X">Center X</label><input id="center-x" type="number" step="any" value="0" />
-    </div>
-    <div class="field" id="center-y-field">
-        <label for="center-y" data-i18n="Center Y">Center Y</label><input id="center-y" type="number" step="any" value="0" />
-    </div>
-    <div class="field" id="measure-kind-field">
-        <label for="measure-kind" data-i18n="Measurement">Measurement</label>
-        <select id="measure-kind">
-            <option value="distance" data-i18n="Two-point distance">Two-point distance</option>
-            <option value="object" data-i18n="Object">Object</option>
-            <option value="diameter" data-i18n="Diameter">Diameter</option>
-            <option value="area" data-i18n="Area">Area</option>
-        </select>
-    </div>
-    <div class="field" id="arc-side-field">
-        <label for="arc-side" data-i18n="Arc center side">Arc center side</label>
-        <select id="arc-side">
-            <option value="1" data-i18n="Left">Left</option>
-            <option value="-1" data-i18n="Right">Right</option>
-        </select>
-    </div>
-    <div class="field" id="offset-side-field">
-        <label for="offset-side" data-i18n="Offset side">Offset side</label>
-        <select id="offset-side">
-            <option value="left" data-i18n="Left">Left</option>
-            <option value="right" data-i18n="Right">Right</option>
-            <option value="both" data-i18n="Both">Both</option>
-            <option value="inside" data-i18n="Inside">Inside</option>
-            <option value="outside" data-i18n="Outside">Outside</option>
-        </select>
-    </div>
-    <div class="field" id="offset-right-field" hidden>
-        <label for="offset-right-distance" data-length-label="Right distance">Right distance (mm)</label>
-        <input id="offset-right-distance" type="number" min="0" step="any" value="3" />
-    </div>
-    <div class="field" id="offset-corner-field">
-        <label for="offset-corner" data-i18n="Offset corners">Offset corners</label>
-        <select id="offset-corner">
-            <option value="round" data-i18n="Round">Round</option>
-            <option value="cut" data-i18n="Cut corner">Cut corner</option>
-        </select>
-    </div>
-    <div class="row">
-        <label id="copy-field"><input id="copy" type="checkbox" /> <span data-i18n="Keep original">Keep original</span></label>
-        <label id="solid-field"><input id="solid" type="checkbox" /> <span data-i18n="Solid hatch">Solid hatch</span></label>
-        <label id="trim-both-field"><input id="trim-both" type="checkbox" /> <span data-i18n="Trim both segments">Trim both segments</span></label>
-        <label id="rotate-items-field"
-            ><input id="rotate-items" type="checkbox" checked /> <span data-i18n="Rotate items">Rotate items</span></label
-        >
-    </div>
-    <div class="row">
-        <button id="apply" data-i18n="Finish">Finish</button><button id="closePoly" data-i18n="Close polyline">Close polyline</button>
-        <button id="tolerance-setup" type="button" data-i18n="Dimension" hidden>Dimension</button>
-    </div>
-</section>
 <div class="toolTitle" data-i18n="Layers">Layers</div>
 <div id="layers"></div>
 <div class="row">
@@ -164,8 +166,8 @@ id="toolbox"
 <div class="toolTitle" data-i18n="Properties">Properties</div>
 <div id="properties"></div>
 </div>
-<section id="drawing-settings"{{settingsHidden}}>
-    {{panelGrid}}
+<section id="drawing-settings">
+    <label id="grid-toggle"><input id="grid" type="checkbox" checked /> <span data-i18n="Grid">Grid</span></label>
     <div id="grid-step-field" class="field">
         <label for="gridStep" data-length-label="Grid step">Grid step (mm)</label>
         <input id="gridStep" type="number" min="0.0001" step="any" value="10" />
@@ -180,13 +182,14 @@ id="toolbox"
 </section>
 
 <!-- slot:status -->
-{{commandBar}}
 <div class="foot">
-    <span id="coords">X 0 Y 0 mm</span><span id="selection"></span
-    ><span id="unit-status">Local geometry · mm</span>
+    <div id="parameter-status"><span id="status" role="status"></span></div>
+    <span id="selection"></span>
+    <span id="coords">X 0 Y 0 mm</span>
 </div>
 
 <!-- slot:dialogs -->
+<dialog id="sheet-dialog" aria-labelledby="sheet-heading"></dialog>
 <dialog id="text-dialog" aria-labelledby="text-title">
     <form id="text-form">
 
@@ -283,17 +286,3 @@ id="toolbox"
 <!-- slot:leftClass -->
 <!-- slot:rightClass -->
 right
-
-<!-- slot:grid -->
-<label id="grid-toggle"><input id="grid" type="checkbox" checked /> <span data-i18n="Grid">Grid</span></label>
-
-<!-- slot:coordinate -->
-<input id="coordinate" aria-label="Coordinates" data-i18n-aria="Coordinates" placeholder="X,Y or @dX,dY" data-i18n-placeholder="X,Y or @dX,dY" />
-
-<!-- slot:feedback -->
-<span id="status" role="status"></span>
-
-<!-- slot:commandBar -->
-<div class="command" id="command-bar">
-    <strong id="mode" data-i18n="Select">Select</strong>{{coordinate}}{{feedback}}
-</div>

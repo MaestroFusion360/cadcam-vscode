@@ -399,9 +399,9 @@ export function createRenderer({
         context.restore();
     }
 
-    function drawReferences() {
+    function drawReferences(framesOnly=false) {
         for (const reference of store.references()) {
-            if (!store.visible(reference)) continue;
+            if ((framesOnly&&!reference.frame)||!store.visible(reference)) continue;
             context.strokeStyle = context.fillStyle = store.document.layers[reference.layer]?.color ?? '#e4e6eb';
             context.lineWidth = 1;
             context.beginPath();
@@ -476,7 +476,7 @@ export function createRenderer({
             grid();
             context.restore();
         }
-        if (!drawn) drawReferences();
+        drawReferences(Boolean(drawn));
         for (const entity of store.entities())
             if (store.visible(entity) && !drawn?.has(entity.id)) draw(entity, store.selection.has(entity.id));
         drawAxes();

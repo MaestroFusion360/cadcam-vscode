@@ -30,7 +30,8 @@ export function drawingSheet({ extmin, extmax }, unit, fallback) {
         ![x, y, width, height].every(Number.isFinite) ||
         width <= 0 ||
         height <= 0 ||
-        Math.abs(left - x) > w * 0.1 ||
+        // A4 frames leave a 20 mm binding margin on a 210 mm sheet (185 mm of visible frame).
+        Math.abs(left - x) > Math.max(width, w) * 0.1 ||
         Math.abs(top - y) > h * 0.1 ||
         Math.abs(left + w - x - width) > w * 0.1 ||
         Math.abs(top + h - y - height) > h * 0.1

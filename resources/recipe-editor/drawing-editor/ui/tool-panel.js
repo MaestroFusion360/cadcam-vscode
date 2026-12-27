@@ -1,110 +1,253 @@
 // @ts-check
-/** @import { Toolbar } from '../types.js' */
-import { element } from '../../js/core/dom.js';
-import { LINE_MODES } from '../commands/catalog.js';
+/** @import { Toolbar, Measurements } from '../types.js' */
+import { element, inputField } from '../../js/core/dom.js';
+import { fieldValue } from '../document/units.js';
 import { L } from '../i18n.js';
 
-const dimensionModes = [
-    'Dimension',
-    'Horizontal dimension',
-    'Vertical dimension',
-    'Diameter dimension',
-    'Radius dimension',
-    'Angular dimension',
-    'Three-point dimension',
-];
-const PARAMETER_MODES = {
-    'infinite-field': LINE_MODES,
-    'parallel-offset-field': ['Parallel line'],
-    'parallel-both-field': ['Parallel line'],
-    'value-field': [
-        'Rotate',
-        'Scale',
-        'Fillet',
-        'Chamfer',
-        'Hatch',
-        'Offset',
-        'Arc angles',
-        'Arc 2 points + R',
-        'Tangent line',
-        'Parallel line',
-        'Perpendicular line',
-        ...dimensionModes,
-    ],
-    'angle-field': ['Hatch', 'Arc angles'],
-    'sweep-field': ['Arc angles', 'Circular Array'],
-    'count-field': ['Rectangular Array', 'Circular Array', 'Regular polygon'],
-    'rows-field': ['Rectangular Array'],
-    'spacing-x-field': ['Rectangular Array'],
-    'spacing-y-field': ['Rectangular Array'],
-    'center-x-field': ['Circular Array'],
-    'center-y-field': ['Circular Array'],
-    'measure-kind-field': ['Measure'],
-    'arc-side-field': ['Arc 2 points + R'],
-    'offset-side-field': ['Offset'],
-    'offset-corner-field': ['Offset'],
-    'copy-field': ['Move', 'Rotate', 'Scale', 'Mirror', 'Offset'],
-    'solid-field': ['Hatch'],
-    'trim-both-field': ['Trim'],
-    'rotate-items-field': ['Circular Array'],
-    closePoly: ['Polyline'],
-    'dimension-style-fields': dimensionModes,
-    'tolerance-setup': dimensionModes,
-    apply: ['Polyline', 'Spline', 'Join', 'Rotate', 'Scale', 'Rectangular Array', 'Circular Array'],
+/**
+ * @typedef {'copy'|'solid'|'trim-both'|'rotate-items'|'infinite'|'parallel-both'} Flag
+ * @typedef {{labelId?:string,minimum?:number,id:string, label?:string, unit?:'length'|'angle',
+ * initial?:number, count?:number, angle?:number, flags?:Partial<Record<Flag,boolean>>,
+ * defaults?:Record<string,string|number>, lengths?:Partial<Record<Parameters<Measurements['setLengthField']>[0],number>>}} Field
+ */
+/** @satisfies {Record<string,Field>} */
+const fields = {
+    point: { id: 'coordinate-field' },
+    infinite: { id: 'infinite-field', flags: { infinite: false } },
+    length: { id: 'value-field', label: 'Length', unit: 'length', initial: 10 },
+    parallel: { id: 'parallel-offset-field', defaults: { 'parallel-offset': '' } },
+    both: { id: 'parallel-both-field', flags: { 'parallel-both': false } },
+    radius: { id: 'value-field', label: 'Radius', unit: 'length', initial: 10 },
+    start: { id: 'angle-field', unit: 'angle', labelId: 'angle-label', label: 'Start angle', angle: 0 },
+    sweep: { id: 'sweep-field', defaults: { sweep: 90 } },
+    side: { id: 'arc-side-field', defaults: { 'arc-side': 1 } },
+    sides: { id: 'count-field', labelId: 'count-label', minimum: 3, label: 'Sides', count: 6 },
+    close: { id: 'closePoly' },
+    keep: { id: 'copy-field', flags: { copy: false } },
+    copy: { id: 'copy-field', flags: { copy: true } },
+    angle: { id: 'value-field', label: 'Angle', unit: 'angle', initial: 90 },
+    factor: { id: 'value-field', label: 'Factor', initial: 2 },
+    trim: { id: 'trim-both-field', flags: { 'trim-both': false } },
+    fillet: { id: 'value-field', label: 'Radius', unit: 'length', initial: 3 },
+    setback: { id: 'value-field', label: 'Setback', unit: 'length', initial: 3 },
+    distance: { id: 'value-field', label: 'Distance', unit: 'length', initial: 3 },
+    offsetSide: { id: 'offset-side-field', defaults: { 'offset-side': 'left' } },
+    right: { id: 'offset-right-field', lengths: { 'offset-right-distance': 3 } },
+    corners: { id: 'offset-corner-field', defaults: { 'offset-corner': 'cut' } },
+    rows: { id: 'rows-field', defaults: { rows: 2 } },
+    columns: { id: 'count-field', labelId: 'count-label', minimum: 1, label: 'Columns', count: 2 },
+    dx: { id: 'spacing-x-field', lengths: { 'spacing-x': 10 } },
+    dy: { id: 'spacing-y-field', lengths: { 'spacing-y': 10 } },
+    count: { id: 'count-field', labelId: 'count-label', minimum: 2, label: 'Items', count: 6 },
+    cx: { id: 'center-x-field', lengths: { 'center-x': 0 } },
+    cy: { id: 'center-y-field', lengths: { 'center-y': 0 } },
+    revolution: { id: 'sweep-field', defaults: { sweep: 360 } },
+    rotate: { id: 'rotate-items-field', flags: { 'rotate-items': true } },
+    spacing: { id: 'value-field', label: 'Spacing', unit: 'length', initial: 3 },
+    hatchAngle: { id: 'angle-field', unit: 'angle', labelId: 'angle-label', label: 'Angle', angle: 45 },
+    solid: { id: 'solid-field', flags: { solid: false } },
+    height: { id: 'value-field', label: 'Text height', unit: 'length' },
+    style: { id: 'dimension-style-fields' },
+    options: { id: 'tolerance-setup' },
+    measure: { id: 'measure-kind-field', defaults: { 'measure-kind': 'distance' } },
+};
+/** @typedef {(keyof typeof fields)[]} FieldList */
+/** @type {FieldList} */
+const dimension = ['point', 'height', 'style', 'options'];
+/** @type {FieldList} */
+const axisLine = ['point', 'infinite'];
+/** @type {FieldList} */
+const reference = ['point', 'length', 'infinite'];
+/** @type {Record<string,FieldList>} */
+export const commandFields = {
+    Select: [],
+    Delete: [],
+    Line: axisLine,
+    Horizontal: axisLine,
+    Vertical: axisLine,
+    'Parallel line': [...reference, 'parallel', 'both'],
+    'Perpendicular line': reference,
+    'Tangent line': reference,
+    Polyline: ['point', 'close'],
+    Rectangle: ['point'],
+    'Rectangle from center': ['point'],
+    'Regular polygon': ['point', 'sides'],
+    Circle: ['point'],
+    'Circle 2 points': ['point'],
+    'Circle 3 points': ['point'],
+    'Arc 3 points': ['point'],
+    'Arc 2 points + R': ['point', 'radius', 'side'],
+    'Arc angles': ['point', 'radius', 'start', 'sweep'],
+    Ellipse: ['point'],
+    Spline: ['point'],
+    Point: ['point'],
+    Move: ['point', 'keep'],
+    Rotate: ['point', 'angle', 'keep'],
+    Scale: ['point', 'factor', 'keep'],
+    Mirror: ['point', 'copy'],
+    Offset: ['distance', 'copy', 'offsetSide', 'right', 'corners', 'point'],
+    Trim: ['trim', 'point'],
+    'Trim segment': ['point'],
+    'Break element': ['point'],
+    Join: [],
+    Fillet: ['fillet', 'point'],
+    Chamfer: ['setback', 'point'],
+    'Rectangular Array': ['rows', 'columns', 'dx', 'dy', 'point'],
+    'Circular Array': ['cx', 'cy', 'revolution', 'count', 'rotate', 'point'],
+    Text: ['point'],
+    Hatch: ['spacing', 'hatchAngle', 'solid', 'point'],
+    Leader: ['point'],
+    Measure: ['measure', 'point'],
+    Dimension: dimension,
+    'Horizontal dimension': dimension,
+    'Vertical dimension': dimension,
+    'Diameter dimension': dimension,
+    'Radius dimension': dimension,
+    'Angular dimension': dimension,
+    'Three-point dimension': dimension,
 };
 
-// Keeps the command parameter panel in sync with the active command.
-/**
- * @param {object} deps
- * @param {Toolbar} deps.toolbar
- */
-export function createToolPanel({ toolbar }) {
-    function syncLength() {
-        if (!element('infinite-field').hidden && PARAMETER_MODES['value-field'].includes(activeMode))
-            element('value-field').hidden = element('infinite').checked;
+/** @param {{toolbar:Toolbar, measurements:Measurements}} deps */
+export function createToolPanel({ toolbar, measurements }) {
+    const panel = element('command-parameters');
+    panel.hidden = false;
+    const ids = new Set(Object.values(fields).map((field) => field.id));
+    const flags = /** @type {const} */ (['copy', 'solid', 'trim-both', 'rotate-items', 'infinite', 'parallel-both']);
+    /** @type {Map<string,boolean>} */
+    const remembered = new Map();
+    let active = '';
+    /** @type {FieldList} */
+    let order = [];
+    /** @param {string} id */
+    const key = (id) => 'cadcam.drawing.options.' + active + '.' + id;
+    for (const id of flags) {
+        const control = element(id);
+        control.addEventListener('change', () => {
+            dependencies();
+            const checked = Boolean(control.checked);
+            remembered.set(key(id), checked);
+            try {
+                globalThis.localStorage?.setItem(key(id), String(checked));
+            } catch {
+                /* Session values remain available. */
+            }
+        });
     }
-    let activeMode = '';
-    element('infinite').addEventListener('change', syncLength);
-    function syncOffsetSide() {
-        element('offset-right-field').hidden =
-            element('offset-side-field').hidden || element('offset-side').value !== 'both';
-    }
-    element('offset-side').addEventListener('change', syncOffsetSide);
 
+    /** @param {Field} field */
+    function reset(field) {
+        for (const id of flags) {
+            const initial = field.flags?.[id];
+            if (initial === undefined) continue;
+            const control = element(id);
+            let checked = remembered.get(key(id));
+            if (checked === undefined)
+                try {
+                    const stored = globalThis.localStorage?.getItem(key(id));
+                    if (stored === 'true' || stored === 'false') checked = stored === 'true';
+                } catch {
+                    /* Webview storage can be disabled. */
+                }
+            control.checked = checked ?? initial;
+        }
+        for (const [id, value] of Object.entries(field.defaults ?? {})) inputField(id).value = String(value);
+        const lengths = field.lengths ?? {};
+        for (const id of /** @type {(keyof typeof lengths)[]} */ (Object.keys(lengths))) {
+            const mm = lengths[id];
+            if (mm !== undefined) measurements.setLengthField(id, measurements.mmToModel(mm));
+        }
+        if (field.initial !== undefined) {
+            if (field.unit === 'length') measurements.setLengthField('value', measurements.mmToModel(field.initial));
+            else element('value').value = String(field.initial);
+        }
+        if (field.angle !== undefined) element('value2').value = String(field.angle);
+        if (field.count !== undefined) {
+            element('count').value = String(field.count);
+            element('count').min = String(field.minimum);
+        }
+    }
+    function updateLabels() {
+        for (const name of order) {
+            /** @type {Field} */
+            const field = fields[name];
+            if (!field.label) continue;
+            const units = { length: measurements.displayUnit, angle: '°' };
+            element(field.labelId ?? 'valueLabel').textContent = L(field.label);
+            if (field.id === 'value-field') element('value-unit').textContent = field.unit ? units[field.unit] : '';
+        }
+    }
+    /** @type {Record<string,string>} */
+    const origins = {
+        Line: 'Start',
+        Horizontal: 'Start',
+        Vertical: 'Start',
+        Rectangle: 'Corner',
+        Circle: 'Center',
+        'Rectangle from center': 'Center',
+        'Regular polygon': 'Center',
+        'Arc angles': 'Center',
+        Rotate: 'Pivot',
+        Scale: 'Pivot',
+        Polyline: 'Vertex',
+        Point: 'Point',
+    };
+    /** @param {import('../../types.js').Point2} point */
+    function showOrigin(point) {
+        if (origins[active] !== 'Start') return;
+        const scale = measurements.factor();
+        element('coordinate').value = String(fieldValue(point[0] * scale));
+        element('coordinate-y').value = String(fieldValue(point[1] * scale));
+    }
+    let previous = '';
+    /** @param {number} count */
+    function updateCoordinates(count) {
+        if (!order.includes('point')) return;
+        let prefix = origins[active] ?? '';
+        if (count && prefix === 'Start') prefix = 'End';
+        else if (count && prefix !== 'Vertex') prefix = '';
+        const label = prefix ? L(prefix) + ' ' : '';
+        if (previous === label) return;
+        if (prefix === 'End') {
+            element('coordinate').value = '';
+            element('coordinate-y').value = '';
+        }
+        previous = label;
+        element('coordinate-x-label').textContent = label + 'X';
+        element('coordinate-y-label').textContent = label + 'Y';
+    }
+    function dependencies() {
+        if (order.includes('length')) element('value-field').hidden = element('infinite').checked;
+        element('offset-right-field').hidden = !order.includes('right') || element('offset-side').value !== 'both';
+    }
+
+    element('offset-side').addEventListener('change', dependencies);
     /** @param {string} mode */
     function sync(mode) {
         toolbar.setActiveMode(mode);
-        const indicator = element('mode');
-        if (indicator) indicator.textContent = L(mode);
-        else element('coordinate-field').hidden = mode === 'Select';
-        for (const [id, modes] of Object.entries(PARAMETER_MODES)) element(id).hidden = !modes.includes(mode);
-        activeMode = mode;
-        syncLength();
-        syncOffsetSide();
-        element('count-label').textContent = L(
-            mode === 'Rectangular Array' ? 'Columns' : mode === 'Regular polygon' ? 'Sides' : 'Count',
-        );
-        element('count').min = mode === 'Regular polygon' ? '3' : mode === 'Rectangular Array' ? '1' : '2';
-        element('valueLabel').textContent = L(
-            mode === 'Scale'
-                ? 'Factor'
-                : mode === 'Rotate'
-                  ? 'Angle'
-                  : mode === 'Fillet'
-                    ? 'Radius'
-                    : mode === 'Chamfer'
-                      ? 'Distance'
-                      : mode.includes('dimension') || mode === 'Dimension'
-                        ? 'Text height'
-                        : mode === 'Hatch'
-                          ? 'Spacing'
-                          : mode === 'Offset'
-                            ? 'Distance'
-                            : mode === 'Arc angles' || mode === 'Arc 2 points + R'
-                              ? 'Radius'
-                              : 'Length',
-        );
+        element('mode').textContent = L(mode);
+        if (active !== mode) {
+            active = mode;
+            element('infinite').checked = false;
+            order = commandFields[mode] ?? [];
+            element('coordinate').value = '';
+            element('coordinate-y').value = '';
+            for (const id of ids) element(id).hidden = true;
+            for (const name of order) {
+                /** @type {Field} */
+                const field = fields[name];
+                const node = element(field.id);
+                reset(field);
+                node.hidden = false;
+                panel.append(node);
+            }
+            for (const id of ['apply', 'command-cancel']) {
+                const button = element(id);
+                button.hidden = mode === 'Select';
+                panel.append(button);
+            }
+        }
+        dependencies();
+        updateLabels();
     }
-
-    return { sync };
+    return { sync, updateLabels, updateCoordinates, showOrigin };
 }

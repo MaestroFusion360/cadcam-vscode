@@ -238,6 +238,11 @@ test('drawing export uses model units, orientation and safe fallback extents', a
     assert.equal(sheet.widthMm, 210);
     assert.equal(sheet.heightMm, 297);
     assert.equal(sheet.viewBox[1], -297.603);
+    assert.deepEqual(drawingSheet({ extmin: { x: 0, y: 0 }, extmax: { x: 210, y: 297 } }, 1, [20, -292, 185, 287]), {
+        widthMm: 210,
+        heightMm: 297,
+        viewBox: [0, -297, 210, 297],
+    });
     assert.deepEqual(drawingSheet({}, 25.4, [0, -5, 10, 5]), {
         widthMm: 254,
         heightMm: 127,

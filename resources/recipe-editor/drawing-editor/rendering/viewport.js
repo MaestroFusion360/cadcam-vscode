@@ -20,6 +20,10 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     let width = 0;
     let height = 0;
     let pendingView = false;
+    /** @type {import('../../types.js').Point2 | undefined} */
+    let page;
+    /** @type {Parameters<EntityGeometry["unionBounds"]>[0] | undefined} */
+    let pendingFit;
 
     /**
      * @param {readonly number[]} point
@@ -45,6 +49,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     function resize() {
         const rect = canvas.getBoundingClientRect();
         const ratio = devicePixelRatio || 1;
+        if(!rect.width||!rect.height)return;
         if (!width) {
             if (!pendingView) {
                 ox = rect.width / 2;
@@ -57,6 +62,8 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round(height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        if(page)return fitPage(page);
+        if(pendingFit)return fit(pendingFit);
         onChange();
     }
 
@@ -64,6 +71,8 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
      * @param {Parameters<EntityGeometry["unionBounds"]>[0]} entities
      */
     function fit(entities) {
+        resetFit();
+        if(!width||!height){pendingFit=entities;return;}
         if (!entities.length) {
             zoom = 4;
             ox = width / 2;
@@ -81,11 +90,30 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         onChange();
     }
 
+    function resetFit(){
+        page=undefined;
+        pendingFit=undefined;
+        pendingView=false;
+    }
+
+    /** @param {import('../../types.js').Point2} size */
+    function fitPage(size){
+        resetFit();
+        page=size;
+        if(!width||!height)return;
+        const margin=Math.min(24,width/10,height/10);
+        zoom=clamp(Math.min((width-2*margin)/size[0],(height-2*margin)/size[1]),MIN_ZOOM,MAX_ZOOM);
+        ox=margin;
+        oy=height-margin;
+        onChange();
+    }
+
     /**
      * @param {readonly number[]} canvasPosition
      * @param {number} deltaY
      */
     function zoomAt(canvasPosition, deltaY) {
+        resetFit();
         const anchor = world(canvasPosition);
         zoom = clamp(zoom * Math.exp(-deltaY * 0.0015), MIN_ZOOM, MAX_ZOOM);
         ox = canvasPosition[0] - anchor[0] * zoom;
@@ -97,6 +125,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
      * @param {number} y
      */
     function setOffset(x, y) {
+        resetFit();
         ox = x;
         oy = y;
     }
@@ -107,6 +136,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     function setView(view) {
         if (!Number.isFinite(view.zoom) || view.zoom <= 0 || !Number.isFinite(view.ox) || !Number.isFinite(view.oy))
             return;
+        resetFit();
         zoom = clamp(view.zoom, MIN_ZOOM, MAX_ZOOM);
         ox = view.ox;
         oy = view.oy;
@@ -117,6 +147,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     return {
         canvasPoint,
         fit,
+        fitPage,
         get height() {
             return height;
         },

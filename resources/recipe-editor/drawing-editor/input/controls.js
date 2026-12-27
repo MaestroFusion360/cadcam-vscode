@@ -172,13 +172,24 @@ export function bindEditorControls({
         'dimension-trim-zeros',
     ])
         element(id).addEventListener('input', render);
-    element('apply').onclick = () => commands.complete();
+    element('command-cancel').onclick = () => commands.cancel();
+    element('apply').onclick = submit;
     element('closePoly').onclick = () => commands.complete(true);
-    element('coordinate').addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault();
+    for (const field of [element('coordinate'), element('coordinate-y')])
+        field.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            submit();
+        });
+    function submit() {
         const coordinateField = element('coordinate');
-        const text = coordinateField.value.trim();
+        const y = element('coordinate-y');
+        const x = coordinateField.value.trim();
+        const text = y.value.trim() ? x + ',' + y.value : x;
+        if (y.validity?.badInput) {
+            tell(L('Use X,Y or @dX,dY'), true);
+            return;
+        }
         if (!text) {
             commands.complete();
             return;
@@ -189,9 +200,10 @@ export function bindEditorControls({
             return;
         }
         const point = mul(coordinate.point, 1 / measurements.factor());
-        commands.pick(coordinate.relative ? add(session.points.at(-1) || [0, 0], point) : point);
         coordinateField.value = '';
-    });
+        y.value = '';
+        commands.pick(coordinate.relative ? add(session.points.at(-1) || [0, 0], point) : point);
+    }
     element('copySel').onclick = copySelection;
     element('pasteSel').onclick = pasteSelection;
 

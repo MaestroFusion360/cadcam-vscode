@@ -223,9 +223,9 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
     assert.equal(tools.find((button) => button.dataset.mode === 'Line').title, 'Отрезок');
     assert.equal(element('status').textContent, '');
-    assert.equal(element('unit-status').textContent, 'Локальная геометрия · mm');
+    assert.equal(element('command-cancel').hidden, true);
     assert.equal(element('mode').textContent, 'Выбрать');
-    assert.equal(element('count-label').textContent, 'Количество');
+    assert.equal(element('count-field').hidden, true);
     const layerRow = element('layers').children[0];
     assert.deepEqual(
         layerRow.children.slice(0, 3).map((field) => field.title),
@@ -243,7 +243,7 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
 
     tools.find((button) => button.dataset.mode === 'Rectangular Array').onclick();
     assert.equal(element('count-label').textContent, 'Столбцы');
-    assert.equal(element('valueLabel').textContent, 'Длина');
+    assert.equal(element('value-field').hidden, true);
     assert.equal(element('status').textContent, 'Задайте шаг или укажите две точки, затем завершите массив.');
 
     element('save').onclick();

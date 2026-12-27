@@ -15,6 +15,7 @@ export function shortcutKey(event) {
  * @typedef {object} EditorElements
  * @property {HTMLButtonElement} addLayer
  * @property {HTMLButtonElement} apply
+ * @property {HTMLButtonElement} command-cancel
  * @property {HTMLButtonElement} new
  * @property {HTMLButtonElement} run-operation
  * @property {HTMLButtonElement} open
@@ -44,7 +45,9 @@ export function shortcutKey(event) {
  * @property {HTMLButtonElement} closePoly
  * @property {HTMLButtonElement} confirm-cancel
  * @property {HTMLButtonElement} confirm-ok
+ * @property {HTMLDialogElement} sheet-dialog
  * @property {HTMLInputElement} coordinate
+ * @property {HTMLInputElement} coordinate-y
  * @property {HTMLInputElement} infinite
  * @property {HTMLInputElement} parallel-offset
  * @property {HTMLInputElement} parallel-both

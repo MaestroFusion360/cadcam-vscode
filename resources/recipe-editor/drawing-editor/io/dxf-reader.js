@@ -335,12 +335,15 @@ export function createDxfReader({ entities }) {
                 paths.push([10, 11, 13, 12, 10].map((code) => project(point(code))));
                 return;
             }
-            const shape = readShape(
-                type === 'ATTRIB' || type === 'ATTDEF' ? { ...item, type: 'TEXT' } : item,
-                source.textStyles,
-            );
+            if (type === 'ATTDEF' || (type === 'ATTRIB' && num(70) & 1)) return;
+            const shape = readShape(type === 'ATTRIB' ? { ...item, type: 'TEXT' } : item, source.textStyles);
             if (!shape) return;
             if (shape.kind === 'text') {
+                if ((type === 'ATTRIB' || type === 'TEXT') && num(72) === 1 && tagValue(tags, 11) !== undefined) {
+                    shape.p = point(11);
+                    shape.align = 'center';
+                    if (num(type === 'ATTRIB' ? 74 : 73) === 2) shape.attachment = 5;
+                }
                 const origin = project(shape.p);
                 const direction = sub(project(add(shape.p, rotate([1, 0], shape.angle ?? 0))), origin);
                 texts.push({

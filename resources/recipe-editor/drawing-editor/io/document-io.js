@@ -8,6 +8,7 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { clone } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
 import { isModelEntity, mergeDxfDrawing, readDxfDocument, tagValue } from '../document/dxf-document.js';
+import {formats,frameKey} from '../sheets/sheets.js';
 import { DEFAULT_LAYER } from '../document/document-store.js';
 
 const LAYER_COLORS = ['#e4e6eb', '#e65353', '#e6cc53', '#57d676', '#5ad5d5', '#557de6', '#cc64d5'];
@@ -172,6 +173,8 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
     }
 
     function fit() {
+        const sheet=store.references().find(r=>r.frame&&store.visible(r));
+        if(sheet?.frame)return viewport.fitPage(sheet.frame.size);
         viewport.fit(
             [...store.entities(), ...store.references()].filter(
                 (entity) => entity.kind !== 'xline' && store.visible(entity),
@@ -205,7 +208,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
     /**
      * @param {string} text
      */
-    function openDxf(text) {
+    function parseDxf(text) {
         const source = readDxfDocument(text);
         const defaultLayer = { ...DEFAULT_LAYER };
         /** @type {Record<string, import('../types.js').Layer>} */
@@ -239,12 +242,34 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             } else {
                 retained.push({ layer, type: record.type });
                 const reference = reader.referenceDrawing(source, record);
+                const frame=record.type==='INSERT'?frameKey(record.tags):'';
+                if(reference&&frame&&!reference.incomplete){
+                    const format=/** @type {keyof typeof formats} */(frame.replace(/2$/,''));
+                    const [w,h]=formats[format];
+                    const sx=Number(tagValue(record.tags,41)??1),sy=Number(tagValue(record.tags,42)??1);
+                    if(sx>0&&sy>0&&Number.isFinite(sx+sy)&&![10,20,50].some(code=>Number(tagValue(record.tags,code)??0)!==0))
+                        reference.frame={id:record.id,size:[w*sx,h*sy]};
+                }
                 if (reference?.incomplete) required(retained[retained.length - 1]).incomplete = true;
                 if (reference && (reference.paths.length || reference.texts.length)) references.push(reference);
             }
         }
         const document = { entities: documentEntities, layers, units: source.units };
-        load(document, { source, initial: clone(document), references, retained });
+        return { source, initial: document, references, retained };
+    }
+
+    /** @param {string} text */
+    function openDxf(text) {
+        const drawing = parseDxf(text);
+        load(clone(drawing.initial), drawing);
+    }
+
+    // A title edit in a frame BLOCK leaves model entity IDs and the geometry journal intact.
+    /** @param {string} text */
+    function replaceFrame(text) {
+        const drawing = parseDxf(text);
+        nativeView.open(drawing);
+        store.replaceReferences(drawing);
     }
 
     function exportDxf() {
@@ -278,5 +303,5 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         else load(value);
     }
 
-    return { editableFile, exportDxf, fit, load, openDxf, openJson };
+    return { editableFile, exportDxf, fit, load, openDxf, openJson, replaceFrame };
 }

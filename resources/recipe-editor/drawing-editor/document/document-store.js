@@ -311,6 +311,14 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         get document() {
             return document;
         },
+        /** @param {ImportedDrawing} drawing */
+        replaceReferences(drawing) {
+            imported = drawing;
+            currentSnapshot = { ...currentSnapshot };
+            savedSnapshot = undefined;
+            onInvalidate();
+            onChange();
+        },
         get imported() {
             return imported;
         },

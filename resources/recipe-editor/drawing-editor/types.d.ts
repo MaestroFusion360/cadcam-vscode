@@ -196,6 +196,7 @@ export interface RetainedEntity {
     incomplete?: boolean;
 }
 export interface DrawingReference {
+    frame?: { id: number; size: Point2 };
     kind: 'reference';
     layer: string;
     paths: Point2[][];

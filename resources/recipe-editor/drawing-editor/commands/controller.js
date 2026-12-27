@@ -188,39 +188,12 @@ export function createCommandController({
                     /* Keep the last valid style. */
                 }
             }
-            element('infinite').checked = false;
-            if (nextMode === 'Parallel line') {
-                element('parallel-offset').value = '';
-                element('parallel-both').checked = false;
-            }
             session.mode = nextMode;
             session.resetPoints();
             session.setPicks([]);
             if (nextDimension) {
                 if (!wasDimension) inputs.setDimensionStyle(session.dimensionStyle);
                 session.dimensionOptions = session.dimensionDefaults;
-            }
-            if (
-                [
-                    'Offset',
-                    'Fillet',
-                    'Chamfer',
-                    'Tangent line',
-                    'Parallel line',
-                    'Perpendicular line',
-                    'Arc angles',
-                    'Arc 2 points + R',
-                ].includes(nextMode)
-            )
-                measurements.setLengthField('value', measurements.mmToModel(5));
-            if (nextMode === 'Scale') element('value').value = '2';
-            if (nextMode === 'Rotate') element('value').value = '45';
-            if (nextMode === 'Circular Array') element('sweep').value = '360';
-            if (['Move', 'Rotate', 'Scale', 'Mirror', 'Offset'].includes(nextMode))
-                element('copy').checked = nextMode === 'Mirror' || nextMode === 'Offset';
-            if (nextMode === 'Hatch') {
-                measurements.setLengthField('value', measurements.mmToModel(3));
-                element('value2').value = '45';
             }
         }
         updateTool();
@@ -371,14 +344,14 @@ export function createCommandController({
             if (session.mode === 'Circular Array') {
                 measurements.setLengthField('center-x', point[0]);
                 measurements.setLengthField('center-y', point[1]);
-                finish(L('Array center set. Finish applies the array.'));
+                finish(L('Array center set. Press Apply to create the array.'));
                 return;
             }
             if (session.mode === 'Rectangular Array' && session.points.length === 2) {
                 const [dx, dy] = sub(session.points[1], session.points[0]);
                 measurements.setLengthField('spacing-x', dx);
                 measurements.setLengthField('spacing-y', dy);
-                finish(L('Array spacing set. Finish applies the array.'));
+                finish(L('Array spacing set. Press Apply to create the array.'));
                 return;
             }
             if (TRANSFORM_COMMANDS.has(session.mode)) {
@@ -436,6 +409,7 @@ export function createCommandController({
             ) {
                 const entity = inputs.construct(session.points);
                 store.change(() => store.put(entity, getActiveLayer()));
+                toolPanel.showOrigin(session.points[0]);
                 finish(template('{0} created', L(session.mode)));
             } else {
                 tell(promptFor());
