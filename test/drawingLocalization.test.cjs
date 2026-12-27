@@ -5,7 +5,19 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const { drawingLabelKeys } = require('../out/recipeEditor/drawingLabels');
 
-const bundle = JSON.parse(readFileSync(path.join(__dirname, '../l10n/bundle.l10n.ru.json'), 'utf8'));
+const bundleSource = readFileSync(path.join(__dirname, '../l10n/bundle.l10n.ru.json'), 'utf8');
+const bundle = JSON.parse(bundleSource);
+
+test('the Russian localization bundle has no duplicate keys', () => {
+    const keys = [...bundleSource.matchAll(/^ {2}"([^"]+)"\s*:/gm)].map((match) => match[1]);
+    const seen = new Set();
+    const duplicate = keys.find((key) => {
+        if (seen.has(key)) return true;
+        seen.add(key);
+        return false;
+    });
+    assert.equal(duplicate, undefined);
+});
 
 test('the drawing label catalog is unique and has a Russian translation', () => {
     assert.equal(new Set(drawingLabelKeys).size, drawingLabelKeys.length);

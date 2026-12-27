@@ -30,7 +30,7 @@ function preferences() {
     } catch {
         /* Storage is optional in standalone previews. */
     }
-    return { enabled: true, opened: false, form: 'first', format: sizes[0] };
+    return { enabled: false, opened: false, form: 'first', format: sizes[0] };
 }
 /** @param {string} text @param {()=>void} click */
 function button(text, click) {
@@ -53,6 +53,106 @@ function label(name, control) {
     row.append(name, control);
     return row;
 }
+
+/** Editable, theme-aware suggestions. Keep the input as the only source of the saved value.
+ * @param {string} name @param {HTMLInputElement|HTMLTextAreaElement} input @param {readonly string[]} choices
+ */
+export function editableChoice(name, input, choices) {
+    const row = document.createElement('div'),
+        caption = document.createElement('label'),
+        box = document.createElement('div'),
+        list = document.createElement('div');
+    row.className = 'sheet-choice-row';
+    box.className = 'sheet-choice';
+    list.className = 'sheet-suggestions';
+    input.id = 'sheet-input-' + input.name;
+    caption.htmlFor = input.id;
+    caption.textContent = name;
+    list.id = input.id + '-options';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', name);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', list.id);
+    input.setAttribute('autocomplete', 'off');
+    let index = -1;
+    function close() {
+        list.hidden = true;
+        index = -1;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+    }
+    /** @param {number} next */
+    function highlight(next) {
+        const count = list.children.length;
+        if (!count) return;
+        list.children[index]?.setAttribute('aria-selected', 'false');
+        index = (next + count) % count;
+        const item = list.children[index];
+        item.setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', item.id);
+        item.scrollIntoView({ block: 'nearest' });
+    }
+    /** @param {string} value */
+    function choose(value) {
+        input.value = value;
+        close();
+        input.focus();
+    }
+    function open(filter = '') {
+        const query = filter.trim().toLowerCase();
+        close();
+        list.replaceChildren();
+        for (const text of choices) {
+            if (!text.toLowerCase().includes(query)) continue;
+            const item = document.createElement('div');
+            item.textContent = text;
+            item.id = list.id + '-' + list.children.length;
+            item.setAttribute('role', 'option');
+            item.onmousedown = (event) => event.preventDefault();
+            item.onclick = () => choose(text);
+            list.append(item);
+        }
+        if (!list.children.length) return;
+        list.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+        const rect = input.getBoundingClientRect();
+        list.classList.toggle('above', innerHeight - rect.bottom < 160 && rect.top > innerHeight - rect.bottom);
+        const selected = Array.from(list.children).findIndex((item) => item.textContent === input.value);
+        if (selected >= 0) highlight(selected);
+    }
+    const toggle = button('\u25be', () => {
+        input.focus();
+        if (list.hidden) open();
+        else close();
+    });
+    toggle.tabIndex = -1;
+    toggle.setAttribute('aria-label', name);
+    toggle.onmousedown = (event) => event.preventDefault();
+    input.onclick = () => {
+        if (list.hidden) open();
+    };
+    input.oninput = () => open(input.value);
+    input.onblur = close;
+    input.addEventListener('keydown', (event) => {
+        if (!(event instanceof KeyboardEvent)) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (list.hidden) open();
+            highlight(event.key === 'ArrowDown' ? index + 1 : index < 0 ? -1 : index - 1);
+        } else if (!list.hidden && (event.key === 'Escape' || event.key === 'Enter')) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === 'Enter' && index >= 0) choose(list.children[index].textContent ?? '');
+            else close();
+        }
+    });
+    close();
+    box.append(input, toggle, list);
+    row.append(caption, box);
+    return row;
+}
+
 /** @param {string} title @param {()=>void} submit */
 function dialog(title, submit) {
     const modal = element('sheet-dialog');
@@ -164,7 +264,7 @@ export function createSheetPanel({ io, store, onChange, inspecting, tell }) {
             label(L('Frame and title block'), form),
             button(L('Defaults'), () => {
                 format.value = sizes[0];
-                enabled.checked = true;
+                enabled.checked = false;
                 opened.checked = false;
                 form.value = 'first';
                 syncForm();
@@ -276,45 +376,52 @@ export function createSheetPanel({ io, store, onChange, inspecting, tell }) {
                 }
             }
             if (tag === 'DRAWING_NUMBER' && state.active !== state.sheets[0].id) input.disabled = true;
-            if (tag === 'MATERIAL' || tag === 'SCALE') {
-                const list = document.createElement('datalist');
-                list.id = 'sheet-' + tag;
-                const options =
-                    tag === 'MATERIAL'
-                        ? materials
-                        : [
-                              '1:100',
-                              '1:75',
-                              '1:50',
-                              '1:40',
-                              '1:25',
-                              '1:20',
-                              '1:15',
-                              '1:10',
-                              '1:5',
-                              '1:4',
-                              '1:2,5',
-                              '1:2',
-                              '1:1',
-                              '2:1',
-                              '2,5:1',
-                              '4:1',
-                              '5:1',
-                              '10:1',
-                              '20:1',
-                              '40:1',
-                              '50:1',
-                              '100:1',
-                          ];
-                for (const v of options) list.append(new Option(v, v));
-                body.append(list);
-                input.setAttribute('list', list.id);
-            }
             inputs.set(tag, input);
             return input;
         }
-        const names = [L('Drawing name'), L('Drawing number'), L('Material'), L('Scale'), L('Mass'), L('Organization')];
-        mainTags.forEach((tag, i) => body.append(label(names[i], field(tag))));
+        const names = [
+            L('Drawing name'),
+            L('Drawing number'),
+            L('Material'),
+            L('Drawing scale'),
+            L('Mass'),
+            L('Organization'),
+        ];
+        mainTags.forEach((tag, i) => {
+            const input = field(tag);
+            if (tag !== 'MATERIAL' && tag !== 'SCALE') {
+                body.append(label(names[i], input));
+                return;
+            }
+            const options =
+                tag === 'MATERIAL'
+                    ? materials
+                    : [
+                          '1:100',
+                          '1:75',
+                          '1:50',
+                          '1:40',
+                          '1:25',
+                          '1:20',
+                          '1:15',
+                          '1:10',
+                          '1:5',
+                          '1:4',
+                          '1:2,5',
+                          '1:2',
+                          '1:1',
+                          '2:1',
+                          '2,5:1',
+                          '4:1',
+                          '5:1',
+                          '10:1',
+                          '20:1',
+                          '40:1',
+                          '50:1',
+                          '100:1',
+                      ];
+            body.append(editableChoice(names[i], input, options));
+        });
         const signatures = document.createElement('fieldset');
         const legend = document.createElement('legend');
         legend.textContent = L('Signatures');
@@ -337,21 +444,15 @@ export function createSheetPanel({ io, store, onChange, inspecting, tell }) {
         });
         body.append(signatures);
     }
-    for (const [id, show] of /** @type {const} */ ([
-        ['sheet-manager', manager],
-        ['sheet-title', title],
-        ['sheet-defaults', defaults],
-    ])) {
-        const control = element(id);
-        control.hidden = inspecting;
-        control.onclick = () => {
-            try {
-                show();
-            } catch (e) {
-                tell(errorMessage(e), true);
-            }
-        };
-    }
+    const decoration = element('sheet-defaults');
+    decoration.hidden = inspecting;
+    decoration.onclick = () => {
+        try {
+            defaults();
+        } catch (e) {
+            tell(errorMessage(e), true);
+        }
+    };
     /** @param {import('../../types.js').Point2} point */
     function openAt(point) {
         if (inspecting || !store.imported) return;

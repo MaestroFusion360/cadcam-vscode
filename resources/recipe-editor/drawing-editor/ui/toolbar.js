@@ -5,6 +5,7 @@ import { snapButtons } from '../snapping/snap-index.js';
 import { L } from '../i18n.js';
 
 // Builds the drawing tool palette and exposes the active-command highlighting.
+/** @typedef {{ id: string; label: string; icon: string; onclick: () => void; hidden?: boolean }} ToolAction */
 /**
  * @param {object} deps
  * @param {typeof import("../commands/catalog.js").TOOL_GROUPS} deps.groups
@@ -12,7 +13,8 @@ import { L } from '../i18n.js';
  * @param {(kind: string) => void} deps.onSnap
  */
 export function createToolbar({ groups, onActivate, onSnap }) {
-    function render() {
+    /** @param {Record<string, ToolAction[]>} [actions] */
+    function render(actions = {}) {
         const toolbox = element('drawing-tool-groups');
         for (const [name, commands] of groups) {
             const group = document.createElement('section');
@@ -22,9 +24,17 @@ export function createToolbar({ groups, onActivate, onSnap }) {
             const grid = document.createElement('div');
             grid.className = 'toolGrid';
             for (const [command, icon] of commands) {
-                const button = createToolButton(L(command), icon);
+                const button = createToolButton(command === 'Section' ? L('Section designation') : L(command), icon);
                 button.dataset.mode = command;
                 button.onclick = () => onActivate(command);
+                grid.append(button);
+            }
+            for (const action of actions[name] ?? []) {
+                const button = createToolButton(L(action.label), action.icon);
+                button.id = action.id;
+                button.hidden = action.hidden === true;
+                button.dataset.action = 'true';
+                button.onclick = action.onclick;
                 grid.append(button);
             }
             group.append(title, grid);

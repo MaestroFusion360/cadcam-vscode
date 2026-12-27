@@ -61,5 +61,24 @@ export function performDebugAction(request) {
                 }),
             );
         }
+        return;
+    }
+    if (request.action === 'press-key') {
+        const target = request.selector ? document.querySelector(request.selector) : document.activeElement;
+        if (target instanceof HTMLElement) {
+            target.focus();
+            target.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: request.key ?? '',
+                    code: request.code,
+                    ctrlKey: request.ctrlKey === true,
+                    shiftKey: request.shiftKey === true,
+                    altKey: request.altKey === true,
+                    metaKey: request.metaKey === true,
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+        }
     }
 }

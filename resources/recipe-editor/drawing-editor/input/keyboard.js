@@ -30,6 +30,7 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
         if (
             event.defaultPrevented ||
             element('sheet-dialog').open ||
+            element('symbol-dialog').open ||
             element('text-dialog').open ||
             element('tolerance-dialog').open
         )
@@ -56,13 +57,26 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
             return;
         if (event.ctrlKey || event.metaKey) {
             const key = shortcutKey(event);
-            if (['z', 'y', 'a', 'o', 'c', 'v'].includes(key)) event.preventDefault();
+            if (['z', 'y', 'a', 'o', 'x', 'c', 'v'].includes(key)) event.preventDefault();
             if (key === 'z') store.travel(!event.shiftKey);
             if (key === 'y') store.travel(false);
             if (key === 'a') element('all').click();
             if (key === 'o') element('open').click();
-            if (key === 'c') element('copySel').click();
-            if (key === 'v') element('pasteSel').click();
+            if (key === 'x')
+                runSafely(
+                    () => commands.beginClipboard('cut'),
+                    (error) => tell(errorMessage(error), true),
+                );
+            if (key === 'c')
+                runSafely(
+                    () => commands.beginClipboard('copy'),
+                    (error) => tell(errorMessage(error), true),
+                );
+            if (key === 'v')
+                runSafely(
+                    () => commands.beginClipboard('paste'),
+                    (error) => tell(errorMessage(error), true),
+                );
             return;
         }
         if (event.key === 'Enter') {

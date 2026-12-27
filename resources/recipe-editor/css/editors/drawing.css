@@ -36,8 +36,13 @@ canvas {
 
 #coordinate-field,
 #command-parameters,
-#dimension-style-fields {
+#dimension-style-fields,
+#selection-properties {
     display: contents;
+}
+
+#selection-properties[hidden] {
+    display: none;
 }
 
 #command-bar .field,
@@ -91,6 +96,14 @@ canvas {
 }
 
 #command-bar #command-cancel::before {
+    mask-image: url('../../icons/x.svg');
+}
+
+#command-bar .selection-apply::before {
+    mask-image: url('../../icons/check.svg');
+}
+
+#command-bar .selection-cancel::before {
     mask-image: url('../../icons/x.svg');
 }
 
@@ -346,3 +359,19 @@ hr {
     .sheet-body fieldset > div { flex-wrap: wrap; }
     .sheet-body fieldset > div > input { width: 100%; }
 }
+
+.sheet-choice-row { display:flex; align-items:center; }
+.sheet-choice { position:relative; display:flex; width:69%; min-width:0; }
+.sheet-choice input { flex:1; width:0; }
+.sheet-choice button { flex:0 0 26px; padding:0; }
+.sheet-suggestions {
+    position:absolute; inset:100% 0 auto; z-index:5;
+    max-height:min(184px, 32vh); overflow:auto; overscroll-behavior:contain;
+    border:1px solid var(--recipe-border-strong); box-shadow:var(--recipe-menu-shadow);
+    background:var(--recipe-panel); color:var(--recipe-foreground);
+}
+.sheet-suggestions.above { top:auto; bottom:100%; }
+.sheet-suggestions [role='option'] { padding:5px 8px; cursor:pointer; overflow-wrap:anywhere; }
+.sheet-suggestions [role='option']:is(:hover,[aria-selected='true']) { background:var(--recipe-selected); }
+#tolerance-form #dim-location input { width:75px; min-width:0; }
+#tolerance-form details > summary { cursor:pointer; }

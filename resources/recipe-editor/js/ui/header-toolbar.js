@@ -7,8 +7,6 @@ const DRAWING_TOOLS = [
     { id: 'open', icon: 'folder-open', title: 'Open JSON or DXF' },
     { id: 'save', icon: 'save', title: 'Save editable JSON' },
     { id: 'export', icon: 'file-down', title: 'Export DXF', text: 'DXF' },
-    { id: 'sheet-manager', icon: 'table', title: 'Document manager' },
-    { id: 'sheet-title', icon: 'title_block', title: 'Title block' },
     { id: 'sheet-defaults', icon: 'settings', title: 'Decoration' },
     { id: 'undo', icon: 'undo-2', title: 'Undo' },
     { id: 'redo', icon: 'redo-2', title: 'Redo' },
@@ -16,6 +14,7 @@ const DRAWING_TOOLS = [
     { id: 'all', icon: 'select_all', title: 'Select all' },
     { id: 'none', icon: 'deselect_all', title: 'Clear selection' },
     { id: 'copySel', icon: 'copy', title: 'Copy selected' },
+    { id: 'cutSel', icon: 'scissors', title: 'Cut' },
     { id: 'pasteSel', icon: 'clipboard-paste', title: 'Paste' },
     { id: 'fit', icon: 'zoom_auto', title: 'Fit drawing' },
 ];

@@ -49,7 +49,7 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
     function resize() {
         const rect = canvas.getBoundingClientRect();
         const ratio = devicePixelRatio || 1;
-        if(!rect.width||!rect.height)return;
+        if (!rect.width || !rect.height) return;
         if (!width) {
             if (!pendingView) {
                 ox = rect.width / 2;
@@ -62,8 +62,8 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round(height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
-        if(page)return fitPage(page);
-        if(pendingFit)return fit(pendingFit);
+        if (page) return fitPage(page);
+        if (pendingFit) return fit(pendingFit);
         onChange();
     }
 
@@ -72,7 +72,10 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
      */
     function fit(entities) {
         resetFit();
-        if(!width||!height){pendingFit=entities;return;}
+        if (!width || !height) {
+            pendingFit = entities;
+            return;
+        }
         if (!entities.length) {
             zoom = 4;
             ox = width / 2;
@@ -90,21 +93,21 @@ export function createViewport({ canvas, context, unionBounds, onChange = () => 
         onChange();
     }
 
-    function resetFit(){
-        page=undefined;
-        pendingFit=undefined;
-        pendingView=false;
+    function resetFit() {
+        page = undefined;
+        pendingFit = undefined;
+        pendingView = false;
     }
 
     /** @param {import('../../types.js').Point2} size */
-    function fitPage(size){
+    function fitPage(size) {
         resetFit();
-        page=size;
-        if(!width||!height)return;
-        const margin=Math.min(24,width/10,height/10);
-        zoom=clamp(Math.min((width-2*margin)/size[0],(height-2*margin)/size[1]),MIN_ZOOM,MAX_ZOOM);
-        ox=margin;
-        oy=height-margin;
+        page = size;
+        if (!width || !height) return;
+        const margin = Math.min(24, width / 10, height / 10);
+        zoom = clamp(Math.min((width - 2 * margin) / size[0], (height - 2 * margin) / size[1]), MIN_ZOOM, MAX_ZOOM);
+        ox = margin;
+        oy = height - margin;
         onChange();
     }
 

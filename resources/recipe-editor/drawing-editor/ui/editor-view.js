@@ -145,6 +145,7 @@ export function addDimensionStyle(panel, entity, disabled, measurements, commit,
  * @param {Measurements} deps.measurements
  * @param {LayersPanel} deps.layersPanel
  * @param {boolean} deps.inspecting
+ * @param {AnnotationDialogs["openSymbol"]} deps.openSymbol
  * @param {AnnotationDialogs["openText"]} deps.openText
  * @param {AnnotationDialogs["openTolerance"]} deps.openTolerance
  * @param {(text: string, error?: boolean) => void} deps.tell
@@ -156,6 +157,7 @@ export function createEditorView({
     measurements,
     layersPanel,
     inspecting,
+    openSymbol,
     openText,
     openTolerance,
     tell,
@@ -163,6 +165,67 @@ export function createEditorView({
 }) {
     /** @param {() => void} change */
     const commit = (change) => store.change(change);
+
+    /**
+     * A layer selector for one or more editable entities. The live document is
+     * consulted again on change, so the control is not tied to a stale entity
+     * object after a previous edit or history restore.
+     * @param {HTMLElement} panel
+     * @param {import('../types.js').DrawingEntity[]} entities
+     * @param {boolean} disabled
+     */
+    function addLayerField(panel, entities, disabled) {
+        if (!entities.length) return;
+        const layerField = document.createElement('label');
+        layerField.className = 'property-layer';
+        layerField.textContent = L('Layer');
+        const layers = document.createElement('select');
+        layers.disabled = disabled;
+        for (const [name, layer] of Object.entries(store.document.layers)) {
+            const option = document.createElement('option');
+            option.value = option.textContent = name;
+            option.disabled = layer.locked || !layer.visible;
+            layers.append(option);
+        }
+        const common = new Set(entities.map((entity) => entity.layer));
+        if (common.size > 1) {
+            const mixed = document.createElement('option');
+            mixed.value = '';
+            mixed.textContent = L('Mixed');
+            layers.append(mixed);
+            layers.value = '';
+        } else {
+            layers.value = entities[0].layer;
+        }
+        const assign = () => {
+            const layer = layers.value;
+            const target = layer ? store.document.layers[layer] : undefined;
+            if (!layer) return;
+            if (!target || target.locked || !target.visible) {
+                tell(L('Choose a visible, unlocked drawing layer'), true);
+                layers.value = common.size > 1 ? '' : (entities[0].layer ?? '');
+                return;
+            }
+            const ids = entities.map((entity) => entity.id);
+            if (ids.every((id) => store.find(id)?.layer === layer)) return;
+            try {
+                store.change(() => {
+                    for (const id of ids) {
+                        const entity = store.find(id);
+                        if (!entity || !store.editable(entity)) throw Error(L('Layer is locked'));
+                        entity.layer = layer;
+                    }
+                });
+            } catch (error) {
+                tell(errorMessage(error), true);
+                layers.value = common.size > 1 ? '' : (entities[0].layer ?? '');
+            }
+        };
+        layers.oninput = assign;
+        layers.onchange = assign;
+        layerField.append(layers);
+        panel.append(layerField);
+    }
 
     /** @param {HTMLElement} panel @param {import('../types.js').DrawingEntity} entity @param {boolean} disabled */
     function addLineType(panel, entity, disabled) {
@@ -200,7 +263,13 @@ export function createEditorView({
             try {
                 const shape = entities.convertLine(entity, Number(length.value) / measurements.factor());
                 store.change(() => {
-                    store.entities()[index] = { ...shape, id, layer, attributeSourceId: entity.attributeSourceId };
+                    store.entities()[index] = {
+                        ...shape,
+                        id,
+                        layer,
+                        attributeSourceId: entity.attributeSourceId,
+                        attributeSnapshot: entity.attributeSnapshot,
+                    };
                 });
             } catch (error) {
                 infinite.checked = entity.kind === 'xline';
@@ -225,6 +294,7 @@ export function createEditorView({
         if (selection.length !== 1) {
             const hint = document.createElement('div');
             hint.className = 'hint';
+            if (selection.length) addLayerField(panel, selection, inspecting);
             hint.textContent = selection.length
                 ? L('Multiple entities selected')
                 : L('Select one entity to edit its properties');
@@ -236,24 +306,7 @@ export function createEditorView({
         title.textContent = L(entity.kind).toUpperCase() + ' #' + entity.id;
         panel.append(title);
         const disabled = inspecting || !store.editable(entity);
-        const layerField = document.createElement('label');
-        layerField.className = 'property-layer';
-        layerField.textContent = L('Layer');
-        const layers = document.createElement('select');
-        layers.disabled = disabled;
-        for (const [name, layer] of Object.entries(store.document.layers)) {
-            const option = document.createElement('option');
-            option.value = option.textContent = name;
-            option.disabled = layer.locked;
-            layers.append(option);
-        }
-        layers.value = entity.layer;
-        layers.onchange = () => {
-            if (store.editable(entity) && !store.document.layers[layers.value]?.locked)
-                store.change(() => (entity.layer = layers.value));
-        };
-        layerField.append(layers);
-        panel.append(layerField);
+        addLayerField(panel, [entity], disabled);
         if (
             entity.kind === 'xline' ||
             (entity.kind === 'line' && !entity.closed && entity.vertices.length === 2 && !entity.vertices[0][2])
@@ -371,6 +424,14 @@ export function createEditorView({
             button.disabled = disabled;
             button.textContent = L(entity.kind === 'leader' ? 'Edit leader' : 'Edit text');
             button.onclick = () => openText(entity);
+            panel.append(button);
+        }
+        if (entity.kind === 'symbol') {
+            const button = document.createElement('button');
+            button.id = 'edit-annotation';
+            button.disabled = disabled;
+            button.textContent = L('Edit annotation');
+            button.onclick = () => openSymbol(entity);
             panel.append(button);
         }
         if (entity.kind === 'hatch') {

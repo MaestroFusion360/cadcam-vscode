@@ -1,4 +1,5 @@
 // @ts-check
+import { nativeBinding } from '../geometry/dimension-links.js';
 import { required } from '../document/required.js';
 /** @import { DimensionKind, DrawingEntity, DrawingStore, EntityGeometry, Shape } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
@@ -6,6 +7,7 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults } from '../geometry/leader.js';
+import { symbolLocalPrimitives, symbolNativeParameters } from '../geometry/symbols.js';
 import { styledText } from '../geometry/text.js';
 import { rotate } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
@@ -19,7 +21,8 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 /** @typedef {ReturnType<typeof leaderDrawing>} LeaderParts */
 /** @typedef {{ owner: string | undefined, name: string, kind: 'dimension', parts: DimensionParts }} DimensionBlock */
 /** @typedef {{ owner: string | undefined, name: string, kind: 'leader', parts: LeaderParts }} LeaderBlock */
-/** @typedef {DimensionBlock | LeaderBlock} Block */
+/** @typedef {{ owner: string | undefined, name: string, kind: 'symbol', style?:import('../types.js').DraftParameters, primitives: import('../types.js').SymbolPrimitive[] }} SymbolBlock */
+/** @typedef {DimensionBlock | LeaderBlock | SymbolBlock} Block */
 /** @typedef {Shape & { layer?: string }} DrawableShape */
 
 /** @type {Record<string, string>} */
@@ -61,14 +64,17 @@ export function createDxfWriter({ store, entities }) {
     const { contour, segmentEntity, segments } = entities;
 
     /**
+     * @param {Map<number,string>} [handles]
      * @param {DrawingEntity[]} [list]
      * @param {Record<string, import('../types.js').Layer>} [layers]
      * @returns {string}
      */
-    function writeDxf(list = store.entities(), layers = store.document.layers) {
+    function writeDxf(list = store.entities(), layers = store.document.layers, handles = new Map()) {
         /** @type {Map<DrawableShape, Block>} */
         const blocks = new Map();
-        const blockEntities = list.filter((entity) => entity.kind === 'dimension' || entity.kind === 'leader');
+        const blockEntities = list.filter(
+            (entity) => entity.kind === 'dimension' || entity.kind === 'leader' || entity.kind === 'symbol',
+        );
         blockEntities.forEach((entity, index) => {
             if (entity.kind === 'dimension')
                 blocks.set(entity, {
@@ -83,6 +89,18 @@ export function createDxfWriter({ store, entities }) {
                     name: 'MC_MACRO_LEADER_' + (index + 1),
                     kind: 'leader',
                     parts: leaderDrawing(entity),
+                });
+            else if (entity.kind === 'symbol')
+                blocks.set(entity, {
+                    owner: undefined,
+                    name:
+                        (entity.family === 'macro'
+                            ? 'MC_MACRO_' + entity.parameters.tool.toUpperCase() + '_'
+                            : 'MC_SYMBOL_') +
+                        (index + 1),
+                    kind: 'symbol',
+                    style: entity.family === 'macro' ? entity.parameters : undefined,
+                    primitives: symbolLocalPrimitives(entity),
                 });
         });
         /**
@@ -106,10 +124,11 @@ export function createDxfWriter({ store, entities }) {
         const xy = (code, point) => pairs([code, required(point[0])], [code + 10, required(point[1])], [code + 20, 0]);
         /**
          * @param {string} type
+         * @param {import('../types.js').DraftParameters} [style]
          * @param {string} layer
          * @param {string | undefined} [owner]
          */
-        const start = (type, layer, owner) => {
+        const start = (type, layer, owner, axis = '', weight = 0, linetype = '', style = undefined) => {
             /** @type {DxfPair[]} */
             const tags = [
                 [0, type],
@@ -117,6 +136,14 @@ export function createDxfWriter({ store, entities }) {
             ];
             if (owner) tags.push([330, owner]);
             tags.push([100, 'AcDbEntity'], [8, layer]);
+            if (style && style.tool !== 'thread') {
+                tags.push([370, type === 'LINE' ? weight : (style.lineweight ?? 25)], [62, style.color ?? 256]);
+                if (style.true_color != null) tags.push([420, style.true_color]);
+            } else if (weight) tags.push([370, weight]);
+            if (linetype === 'DASHDOT' && style?.centerline_color)
+                tags.push([420, parseInt(style.centerline_color.slice(1), 16)]);
+            if (linetype) tags.push([6, linetype]);
+            if (axis) tags.push([6, axis], [420, 0xff8000]);
             if (type === 'XLINE') tags.push([420, 0xff80c0], [370, 13]);
             tags.push([100, required(acdbClasses[type])]);
             pairs(...tags);
@@ -134,9 +161,10 @@ export function createDxfWriter({ store, entities }) {
                 xy(10, entity.p);
                 xy(11, entity.direction);
             } else if (entity.kind === 'line' && entity.vertices.length === 2) {
-                start('LINE', layer, owner);
+                start('LINE', layer, owner, entity.centerline);
                 xy(10, required(entity.vertices[0]));
                 xy(11, required(entity.vertices[1]));
+                if (entity.centerline) pairs(...annotationTags('centerline', {}));
             } else if (entity.kind === 'circle') {
                 const circle = G.circle_geometry(contour(entity));
                 if (!circle) throw Error(L('Invalid circle'));
@@ -234,7 +262,7 @@ export function createDxfWriter({ store, entities }) {
                 start('DIMENSION', layer);
                 pairs([280, 0], [2, name], [3, 'Standard']);
                 xy(10, parts.position);
-                xy(11, entity.textPosition ?? parts.midpoint);
+                xy(11, entity.annotation?.shelf_direction ? parts.text.p : (entity.textPosition ?? parts.midpoint));
                 pairs(
                     [70, flag],
                     [71, 5],
@@ -284,7 +312,16 @@ export function createDxfWriter({ store, entities }) {
                 pairs(
                     ...annotationTags('dimension', {
                         ...source,
-                        ...(radial && { placement: entity.p }),
+                        shelf_elbow: parts.shelfElbow,
+                        source_binding: nativeBinding(entity, handles),
+                        source_signature: undefined,
+                        extension_lines: source.extension_lines ?? true,
+                        dimension_lines: source.dimension_lines ?? true,
+                        arrow: source.arrow ?? '',
+                        automatic: source.automatic !== false,
+                        symbol_explicit: source.symbol_explicit ?? Boolean(source.symbol),
+                        placement: typeof source.placement === 'string' ? source.placement : 'auto',
+                        ...(radial && { radial_location: entity.p }),
                         ...tolerance,
                         decimals,
                         height,
@@ -321,6 +358,20 @@ export function createDxfWriter({ store, entities }) {
                         arrow_length: entity.arrowLength ?? leaderDefaults.arrowLength,
                         arrow_width: entity.arrowWidth ?? leaderDefaults.arrowWidth,
                     }),
+                );
+            } else if (entity.kind === 'symbol') {
+                const block = blocks.get(entity);
+                if (!block || block.kind !== 'symbol') throw Error(L('Invalid document'));
+                start('INSERT', layer);
+                pair(2, block.name);
+                xy(10, entity.p);
+                const scale = entity.scale;
+                pairs(
+                    [41, scale],
+                    [42, scale],
+                    [43, scale],
+                    [50, degrees(Number.isFinite(entity.angle) ? Number(entity.angle) : 0)],
+                    ...annotationTags(entity.family, symbolNativeParameters(entity)),
                 );
             } else if (entity.kind === 'hatch') {
                 start('HATCH', layer);
@@ -398,6 +449,91 @@ export function createDxfWriter({ store, entities }) {
                 line(tip, left);
                 line(tip, right);
                 if (headStyle === 'closed') line(left, right);
+            }
+        }
+
+        /**
+         * @param {import('../types.js').DraftParameters|undefined} style
+         * @param {import('../types.js').SymbolPrimitive} primitive
+         * @param {string} owner
+         */
+        function emitSymbolPrimitive(primitive, owner, style) {
+            if (primitive.type === 'ellipse') {
+                start('ELLIPSE', '0', owner, '', 0, '', style);
+                xy(10, primitive.center);
+                const { rx, ry } = primitive;
+                xy(11, rx >= ry ? [rx, 0] : [0, ry]);
+                pairs([40, Math.min(rx, ry) / Math.max(rx, ry)], [41, 0], [42, TAU]);
+            } else if (primitive.type === 'line') {
+                start('LINE', '0', owner, '', primitive.weight, primitive.linetype, style);
+                xy(10, primitive.a);
+                xy(11, primitive.b);
+            } else if (primitive.type === 'circle') {
+                if (primitive.filled) {
+                    start('HATCH', '0', owner, '', 0, '', style);
+                    xy(10, [0, 0]);
+                    pairs(
+                        [210, 0],
+                        [220, 0],
+                        [230, 1],
+                        [2, 'SOLID'],
+                        [70, 1],
+                        [71, 0],
+                        [91, 1],
+                        [92, 1],
+                        [93, 1],
+                        [72, 2],
+                        [10, primitive.center[0]],
+                        [20, primitive.center[1]],
+                        [40, primitive.radius],
+                        [50, 0],
+                        [51, 360],
+                        [73, 1],
+                        [97, 0],
+                        [75, 0],
+                        [76, 1],
+                        [98, 0],
+                    );
+                    return;
+                }
+                start('CIRCLE', '0', owner, '', primitive.weight, primitive.weight ? 'CONTINUOUS' : '', style);
+                xy(10, primitive.center);
+                pair(40, primitive.radius);
+            } else if (primitive.type === 'arc') {
+                start('ARC', '0', owner, '', primitive.weight, primitive.weight ? 'CONTINUOUS' : '');
+                xy(10, primitive.center);
+                pair(40, primitive.radius);
+                pair(100, 'AcDbArc');
+                pair(50, degrees(primitive.start));
+                pair(51, degrees(primitive.start + primitive.sweep));
+            } else if (primitive.type === 'triangle') {
+                start('SOLID', '0', owner, '', 0, '', style);
+                [...primitive.points, primitive.points[2]].forEach((point, i) => xy(10 + i, point));
+            } else if (primitive.attachment === 5) {
+                emit(
+                    {
+                        kind: 'text',
+                        p: primitive.p,
+                        text: primitive.text,
+                        height: primitive.height,
+                        angle: primitive.angle,
+                        align: primitive.align,
+                        attachment: 5,
+                        top: false,
+                    },
+                    '0',
+                    owner,
+                );
+            } else {
+                start('TEXT', '0', owner, '', 0, '', style);
+                xy(10, primitive.p);
+                pairs([40, primitive.height], [1, primitive.text], [50, degrees(primitive.angle)]);
+                if (primitive.align === 'center') {
+                    pair(72, 1);
+                    xy(11, primitive.p);
+                }
+                pair(100, 'AcDbText');
+                if (primitive.align === 'center') pair(73, 1);
             }
         }
 
@@ -518,11 +654,13 @@ export function createDxfWriter({ store, entities }) {
                 );
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
-                block.parts.lines.forEach((line) =>
-                    emit(segmentEntity(new G.Segment(required(line[0]), required(line[1]))), '0', owner),
-                );
-                if (block.kind === 'dimension') {
+                if (block.kind === 'symbol') {
+                    block.primitives.forEach((primitive) => emitSymbolPrimitive(primitive, owner, block.style));
+                } else if (block.kind === 'dimension') {
                     const { parts } = block;
+                    parts.lines.forEach((line) =>
+                        emit(segmentEntity(new G.Segment(required(line[0]), required(line[1]))), '0', owner),
+                    );
                     if ('arc' in parts && parts.arc) {
                         const { center, radius, start: angle, sweep } = parts.arc;
                         start('ARC', '0', owner);
@@ -538,6 +676,9 @@ export function createDxfWriter({ store, entities }) {
                     emit(parts.text, '0', owner);
                 } else {
                     const { parts } = block;
+                    parts.lines.forEach((line) =>
+                        emit(segmentEntity(new G.Segment(required(line[0]), required(line[1]))), '0', owner),
+                    );
                     emitLeader(parts, entity, owner);
                     emit({ kind: 'text', ...parts.text }, '0', owner);
                 }
@@ -552,6 +693,10 @@ export function createDxfWriter({ store, entities }) {
             }
         }
         pairs([0, 'ENDSEC'], [0, 'SECTION'], [2, 'ENTITIES']);
+        // Each editable model entity emits one DXF record. Block members have already been written.
+        list.forEach((entity, i) => {
+            if (!handles.has(entity.id)) handles.set(entity.id, (handle + i).toString(16).toUpperCase());
+        });
         list.forEach((entity) => emit(entity));
         pairs([0, 'ENDSEC'], [0, 'EOF']);
         return out.join('\n') + '\n';

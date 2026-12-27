@@ -10,6 +10,41 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 
 **DXF, DWG, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
 
+## Frequently asked questions
+
+- **Is it free?** Yes. CAD/CAM Tools, MiniCAD and EGP are free. The extension is licensed under GPL-3.0-only. See the linked application repositories for their respective license terms.
+- **What works immediately after installation?** DXF, DWG, STEP/STP, STL, PDF and saved MiniCAD CNC project previews, plus vector PDF-to-DXF export. No external application is required.
+- **Can I measure drawings and 3D models?** Drawing entity properties and 3D model inspection are available. Dedicated interactive distance, diameter and angle measurement in standalone viewers is not documented.
+- **Can I convert files?** Vector PDF to DXF works directly in the extension. MiniCAD CLI supports STEP/STL export and saving edited drawings as DXF or CNC. DWG viewing uses LibreDWG internally; a standalone DWG-to-DXF export command is not documented.
+- **Why does NC preview require EGP?** EGP interprets the NC program and supplies the execution trace; the extension displays it. EGP desktop is needed for machining simulation, not for NC preview.
+- **Do I need Copilot?** No for viewers, editors, commands or the standalone CLI. VS Code Chat integration requires an agent supporting VS Code language model tools. External agents such as Codex or Claude Code can invoke the standalone CLI if their environment permits shell execution; native integration is not claimed.
+- **Can I share results with someone who does not use the extension?** Yes. DXF, STEP, STL, SVG and NC files can be shared with compatible applications. MiniCAD CNC archives and JSON recipes require compatible tooling to edit or regenerate their contents.
+- **Does everything run locally?** Viewers and engineering operations run locally and offline. AI services may have separate connectivity and subscription requirements.
+
+## Quick start
+
+For standalone viewing, simply install the extension and open a supported file from the Explorer. To run CAD/CAM or G-code commands, follow these steps:
+
+1. Open a trusted workspace in VS Code.
+2. Install the applications you need. MiniCAD handles drawings, 3D models and CAM. Easy G-Code Plot (EGP) handles NC analysis, export and simulation.
+3. Open **Extensions** (`Ctrl+Shift+X`), find **CAD/CAM Tools**, then choose **⚙ → Extension Settings**. Select **User** to reuse the paths across projects or **Workspace** for this project only.
+4. Paste the full path, including the executable name, into each relevant field. The table shows the Windows file names. Leave out surrounding quotes even if the path contains spaces.
+
+   | Application | CLI Path | GUI Path |
+   | --- | --- | --- |
+   | MiniCAD | `minicad_cli.exe` | `MiniCAD.exe` |
+   | EGP | `easy_gcode_plot_cli.exe` | `easy_gcode_plot.exe` |
+
+5. Open **CAD/CAM → Commands** in the Activity Bar or search for `CAD/CAM:` in the Command Palette. Select an operation and follow the prompts.
+
+**After a settings reset**, check both scopes. A workspace value can override your user setting. Windows setup installations of MiniCAD are detected automatically. Both CLI programs can also be found on `PATH`. For EGP simulation, set **EGP → GUI Path**. To browse for a file, run **CAD/CAM: Configure MiniCAD and EGP**.
+
+**В русском интерфейсе** откройте **Расширения → Инструменты CAD/CAM → ⚙ → Параметры расширения**. В полях **Cli Path** и **Gui Path** укажите полные пути к файлам из таблицы. Для выбора файла через диалог используйте команду **CAD/CAM: Настроить MiniCAD и EGP**.
+
+File-based commands are also available from the Explorer context menu. A selected file is assigned to the first compatible, unsupplied input field in the preset declaration order; later inputs are prompted separately. Save changes to input files before running a command.
+
+VS Code uses its display language for command names, setting descriptions, dialogs and built-in presets. English and Russian are available. Setting keys, CLI flags and recipe identifiers stay the same in both languages.
+
 ## Features and application requirements
 
 | Feature | External application required |
@@ -51,33 +86,9 @@ MiniCAD `.cnc` project archives open offline in the built-in viewer without inst
 The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or another supported NC-program extension for plain-text G-code. NC preview requires EGP CLI (`easy_gcode_plot_cli trace`).
 
 - CNC and NC toolpaths open in **XY**. CNC uses the plane selector next to zoom. NC uses the view cube. The slider below either view scrubs through movements in execution order.
-- **Rapid moves (G0)** toggles rapid moves. **Dashed rapid moves** switches their line style. Selecting a source line or clicking a toolpath segment moves the trace slider to the end of that source line. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. Auto delegates to EGP. EGP 2.9.9 prefers milling for ambiguous FANUC files. With v2.9.8 select Milling explicitly. For simulation, pass the MiniCAD v2 manifest with `--bundle`. The optional `millingCylinder` array contains center X, center Y, diameter, Zmin and Zmax in mm along WCS Z and requires an updated EGP build. The resolved trace metadata determines the displayed machining plane. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
+- **Rapid moves (G0)** toggles rapid moves. **Dashed rapid moves** switches their line style. Selecting a source line or clicking a toolpath segment moves the trace slider to the end of that source line. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. Auto delegates to EGP. For ambiguous FANUC files, select Milling explicitly if needed. For simulation, pass the MiniCAD v2 manifest with `--bundle`. The optional `millingCylinder` array contains center X, center Y, diameter, Zmin and Zmax in mm along WCS Z and requires an updated EGP build. The resolved trace metadata determines the displayed machining plane. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
 
 **Export SVG** writes the displayed DXF or MiniCAD CNC drawing as vectors. Other CAD/CAM exports capture the visible view at up to three times its displayed size. 3D models and NC trajectories retain the current orientation and zoom in both export formats.
-
-## Getting started
-
-For standalone viewing, simply install the extension and open a supported file from the Explorer. To run CAD/CAM or G-code commands, follow these steps:
-
-1. Open a trusted workspace in VS Code.
-2. Install the applications you need. MiniCAD handles drawings, 3D models and CAM. Easy G-Code Plot (EGP) handles NC analysis, export and simulation.
-3. Open **Extensions** (`Ctrl+Shift+X`), find **CAD/CAM Tools**, then choose **⚙ → Extension Settings**. Select **User** to reuse the paths across projects or **Workspace** for this project only.
-4. Paste the full path, including the executable name, into each relevant field. The table shows the Windows file names. Leave out surrounding quotes even if the path contains spaces.
-
-   | Application | CLI Path | GUI Path |
-   | --- | --- | --- |
-   | MiniCAD | `minicad_cli.exe` | `MiniCAD.exe` |
-   | EGP | `easy_gcode_plot_cli.exe` | `easy_gcode_plot.exe` |
-
-5. Open **CAD/CAM → Commands** in the Activity Bar or search for `CAD/CAM:` in the Command Palette. Select an operation and follow the prompts.
-
-**After a settings reset**, check both scopes. A workspace value can override your user setting. Windows setup installations of MiniCAD are detected automatically. Both CLI programs can also be found on `PATH`. For EGP simulation, set **EGP → GUI Path**. To browse for a file, run **CAD/CAM: Configure MiniCAD and EGP**.
-
-**В русском интерфейсе** откройте **Расширения → Инструменты CAD/CAM → ⚙ → Параметры расширения**. В полях **Cli Path** и **Gui Path** укажите полные пути к файлам из таблицы. Для выбора файла через диалог используйте команду **CAD/CAM: Настроить MiniCAD и EGP**.
-
-File-based commands are also available from the Explorer context menu. A selected file is assigned to the first compatible, unsupplied input field in the preset declaration order; later inputs are prompted separately. Save changes to input files before running a command.
-
-VS Code uses its display language for command names, setting descriptions, dialogs and built-in presets. English and Russian are available. Setting keys, CLI flags and recipe identifiers stay the same in both languages.
 
 ## CAD/CAM sidebar
 
@@ -107,7 +118,7 @@ To insert a **Leader**, pick the arrow tip, elbow and shelf end, then enter its 
 
 Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
 
-With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. Older CLI builds automatically use the existing commands. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
+With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
 
 The 3D toolbar opens scene recipes and STEP/STL models, saves scene recipes, and supports multi-selection, copy and paste. Use **Alt+↑** or **Alt+↓** to move the selected body or action in its list.
 
@@ -210,7 +221,7 @@ Use **CAD/CAM: Open Result** for generated files. DXF, DWG, STEP/STP, STL, PDF a
 
 ## Settings
 
-Open [Extension Settings](#getting-started) from the gear menu or search for `@ext:MaestroFusion360.cadcam-vscode` in Settings.
+Open [Extension Settings](#quick-start) from the gear menu or search for `@ext:MaestroFusion360.cadcam-vscode` in Settings.
 
 | Setting | Description |
 | --- | --- |
@@ -223,8 +234,6 @@ Open [Extension Settings](#getting-started) from the gear menu or search for `@e
 | `cadcam.presetsPath` | Legacy preset file for import into the scenario database. Defaults to `.cadcam/presets.json`. |
 | `cadcam.pdf.gostStrokes` | Export GOST lettering as polylines for viewers without SHX fonts. Off by default. Enabling this prevents editing the exported lettering as text. |
 | `cadcam.fontsPath` | Folder with GOST SHX or LibreCAD LFF drawing fonts. Empty uses the extension's bundled `resources/fonts`; relative paths use the workspace folder, and `${workspaceFolder}` is supported. Custom files take precedence over the bundled OpenGost fallback. |
-
-In 0.4.4 the four executable paths are text fields. Existing launcher objects in `settings.json` are still read by the extension, but VS Code expects strings and may flag those objects. Keep a copy of any custom `args` and `cwd` before replacing a launcher with an executable path.
 
 Relative executable paths with directory separators are resolved from the workspace folder. A bare executable name uses `PATH`. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
 
@@ -258,15 +267,9 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 - Existing milling and turning simulation manifests can be used with **Simulate NC**.
 - A successful simulation launch does not indicate that playback has completed. Check the simulation in EGP. Simulation does not replace verification on the actual CNC machine.
 
-## License
-
-GNU General Public License v3.0 only. See [LICENSE](LICENSE) for the full text,
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components, and
-[SOURCE.md](SOURCE.md) for the corresponding source and build instructions.
-
 ## EGP editor and simulation
 
-Use MiniCAD 0.9.38 and EGP 2.9.9 together for cylindrical milling stock.
+Cylindrical milling stock requires MiniCAD 0.9.38 and EGP 2.9.9.
 
 Run **CAD/CAM → Analyze active NC editor with EGP** or invoke `cadcam_analyze_editor` with an open source editor. The extension sends the current text to the local EGP CLI in a temporary file with the same extension. Problems shows line diagnostics. The result includes the previous analysis for this open document. Review the changes, edit the NC in the workspace and run again. Times exclude acceleration, tool changes and dwell. A review warning is a reason to inspect the program, not a collision verdict.
 
@@ -278,6 +281,14 @@ The row below the NC Preview toolbar shows the current motion endpoint **X/Y/Z**
 
 Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. A simulation manifest is passed to `egp.simulate` together with its NC file.
 
+## Development and testing
+
 Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
 
 To require native tests before packaging on pushes to `main`, set the GitHub Actions repository variables `CADCAM_MINICAD_REPOSITORY` (owner/repository) and `CADCAM_MINICAD_REVISION` (full commit SHA). For a private checkout, provide `CADCAM_MINICAD_READ_TOKEN` with read access to that repository. Pull requests run the portable suite without this token.
+
+## License
+
+GNU General Public License v3.0 only. See [LICENSE](LICENSE) for the full text,
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components, and
+[SOURCE.md](SOURCE.md) for the corresponding source and build instructions.

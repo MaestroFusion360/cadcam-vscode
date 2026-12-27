@@ -7,6 +7,7 @@ import { hasStrokeFont } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
+import { symbolFromDxf } from '../geometry/symbols.js';
 import { readStyledText } from '../geometry/text.js';
 import { tagValue } from '../document/dxf-document.js';
 import { linearDimensionFromDxf } from '../geometry/dimension.js';
@@ -52,19 +53,24 @@ export function createDxfReader({ entities }) {
         const point = (code) => [num(code), num(code + 10)];
         // Only XY geometry can round-trip through the editor's 2D model. Keep
         // unsupported extrusion/elevation/Z coordinates in their original records.
+        // Thickness (39) is a transferable entity attribute, not part of the 2D
+        // geometry, so the property transfer path carries it on editable objects.
         if (
             num(210) !== 0 ||
             num(220) !== 0 ||
             num(230, 1) !== 1 ||
-            num(39) !== 0 ||
             (type === 'LWPOLYLINE' && num(38) !== 0) ||
             tags.some(([code, value]) => code >= 30 && code <= 37 && Number(value) !== 0)
         )
             return;
         /** @type {import("../types.js").Shape | undefined} */
         let entity;
-        if (type === 'LINE') entity = segmentEntity(new G.Segment(point(10), point(11)));
-        else if (type === 'XLINE') {
+        if (type === 'LINE') {
+            entity = segmentEntity(new G.Segment(point(10), point(11)));
+            if (annotationData(tags)?.kind === 'centerline')
+                entity.centerline = get(6) === 'DASHDOT' ? 'DASHDOT' : 'CONTINUOUS';
+            else if (get(6)?.toUpperCase() === 'DASHDOT') entity.dashdot = true;
+        } else if (type === 'XLINE') {
             if (![...point(10), ...point(11)].every(Number.isFinite) || magnitude(point(11)) <= G.TOL) return;
             entity = { kind: 'xline', p: point(10), direction: G.unit(point(11)) };
         } else if (type === 'DIMENSION') entity = linearDimensionFromDxf(tags, get);
@@ -72,40 +78,61 @@ export function createDxfReader({ entities }) {
             const data = annotationData(tags);
             const native = data?.parameters;
             if (
-                data?.kind !== 'macro' ||
-                native.tool !== 'leader' ||
-                num(41, 1) !== num(42, 1) ||
-                num(41, 1) <= 0 ||
-                num(70, 1) !== 1 ||
-                num(71, 1) !== 1 ||
-                num(210) ||
-                num(220) ||
-                num(230, 1) !== 1
-            )
-                return;
-            const origin = [Number(native.x ?? 0), Number(native.y ?? 0)];
-            const scale = num(41, 1);
-            /**
-             * @param {readonly number[]} value
-             * @returns {Point2}
-             */
-            const project = (value) => add(point(10), rotate(mul(add(origin, value), scale), radians(num(50))));
-            /** @type {[Point2,Point2,Point2]} */
-            const points = [project(native.anchor), project(native.elbow), project(native.shelf_end)];
-            const arrowLength = Number(native.arrow_length ?? leaderDefaults.arrowLength) * scale;
-            const arrowWidth = Number(native.arrow_width ?? leaderDefaults.arrowWidth) * scale;
-            if (!points.flat().every(Number.isFinite)) return;
-            leaderParts(points, arrowLength, arrowWidth);
-            entity = {
-                kind: 'leader',
-                points,
-                arrowLength,
-                arrowWidth,
-                headStyle: native.head ?? 'filled',
-                height: Number(native.height ?? leaderDefaults.height) * scale,
-                text: String(native.label ?? 'A'),
-                angle: radians(num(50)),
-            };
+                data &&
+                (['surface', 'datum', 'gdt'].includes(data.kind) ||
+                    (data.kind === 'macro' &&
+                        (native.tool === 'detail' ||
+                            native.tool === 'view' ||
+                            native.tool === 'section' ||
+                            native.tool === 'thread' ||
+                            native.tool === 'position')))
+            ) {
+                const sx = num(41, 1);
+                const sy = num(42, 1);
+                if (!native || !(sx > G.TOL) || sx !== sy || num(70, 1) !== 1 || num(71, 1) !== 1) return;
+                entity = symbolFromDxf(data.kind, native, {
+                    p: point(10),
+                    angle: radians(num(50)),
+                    scale: sx,
+                });
+                if (!entity) return;
+            } else {
+                if (
+                    data?.kind !== 'macro' ||
+                    native.tool !== 'leader' ||
+                    num(41, 1) !== num(42, 1) ||
+                    num(41, 1) <= 0 ||
+                    num(70, 1) !== 1 ||
+                    num(71, 1) !== 1 ||
+                    num(210) ||
+                    num(220) ||
+                    num(230, 1) !== 1
+                )
+                    return;
+                const origin = [Number(native.x ?? 0), Number(native.y ?? 0)];
+                const scale = num(41, 1);
+                /**
+                 * @param {readonly number[]} value
+                 * @returns {Point2}
+                 */
+                const project = (value) => add(point(10), rotate(mul(add(origin, value), scale), radians(num(50))));
+                /** @type {[Point2,Point2,Point2]} */
+                const points = [project(native.anchor), project(native.elbow), project(native.shelf_end)];
+                const arrowLength = Number(native.arrow_length ?? leaderDefaults.arrowLength) * scale;
+                const arrowWidth = Number(native.arrow_width ?? leaderDefaults.arrowWidth) * scale;
+                if (!points.flat().every(Number.isFinite)) return;
+                leaderParts(points, arrowLength, arrowWidth);
+                entity = {
+                    kind: 'leader',
+                    points,
+                    arrowLength,
+                    arrowWidth,
+                    headStyle: native.head ?? 'filled',
+                    height: Number(native.height ?? leaderDefaults.height) * scale,
+                    text: String(native.label ?? 'A'),
+                    angle: radians(num(50)),
+                };
+            }
         } else if (type === 'CIRCLE') entity = makeCircle(point(10), num(40));
         else if (type === 'ARC')
             entity = makeArc(point(10), num(40), radians(num(50)), radians(mod(num(51) - num(50), 360)));

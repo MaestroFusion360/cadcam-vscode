@@ -118,6 +118,8 @@ test('drawing tools have distinct SVG icons and Russian labels', async () => {
             assert.match(await readFile(file, 'utf8'), /<svg[\s>]/, command);
         }
     }
+    const settings = await readFile(path.join(__dirname, '../resources/recipe-editor/icons/settings.svg'), 'utf8');
+    assert.match(settings, /stroke="#3b82f6"/);
 });
 
 test('drawing renderer draws geometry, grid, text, selection and command previews', async () => {

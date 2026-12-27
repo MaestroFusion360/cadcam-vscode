@@ -260,6 +260,7 @@ test('2D template arrays match the actual Drawing Editor array command geometry'
                     lengthField: (key) => ({ 'spacing-x': dx, 'spacing-y': dy, 'center-x': 0, 'center-y': 0 })[key],
                 },
                 entities,
+                propertyTransfer: { inherit: (entity) => entity },
             });
             const actual = [seed, ...command.copies([seed])];
             assert.equal(actual.length, holes.length);

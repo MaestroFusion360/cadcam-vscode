@@ -1,13 +1,18 @@
 // @ts-check
+import { draftModes, buildDraft } from './drafting.js';
+import { axes } from '../geometry/centerlines.js';
 /** @import { ArrayCommands, CommandInputs, CommandSession, DrawingStore, EntityGeometry, Measurements, Pointer, Renderer, TransformCommands, Viewport } from '../types.js' */
+/** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
 import { leaderPlacement } from '../geometry/leader.js';
 import { textArea } from '../geometry/text.js';
 import { ARRAY_COMMANDS, DRAW_COMMANDS, TRANSFORM_COMMANDS, TRIPLE_POINT_COMMANDS } from './catalog.js';
+import { template } from '../i18n.js';
 
-import { angularMode, radialMode, placedDimension } from './dimension-input.js';
-const { add } = G;
+import { moveDimension, angularMode, radialMode, placedDimension } from './dimension-input.js';
+import { CREATION_GEOMETRY_MODES } from './creation.js';
+const { add, dist, mul, sub } = G;
 
 const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line', 'Perpendicular line', 'Tangent line']);
 
@@ -27,6 +32,8 @@ const DRAW_PREVIEW_EXCLUSIONS = new Set(['Point', 'Arc angles', 'Parallel line',
  * @param {TransformCommands} deps.transforms
  * @param {ArrayCommands} deps.arrays
  * @param {EntityGeometry} deps.entities
+ * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {ReturnType<typeof import('./clipboard.js').createClipboard>} deps.clipboard
  */
 export function createPreviewPainter({
     hit,
@@ -41,8 +48,54 @@ export function createPreviewPainter({
     transforms,
     arrays,
     entities,
+    tell,
+    clipboard,
 }) {
     const { context, screen } = renderer;
+
+    /**
+     * MiniCAD shows the measured segment, end markers and the distance while
+     * the second point is being picked, and keeps the last result on screen.
+     * @param {Point2} a
+     * @param {Point2} b
+     * @param {boolean} live
+     */
+    function paintMeasurement(a, b, live) {
+        renderer.strokeLine(a, b);
+        const color = context.strokeStyle;
+        context.save();
+        context.fillStyle = color;
+        for (const point of [a, b]) {
+            const [x, y] = screen(point);
+            context.beginPath();
+            context.arc(x, y, 3, 0, G.TAU);
+            context.fill();
+        }
+        const difference = sub(b, a);
+        const distance = dist(a, b);
+        const middle = screen(add(a, mul(difference, 0.5)));
+        if (distance > G.TOL) {
+            context.font = '12px Arial';
+            context.textAlign = 'center';
+            context.textBaseline = 'bottom';
+            context.fillText(
+                `${measurements.lengthText(distance)} ${measurements.displayUnit}`,
+                middle[0],
+                middle[1] - 10,
+            );
+        }
+        context.restore();
+        if (live && distance > G.TOL)
+            tell(
+                template(
+                    'Distance {0} {1} | ΔX {2} | ΔY {3}',
+                    measurements.lengthText(distance),
+                    measurements.displayUnit,
+                    measurements.lengthText(difference[0]),
+                    measurements.lengthText(difference[1]),
+                ),
+            );
+    }
 
     // Moving along the same contour does not change its offset.
     /** @type {{revision: DrawingStore['revision'], id: number, key: string, parts: ReturnType<typeof editing.offsetResult>['created']} | undefined} */
@@ -51,6 +104,53 @@ export function createPreviewPainter({
     return function paintPreview() {
         if (session.mode !== 'Offset') offsetPreview = undefined;
         const mouse = pointer.mouse;
+        if (session.propertyPreview) {
+            renderer.draw(session.propertyPreview, false, true);
+            if (session.mode === 'Select' || CREATION_GEOMETRY_MODES.has(session.mode)) return;
+        }
+        if (session.repositionId !== undefined) {
+            const current = store.find(session.repositionId);
+            if (current?.kind === 'dimension' && mouse) {
+                const candidate = structuredClone(current);
+                try {
+                    moveDimension(candidate, mouse);
+                    renderer.draw(candidate, false, true);
+                } catch {
+                    /* invalid position */
+                }
+            }
+            return;
+        }
+        if (session.mode === 'Center lines') {
+            const cursor = pointer.rawMouse ?? mouse;
+            const source = cursor && hit(cursor)?.entity;
+            if (source?.kind === 'circle' && store.editable(source))
+                for (const axis of axes(source)) renderer.draw(axis, false, true);
+            return;
+        }
+        const count = draftModes.get(session.mode);
+        if (count) {
+            // Temporary shelf and direction points must never become user input.
+            const points = mouse ? [...session.points, mouse] : [...session.points];
+            try {
+                if (!session.draftTarget && points.length === 2) {
+                    const [a, b] = points;
+                    if (session.mode === 'Position') points.push(add(b, [measurements.mmToModel(20), 0]));
+                    if (session.mode === 'Detail')
+                        points.push(add(a, [dist(a, b) + measurements.mmToModel(10), measurements.mmToModel(7)]));
+                    if (session.mode === 'Section') points.push(add(a, [-(b[1] - a[1]), b[0] - a[0]]));
+                }
+                if (
+                    session.draftTarget ||
+                    points.length === count ||
+                    (session.mode === 'Section' && points.length > count)
+                )
+                    renderer.draw(buildDraft(session, measurements, points), false, true);
+            } catch {
+                if (session.draftTarget) renderer.draw(session.draftTarget, false, true);
+            }
+            return;
+        }
         if (session.mode === 'Leader' && session.points.length && (session.textDraft || mouse)) {
             try {
                 const points =
@@ -127,6 +227,21 @@ export function createPreviewPainter({
             }
             return;
         }
+        if (session.mode === 'Measure' && element('measure-kind').value === 'distance') {
+            if (session.measurement) {
+                paintMeasurement(session.measurement.a, session.measurement.b, false);
+                return;
+            }
+            const first = session.points[0];
+            if (first && mouse && session.points.length === 1) {
+                paintMeasurement(first, mouse, true);
+                return;
+            }
+        }
+        if (session.mode === 'Paste insertion point') {
+            for (const entity of clipboard.preview()) renderer.draw(entity, false, true);
+            return;
+        }
         if (!mouse) return;
         try {
             if (editing.referenceCommands.has(session.mode) && session.picks.length) {
@@ -190,7 +305,18 @@ export function createPreviewPainter({
                         renderer.strokeLine(session.points[index - 1], session.points[index]);
                     const last = session.points.at(-1);
                     if (last) renderer.strokeLine(last, mouse);
-                } else renderer.draw(inputs.construct([...session.points, mouse]), false, true);
+                } else {
+                    const shape = inputs.construct([...session.points, mouse]);
+                    if (CREATION_GEOMETRY_MODES.has(session.mode))
+                        session.creation = /** @type {import('../types.js').DrawingEntity} */ ({
+                            ...shape,
+                            id: -1,
+                            layer: '0',
+                        });
+                    renderer.draw(shape, false, true);
+                    if (!element('centerlines-field').hidden && element('centerlines').checked)
+                        for (const axis of axes(shape)) renderer.draw(axis, false, true);
+                }
             }
             if (
                 angularMode(session.mode) ||
@@ -208,24 +334,7 @@ export function createPreviewPainter({
                 return;
             }
             if (session.mode === 'Dimension' || session.mode.includes('dimension')) {
-                if (session.points.length === 2)
-                    renderer.draw(
-                        {
-                            ...inputs.dimensionFields(),
-                            kind: 'dimension',
-                            a: session.points[0],
-                            b: session.points[1],
-                            p: mouse,
-                            dim:
-                                session.mode === 'Horizontal dimension'
-                                    ? 'horizontal'
-                                    : session.mode === 'Vertical dimension'
-                                      ? 'vertical'
-                                      : 'aligned',
-                        },
-                        false,
-                        true,
-                    );
+                if (session.points.length === 2) renderer.draw(placedDimension(session, inputs, mouse), false, true);
                 else if (session.points.length === 1) {
                     renderer.strokeLine(session.points[0], mouse);
                 }

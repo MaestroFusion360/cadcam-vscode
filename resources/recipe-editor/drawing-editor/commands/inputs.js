@@ -63,6 +63,65 @@ export function createCommandInputs({ measurements, session, entities }) {
         return entities.fromSpec(spec);
     }
 
+    /** Representative geometry shown in the creation properties until the pointer supplies one. */
+    function defaultCreation() {
+        const point = measurements.mmToModel(10);
+        /** @type {Record<string, import("../../types.js").Point2[]>} */
+        const defaults = {
+            Line: [
+                [0, 0],
+                [point, 0],
+            ],
+            Horizontal: [
+                [0, 0],
+                [point, 0],
+            ],
+            Vertical: [
+                [0, 0],
+                [0, point],
+            ],
+            Rectangle: [
+                [0, 0],
+                [point, point],
+            ],
+            'Rectangle from center': [
+                [0, 0],
+                [point, point],
+            ],
+            Circle: [
+                [0, 0],
+                [point, 0],
+            ],
+            'Circle 2 points': [
+                [0, 0],
+                [point, 0],
+            ],
+            'Circle 3 points': [
+                [0, 0],
+                [point, 0],
+                [0, point],
+            ],
+            'Arc 3 points': [
+                [0, 0],
+                [point, 0],
+                [0, point],
+            ],
+            'Arc 2 points + R': [
+                [0, 0],
+                [point, 0],
+            ],
+            'Arc angles': [[0, 0]],
+            Ellipse: [
+                [0, 0],
+                [point, 0],
+                [0, point / 2],
+            ],
+            Point: [[0, 0]],
+        };
+        const points = defaults[session.mode];
+        return points ? construct(points) : undefined;
+    }
+
     function dimensionStyle() {
         /** @param {number} millimetres */
         const defaultLength = (millimetres) => measurements.mmToModel(millimetres);
@@ -140,7 +199,7 @@ export function createCommandInputs({ measurements, session, entities }) {
     /** @param {number} [measured] @param {string} [dim] */
     function dimensionFields(measured = undefined, dim = '') {
         const angular = dim === 'angular';
-        const factor = angular ? 1 : measurements.factor();
+        const factor = angular ? 1 : (session.dimensionOptions?.annotation?.dimlfac ?? measurements.factor());
         /** @type {DimensionStyle} */
         const fields = {
             ...dimensionDefaults,
@@ -169,7 +228,7 @@ export function createCommandInputs({ measurements, session, entities }) {
         } else if (dim === 'diameter' || dim === 'radius') {
             fields.annotation = {
                 ...fields.annotation,
-                symbol: fields.annotation?.symbol || (dim === 'radius' ? 'R' : '%%c'),
+                symbol: fields.annotation?.symbol_explicit ? fields.annotation.symbol : dim === 'radius' ? 'R' : '%%c',
             };
         }
         if (
@@ -188,6 +247,15 @@ export function createCommandInputs({ measurements, session, entities }) {
                 measurements.mmToModel(fit.lower) * factor,
             );
         }
+        if (measured !== undefined && fields.tolerance && fields.tolerance.format !== 'none') {
+            const a = fields.annotation;
+            const nominal = a?.numeric_override
+                ? Number(fields.override)
+                : a?.automatic === false
+                  ? Number(a.nominal)
+                  : measured * factor;
+            if (nominal + fields.tolerance.lower < 0) throw Error(L('The lower limit must not be negative'));
+        }
         const font = defaultDrawingFont();
         if (font) fields.annotation = { ...fields.annotation, gostFont: font };
         return fields;
@@ -198,6 +266,7 @@ export function createCommandInputs({ measurements, session, entities }) {
         parallelOptions,
         line,
         construct,
+        defaultCreation,
         copyOriginal,
         count,
         dimensionFields,

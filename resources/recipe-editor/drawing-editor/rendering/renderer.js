@@ -37,6 +37,7 @@ import { gostText } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
+import { symbolDrawing } from '../geometry/symbols.js';
 import { rotate } from '../../js/core/math.js';
 
 const { add, mul, mod, TAU } = G;
@@ -65,12 +66,14 @@ function canvasTextAlign(value) {
  * @param {DrawingStore} deps.store
  * @param {NativeView} deps.nativeView
  * @param {EntityGeometry} deps.entities
+ * @param {()=>number|undefined} [deps.getDraftTarget]
  * @param {() => string} deps.getMode
  * @param {() => number} deps.getGridStep
  * @param {() => number} deps.getDefaultGridStep
  * @param {() => boolean} deps.getGridVisible
  */
 export function createRenderer({
+    getDraftTarget,
     context,
     viewport,
     store,
@@ -227,6 +230,10 @@ export function createRenderer({
         context.strokeStyle = ghost ? PREVIEW_COLOR : highlight ? selected : normal;
         context.fillStyle = context.strokeStyle;
         context.lineWidth = ghost ? 1 : highlight && entity.kind !== 'text' ? 2.65 : 1.15;
+        if (entity.centerline) {
+            if (!highlight && !ghost) context.strokeStyle = '#ff8000';
+            if (entity.centerline === 'DASHDOT') context.setLineDash([15, 1.5, 1.5, 1.5].map((v) => v * viewport.zoom));
+        }
         if (entity.kind === 'xline') {
             if (!highlight && !ghost) context.strokeStyle = '#ff80c0';
             const center = viewport.world([viewport.width / 2, viewport.height / 2]);
@@ -292,6 +299,65 @@ export function createRenderer({
                 context.lineWidth = 1.15;
             }
             textDraw(text);
+        } else if (entity.kind === 'symbol') {
+            for (const primitive of symbolDrawing(entity)) {
+                context.save();
+                if (!ghost && !highlight && entity.family === 'macro') {
+                    const p = entity.parameters;
+                    const color =
+                        primitive.type === 'line' && primitive.linetype === 'DASHDOT'
+                            ? p.centerline_color
+                            : p.true_color != null
+                              ? '#' + p.true_color.toString(16).padStart(6, '0')
+                              : ['', '#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff', '#ffffff'][
+                                    p.color ?? 256
+                                ];
+                    if (color) context.strokeStyle = context.fillStyle = color;
+                }
+                if (!ghost && !highlight && 'weight' in primitive && primitive.weight)
+                    context.lineWidth = Math.max(1, primitive.weight / 25);
+                if (primitive.type === 'line' && primitive.linetype === 'DASHDOT')
+                    context.setLineDash([15, 1.5, 1.5, 1.5].map((v) => v * viewport.zoom));
+                if (primitive.type === 'ellipse') {
+                    context.beginPath();
+                    context.ellipse(
+                        ...screen(primitive.center),
+                        primitive.rx * viewport.zoom,
+                        primitive.ry * viewport.zoom,
+                        -primitive.angle,
+                        0,
+                        TAU,
+                    );
+                    context.stroke();
+                } else if (primitive.type === 'line') strokeLine(primitive.a, primitive.b);
+                else if (primitive.type === 'circle') {
+                    context.beginPath();
+                    context.arc(...screen(primitive.center), primitive.radius * viewport.zoom, 0, TAU);
+                    if (primitive.filled) context.fill();
+                    else context.stroke();
+                } else if (primitive.type === 'arc') {
+                    context.beginPath();
+                    context.arc(
+                        ...screen(primitive.center),
+                        primitive.radius * viewport.zoom,
+                        -primitive.start,
+                        -primitive.start - primitive.sweep,
+                        true,
+                    );
+                    context.stroke();
+                } else if (primitive.type === 'triangle') fillTriangle(primitive.points);
+                else
+                    textDraw({
+                        p: primitive.p,
+                        text: primitive.text,
+                        height: primitive.height,
+                        angle: primitive.angle,
+                        align: primitive.align,
+                        attachment: primitive.attachment,
+                        top: false,
+                    });
+                context.restore();
+            }
         } else if (entity.kind === 'hatch') {
             context.beginPath();
             entity.loops.forEach(path);
@@ -399,9 +465,9 @@ export function createRenderer({
         context.restore();
     }
 
-    function drawReferences(framesOnly=false) {
+    function drawReferences(framesOnly = false) {
         for (const reference of store.references()) {
-            if ((framesOnly&&!reference.frame)||!store.visible(reference)) continue;
+            if ((framesOnly && !reference.frame) || !store.visible(reference)) continue;
             context.strokeStyle = context.fillStyle = store.document.layers[reference.layer]?.color ?? '#e4e6eb';
             context.lineWidth = 1;
             context.beginPath();
@@ -477,8 +543,23 @@ export function createRenderer({
             context.restore();
         }
         drawReferences(Boolean(drawn));
+        const textDrag = drag?.type === 'text' && drag.active ? drag : undefined;
+        const dragged = textDrag ? new Set(textDrag.ids) : undefined;
+        const draftId = getDraftTarget?.();
         for (const entity of store.entities())
-            if (store.visible(entity) && !drawn?.has(entity.id)) draw(entity, store.selection.has(entity.id));
+            if (draftId !== entity.id && !dragged?.has(entity.id) && store.visible(entity) && !drawn?.has(entity.id))
+                draw(entity, store.selection.has(entity.id));
+        if (textDrag) {
+            for (const id of textDrag.ids) {
+                const entity = store.find(id);
+                if (!entity || !store.visible(entity)) continue;
+                draw(
+                    entities.transform(entity, (point) => add(point, textDrag.offset)),
+                    false,
+                    true,
+                );
+            }
+        }
         drawAxes();
         if (previewPainter) {
             context.save();

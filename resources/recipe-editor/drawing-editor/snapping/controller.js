@@ -1,11 +1,14 @@
 // @ts-check
+import { rotate as rotateAxis } from '../../js/core/math.js';
 /** @import { CommandSession, DrawingStore, EntityGeometry, Measurements, Pointer, Viewport } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
+import { required } from '../document/required.js';
 import { Snapping as S } from './snapping.js';
 import { element } from '../../js/core/dom.js';
 import { createSnapIndex, snapAt } from './snap-index.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
+import { symbolDrawing } from '../geometry/symbols.js';
 
 const DISABLED_MODES = new Set(['Select', 'Hatch', 'Trim', 'Trim segment', 'Fillet', 'Chamfer']);
 
@@ -30,8 +33,12 @@ export function createSnapController({ store, session, measurements, viewport, p
         index = undefined;
     }
 
-    /** @param {import('../../types.js').Point2} point @returns {import('../../types.js').Point2} */
-    function snap(point) {
+    /**
+     * @param {import('../../types.js').Point2} point
+     * @param {{ grid?: boolean }} [options]
+     * @returns {import('../../types.js').Point2}
+     */
+    function snap(point, { grid = true } = {}) {
         if (
             DISABLED_MODES.has(session.mode) ||
             (session.mode === 'Measure' && element('measure-kind').value !== 'distance') ||
@@ -44,6 +51,64 @@ export function createSnapController({ store, session, measurements, viewport, p
             [
                 ...store.entities().flatMap(
                     /** @returns {(import('../types.js').Shape & {layer: string})[]} */ (entity) => {
+                        if (entity.kind === 'symbol')
+                            return symbolDrawing(entity).flatMap(
+                                /** @returns {(import('../types.js').Shape & {layer:string})[]} */ (primitive) => {
+                                    if (primitive.type === 'text') return [];
+                                    if (primitive.type === 'ellipse') {
+                                        const { rx, ry, angle, center } = primitive;
+                                        return [
+                                            {
+                                                kind: 'ellipse',
+                                                layer: entity.layer,
+                                                center,
+                                                major: rotateAxis(rx >= ry ? [rx, 0] : [0, ry], angle),
+                                                ratio: Math.min(rx, ry) / Math.max(rx, ry),
+                                            },
+                                        ];
+                                    }
+                                    if (primitive.type === 'line')
+                                        return G.dist(primitive.a, primitive.b) <= G.TOL
+                                            ? []
+                                            : [
+                                                  {
+                                                      ...entities.segmentEntity(
+                                                          new G.Segment(primitive.a, primitive.b),
+                                                      ),
+                                                      layer: entity.layer,
+                                                  },
+                                              ];
+                                    if (primitive.type === 'circle')
+                                        return [
+                                            {
+                                                ...entities.makeCircle(primitive.center, primitive.radius),
+                                                layer: entity.layer,
+                                            },
+                                        ];
+                                    if (primitive.type === 'arc')
+                                        return [
+                                            {
+                                                ...entities.makeArc(
+                                                    primitive.center,
+                                                    primitive.radius,
+                                                    primitive.start,
+                                                    primitive.sweep,
+                                                ),
+                                                layer: entity.layer,
+                                            },
+                                        ];
+                                    return primitive.points
+                                        .map((point, index) => [
+                                            point,
+                                            primitive.points[(index + 1) % primitive.points.length],
+                                        ])
+                                        .filter((segment) => G.dist(required(segment[0]), required(segment[1])) > G.TOL)
+                                        .map(([start, end]) => ({
+                                            ...entities.segmentEntity(new G.Segment(start, end)),
+                                            layer: entity.layer,
+                                        }));
+                                },
+                            );
                         if (entity.kind !== 'leader' && entity.kind !== 'dimension') return [entity];
                         const { lines } = entity.kind === 'leader' ? leaderDrawing(entity) : dimensionParts(entity);
                         return lines
@@ -63,8 +128,14 @@ export function createSnapController({ store, session, measurements, viewport, p
         );
         const step = measurements.lengthField('gridStep');
         snapPoint =
-            snapAt(index, point, 10 / viewport.zoom, enabled, session.points, element('grid').checked ? step : 0) ??
-            null;
+            snapAt(
+                index,
+                point,
+                10 / viewport.zoom,
+                enabled,
+                session.points,
+                grid && element('grid').checked ? step : 0,
+            ) ?? null;
         return snapPoint ? [snapPoint.point[0], snapPoint.point[1]] : point;
     }
 

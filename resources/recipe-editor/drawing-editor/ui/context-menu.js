@@ -22,11 +22,10 @@ const MENU_ID = 'canvas-context-menu';
  * @param {DrawingCommands} deps.commands
  * @param {(point: import("../../types.js").Point2) => import("../types.js").DrawingHit | null} deps.hit
  * @param {() => boolean} deps.hasClipboard
- * @param {() => void} deps.copySelection
- * @param {() => void} deps.pasteSelection
  * @param {() => void} deps.toggleGrid
  * @param {() => void} deps.refresh
  * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {AnnotationDialogs["openSymbol"]} deps.openSymbol
  * @param {AnnotationDialogs["openText"]} deps.openText
  * @param {AnnotationDialogs["openTolerance"]} deps.openTolerance
  */
@@ -36,11 +35,10 @@ export function createCanvasContextMenu({
     commands,
     hit,
     hasClipboard,
-    copySelection,
-    pasteSelection,
     toggleGrid,
     refresh,
     tell,
+    openSymbol,
     openText,
     openTolerance,
 }) {
@@ -76,25 +74,36 @@ export function createCanvasContextMenu({
         const edit =
             single?.kind === 'dimension'
                 ? () => openTolerance(single)
-                : single?.kind === 'text' || single?.kind === 'leader'
-                  ? () => openText(single)
-                  : undefined;
+                : single?.kind === 'symbol'
+                  ? () => openSymbol(single)
+                  : single?.kind === 'text' || single?.kind === 'leader'
+                    ? () => openText(single)
+                    : undefined;
         return [
             item('Undo', () => store.travel(true), { shortcut: 'Ctrl+Z', disabled: !store.canUndo() }),
             item('Redo', () => store.travel(false), { shortcut: 'Ctrl+Y', disabled: !store.canRedo() }),
             { separator: true },
-            item(
-                'Cut',
-                () => {
-                    copySelection();
-                    commands.activate('Delete');
-                },
-                { disabled: !selection.length },
-            ),
-            item('Copy', copySelection, { shortcut: 'Ctrl+C', disabled: !selection.length }),
-            item('Paste', pasteSelection, { shortcut: 'Ctrl+V', disabled: !hasClipboard() }),
+            item('Cut', () => commands.beginClipboard('cut'), {
+                shortcut: 'Ctrl+X',
+                disabled: !selection.length,
+            }),
+            item('Copy', () => commands.beginClipboard('copy'), {
+                shortcut: 'Ctrl+C',
+                disabled: !selection.length,
+            }),
+            item('Paste', () => commands.beginClipboard('paste'), {
+                shortcut: 'Ctrl+V',
+                disabled: !hasClipboard(),
+            }),
             item('Delete', () => commands.activate('Delete'), { shortcut: 'Del', disabled: !selection.length }),
             item('Edit', edit, { disabled: !edit }),
+            ...(single?.kind === 'dimension'
+                ? [
+                      item('Change position', () => commands.reposition(single), {
+                          disabled: !store.editable(single),
+                      }),
+                  ]
+                : []),
             { separator: true },
             item('Grid', toggleGrid, { checked: element('grid').checked }),
         ];

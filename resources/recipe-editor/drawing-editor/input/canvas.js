@@ -4,7 +4,7 @@
 import { Geometry as G } from '../geometry/geometry.js';
 import { TRANSFORM_COMMANDS, VARIABLE_POINT_COMMANDS } from '../commands/catalog.js';
 
-const { dist } = G;
+const { add, dist, sub } = G;
 
 // Binds pointer, wheel and double-click interaction on the drawing canvas.
 /**
@@ -23,6 +23,7 @@ const { dist } = G;
  * @param {() => void} deps.refresh
  * @param {(text: string, error?: boolean) => void} deps.tell
  * @param {(clientX: number, clientY: number, worldPoint: Point2, additive?: boolean) => void} [deps.onContextMenu]
+ * @param {(worldPoint: Point2, event: MouseEvent) => void} [deps.onDoubleClick]
  */
 export function bindCanvas({
     canvas,
@@ -39,6 +40,7 @@ export function bindCanvas({
     refresh,
     tell,
     onContextMenu,
+    onDoubleClick,
 }) {
     /** @type {{ start: Point2, origin: Point2, pointerId: number, panning: boolean } | null} */
     let rightPress = null;
@@ -64,6 +66,38 @@ export function bindCanvas({
             return;
         }
         if (event.button !== 0) return;
+        const raw = viewport.world(position);
+        if (session.mode === 'Select' && !event.shiftKey && !event.ctrlKey && !event.altKey) {
+            const found = hit(raw);
+            if (found?.entity.kind === 'text' && store.editable(found.entity)) {
+                const ids = store.selection.has(found.entity.id)
+                    ? store
+                          .entities()
+                          .filter(
+                              (entity) =>
+                                  store.selection.has(entity.id) && entity.kind === 'text' && store.editable(entity),
+                          )
+                          .map((entity) => entity.id)
+                    : [found.entity.id];
+                if (ids.length) {
+                    store.setSelection(ids);
+                    refresh();
+                    pointer.setDrag({
+                        type: 'text',
+                        start: raw,
+                        startCanvas: position,
+                        current: raw,
+                        offset: [0, 0],
+                        ids,
+                        active: false,
+                    });
+                    canvas.setPointerCapture?.(event.pointerId);
+                    event.preventDefault?.();
+                    render();
+                    return;
+                }
+            }
+        }
         if (
             session.mode === 'Select' ||
             (TRANSFORM_COMMANDS.has(session.mode) && !store.selectedEntities().length) ||
@@ -79,7 +113,6 @@ export function bindCanvas({
             canvas.setPointerCapture(event.pointerId);
             return;
         }
-        const raw = viewport.world(position);
         commands.pick(snap.snap(raw), raw);
     });
 
@@ -90,6 +123,7 @@ export function bindCanvas({
             pointer.setDrag({ type: 'pan', start: rightPress.start, origin: rightPress.origin });
         }
         const drag = pointer.drag;
+        if (drag?.type === 'text' && !drag.active && dist(position, drag.startCanvas) >= 4) drag.active = true;
         if (drag?.type === 'pan')
             viewport.setOffset(
                 drag.origin[0] + position[0] - drag.start[0],
@@ -98,7 +132,11 @@ export function bindCanvas({
         if (drag?.type === 'window') drag.end = position;
         const raw = viewport.world(position);
         pointer.setRawMouse(raw);
-        const snapped = snap.snap(raw);
+        const snapped = snap.snap(raw, { grid: !(drag?.type === 'text' && drag.active) });
+        if (drag?.type === 'text' && drag.active) {
+            drag.current = snapped;
+            drag.offset = sub(snapped, drag.start);
+        }
         pointer.setMouse(snapped);
         measurements.updateCoordinates(snapped);
         render();
@@ -126,6 +164,32 @@ export function bindCanvas({
         if (!drag) return;
         const position = viewport.canvasPoint(event);
         pointer.setDrag(null);
+        if (drag.type === 'text') {
+            if (drag.active) {
+                const raw = viewport.world(position);
+                const snapped = snap.snap(raw, { grid: false });
+                const offset = sub(snapped, drag.start);
+                /** @type {import('../types.js').DrawingEntity[]} */
+                const moved = [];
+                for (const id of drag.ids) {
+                    const entity = store.find(id);
+                    if (!entity || entity.kind !== 'text' || !store.editable(entity)) continue;
+                    moved.push(entities.transform(entity, (point) => add(point, offset)));
+                }
+                if (moved.length && (Math.abs(offset[0]) > 1e-9 || Math.abs(offset[1]) > 1e-9)) {
+                    store.change(() => {
+                        for (const entity of moved) {
+                            const target = store.find(entity.id);
+                            if (target) Object.assign(target, entity);
+                        }
+                    });
+                    refresh();
+                }
+            }
+            tell(commands.promptFor());
+            render();
+            return;
+        }
         if (drag.type === 'window') {
             if (!drag.add && !drag.subtract && session.mode !== 'Join') store.clearSelection();
             if (dist(drag.start, position) < 4) {
@@ -200,8 +264,12 @@ export function bindCanvas({
         { passive: false },
     );
 
-    canvas.addEventListener('dblclick', () => {
-        if (VARIABLE_POINT_COMMANDS.has(session.mode)) commands.complete();
+    canvas.addEventListener('dblclick', (event) => {
+        if (VARIABLE_POINT_COMMANDS.has(session.mode)) {
+            commands.complete();
+            return;
+        }
+        onDoubleClick?.(viewport.world(viewport.canvasPoint(event)), event);
     });
 
     canvas.addEventListener('keydown', (event) => {

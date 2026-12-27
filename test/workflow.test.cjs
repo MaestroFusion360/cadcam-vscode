@@ -1711,7 +1711,7 @@ test('EGP lexical motion colors preserve dialect and ignore comments', () => {
 test(
     'MiniCAD CLI pocket on a cylinder passes through the extension to EGP',
     {
-        skip: !process.env.MINICAD_PYTHON || !process.env.CADCAM_EGP_PYTHON,
+        skip: !process.env.CADCAM_MINICAD_PYTHON || !process.env.CADCAM_EGP_PYTHON,
     },
     async (t) => {
         const dir = await mkdtemp(path.join(os.tmpdir(), 'cadcam-live-'));
@@ -1725,7 +1725,7 @@ test(
             assert.equal(run.status, 0, run.stderr || run.stdout || String(run.error));
             return run.stdout;
         };
-        const mini = (...args) => JSON.parse(cli(process.env.MINICAD_PYTHON, 'cad_cli.py', ...args, '--json'));
+        const mini = (...args) => JSON.parse(cli(process.env.CADCAM_MINICAD_PYTHON, 'cad_cli.py', ...args, '--json'));
         const egp = (...args) => cli(process.env.CADCAM_EGP_PYTHON, 'cli_main.py', ...args);
         const recipe = JSON.parse(await readFile(path.join(fixtures, 'pocket.json'), 'utf8'));
         delete recipe.setup.stock;

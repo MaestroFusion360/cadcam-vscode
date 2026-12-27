@@ -233,6 +233,9 @@ function replaceDimensionLabel(original, generated) {
     return tags;
 }
 
+/** DXF AcDbEntity attributes carried with copied and derived geometry. */
+export const ATTRIBUTE_CODES = [6, 39, 48, 60, 62, 370, 420, 430, 440];
+
 /**
  * @param {DxfTag[]} tags
  */
@@ -273,10 +276,27 @@ function serialize(tags) {
 export const originalDxfText = ({ tags }) => serialize(tags);
 
 /**
+ * @param {readonly DxfTag[]} tags
+ * @returns {DxfTag[][]}
+ */
+function xdataGroups(tags) {
+    /** @type {DxfTag[][]} */
+    const groups = [];
+    let start = -1;
+    for (let index = 0; index < tags.length; index++) {
+        if (required(tags[index])[0] !== 1001) continue;
+        if (start >= 0) groups.push(tags.slice(start, index));
+        start = index;
+    }
+    if (start >= 0) groups.push(tags.slice(start));
+    return groups;
+}
+
+/**
  * @param {ReturnType<typeof readDxfDocument>} source
  * @param {DrawingDocument} initial
  * @param {DrawingDocument} current
- * @param {(entities: DrawingEntity[], layers: Record<string, Layer>) => string} encode
+ * @param {(entities: DrawingEntity[], layers: Record<string, Layer>,handles?:Map<number,string>) => string} encode
  */
 export function mergeDxfDrawing(source, initial, current, encode) {
     let modern = false;
@@ -304,6 +324,15 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         if (parsed >= handle) handle = parsed + 1n;
     }
     const nextHandle = () => (handle++).toString(16).toUpperCase();
+    const handles = new Map();
+    for (const e of current.entities) {
+        const old = originals.get(e.id);
+        if (!old) handles.set(e.id, nextHandle());
+        else {
+            const key = tagValue(old.tags, 5);
+            if (key) handles.set(e.id, key);
+        }
+    }
     const blockNames = new Set(source.blocks.keys());
     for (const record of blockTable?.entries ?? []) {
         const name = tagValue(record.tags, 2)?.trim().toUpperCase();
@@ -325,7 +354,7 @@ export function mergeDxfDrawing(source, initial, current, encode) {
      * @param {DxfRecord & { id: number }} [record]
      */
     const entityTags = (entity, record) => {
-        const generated = readDxfDocument(encode([entity], {}));
+        const generated = readDxfDocument(encode([entity], {}, handles));
         if (
             generated.entities.some((e) =>
                 ['XLINE', 'LWPOLYLINE', 'ELLIPSE', 'SPLINE', 'HATCH', 'MTEXT'].includes(e.type),
@@ -347,7 +376,12 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             const candidate = required(generated.entities[0]);
             const originalName = record ? tagValue(record.tags, 2)?.trim().toUpperCase() : undefined;
             const originalBlock = sameDimension && originalName ? source.blocks.get(originalName) : undefined;
-            const prefix = candidate.type === 'DIMENSION' ? '*D' : 'MC_MACRO_LEADER_';
+            const prefix =
+                candidate.type === 'DIMENSION'
+                    ? '*D'
+                    : entity.kind === 'symbol' && entity.family === 'macro'
+                      ? 'MC_MACRO_' + entity.parameters.tool.toUpperCase() + '_'
+                      : 'MC_MACRO_LEADER_';
             let name;
             do name = prefix + ++blockIndex;
             while (blockNames.has(name));
@@ -390,17 +424,27 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         }
         return generated.entities.flatMap(({ tags }, index) => {
             const oldHandle = index === 0 && record ? tagValue(record.tags, 5) : undefined;
-            setTag(tags, 5, oldHandle ?? nextHandle(), 0);
+            setTag(tags, 5, oldHandle ?? (index === 0 ? handles.get(entity.id) : undefined) ?? nextHandle(), 0);
             if (modelOwner) setTag(tags, 330, modelOwner, 5);
-            const attributes = record ?? originals.get(entity.attributeSourceId ?? -1);
+            const attributes = entity.attributeSnapshot ?? record ?? originals.get(entity.attributeSourceId ?? -1);
             if (attributes && index === 0) {
                 if (attributes.type === 'LWPOLYLINE' && tagValue(tags, 0) === 'LWPOLYLINE') {
                     const width = uniformWidth(attributes.tags);
                     if (width) setTag(tags, 43, width, 70);
                 }
-                for (const code of [6, 48, 60, 62, 370, 420, 430, 440]) {
+                for (const code of ATTRIBUTE_CODES) {
+                    if (entity.centerline && (code === 6 || code === 420)) continue;
                     const value = tagValue(attributes.tags, code);
                     if (value !== undefined) setTag(tags, code, value, 8);
+                }
+                const apps = new Set(
+                    tags.filter(([code]) => code === 1001).map(([, value]) => String(value).trim().toUpperCase()),
+                );
+                for (const group of xdataGroups(attributes.tags)) {
+                    const app = String(required(group[0])[1]).trim().toUpperCase();
+                    if (apps.has(app)) continue;
+                    tags.push(...group);
+                    apps.add(app);
                 }
             }
             return tags;
@@ -411,7 +455,9 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         if (!old) continue;
         const edited = after.get(record.id);
         if (!edited) replacements.set(record.start, { end: record.end, tags: [] });
-        else if (sameGeometry(old, edited)) {
+        else if (edited.kind === 'dimension' && edited.annotation && edited.annotation.extension_lines === undefined) {
+            replacements.set(record.start, { end: record.end, tags: entityTags(edited, record) });
+        } else if (sameGeometry(old, edited)) {
             if (old.layer === edited.layer) continue;
             const tags = [...record.tags];
             setTag(tags, 8, edited.layer, 100);

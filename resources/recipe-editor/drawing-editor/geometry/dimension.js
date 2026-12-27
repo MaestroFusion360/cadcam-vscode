@@ -142,9 +142,12 @@ export function linearDimensionFromDxf(tags, value) {
     const point = (code) => [Number(value(code)), Number(value(code + 10))];
     const b = point(radial ? 15 : 14);
     const a = flag === 35 ? G.mul(G.add(point(10), b), 0.5) : point(radial ? 10 : 13);
+    // Older webview exports put a point in MiniCAD's arrow placement field.
+    const location = native?.radial_location ?? native?.placement;
+    /** @type {import('../../types.js').Point2} */
     const p =
-        radial && Array.isArray(native?.placement) && native.placement.length === 2
-            ? native.placement
+        radial && Array.isArray(location) && location.length === 2
+            ? [Number(location[0]), Number(location[1])]
             : point(radial ? 11 : 10);
     const center = angular ? point(15) : undefined;
     if (
@@ -190,7 +193,11 @@ export function linearDimensionFromDxf(tags, value) {
         ...(label && label !== '<>' ? { override: label } : {}),
         ...(native
             ? {
-                  annotation: native,
+                  annotation: {
+                      ...native,
+                      placement: typeof native.placement === 'string' ? native.placement : 'auto',
+                      ...(angular && native.unit === undefined ? { unit: '\u00b0' } : {}),
+                  },
                   tolerance: dimensionTolerance(
                       native.format ?? 'none',
                       Number(native.upper ?? 0),
@@ -282,6 +289,7 @@ export function dimensionLabel(entity, measured) {
 function curvedParts(entity) {
     const { add, sub, mul, dist, unit } = G;
     const { a, b, p, dim } = entity;
+    const shelf = Boolean(entity.annotation?.shelf_direction);
     const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
         dimensionStyleValues(entity);
     /** @param {Point2} tip @param {Point2} direction */
@@ -322,7 +330,7 @@ function curvedParts(entity) {
         measured = dist(a, b) * (diameter ? 2 : 1);
         position = diameter ? sub(a, sub(b, a)) : a;
         lines.push([position, b]);
-        if (outside) lines.push([b, p]);
+        if (outside && !shelf) lines.push([b, p]);
         arrows.push(arrow(b, mul(direction, outside && !diameter ? 1 : -1)));
         if (diameter) arrows.push(arrow(position, direction));
     }
@@ -353,7 +361,7 @@ function curvedParts(entity) {
 }
 
 /** @param {DimensionShape} entity */
-export function dimensionParts(entity) {
+function baseParts(entity) {
     if (['radius', 'diameter', 'angular'].includes(entity.dim)) return curvedParts(entity);
     const { add, sub, mul, dot } = G;
     const { a, b, p, dim } = entity;
@@ -401,4 +409,67 @@ export function dimensionParts(entity) {
             ...(entity.textPosition ? { attachment: 5 } : {}),
         },
     };
+}
+
+/** @typedef {ReturnType<typeof baseParts> & { shelfElbow?: Point2 }} DimensionParts */
+
+/** Apply presentation once for the canvas, hit testing and the DXF graphics block.
+ * @param {DimensionShape} entity
+ * @returns {DimensionParts}
+ */
+export function dimensionParts(entity) {
+    const parts = /** @type {DimensionParts} */ (baseParts(entity));
+    const options = entity.annotation;
+    const { height, textGap, arrowSize } = dimensionStyleValues(entity);
+    const { add, sub, mul, dist, unit } = G;
+    const shelfDirection = options?.shelf_direction;
+    const radial = entity.dim === 'diameter' || entity.dim === 'radius';
+    const angular = entity.dim === 'angular';
+    if (options?.dimension_lines === false) {
+        if (radial) parts.lines.length = 0;
+        else if (!angular) parts.lines.pop();
+        if ('arc' in parts) parts.arc = undefined;
+        parts.arrows.length = 0;
+    }
+    if (!radial && options?.extension_lines === false) parts.lines.splice(0, 2);
+    const width = Math.max(...parts.text.text.split('\n').map((row) => row.length), 1) * height * 0.65 + 2 * textGap;
+    const available = angular && 'arc' in parts && parts.arc ? parts.arc.radius * parts.arc.sweep : parts.measured;
+    const outside =
+        options?.placement === 'outside' || (options?.placement !== 'inside' && available < width + 2 * arrowSize);
+    for (const arrow of parts.arrows) {
+        const tip = required(arrow[0]),
+            left = required(arrow[1]),
+            right = required(arrow[2]);
+        const tail = sub(mul(add(left, right), 0.5), tip);
+        const invert = radial ? outside !== G.dot(tail, sub(tip, entity.a)) > 0 : outside;
+        if (invert) {
+            arrow[1] = sub(mul(tip, 2), left);
+            arrow[2] = sub(mul(tip, 2), right);
+        }
+        if (outside && !shelfDirection) parts.lines.push([tip, add(tip, mul(tail, invert ? -1.5 : 1.5))]);
+    }
+    const direction = shelfDirection;
+    if (direction) {
+        const horizontal = direction === 'left' || direction === 'right';
+        /** @type {Point2} */
+        const axis = [
+            direction === 'left' ? -1 : direction === 'right' ? 1 : 0,
+            direction === 'down' ? -1 : direction === 'up' ? 1 : 0,
+        ];
+        /** @type {Point2} */
+        let anchor;
+        if (radial) anchor = entity.b;
+        else if (entity.dim === 'angular') {
+            const center = entity.center;
+            anchor = add(center, mul(unit(sub(parts.text.p, center)), dist(center, entity.p)));
+        } else anchor = parts.midpoint;
+        const elbow = options.shelf_elbow ?? add(anchor, add(mul(axis, 2 * height), mul([axis[1], -axis[0]], height)));
+        const end = add(elbow, mul(axis, width));
+        parts.lines.push([anchor, elbow], [elbow, end]);
+        parts.text.angle = horizontal ? 0 : Math.PI / 2;
+        parts.text.p = add(mul(add(elbow, end), 0.5), horizontal ? [0, textGap] : [-textGap, 0]);
+        parts.text.attachment = 8;
+        parts.shelfElbow = elbow;
+    }
+    return parts;
 }

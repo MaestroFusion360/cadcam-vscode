@@ -1,4 +1,5 @@
 // @ts-check
+import { relinkCopies } from '../geometry/dimension-links.js';
 /** @import { CommandInputs, CommandSession, DrawingStore, EntityGeometry } from '../types.js' */
 /** @import { Point2, PointMap } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
@@ -16,9 +17,10 @@ const { add, sub, mul, dot, dist, radians } = G;
  * @param {CommandSession} deps.session
  * @param {CommandInputs} deps.inputs
  * @param {EntityGeometry} deps.entities
+ * @param {import('../types.js').PropertyTransfer} deps.propertyTransfer
  * @param {(text?: string) => void} deps.finish
  */
-export function createTransformCommands({ store, session, inputs, entities, finish }) {
+export function createTransformCommands({ store, session, inputs, entities, propertyTransfer, finish }) {
     /**
      * @param {readonly Point2[]} points
      * @returns {Transformation | undefined}
@@ -57,12 +59,25 @@ export function createTransformCommands({ store, session, inputs, entities, fini
 
     /** @param {readonly Point2[]} points */
     function applyTransform(points) {
+        const sources = store.selectedEntities();
+        sources.forEach(propertyTransfer.validate);
         const copies = transformed(points);
         if (!copies.length) throw Error(L('Select entities first'));
         store.change(() => {
             if (inputs.copyOriginal()) {
                 store.clearSelection();
-                copies.forEach((entity) => store.selection.add(store.put(entity, entity.layer).id));
+                const ids = new Map();
+                /** @type {import('../types.js').DrawingEntity[]} */
+                const added = [];
+                copies.forEach((entity, index) => {
+                    const source = sources[index];
+                    if (source) propertyTransfer.inherit(entity, source);
+                    const created = store.put(entity, entity.layer);
+                    added.push(created);
+                    ids.set(entity.id, created.id);
+                    store.selection.add(created.id);
+                });
+                relinkCopies(added, ids);
             } else
                 copies.forEach((entity) => {
                     const target = store.find(entity.id);

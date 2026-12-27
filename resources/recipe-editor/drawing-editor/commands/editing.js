@@ -1,5 +1,4 @@
 // @ts-check
-import { uniformWidth } from '../document/dxf-document.js';
 import { closedLoops } from '../document/closed-loops.js';
 /** @import { CommandInputs, CommandSession, DrawingEntity, DrawingHit, DrawingStore, EntityGeometry, Measurements } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
@@ -25,10 +24,20 @@ const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Ta
  * @param {CommandInputs} deps.inputs
  * @param {Measurements} deps.measurements
  * @param {EntityGeometry} deps.entities
+ * @param {import('../types.js').PropertyTransfer} deps.propertyTransfer
  * @param {() => string} deps.getActiveLayer
  * @param {(text?: string) => void} deps.finish
  */
-export function createEditingCommands({ store, session, inputs, measurements, entities, getActiveLayer, finish }) {
+export function createEditingCommands({
+    store,
+    session,
+    inputs,
+    measurements,
+    entities,
+    propertyTransfer,
+    getActiveLayer,
+    finish,
+}) {
     const { contour, contourEntity, nearestSegment, segmentEntity, segments } = entities;
 
     function join() {
@@ -37,6 +46,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             throw Error(L('Select at least two open curves'));
         if (new Set(selection.map((entity) => entity.layer.toLowerCase())).size !== 1)
             throw Error(L('Join requires objects on the same layer'));
+        propertyTransfer.requireCompatible(selection);
         const { contours, junctions, dropped } = G.build_chains(selection.flatMap(segments));
         if (junctions.length || dropped) throw Error(L('Select one chain without branches or zero-length segments'));
         const joined =
@@ -48,24 +58,25 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         if (!joined) throw Error(L('Select one connected chain or two open chains meeting at a corner'));
         store.change(() => {
             store.remove(selection.map((entity) => entity.id));
-            store.put(contourEntity(joined), selection[0].layer);
+            store.put(propertyTransfer.inherit(contourEntity(joined), selection[0]), selection[0].layer);
         });
         finish(L('Joined'));
     }
 
     /** @param {DrawingHit} hit @param {Segment[]} parts */
     function splitReplace(hit, parts, replacements = new Map([[hit.index, parts]])) {
+        const width = propertyTransfer.width(hit.entity);
         const contours = G.replace_contour_segments(contour(hit.entity), replacements);
         store.remove([hit.entity.id]);
-        contours.forEach((item) =>
-            store.put(
-                contourEntity(
-                    item,
-                    item.segment_count === 1 ? (Math.abs(item.vertices[0][2]) > 1e-12 ? 'arc' : 'line') : 'polyline',
-                ),
-                hit.entity.layer,
-            ),
-        );
+        contours.forEach((item) => {
+            const kind =
+                item.segment_count === 1 && !width
+                    ? Math.abs(item.vertices[0][2]) > 1e-12
+                        ? 'arc'
+                        : 'line'
+                    : 'polyline';
+            store.put(propertyTransfer.inherit(contourEntity(item, kind), hit.entity), hit.entity.layer);
+        });
     }
 
     /** @param {Segment} segment @param {readonly number[]} start @param {readonly number[]} end */
@@ -82,6 +93,8 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         if (!first.segment || !second.segment) throw Error(L('Pick two different segments'));
         if (first.entity.id === second.entity.id && first.index === second.index)
             throw Error(L('Pick two different segments'));
+        propertyTransfer.validate(first.entity);
+        propertyTransfer.validate(second.entity);
         const shape = G.corner_between_lines(first.segment, second.segment, first.point, second.point, inputs.value(), {
             fillet: session.mode === 'Fillet',
         });
@@ -120,7 +133,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             } else {
                 splitReplace(first, [firstSegment]);
                 splitReplace(second, [secondSegment]);
-                store.put(segmentEntity(connector), first.entity.layer);
+                store.put(propertyTransfer.inherit(segmentEntity(connector), first.entity), first.entity.layer);
             }
         });
     }
@@ -192,9 +205,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
     function offsetResult(hit) {
         if (!hit.segment) throw Error(L('Select a curve segment'));
         const shape = contour(hit.entity);
-        const sourceId = hit.entity.attributeSourceId ?? hit.entity.id;
-        const original = store.imported?.source.entities.find((record) => record.id === sourceId);
-        const width = original?.type === 'LWPOLYLINE' ? uniformWidth(original.tags) : 0;
+        const width = propertyTransfer.width(hit.entity);
         const side = element('offset-side').value;
         const directions = side === 'both' ? ['left', 'right'] : [side];
         const circle = !width && G.circle_geometry(shape);
@@ -219,7 +230,7 @@ export function createEditingCommands({ store, session, inputs, measurements, en
             );
         });
         return {
-            created: original ? created.map((item) => ({ ...item, attributeSourceId: sourceId })) : created,
+            created: created.map((item) => propertyTransfer.inherit(item, hit.entity)),
             usedRoundFallback,
         };
     }
@@ -276,10 +287,13 @@ export function createEditingCommands({ store, session, inputs, measurements, en
         if (!hit.segment) throw Error(L('Select a curve segment'));
         if (session.mode === 'Break element') {
             const breakPoint = nearestSegment(hit.segment, point);
+            propertyTransfer.validate(hit.entity);
             store.change(() => {
                 const contours = G.break_contour(contour(hit.entity), hit.index, breakPoint);
                 store.remove([hit.entity.id]);
-                contours.forEach((item) => store.put(contourEntity(item), hit.entity.layer));
+                contours.forEach((item) =>
+                    store.put(propertyTransfer.inherit(contourEntity(item), hit.entity), hit.entity.layer),
+                );
             });
             finish(L('Broken'));
             return true;

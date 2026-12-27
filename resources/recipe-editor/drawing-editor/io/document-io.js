@@ -1,4 +1,6 @@
 // @ts-check
+import { layout } from '../sheets/dxf-layout.js';
+import { annotationApp } from '../document/annotation-data.js';
 import { required } from '../document/required.js';
 /** @import { DrawingStore, DxfReader, DxfWriter, EntityGeometry, NativeView, Viewport } from '../types.js' */
 
@@ -8,11 +10,22 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { clone } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
 import { isModelEntity, mergeDxfDrawing, readDxfDocument, tagValue } from '../document/dxf-document.js';
-import {formats,frameKey} from '../sheets/sheets.js';
+import { formats, frameKey } from '../sheets/sheets.js';
 import { DEFAULT_LAYER } from '../document/document-store.js';
+import { validateSymbol } from '../geometry/symbols.js';
 
 const LAYER_COLORS = ['#e4e6eb', '#e65353', '#e6cc53', '#57d676', '#5ad5d5', '#557de6', '#cc64d5'];
-const SUPPORTED_KINDS = new Set(['xline', 'point', 'text', 'ellipse', 'spline', 'dimension', 'hatch', 'leader']);
+const SUPPORTED_KINDS = new Set([
+    'xline',
+    'point',
+    'text',
+    'ellipse',
+    'spline',
+    'dimension',
+    'hatch',
+    'leader',
+    'symbol',
+]);
 const CONTOUR_KINDS = new Set(['line', 'arc', 'circle', 'polyline', 'rectangle']);
 
 /**
@@ -163,6 +176,10 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 if (entity.spacing !== undefined && (!Number.isFinite(entity.spacing) || entity.spacing <= 0))
                     throw Error(L('Invalid document'));
             }
+            if (entity.kind === 'symbol') {
+                if (!point(entity.p)) throw Error(L('Invalid document'));
+                validateSymbol(entity);
+            }
             if (CONTOUR_KINDS.has(entity.kind)) contour(entity);
             else if (!SUPPORTED_KINDS.has(entity.kind)) throw Error(template('Unsupported entity {0}', entity.kind));
             if (!Object.hasOwn(value.layers, entity.layer)) throw Error(L('Invalid layer'));
@@ -173,8 +190,8 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
     }
 
     function fit() {
-        const sheet=store.references().find(r=>r.frame&&store.visible(r));
-        if(sheet?.frame)return viewport.fitPage(sheet.frame.size);
+        const sheet = store.references().find((r) => r.frame && store.visible(r));
+        if (sheet?.frame) return viewport.fitPage(sheet.frame.size);
         viewport.fit(
             [...store.entities(), ...store.references()].filter(
                 (entity) => entity.kind !== 'xline' && store.visible(entity),
@@ -242,16 +259,33 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             } else {
                 retained.push({ layer, type: record.type });
                 const reference = reader.referenceDrawing(source, record);
-                const frame=record.type==='INSERT'?frameKey(record.tags):'';
-                if(reference&&frame&&!reference.incomplete){
-                    const format=/** @type {keyof typeof formats} */(frame.replace(/2$/,''));
-                    const [w,h]=formats[format];
-                    const sx=Number(tagValue(record.tags,41)??1),sy=Number(tagValue(record.tags,42)??1);
-                    if(sx>0&&sy>0&&Number.isFinite(sx+sy)&&![10,20,50].some(code=>Number(tagValue(record.tags,code)??0)!==0))
-                        reference.frame={id:record.id,size:[w*sx,h*sy]};
+                const frame = record.type === 'INSERT' ? frameKey(record.tags) : '';
+                if (reference && frame && !reference.incomplete) {
+                    const format = /** @type {keyof typeof formats} */ (frame.replace(/2$/, ''));
+                    const [w, h] = formats[format];
+                    const sx = Number(tagValue(record.tags, 41) ?? 1),
+                        sy = Number(tagValue(record.tags, 42) ?? 1);
+                    if (
+                        sx > 0 &&
+                        sy > 0 &&
+                        Number.isFinite(sx + sy) &&
+                        ![10, 20, 50].some((code) => Number(tagValue(record.tags, code) ?? 0) !== 0)
+                    )
+                        reference.frame = { id: record.id, size: [w * sx, h * sy] };
                 }
                 if (reference?.incomplete) required(retained[retained.length - 1]).incomplete = true;
                 if (reference && (reference.paths.length || reference.texts.length)) references.push(reference);
+            }
+        }
+        const ids = new Map(source.entities.map((record) => [tagValue(record.tags, 5), record.id]));
+        for (const entity of documentEntities) {
+            if (entity.kind !== 'dimension') continue;
+            const binding = entity.annotation?.source_binding;
+            if (binding && Array.isArray(binding.handles) && binding.handles.every((key) => ids.has(key))) {
+                entity.sources = binding.handles.map((key, i) => ({
+                    id: required(ids.get(key)),
+                    index: binding.indices?.[i] ?? 0,
+                }));
             }
         }
         const document = { entities: documentEntities, layers, units: source.units };
@@ -274,7 +308,40 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
 
     function exportDxf() {
         const imported = store.imported;
-        return imported ? mergeDxfDrawing(imported.source, imported.initial, store.document, writer) : writer();
+        const text = imported ? mergeDxfDrawing(imported.source, imported.initial, store.document, writer) : writer();
+        if (
+            !store
+                .entities()
+                .some(
+                    (e) =>
+                        e.centerline || (e.kind === 'symbol' && e.family === 'macro' && e.parameters.tool === 'thread'),
+                )
+        )
+            return text;
+        const db = layout(text);
+        db.symbol('APPID', annotationApp, [
+            [100, 'AcDbRegAppTableRecord'],
+            [2, annotationApp],
+            [70, '0'],
+        ]);
+        db.symbol('LTYPE', 'DASHDOT', [
+            [100, 'AcDbLinetypeTableRecord'],
+            [2, 'DASHDOT'],
+            [70, '0'],
+            [3, 'Dash dot'],
+            [72, '65'],
+            [73, '4'],
+            [40, '19.5'],
+            [49, '15'],
+            [74, '0'],
+            [49, '-1.5'],
+            [74, '0'],
+            [49, '1.5'],
+            [74, '0'],
+            [49, '-1.5'],
+            [74, '0'],
+        ]);
+        return db.serialize();
     }
 
     function editableFile() {

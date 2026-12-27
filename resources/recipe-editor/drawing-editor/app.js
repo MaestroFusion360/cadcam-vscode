@@ -1,4 +1,5 @@
 // @ts-check
+import { initDraft } from './commands/drafting.js';
 import { element, setStatus } from '../js/core/dom.js';
 import { clone } from '../js/core/math.js';
 import { errorMessage, runSafely } from '../js/core/errors.js';
@@ -18,7 +19,9 @@ import { createEditingCommands } from './commands/editing.js';
 import { createAnnotationDialogs } from './commands/annotations.js';
 import { createCommandController } from './commands/controller.js';
 import { createPreviewPainter } from './commands/preview.js';
+import { createClipboard } from './commands/clipboard.js';
 import { TOOL_GROUPS } from './commands/catalog.js';
+import { createPropertyTransfer } from './document/property-transfer.js';
 import { createDxfWriter } from './io/dxf-writer.js';
 import { createDxfReader } from './io/dxf-reader.js';
 import { createSheetPanel } from './sheets/panel.js';
@@ -27,6 +30,7 @@ import { createToolbar } from './ui/toolbar.js';
 import { createToolPanel } from './ui/tool-panel.js';
 import { createLayersPanel } from './ui/layers-panel.js';
 import { createEditorView } from './ui/editor-view.js';
+import { createSelectionProperties } from './ui/selection-properties.js';
 import { createInspector } from './document/inspect.js';
 import { createCanvasContextMenu } from './ui/context-menu.js';
 import { bindSplitters } from './ui/splitters.js';
@@ -77,6 +81,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         onInvalidate: () => invalidateSnap(),
         onRestore: () => commands.cancel(),
     });
+    const propertyTransfer = createPropertyTransfer({ store });
     const viewport = createViewport({
         canvas,
         context,
@@ -84,6 +89,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         onChange: () => render(),
     });
     const renderer = createRenderer({
+        getDraftTarget: () => session.draftTarget?.id ?? session.repositionId,
         context,
         viewport,
         store,
@@ -109,11 +115,26 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         store,
         inspecting,
         refresh: () => refresh(),
+        tell,
+    });
+    const clipboard = createClipboard({
+        store,
+        entities,
+        pointer,
+        getActiveLayer: layersPanel.getActiveLayer,
+        propertyTransfer,
     });
     const inputs = createCommandInputs({ measurements, session, entities });
     /** @param {Parameters<ReturnType<typeof createCommandController>['finish']>[0]} text */
     const finish = (text) => commands.finish(text);
-    const transforms = createTransformCommands({ store, session, inputs, entities, finish });
+    const transforms = createTransformCommands({
+        store,
+        session,
+        inputs,
+        entities,
+        finish,
+        propertyTransfer,
+    });
     const arrays = createArrayCommands({
         store,
         session,
@@ -121,6 +142,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         measurements,
         entities,
         finish,
+        propertyTransfer,
         cancel: () => commands.cancel(),
     });
     const editing = createEditingCommands({
@@ -129,10 +151,24 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         inputs,
         measurements,
         entities,
+        propertyTransfer,
         getActiveLayer: layersPanel.getActiveLayer,
         finish,
     });
     const annotations = createAnnotationDialogs({
+        commitDimension: (p) => commands.commitDimension(p),
+        reposition: (entity) => commands.reposition(entity),
+        editDraft(entity) {
+            commands.cancel();
+            const mode = entity.parameters.tool[0].toUpperCase() + entity.parameters.tool.slice(1);
+            commands.activate(mode);
+            session.draftTarget = entity;
+            element('coordinate').value = String(entity.p[0] * measurements.factor());
+            element('coordinate-y').value = String(entity.p[1] * measurements.factor());
+            initDraft(measurements, mode, entity);
+            tell(commands.promptFor());
+            render();
+        },
         pointer,
         inputs,
         store,
@@ -150,12 +186,29 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         measurements,
         layersPanel,
         inspecting,
+        openSymbol: annotations.openSymbol,
         openText: annotations.openText,
         openTolerance: annotations.openTolerance,
         tell,
         render: () => render(),
     });
-    refresh = editorView.refresh;
+    const selectionProperties = createSelectionProperties({
+        store,
+        session,
+        entities,
+        measurements,
+        inspecting,
+        tell,
+        finishCreation: (shape) => commands.finishCreation(shape),
+        cancelCreation: () => commands.cancel(),
+        render: () => render(),
+        refresh: () => refresh(),
+    });
+    const baseRefresh = editorView.refresh;
+    refresh = () => {
+        baseRefresh();
+        selectionProperties.sync();
+    };
     const toolbar = createToolbar({
         groups: TOOL_GROUPS,
         onActivate: (command) =>
@@ -165,7 +218,11 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             ),
         onSnap: (kind) => snapController.setSnap(kind),
     });
-    const toolPanel = createToolPanel({ toolbar, measurements });
+    const toolPanel = createToolPanel({
+        toolbar,
+        measurements,
+        onSync: () => selectionProperties.sync(true),
+    });
     /** @param {Parameters<typeof entities.hit>[0]} point */
     const hit = (point, onlySegments = false) =>
         entities.hit(point, {
@@ -195,6 +252,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         transforms,
         arrays,
         annotations,
+        clipboard,
         pointer,
         hit,
         render: () => render(),
@@ -202,6 +260,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         tell,
         toolPanel,
         getActiveLayer: layersPanel.getActiveLayer,
+        focusCanvas: () => canvas.focus?.(),
     });
     renderer.setPreviewPainter(
         createPreviewPainter({
@@ -217,6 +276,8 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             transforms,
             arrays,
             entities,
+            tell,
+            clipboard,
         }),
     );
     render = () => {
@@ -226,6 +287,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             mouse: pointer.mouse ?? undefined,
             snapPoint: snapController.snapPoint ?? undefined,
         });
+        selectionProperties.sync();
     };
     const writer = createDxfWriter({ store, entities });
     const reader = createDxfReader({ entities });
@@ -253,9 +315,6 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     annotations.bindDialogs();
     renderDrawingHeaderTools(L);
     const sheets = createSheetPanel({ io, store, onChange, inspecting, tell });
-    canvas.addEventListener('dblclick', (event) => {
-        if (session.mode === 'Select') sheets.openAt(viewport.world(viewport.canvasPoint(event)));
-    });
     bindCanvas({
         canvas,
         viewport,
@@ -272,6 +331,34 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         tell,
         onContextMenu: (clientX, clientY, worldPoint, additive) =>
             contextMenu?.open(clientX, clientY, worldPoint, additive),
+        onDoubleClick: (point) => {
+            if (session.mode !== 'Select') return;
+            const found = hit(point);
+            if (found && store.editable(found.entity)) {
+                const entity = found.entity;
+                if (entity.kind === 'line' && entity.centerline) {
+                    store.setSelection([entity.id]);
+                    refresh();
+                    element('selection-property-length')?.focus?.();
+                    return;
+                }
+                const action =
+                    entity.kind === 'symbol'
+                        ? () => annotations.openSymbol(entity)
+                        : entity.kind === 'text' || entity.kind === 'leader'
+                          ? () => annotations.openText(entity)
+                          : entity.kind === 'dimension'
+                            ? () => annotations.openTolerance(entity)
+                            : undefined;
+                if (action) {
+                    store.setSelection([entity.id]);
+                    refresh();
+                    runSafely(action, (error) => tell(errorMessage(error), true));
+                    return;
+                }
+            }
+            sheets.openAt(point);
+        },
     });
     const controls = bindEditorControls({
         store,
@@ -282,8 +369,6 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         measurements,
         layersPanel,
         snap: snapController,
-        pointer,
-        entities,
         refresh: () => refresh(),
         render: () => render(),
         tell,
@@ -297,17 +382,41 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         session,
         commands,
         hit,
-        hasClipboard: controls.hasClipboard,
-        copySelection: controls.copySelection,
-        pasteSelection: controls.pasteSelection,
+        hasClipboard: clipboard.hasClipboard,
         toggleGrid: controls.toggleGrid,
         refresh: () => refresh(),
         tell,
+        openSymbol: annotations.openSymbol,
         openText: annotations.openText,
         openTolerance: annotations.openTolerance,
     });
     bindKeyboard({ session, store, commands, setSnap: (kind) => snapController.setSnap(kind), tell });
-    toolbar.render();
+    toolbar.render({
+        Annotations: [
+            {
+                id: 'sheet-manager',
+                label: 'Document manager',
+                icon: 'table',
+                hidden: inspecting,
+                onclick: () =>
+                    runSafely(
+                        () => sheets.manager(),
+                        (error) => tell(errorMessage(error), true),
+                    ),
+            },
+            {
+                id: 'sheet-title',
+                label: 'Title block',
+                icon: 'title_block',
+                hidden: inspecting,
+                onclick: () =>
+                    runSafely(
+                        () => sheets.title(),
+                        (error) => tell(errorMessage(error), true),
+                    ),
+            },
+        ],
+    });
     snapController.setSnap('All');
     new ResizeObserver(viewport.resize).observe(canvas);
     bindSplitters();

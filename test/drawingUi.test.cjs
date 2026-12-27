@@ -184,6 +184,7 @@ test('canvas context menu follows selection and command state', async () => {
     const session = { mode: 'Select' };
     const commands = {
         activate: (name) => calls.push(['activate', name]),
+        beginClipboard: (kind) => actions.push(['clipboard', kind]),
         cancel: () => calls.push(['cancel']),
     };
     let hit = () => null;
@@ -195,8 +196,6 @@ test('canvas context menu follows selection and command state', async () => {
         commands,
         hit: (point) => hit(point),
         hasClipboard: () => true,
-        copySelection: () => actions.push('copy'),
-        pasteSelection: () => actions.push('paste'),
         selectAll: () => actions.push('selectAll'),
         clearSelection: () => actions.push('clearSelection'),
         toggleGrid: () => actions.push('toggleGrid'),
@@ -237,6 +236,13 @@ test('canvas context menu follows selection and command state', async () => {
     item('Edit').events.click[0]();
     assert.deepEqual(actions.at(-1), ['openTolerance', 4]);
 
+    menuApi.open(125, 125, [7, 8]);
+    item('Copy').events.click[0]();
+    assert.deepEqual(actions.at(-1), ['clipboard', 'copy']);
+    menuApi.open(126, 126, [9, 10]);
+    item('Paste').events.click[0]();
+    assert.deepEqual(actions.at(-1), ['clipboard', 'paste']);
+
     selection = new Set();
     hit = () => ({ entity: dimension });
     actions.length = 0;
@@ -252,4 +258,105 @@ test('canvas context menu follows selection and command state', async () => {
     assert.equal(labels()[0], 'Undo');
     menu.events.keydown[0]({ key: 'Escape', preventDefault() {} });
     assert.equal(menu.hidden, true);
+});
+
+test('Measure preview draws the live segment and keeps the final result', async () => {
+    const measureKind = new FakeElement('select');
+    measureKind.value = 'distance';
+    fakeDocument({ 'measure-kind': measureKind });
+    const calls = [];
+    const context = {
+        strokeStyle: '#3b82f6',
+        fillStyle: '',
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        save() {
+            calls.push(['save']);
+        },
+        restore() {
+            calls.push(['restore']);
+        },
+        beginPath() {},
+        arc(x, y, radius) {
+            calls.push(['arc', x, y, radius]);
+        },
+        fill() {},
+        fillText(text, x, y) {
+            calls.push(['fillText', text, x, y]);
+        },
+    };
+    const session = { mode: 'Measure', points: [[0, 0]], measurement: undefined };
+    const pointer = { mouse: [3, 4] };
+    const { createPreviewPainter } = await import(port + 'commands/preview.js');
+    const paint = createPreviewPainter({
+        hit: () => null,
+        editing: { referenceCommands: new Set() },
+        renderer: {
+            context,
+            screen: (point) => [point[0] * 4, -point[1] * 4],
+            strokeLine: (a, b) => calls.push(['line', a, b]),
+        },
+        viewport: { zoom: 4 },
+        store: {},
+        session,
+        pointer,
+        measurements: { lengthText: (value) => String(value), displayUnit: 'mm' },
+        inputs: {},
+        transforms: {},
+        arrays: {},
+        entities: {},
+        tell: (text) => calls.push(['tell', text]),
+        clipboard: { preview: () => [] },
+    });
+
+    paint();
+    assert.ok(calls.some(([op, text]) => op === 'fillText' && text === '5 mm'));
+    assert.ok(calls.some(([op]) => op === 'line'));
+    assert.ok(calls.some(([op, text]) => op === 'tell' && text === 'Distance 5 mm | ΔX 3 | ΔY 4'));
+
+    calls.length = 0;
+    session.points = [];
+    session.measurement = { a: [0, 0], b: [3, 0] };
+    pointer.mouse = [9, 9];
+    paint();
+    assert.ok(calls.some(([op, text]) => op === 'fillText' && text === '3 mm'));
+    assert.ok(!calls.some(([op]) => op === 'tell'));
+});
+
+test('Paste insertion shows a ghost preview of the clipboard geometry', async () => {
+    fakeDocument({});
+    const { createPreviewPainter } = await import(port + 'commands/preview.js');
+    const calls = [];
+    const copied = {
+        kind: 'line',
+        vertices: [
+            [0, 0, 0],
+            [10, 0, 0],
+        ],
+        closed: false,
+        layer: '0',
+    };
+    const paint = createPreviewPainter({
+        hit: () => null,
+        editing: {},
+        renderer: {
+            context: { strokeStyle: '#3b82f6' },
+            screen: (point) => point,
+            draw: (entity, dash, ghost) => calls.push([entity, dash, ghost]),
+        },
+        viewport: { zoom: 4 },
+        store: {},
+        session: { mode: 'Paste insertion point', points: [], measurement: undefined },
+        pointer: { mouse: [5, 5] },
+        measurements: {},
+        inputs: {},
+        transforms: {},
+        arrays: {},
+        entities: {},
+        tell: () => {},
+        clipboard: { preview: () => [copied] },
+    });
+    paint();
+    assert.deepEqual(calls, [[copied, false, true]]);
 });

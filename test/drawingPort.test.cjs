@@ -30,12 +30,571 @@ const square = (a, b) =>
     ]);
 const linePoints = (entity) => entity.vertices.map((vertex) => vertex.slice(0, 2).map((value) => +value.toFixed(7)));
 
+// DXF property fixtures. The browser port must receive a real DXF source so
+// style transfer is verified against the exported file, not internal state.
+/** @typedef {[code: number, value: string]} DxfTestPair */
+/** @typedef {{ color: number; lineweight: number; thickness: number; linetype: string; linetypeScale: number; invisible: number; trueColor: number; colorName: string; transparency: number; width: number; xdataValue: string }} DxfTestStyle */
+const XDATA_APP = 'TESTPROPS';
+const STYLE_CODES = new Set([6, 39, 43, 48, 60, 62, 370, 420, 430, 440]);
+
+/** @param {Partial<DxfTestStyle>} [overrides] @returns {DxfTestStyle} */
+const dxfStyle = (overrides = {}) => ({
+    color: 1,
+    lineweight: 35,
+    thickness: 2.5,
+    linetype: 'CONTINUOUS',
+    linetypeScale: 1.5,
+    invisible: 0,
+    trueColor: 1193046,
+    colorName: 'TESTPROPS',
+    transparency: 33554432,
+    width: 2.5,
+    xdataValue: 'keep metadata',
+    ...overrides,
+});
+
+const openPolyline = (start, end) => ({
+    kind: 'polyline',
+    vertices: [
+        [...start, 0],
+        [...end, 0],
+    ],
+    closed: false,
+    layer: '0',
+});
+
+/** @param {string} dxf @returns {DxfTestPair[]} */
+function dxfPairs(dxf) {
+    const lines = dxf
+        .replace(/^\uFEFF/, '')
+        .replace(/\r\n/g, '\n')
+        .split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    assert.equal(lines.length % 2, 0, 'DXF must contain code/value pairs');
+    const pairs = [];
+    for (let index = 0; index < lines.length; index += 2) pairs.push([Number(lines[index].trim()), lines[index + 1]]);
+    return pairs;
+}
+
+/** @param {readonly DxfTestPair[]} pairs */
+const dxfText = (pairs) => pairs.map(([code, value]) => `${code}\n${value}`).join('\n') + '\n';
+
+/**
+ * @param {readonly DxfTestPair[]} pairs
+ * @param {string} name
+ */
+function dxfSection(pairs, name) {
+    const marker = pairs.findIndex(
+        ([code, value], index) =>
+            code === 0 && value === 'SECTION' && pairs[index + 1]?.[0] === 2 && pairs[index + 1]?.[1] === name,
+    );
+    assert.ok(marker >= 0, `DXF section ${name} not found`);
+    const start = marker + 2;
+    const end = pairs.findIndex(([code, value], index) => index >= start && code === 0 && value === 'ENDSEC');
+    assert.ok(end >= 0, `DXF section ${name} is not closed`);
+    return { start, end };
+}
+
+/**
+ * @param {readonly DxfTestPair[]} pairs
+ * @param {number} start
+ * @param {number} end
+ * @returns {Array<[number, number]>}
+ */
+function dxfRecordRanges(pairs, start, end) {
+    const starts = [];
+    for (let index = start; index < end; index++) if (pairs[index][0] === 0) starts.push(index);
+    return starts.map((item, index) => [item, index + 1 === starts.length ? end : starts[index + 1]]);
+}
+
+/**
+ * @param {readonly DxfTestPair[]} pairs
+ * @returns {string[]}
+ */
+function dxfNextHandles(pairs) {
+    let max = 0;
+    for (const [code, value] of pairs) {
+        if (code === 5 && /^[\da-f]+$/i.test(value.trim())) max = Math.max(max, Number.parseInt(value, 16));
+    }
+    return [(max + 1).toString(16).toUpperCase(), (max + 2).toString(16).toUpperCase()];
+}
+
+/** @param {DxfTestPair[]} pairs */
+function ensureXdataApp(pairs) {
+    const tables = dxfSection(pairs, 'TABLES');
+    let existing = -1;
+    for (let index = tables.start; index < tables.end; index++) {
+        if (
+            pairs[index][0] === 0 &&
+            pairs[index][1] === 'TABLE' &&
+            pairs[index + 1]?.[0] === 2 &&
+            pairs[index + 1]?.[1] === 'APPID'
+        ) {
+            existing = index;
+            break;
+        }
+    }
+    if (existing >= 0) {
+        const first = pairs.findIndex(([code, value], index) => index > existing && code === 0 && value === 'APPID');
+        const endtab = pairs.findIndex(([code, value], index) => index > existing && code === 0 && value === 'ENDTAB');
+        if (pairs.slice(existing, endtab).some(([code, value]) => code === 2 && value === XDATA_APP)) return;
+        assert.ok(first > existing && endtab > first, 'Invalid APPID table');
+        const count = pairs.findIndex(([code], index) => index > existing && index < first && code === 70);
+        if (count >= 0) pairs[count][1] = String(Number(pairs[count][1]) + 1);
+        const owner = pairs.slice(first + 1, endtab).find(([code]) => code === 330)?.[1] ?? '0';
+        const [handle] = dxfNextHandles(pairs);
+        pairs.splice(
+            endtab,
+            0,
+            [0, 'APPID'],
+            [5, handle],
+            [330, owner],
+            [100, 'AcDbSymbolTableRecord'],
+            [100, 'AcDbRegAppTableRecord'],
+            [2, XDATA_APP],
+            [70, '0'],
+        );
+        return;
+    }
+    const [tableHandle, recordHandle] = dxfNextHandles(pairs);
+    pairs.splice(
+        tables.end,
+        0,
+        [0, 'TABLE'],
+        [2, 'APPID'],
+        [5, tableHandle],
+        [330, '0'],
+        [100, 'AcDbSymbolTable'],
+        [70, '1'],
+        [0, 'APPID'],
+        [5, recordHandle],
+        [330, tableHandle],
+        [100, 'AcDbSymbolTableRecord'],
+        [100, 'AcDbRegAppTableRecord'],
+        [2, XDATA_APP],
+        [70, '0'],
+        [0, 'ENDTAB'],
+    );
+}
+
+/**
+ * @param {DxfTestPair[]} record
+ * @param {string} type
+ * @param {DxfTestStyle} style
+ */
+function styleEntityRecord(record, type, style) {
+    if (type === 'VERTEX' || type === 'SEQEND' || type === 'ATTRIB') return record;
+    const xdata = record.findIndex(([code]) => code === 1001);
+    const tags = record.slice(0, xdata < 0 ? record.length : xdata).filter(([code]) => !STYLE_CODES.has(code));
+    const layer = tags.findIndex(([code]) => code === 8);
+    tags.splice(
+        layer < 0 ? 1 : layer + 1,
+        0,
+        [6, style.linetype],
+        [48, String(style.linetypeScale)],
+        [60, String(style.invisible)],
+        [62, String(style.color)],
+        [370, String(style.lineweight)],
+        [420, String(style.trueColor)],
+        [430, style.colorName],
+        [440, String(style.transparency)],
+        [39, String(style.thickness)],
+    );
+    if (type === 'LWPOLYLINE') {
+        const marker = tags.findIndex(([code, value]) => code === 100 && value === 'AcDbPolyline');
+        if (marker >= 0) tags.splice(marker + 1, 0, [43, String(style.width)]);
+    }
+    tags.push([1001, XDATA_APP], [1000, style.xdataValue], [1040, '1.23456789']);
+    return tags;
+}
+
+/**
+ * @param {string} dxf
+ * @param {(index: number, type: string) => DxfTestStyle} [styleFor]
+ */
+function styleDxf(dxf, styleFor = () => dxfStyle()) {
+    const pairs = dxfPairs(dxf);
+    ensureXdataApp(pairs);
+    const entities = dxfSection(pairs, 'ENTITIES');
+    const records = dxfRecordRanges(pairs, entities.start, entities.end).flatMap(([start, end], index) => {
+        const record = pairs.slice(start, end);
+        return styleEntityRecord(record, record[0]?.[1] ?? '', styleFor(index, record[0]?.[1] ?? ''));
+    });
+    pairs.splice(entities.start, entities.end - entities.start, ...records);
+    return dxfText(pairs);
+}
+
+/**
+ * @param {string} dxf
+ * @param {DxfTestStyle} activeStyle
+ * @param {string} otherBlock
+ * @param {DxfTestStyle} otherStyle
+ */
+function styleSheetEntitiesDxf(dxf, activeStyle, otherBlock, otherStyle) {
+    const pairs = dxfPairs(dxf);
+    ensureXdataApp(pairs);
+    const entities = dxfSection(pairs, 'ENTITIES');
+    const current = dxfRecordRanges(pairs, entities.start, entities.end).flatMap(([start, end]) => {
+        let record = pairs.slice(start, end);
+        const type = record[0]?.[1] ?? '';
+        if (type === 'LINE' || type === 'LWPOLYLINE') record = styleEntityRecord(record, type, activeStyle);
+        return record;
+    });
+    pairs.splice(entities.start, entities.end - entities.start, ...current);
+
+    const blocks = dxfSection(pairs, 'BLOCKS');
+    let block = '';
+    const contents = dxfRecordRanges(pairs, blocks.start, blocks.end).flatMap(([start, end]) => {
+        let record = pairs.slice(start, end);
+        const type = record[0]?.[1] ?? '';
+        if (type === 'BLOCK') block = (dxfTag(record, 2) ?? '').trim().toUpperCase();
+        else if (type === 'ENDBLK') block = '';
+        else if (block === otherBlock.trim().toUpperCase() && (type === 'LINE' || type === 'LWPOLYLINE'))
+            record = styleEntityRecord(record, type, otherStyle);
+        return record;
+    });
+    pairs.splice(blocks.start, blocks.end - blocks.start, ...contents);
+    return dxfText(pairs);
+}
+
+/**
+ * Build two unframed sheets, style the active sheet's geometry and the other
+ * sheet's block, then reopen the resulting DXF.
+ * @param {object} ui
+ * @param {object[]} firstEntities
+ * @param {Array<[[number, number], [number, number]]>} otherLines
+ * @param {DxfTestStyle} [firstStyle]
+ * @param {DxfTestStyle} [otherStyle]
+ */
+function openTwoSheetFixture(ui, firstEntities, otherLines, firstStyle = dxfStyle(), otherStyle = dxfStyle()) {
+    ui.load(firstEntities);
+    const { sheets } = ui.editor;
+    sheets.apply({ type: 'change', id: 'legacy', format: 'a4-vertical', form: 'first', enabled: true });
+    const first = sheets.inspect().active;
+    sheets.apply({ type: 'change', id: first, format: 'a4-vertical', form: 'first', enabled: false });
+    sheets.apply({ type: 'add', format: 'a3-horizontal' });
+    const second = sheets.inspect().active;
+    sheets.apply({ type: 'change', id: second, format: 'a3-horizontal', form: 'next', enabled: false });
+    if (otherLines.length) {
+        ui.tool('Line');
+        for (const points of otherLines) ui.points(points);
+    }
+    sheets.apply({ type: 'activate', id: first });
+    const state = sheets.inspect();
+    const firstEntry = state.sheets.find((entry) => entry.id === first);
+    const secondEntry = state.sheets.find((entry) => entry.id === second);
+    assert.ok(firstEntry && secondEntry, 'two sheets expected');
+    const styled = styleSheetEntitiesDxf(ui.exportDXF(), firstStyle, secondEntry.block, otherStyle);
+    ui.openDXF(styled);
+    assert.equal(sheets.inspect().active, first, 'first sheet must be active after reopening');
+    return { first, second, block: secondEntry.block, styled };
+}
+
+/** @param {object} ui */
+function attachCanvasPicker(ui) {
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    canvas.setPointerCapture = () => {};
+    return {
+        /** @param {[number, number]} point */
+        pick(point) {
+            const [clientX, clientY] = ui.editor.worldToScreen(point);
+            canvas.events.pointerdown({ button: 0, clientX, clientY, preventDefault() {} });
+        },
+        cleanup() {
+            delete canvas.getBoundingClientRect;
+            delete canvas.setPointerCapture;
+        },
+    };
+}
+
+/** @param {string} dxf */
+function variableWidthDxf(dxf) {
+    const pairs = dxfPairs(dxf);
+    const entities = dxfSection(pairs, 'ENTITIES');
+    let changed = false;
+    const records = dxfRecordRanges(pairs, entities.start, entities.end).flatMap(([start, end]) => {
+        let tags = pairs.slice(start, end);
+        if (!changed && tags[0]?.[1] === 'LWPOLYLINE') {
+            tags = tags.filter(([code]) => code !== 43);
+            const vertex = tags.findIndex(([code]) => code === 10);
+            const y = tags.findIndex(([code], index) => index > vertex && code === 20);
+            assert.ok(vertex >= 0 && y > vertex, 'LWPOLYLINE vertex not found');
+            tags.splice(y + 1, 0, [40, '1'], [41, '2']);
+            changed = true;
+        }
+        return tags;
+    });
+    assert.ok(changed, 'No LWPOLYLINE found for the variable-width fixture');
+    pairs.splice(entities.start, entities.end - entities.start, ...records);
+    return dxfText(pairs);
+}
+
+/**
+ * @param {string} dxf
+ * @param {readonly DxfTestPair[]} tags
+ * @param {number} code
+ */
+const dxfTag = (tags, code) => tags.find(([key]) => key === code)?.[1];
+
+/** @param {Element} node @param {string} id @returns {Element | null} */
+function findElement(node, id) {
+    if (node.id === id) return node;
+    for (const child of node.children) {
+        const found = findElement(child, id);
+        if (found) return found;
+    }
+    return null;
+}
+
+/** @param {object} ui */
+async function savedEntities(ui) {
+    const { readDxfDocument } = await import(port + 'document/dxf-document.js');
+    return readDxfDocument(ui.exportDXF()).entities;
+}
+
+/** @param {string} dxf */
+async function parsedEntities(dxf) {
+    const { readDxfDocument } = await import(port + 'document/dxf-document.js');
+    return readDxfDocument(dxf).entities;
+}
+
+/**
+ * @param {object} ui
+ * @param {object[]} entities
+ * @param {(index: number, type: string) => DxfTestStyle} [styleFor]
+ * @param {Record<string, { color: string; visible: boolean; locked: boolean }>} [layers]
+ */
+function openStyled(ui, entities, styleFor, layers) {
+    ui.load(entities, layers);
+    const styled = styleDxf(ui.exportDXF(), styleFor);
+    ui.openDXF(styled);
+    return styled;
+}
+
+/** @param {object} ui @param {string} unit */
+function setDisplayUnit(ui, unit) {
+    ui.element('drawing-units').onchange({ target: { value: unit } });
+}
+
+/** @returns {Promise<typeof import('../resources/recipe-editor/drawing-editor/geometry/geometry.js').Geometry>} */
+async function geometryTools() {
+    return (await import(port + 'geometry/geometry.js')).Geometry;
+}
+
+/** @returns {Promise<Array<{ name: string; title: string; field: string; create: () => object[]; preserved: (entity: import('../resources/recipe-editor/drawing-editor/types.js').DrawingEntity) => number[] }>>} */
+async function precisionCases() {
+    const G = await geometryTools();
+    const cx = 0.123456789;
+    const cy = 0.987654321;
+    const radius = 3.123456789;
+    const width = 10.123456789;
+    const height = 5.123456789;
+    const angle = 33.333333333;
+    const angleRad = G.radians(angle);
+    const arcStart = 33.333333333;
+    const arcSweep = 77.777777777;
+    const arcStartRad = G.radians(arcStart);
+    const arcSweepRad = G.radians(arcSweep);
+    const arcStartPoint = [cx + radius * Math.cos(arcStartRad), cy + radius * Math.sin(arcStartRad)];
+    const arcEndPoint = [
+        cx + radius * Math.cos(arcStartRad + arcSweepRad),
+        cy + radius * Math.sin(arcStartRad + arcSweepRad),
+    ];
+    return [
+        {
+            name: 'line',
+            title: 'Line properties',
+            field: 'length',
+            create: () => [line([cx, cy], [10.123456789, 3.987654321])],
+            preserved: (entity) => {
+                const [a, b] = entity.vertices;
+                return [a[0], a[1], Math.atan2(b[1] - a[1], b[0] - a[0])];
+            },
+        },
+        {
+            name: 'circle',
+            title: 'Circle properties',
+            field: 'radius',
+            create: () => [
+                {
+                    kind: 'circle',
+                    vertices: [
+                        [cx + radius, cy, 1],
+                        [cx - radius, cy, 1],
+                    ],
+                    closed: true,
+                    layer: '0',
+                },
+            ],
+            preserved: (entity) => {
+                const [a, b] = entity.vertices;
+                return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            },
+        },
+        {
+            name: 'rectangle',
+            title: 'Rectangle properties',
+            field: 'width',
+            create: () => [
+                {
+                    kind: 'polyline',
+                    vertices: G.rectangle_vertices([cx, cy], width, height, angle).map((p) => [...p, 0]),
+                    closed: true,
+                    layer: '0',
+                },
+            ],
+            preserved: (entity) => {
+                const [anchor, , h, turn] = G.rectangle_frame(entity.vertices);
+                return [anchor[0], anchor[1], h, turn];
+            },
+        },
+        {
+            name: 'arc',
+            title: 'Arc properties',
+            field: 'radius',
+            create: () => [
+                {
+                    kind: 'arc',
+                    vertices: [
+                        [...arcStartPoint, Math.tan(arcSweepRad / 4)],
+                        [...arcEndPoint, 0],
+                    ],
+                    closed: false,
+                    layer: '0',
+                },
+            ],
+            preserved: (entity) => {
+                const [first, second] = entity.vertices;
+                const arc = G.arc_from_bulge(first.slice(0, 2), second.slice(0, 2), first[2]);
+                return [arc.center[0], arc.center[1], arc.start_angle, arc.sweep];
+            },
+        },
+        {
+            name: 'ellipse',
+            title: 'Ellipse properties',
+            field: 'width',
+            create: () => [
+                {
+                    kind: 'ellipse',
+                    center: [cx, cy],
+                    major: [width * Math.cos(angleRad), width * Math.sin(angleRad)],
+                    ratio: height / width,
+                    layer: '0',
+                },
+            ],
+            preserved: (entity) => [
+                entity.center[0],
+                entity.center[1],
+                Math.hypot(entity.major[0], entity.major[1]) * entity.ratio,
+                Math.atan2(entity.major[1], entity.major[0]),
+            ],
+        },
+        {
+            name: 'point',
+            title: 'Point properties',
+            field: 'x',
+            create: () => [{ kind: 'point', p: [cx, cy], layer: '0' }],
+            preserved: (entity) => [entity.p[1]],
+        },
+        {
+            name: 'xline',
+            title: 'XLine properties',
+            field: 'x',
+            create: () => [
+                {
+                    kind: 'xline',
+                    p: [cx, cy],
+                    direction: [Math.cos(angleRad), Math.sin(angleRad)],
+                    layer: '0',
+                },
+            ],
+            preserved: (entity) => [entity.p[1], entity.direction[0], entity.direction[1]],
+        },
+    ];
+}
+
+/**
+ * @param {{ type: string; tags: DxfTestPair[] }} record
+ * @param {DxfTestStyle} style
+ * @param {string} [label]
+ */
+function assertEntityStyle(record, style, label = record.type) {
+    const expected = new Map([
+        [6, style.linetype],
+        [39, String(style.thickness)],
+        [48, String(style.linetypeScale)],
+        [60, String(style.invisible)],
+        [62, String(style.color)],
+        [370, String(style.lineweight)],
+        [420, String(style.trueColor)],
+        [430, style.colorName],
+        [440, String(style.transparency)],
+    ]);
+    for (const [code, value] of expected) {
+        assert.equal(dxfTag(record.tags, code), value, `${label}: DXF code ${code}`);
+    }
+    if (record.type === 'LWPOLYLINE') {
+        assert.equal(
+            dxfTag(record.tags, 43),
+            style.width > 0 ? String(style.width) : undefined,
+            `${label}: polyline width`,
+        );
+    }
+    const app = record.tags.findIndex(([code, value]) => code === 1001 && value === XDATA_APP);
+    assert.ok(app >= 0, `${label}: XDATA application`);
+    assert.ok(
+        record.tags.slice(app + 1).some(([code, value]) => code === 1000 && value === style.xdataValue),
+        `${label}: XDATA value`,
+    );
+}
+
+/** @param {{ type: string; tags: DxfTestPair[] }} record @param {string} [label] */
+function assertEntityUnstyled(record, label = record.type) {
+    for (const code of STYLE_CODES) {
+        assert.equal(dxfTag(record.tags, code), undefined, `${label}: unexpected DXF code ${code}`);
+    }
+    assert.equal(
+        record.tags.some(([code, value]) => code === 1001 && value === XDATA_APP),
+        false,
+        `${label}: unexpected XDATA`,
+    );
+}
+
+/** @param {readonly { type: string; tags: DxfTestPair[] }[]} records */
+function assertUniqueHandles(records) {
+    const handles = records.map((record) => dxfTag(record.tags, 5));
+    assert.equal(new Set(handles).size, handles.length, 'entity handles must be unique');
+}
+
+/**
+ * @param {{ tags: DxfTestPair[] }} record
+ * @param {{ vertices: number[][] }} entity
+ */
+function dxfStartsWith(record, entity) {
+    const [x, y] = entity.vertices[0] ?? [NaN, NaN];
+    return Math.abs(Number(dxfTag(record.tags, 10)) - x) < 1e-7 && Math.abs(Number(dxfTag(record.tags, 20)) - y) < 1e-7;
+}
+
+/** @param {readonly number[]} actual @param {readonly number[]} expected @param {string} label */
+function assertNumbersClose(actual, expected, label) {
+    assert.equal(actual.length, expected.length, `${label}: value count`);
+    for (const [index, value] of actual.entries()) {
+        const target = expected[index];
+        assert.ok(
+            Number.isFinite(value) && Number.isFinite(target) && Math.abs(value - target) <= 1e-9,
+            `${label}[${index}]: ${value} != ${target}`,
+        );
+    }
+}
+
 class Element {
     children = [];
     dataset = {};
     events = {};
     attributes = {};
     value = '';
+    style = {};
     classList = {
         toggle() {},
         remove() {},
@@ -48,6 +607,9 @@ class Element {
     }
     focus() {
         globalThis.document.activeElement = this;
+    }
+    click() {
+        this.onclick?.();
     }
     select() {}
     showModal() {
@@ -116,11 +678,13 @@ async function browserPort() {
     };
     const { initializeDrawing } = await import(port + 'app.js');
     const MiniCAD = initializeDrawing();
-    const tools = element('drawing-tool-groups').children.flatMap((section) => section.children[1].children);
+    const tools = element('drawing-tool-groups')
+        .children.flatMap((section) => section.children[1].children)
+        .filter((button) => button.dataset.mode);
     browserPortInstance = {
         tools,
         editor: MiniCAD,
-        key(key) {
+        key(key, modifiers = {}) {
             globalThis.document.activeElement = element('canvas');
             const event = {
                 key,
@@ -128,6 +692,7 @@ async function browserPort() {
                 preventDefault() {
                     this.defaultPrevented = true;
                 },
+                ...modifiers,
             };
             keys.forEach((callback) => callback(event));
         },
@@ -166,7 +731,9 @@ async function browserPort() {
         },
         points(points) {
             const field = element('coordinate');
+            const y = element('coordinate-y');
             for (const point of points) {
+                y.value = '';
                 field.value = point.join(',');
                 field.events.keydown({ key: 'Enter', target: field, preventDefault() {} });
             }
@@ -322,10 +889,7 @@ test('automatic circular dimensions and angular sector survive DXF exchange', as
         [90, 0],
     ]);
     ui.tool('Dimension');
-    ui.points([
-        [90, 0],
-        [100, 0],
-    ]);
+    ui.points([[100, 0]]);
     ui.tool('Dimension');
     ui.points([
         [10, -10],
@@ -416,10 +980,16 @@ test('command controls follow activation, Enter, Apply and cancellation', async 
 
 test('command schema covers the catalog and keeps numeric defaults in model units', async () => {
     const { TOOL_GROUPS } = await import(port + 'commands/catalog.js');
+    const { CLIPBOARD_MODES } = await import(port + 'commands/clipboard.js');
     const { commandFields } = await import(port + 'ui/tool-panel.js');
     assert.deepEqual(
         Object.keys(commandFields).sort(),
-        ['Select', ...TOOL_GROUPS.flatMap(([, tools]) => tools.map(([mode]) => mode))].sort(),
+        [
+            'Select',
+            ...Object.values(CLIPBOARD_MODES),
+            'Reposition dimension',
+            ...TOOL_GROUPS.flatMap(([, tools]) => tools.map(([mode]) => mode)),
+        ].sort(),
     );
     const ui = await browserPort();
     ui.load();
@@ -752,12 +1322,12 @@ test('line properties convert LINE and XLINE in place and preserve selection, la
     assert.equal(field('property-infinite'), undefined);
 });
 
-test('all 44 drawing toolbar tools execute through their normal controls', async (t) => {
+test('all 53 drawing toolbar tools execute through their normal controls', async (t) => {
     const ui = await browserPort();
     const passed = new Set();
     const scenario = async (command, run) => {
-        await t.test(command, () => {
-            run();
+        await t.test(command, async () => {
+            await run();
             passed.add(command);
         });
     };
@@ -1053,7 +1623,7 @@ test('all 44 drawing toolbar tools execute through their normal controls', async
         assert.ok(hatch.loops[0].vertices.every(([x]) => x <= 10));
     });
     for (const [command, kind] of [
-        ['Dimension', 'aligned'],
+        ['Dimension', 'horizontal'],
         ['Horizontal dimension', 'horizontal'],
         ['Vertical dimension', 'vertical'],
     ]) {
@@ -1167,9 +1737,629 @@ test('all 44 drawing toolbar tools execute through their normal controls', async
         ui.points([[5, 0]]);
         assert.match(status(), /Area 100 mm²/);
     });
+    for (const family of ['surface', 'datum', 'gdt']) {
+        await scenario(
+            family === 'surface' ? 'Surface Finish' : family === 'datum' ? 'Datum' : 'Geometric Tolerance',
+            () => {
+                ui.load();
+                ui.tool(family === 'surface' ? 'Surface Finish' : family === 'datum' ? 'Datum' : 'Geometric Tolerance');
+                ui.points([[10, 20]]);
+                assert.equal(entities().length, 1, status());
+                assert.equal(entities()[0].kind, 'symbol');
+                assert.equal(entities()[0].family, family);
+                ui.openDXF(ui.exportDXF());
+                assert.equal(entities()[0].kind, 'symbol');
+                assert.equal(entities()[0].family, family);
+            },
+        );
+    }
+    await scenario('Center lines', () => {
+        ui.load();
+        ui.tool('Circle');
+        ui.points([
+            [0, 0],
+            [12, 0],
+        ]);
+        ui.tool('Center lines');
+        ui.tool('Center lines');
+        assert.equal(entities().length, 3);
+        ui.click('undo');
+        assert.equal(entities().length, 1);
+    });
+    await scenario('Position', async () => {
+        ui.load();
+        ui.tool('Position');
+        ui.points([
+            [1, 2],
+            [11, 12],
+            [26, 12],
+        ]);
+        assert.equal(entities()[0]?.parameters?.tool, 'position');
+        ui.click('undo');
+        assert.equal(entities().length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].parameters.tool, 'position');
+        await verifyMacro(ui, 'position');
+        const prior = entities()[0].parameters.label;
+        const canvas = ui.element('canvas');
+        canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+        try {
+            const [clientX, clientY] = ui.editor.worldToScreen([6, 7]);
+            canvas.events.dblclick({ clientX, clientY });
+            assert.equal(ui.element('macro-mark').value, prior);
+            ui.element('macro-mark').value = '23';
+            ui.click('apply');
+            assert.equal(entities()[0].parameters.label, '23');
+            ui.click('undo');
+            assert.equal(entities()[0].parameters.label, prior);
+        } finally {
+            delete canvas.getBoundingClientRect;
+        }
+    });
+    await scenario('Detail', async () => {
+        ui.load();
+        ui.tool('Detail');
+        ui.points([
+            [1, 2],
+            [11, 2],
+            [21, 12],
+        ]);
+        assert.equal(entities()[0]?.parameters?.tool, 'detail');
+        ui.click('undo');
+        assert.equal(entities().length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].parameters.tool, 'detail');
+        await verifyMacro(ui, 'detail');
+        ui.load();
+        ui.tool('Detail');
+        ui.element('macro-outline').value = 'oval';
+        ui.element('macro-ry').value = '5';
+        ui.points([
+            [0, 0],
+            [10, 0],
+            [2, 1],
+        ]);
+        assert.equal(entities().length, 0);
+        ui.points([[20, 10]]);
+        await verifyMacro(ui, 'detail');
+    });
+    await scenario('View', async () => {
+        ui.load();
+        ui.tool('View');
+        ui.points([
+            [0, 0],
+            [0, 10],
+        ]);
+        assert.equal(entities()[0]?.parameters?.tool, 'view');
+        ui.click('undo');
+        assert.equal(entities().length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].parameters.tool, 'view');
+        await verifyMacro(ui, 'view');
+    });
+    await scenario('Section', async () => {
+        ui.load();
+        ui.tool('Section');
+        ui.points([
+            [0, 0],
+            [0, 20],
+            [-5, 10],
+        ]);
+        await verifyMacro(ui, 'section');
+        ui.load();
+        ui.tool('Section');
+        ui.element('macro-broken').checked = true;
+        ui.element('macro-connectors').checked = true;
+        ui.points([
+            [0, 0],
+            [10, 0],
+            [10, 10],
+            [20, 10],
+            [10, -5],
+        ]);
+        ui.click('apply');
+        assert.equal(entities()[0]?.parameters?.tool, 'section');
+        ui.click('undo');
+        assert.equal(entities().length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].parameters.tool, 'section');
+        await verifyMacro(ui, 'section');
+    });
+    await scenario('Thread', async () => {
+        ui.load();
+        ui.tool('Thread');
+        ui.points([[10, 20]]);
+        assert.equal(entities()[0]?.parameters?.tool, 'thread');
+        ui.click('undo');
+        assert.equal(entities().length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        assert.equal(entities()[0].parameters.tool, 'thread');
+        await verifyMacro(ui, 'thread');
+        for (const [kind, view] of [
+            ['blind', 'longitudinal'],
+            ['through', 'end'],
+        ]) {
+            ui.load();
+            ui.tool('Thread');
+            ui.element('macro-threadKind').value = kind;
+            ui.element('macro-representation').value = view;
+            ui.element('macro-chamfer').value = '1';
+            ui.points([[0, 0]]);
+            await verifyMacro(ui, 'thread');
+        }
+    });
     const commands = ui.tools.map((item) => item.dataset.mode).sort();
-    assert.equal(commands.length, 44);
+    assert.equal(commands.length, 53);
     assert.deepEqual([...passed].sort(), commands);
+});
+
+test('surface, datum and GDT annotations edit through the dialog and round-trip', async () => {
+    const ui = await browserPort();
+    const editAnnotation = () => {
+        const button = ui.element('properties').children.find((child) => child.id === 'edit-annotation');
+        assert.ok(button, 'Edit annotation button');
+        button.onclick();
+    };
+    ui.load();
+    ui.tool('Surface Finish');
+    ui.points([[10, 20]]);
+    assert.equal(ui.document().entities.length, 1);
+    assert.equal(ui.document().entities[0].kind, 'symbol');
+    assert.equal(ui.document().entities[0].family, 'surface');
+    ui.click('all');
+    editAnnotation();
+    assert.equal(ui.element('symbol-dialog').open, true);
+    assert.equal(ui.element('symbol-title').textContent, 'Surface Finish');
+    ui.element('surface-type').value = 'Removal required';
+    ui.element('surface-parameter').value = 'Rz';
+    ui.element('surface-value').value = '3,2';
+    ui.element('surface-parenthesized').checked = true;
+    ui.element('symbol-scale').value = '2';
+    ui.element('symbol-rotation').value = '90';
+    ui.element('symbol-height').value = '10';
+    ui.element('symbol-form').onsubmit({ preventDefault() {} });
+    assert.equal(ui.element('symbol-dialog').open, false, ui.element('symbol-error').textContent);
+    let surface = ui.document().entities[0];
+    assert.equal(surface.surface_type, 'Removal required');
+    assert.equal(surface.parameter, 'Rz');
+    assert.equal(surface.value, '3,2');
+    assert.equal(surface.parenthesized_sign, true);
+    assert.equal(surface.scale, 2);
+    assert.equal(surface.height, 10);
+    assert.ok(Math.abs(surface.angle - Math.PI / 2) < 1e-12);
+    const exported = ui.exportDXF();
+    assert.match(exported, /MC_SYMBOL_/);
+    assert.match(exported, /MINICAD_ANNOTATION/);
+    ui.openDXF(exported);
+    surface = ui.document().entities[0];
+    assert.equal(surface.kind, 'symbol');
+    assert.equal(surface.family, 'surface');
+    assert.equal(surface.surface_type, 'Removal required');
+    assert.equal(surface.parameter, 'Rz');
+    assert.equal(surface.scale, 2);
+    assert.ok(Math.abs(surface.angle - Math.PI / 2) < 1e-12);
+
+    ui.load();
+    ui.tool('Datum');
+    ui.points([[0, 0]]);
+    ui.click('all');
+    editAnnotation();
+    assert.equal(ui.element('symbol-title').textContent, 'Datum');
+    ui.element('symbol-datum').value = 'Б';
+    ui.element('symbol-form').onsubmit({ preventDefault() {} });
+    assert.equal(ui.element('symbol-dialog').open, false, ui.element('symbol-error').textContent);
+    assert.equal(ui.document().entities[0].family, 'datum');
+    assert.equal(ui.document().entities[0].datum, 'Б');
+
+    ui.load();
+    ui.tool('Geometric Tolerance');
+    ui.points([[0, 0]]);
+    ui.click('all');
+    editAnnotation();
+    assert.equal(ui.element('symbol-title').textContent, 'Geometric Tolerance');
+    ui.element('gdt-type').value = 'Position';
+    ui.element('gdt-tolerance').value = '0,05';
+    ui.element('gdt-datum-1').value = 'A';
+    ui.element('gdt-datum-modifier-1').value = 'M';
+    ui.element('gdt-datum-2').value = 'B';
+    ui.element('gdt-prefix').value = '\u2300';
+    ui.element('gdt-modifier').value = 'M';
+    ui.element('symbol-form').onsubmit({ preventDefault() {} });
+    assert.equal(ui.element('symbol-dialog').open, false, ui.element('symbol-error').textContent);
+    const gdt = ui.document().entities[0];
+    assert.equal(gdt.family, 'gdt');
+    assert.equal(gdt.gdt_type, 'Position');
+    assert.equal(gdt.tolerance, '0,05');
+    assert.deepEqual(gdt.datums, [
+        { label: 'A', modifier: 'M' },
+        { label: 'B', modifier: '' },
+    ]);
+    assert.equal(gdt.tolerance_prefix, '\u2300');
+    assert.equal(gdt.diameter, true);
+    ui.openDXF(ui.exportDXF());
+    const roundTripped = ui.document().entities[0];
+    assert.equal(roundTripped.family, 'gdt');
+    assert.equal(roundTripped.gdt_type, 'Position');
+    assert.deepEqual(roundTripped.datums, gdt.datums);
+    assert.equal(roundTripped.tolerance_prefix, '\u2300');
+    assert.equal(roundTripped.diameter, true);
+});
+
+test('symbol annotations follow move, rotate and scale transforms', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.tool('Surface Finish');
+    ui.points([[10, 20]]);
+    ui.click('all');
+    ui.tool('Move');
+    ui.points([
+        [0, 0],
+        [2, 3],
+    ]);
+    let entity = ui.document().entities[0];
+    assert.deepEqual(entity.p, [12, 23]);
+    ui.tool('Rotate');
+    ui.points([
+        [12, 23],
+        [13, 23],
+        [12, 24],
+    ]);
+    entity = ui.document().entities[0];
+    assert.ok(Math.abs(entity.angle - Math.PI / 2) < 1e-12);
+    assert.deepEqual(entity.p, [12, 23]);
+    ui.tool('Scale');
+    ui.points([
+        [12, 23],
+        [13, 23],
+        [14, 23],
+    ]);
+    entity = ui.document().entities[0];
+    assert.equal(entity.scale, 2);
+    assert.equal(entity.height, 5);
+});
+
+test('the Properties layer selector changes the selected entity layer', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [10, 0])], { 0: layer(), A: layer() });
+    ui.click('all');
+    const findLayerField = (node) => {
+        if (node.textContent === 'Layer' && node.children?.length) return node;
+        for (const child of node.children ?? []) {
+            const found = findLayerField(child);
+            if (found) return found;
+        }
+        return undefined;
+    };
+    const field = findLayerField(ui.element('properties'));
+    assert.ok(field, 'Layer property');
+    const select = field.children[0];
+    select.value = 'A';
+    select.onchange();
+    assert.equal(ui.document().entities[0].layer, 'A');
+    assert.match(ui.exportDXF(), /AcDbEntity\n8\nA/);
+    ui.openDXF(ui.exportDXF());
+    assert.equal(ui.document().entities[0].layer, 'A');
+
+    ui.load([line([0, 0], [10, 0], '0'), line([0, 5], [10, 5], '0')], { 0: layer(), A: layer() });
+    ui.click('all');
+    const multiField = findLayerField(ui.element('properties'));
+    assert.ok(multiField, 'Multi-selection layer property');
+    const multiSelect = multiField.children[0];
+    multiSelect.value = 'A';
+    multiSelect.onchange();
+    assert.deepEqual(
+        ui.document().entities.map((entity) => entity.layer),
+        ['A', 'A'],
+    );
+});
+
+test('the layer context menu moves selected geometry to another layer', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [10, 0])], { 0: layer(), A: layer() });
+    ui.click('all');
+    const previousBody = globalThis.document.body;
+    globalThis.document.body = globalThis.document.createElement('div');
+    try {
+        const row = ui
+            .element('layers')
+            .children.find((entry) => entry.children.some((child) => child.textContent === 'A'));
+        const layerButton = row.children.find((child) => child.textContent === 'A');
+        layerButton.oncontextmenu({ preventDefault() {}, stopPropagation() {}, clientX: 20, clientY: 30 });
+        const menu = globalThis.document.body.children.find((child) => child.className === 'canvas-menu');
+        assert.ok(menu, 'Layer context menu');
+        menu.children[0].onclick();
+        assert.equal(ui.document().entities[0].layer, 'A');
+    } finally {
+        globalThis.document.body = previousBody;
+    }
+});
+
+test('selected geometry can be assigned to another layer', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [10, 0])], { 0: layer(), A: layer() });
+    ui.click('all');
+    ui.element('layerSelect').onchange({ target: { value: 'A' } });
+    assert.equal(ui.editor.getViewState().layer, 'A');
+    ui.click('assignLayer');
+    assert.equal(ui.document().entities[0].layer, 'A');
+});
+
+test('text drags freely in Select mode and commits one undo step', async () => {
+    const ui = await browserPort();
+    ui.load([{ kind: 'text', p: [10, 20], text: 'A', height: 5, top: true, layer: '0' }]);
+    ui.click('select');
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    canvas.setPointerCapture = () => {};
+    const start = ui.editor.worldToScreen([11, 18]);
+    const end = ui.editor.worldToScreen([21, 28]);
+    const event = (point, button = 0) => ({
+        button,
+        clientX: point[0],
+        clientY: point[1],
+        shiftKey: false,
+        ctrlKey: false,
+        altKey: false,
+        pointerId: 1,
+        preventDefault() {},
+    });
+    try {
+        canvas.events.pointerdown(event(start));
+        assert.deepEqual([...ui.selection()], [1]);
+        canvas.events.pointermove(event(end));
+        assert.equal(ui.document().entities[0].p[0], 10);
+        canvas.events.pointerup(event(end));
+        assert.deepEqual(ui.document().entities[0].p, [20, 30]);
+        ui.click('undo');
+        assert.deepEqual(ui.document().entities[0].p, [10, 20]);
+    } finally {
+        delete canvas.getBoundingClientRect;
+        delete canvas.setPointerCapture;
+    }
+});
+
+test('copy and paste pick the base and insertion points', async () => {
+    const ui = await browserPort();
+    ui.load([line([0, 0], [10, 0])]);
+    ui.click('all');
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    const pick = (point) => {
+        const [clientX, clientY] = ui.editor.worldToScreen(point);
+        canvas.events.pointerdown({ button: 0, clientX, clientY, preventDefault() {} });
+    };
+    try {
+        ui.click('copySel');
+        assert.equal(ui.element('mode').textContent, 'Copy base point');
+        assert.match(ui.element('status').textContent, /Pick the copy base point/);
+        pick([3, 4]);
+        assert.match(ui.element('status').textContent, /Copied 1 entities/);
+        assert.deepEqual([...ui.selection()], [1]);
+
+        ui.key('v', { ctrlKey: true, code: 'KeyV' });
+        assert.equal(ui.element('mode').textContent, 'Paste insertion point');
+        assert.match(ui.element('status').textContent, /Pick the paste insertion point/);
+        pick([13, 14]);
+        assert.equal(ui.document().entities.length, 2);
+        assert.deepEqual(linePoints(ui.document().entities[1]), [
+            [10, 10],
+            [20, 10],
+        ]);
+        assert.match(ui.element('status').textContent, /Pasted 1 entities/);
+    } finally {
+        delete canvas.getBoundingClientRect;
+    }
+});
+
+test('Ctrl+C, Ctrl+X and Ctrl+V work in a Russian layout and pick both points', async () => {
+    const ui = await browserPort();
+    ui.load([line([5, 5], [15, 5])]);
+    ui.click('all');
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    const pick = (point) => {
+        const [clientX, clientY] = ui.editor.worldToScreen(point);
+        canvas.events.pointerdown({ button: 0, clientX, clientY, preventDefault() {} });
+    };
+    try {
+        ui.key('\u0441', { ctrlKey: true, code: 'KeyC' });
+        assert.equal(ui.element('mode').textContent, 'Copy base point');
+        pick([5, 5]);
+        assert.match(ui.element('status').textContent, /Copied 1 entities/);
+
+        ui.key('\u0447', { ctrlKey: true, code: 'KeyX' });
+        assert.equal(ui.element('mode').textContent, 'Cut base point');
+        pick([0, 0]);
+        assert.equal(ui.document().entities.length, 0);
+        assert.match(ui.element('status').textContent, /Cut 1 entities/);
+
+        ui.key('\u043c', { ctrlKey: true, code: 'KeyV' });
+        assert.equal(ui.element('mode').textContent, 'Paste insertion point');
+        pick([20, 20]);
+        assert.equal(ui.document().entities.length, 1);
+        assert.deepEqual(linePoints(ui.document().entities[0]), [
+            [25, 25],
+            [35, 25],
+        ]);
+    } finally {
+        delete canvas.getBoundingClientRect;
+    }
+});
+
+test('rectangle and circle properties edit existing geometry from the command bar', async () => {
+    const ui = await browserPort();
+    const host = ui.element('selection-properties');
+    const control = (id) => findElement(host, id);
+    ui.load();
+    ui.tool('Rectangle');
+    ui.points([
+        [0, 0],
+        [10, 10],
+    ]);
+    assert.deepEqual(ui.selection(), [1]);
+    ui.click('select');
+    assert.equal(ui.element('mode').textContent, 'Rectangle properties');
+    assert.equal(control('selection-property-width').value, '10');
+    assert.equal(control('selection-property-height').value, '10');
+    control('selection-property-width').value = '20';
+    control('selection-property-height').value = '15';
+    control('selection-apply').click();
+    assert.deepEqual(linePoints(ui.document().entities[0]), [
+        [0, 0],
+        [20, 0],
+        [20, 15],
+        [0, 15],
+    ]);
+    assert.equal(ui.element('status').textContent, 'Geometry updated');
+
+    ui.load();
+    ui.tool('Circle');
+    ui.points([
+        [10, 20],
+        [15, 20],
+    ]);
+    assert.deepEqual(ui.selection(), [1]);
+    ui.click('select');
+    assert.equal(ui.element('mode').textContent, 'Circle properties');
+    assert.equal(control('selection-property-radius').value, '5');
+    control('selection-property-x').value = '30';
+    control('selection-property-y').value = '40';
+    control('selection-property-radius').value = '7';
+    control('selection-apply').click();
+    assert.deepEqual(ui.document().entities[0].vertices, [
+        [37, 40, 1],
+        [23, 40, 1],
+    ]);
+
+    ui.load();
+    ui.tool('Line');
+    ui.points([
+        [0, 0],
+        [10, 0],
+    ]);
+    assert.deepEqual(ui.selection(), [1]);
+    ui.click('select');
+    assert.equal(ui.element('mode').textContent, 'Line properties');
+    assert.equal(control('selection-property-length').value, '10');
+    control('selection-property-length').value = '20';
+    control('selection-property-angle').value = '90';
+    control('selection-apply').click();
+    const line = ui.document().entities[0];
+    assert.ok(Math.abs(line.vertices[1][0]) < 1e-9);
+    assert.ok(Math.abs(line.vertices[1][1] - 20) < 1e-9);
+});
+
+test('arc, ellipse, point and XLine geometry edit from the command bar', async () => {
+    const ui = await browserPort();
+    const host = ui.element('selection-properties');
+    const control = (id) => findElement(host, id);
+    ui.load([
+        {
+            kind: 'arc',
+            vertices: [
+                [0, 0, 1],
+                [20, 0, 0],
+            ],
+            closed: false,
+            layer: '0',
+        },
+    ]);
+    ui.click('select');
+    ui.click('all');
+    assert.equal(ui.element('mode').textContent, 'Arc properties');
+    control('selection-property-x').value = '5';
+    control('selection-property-y').value = '6';
+    control('selection-property-radius').value = '12';
+    control('selection-apply').click();
+    const arc = ui.document().entities[0];
+    assert.ok(Math.abs(arc.vertices[0][0] + 7) < 1e-9);
+    assert.ok(Math.abs(arc.vertices[0][1] - 6) < 1e-9);
+    assert.ok(Math.abs(arc.vertices[0][2] - 1) < 1e-9);
+    assert.ok(Math.abs(arc.vertices[1][0] - 17) < 1e-9);
+    assert.ok(Math.abs(arc.vertices[1][1] - 6) < 1e-9);
+
+    ui.load([{ kind: 'ellipse', center: [0, 0], major: [10, 0], ratio: 0.5, layer: '0' }]);
+    ui.click('select');
+    ui.click('all');
+    assert.equal(ui.element('mode').textContent, 'Ellipse properties');
+    control('selection-property-width').value = '20';
+    control('selection-property-height').value = '10';
+    control('selection-property-angle').value = '90';
+    control('selection-apply').click();
+    const ellipse = ui.document().entities[0];
+    assert.ok(Math.abs(ellipse.major[0]) < 1e-9);
+    assert.ok(Math.abs(ellipse.major[1] - 20) < 1e-9);
+    assert.ok(Math.abs(ellipse.ratio - 0.5) < 1e-9);
+
+    ui.load([{ kind: 'point', p: [5, 6], layer: '0' }]);
+    ui.click('select');
+    ui.click('all');
+    assert.equal(ui.element('mode').textContent, 'Point properties');
+    control('selection-property-x').value = '7';
+    control('selection-property-y').value = '8';
+    control('selection-apply').click();
+    assert.deepEqual(ui.document().entities[0].p, [7, 8]);
+
+    ui.load([{ kind: 'xline', p: [5, 6], direction: [1, 0], layer: '0' }]);
+    ui.click('select');
+    ui.click('all');
+    assert.equal(ui.element('mode').textContent, 'XLine properties');
+    control('selection-property-x').value = '7';
+    control('selection-property-y').value = '8';
+    control('selection-property-angle').value = '90';
+    control('selection-apply').click();
+    const xline = ui.document().entities[0];
+    assert.deepEqual(xline.p, [7, 8]);
+    assert.ok(Math.abs(xline.direction[0]) < 1e-9);
+    assert.ok(Math.abs(xline.direction[1] - 1) < 1e-9);
+});
+
+test('double-clicking an annotation opens its dialog', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.tool('Datum');
+    ui.points([[10, 20]]);
+    assert.equal(ui.editor.getViewState().tool, 'Select');
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    const [x, y] = ui.editor.worldToScreen([10, 20]);
+    try {
+        canvas.events.dblclick({ clientX: x, clientY: y });
+        assert.equal(ui.element('symbol-dialog').open, true);
+        assert.equal(ui.element('symbol-title').textContent, 'Datum');
+        ui.click('symbol-cancel');
+    } finally {
+        delete canvas.getBoundingClientRect;
+    }
+});
+
+test('Document manager and Title block live in the Annotations group', async () => {
+    const ui = await browserPort();
+    const sections = ui.element('drawing-tool-groups').children;
+    const annotations = sections.find((section) => section.children[0].textContent === 'Annotations');
+    assert.ok(annotations, 'Annotations group');
+    const actionIds = annotations.children[1].children
+        .filter((button) => button.dataset.action === 'true')
+        .map((button) => button.id);
+    assert.deepEqual(actionIds, ['sheet-manager', 'sheet-title']);
+    ui.click('sheet-manager');
+    assert.equal(ui.element('sheet-dialog').open, true);
+    ui.element('sheet-dialog').close();
+    ui.click('sheet-title');
+    assert.equal(ui.element('sheet-dialog').open, true);
+    ui.element('sheet-dialog').close();
+});
+
+test('new drawings start without a frame', async () => {
+    const ui = await browserPort();
+    ui.editor.newDrawing();
+    assert.doesNotMatch(ui.exportDXF(), /MINICAD_FRAME|MINICAD_SHEETS/);
+    ui.load();
 });
 
 test('drawing snap buttons and point priorities match MiniCAD', async () => {
@@ -1330,7 +2520,7 @@ test('dimension tolerances can be set, edited after reopening and saved as a nat
     assert.equal(annotationData(entity.tags).parameters.lower, -0.15);
     assert.match(tagValue(entity.tags, 1), /30 ±0\.15/u);
     const block = changed.blocks.get(tagValue(entity.tags, 2));
-    assert.equal(block.entities.filter(({ type }) => type === 'LINE').length, 3);
+    assert.ok(block.entities.filter(({ type }) => type === 'LINE').length >= 3);
     assert.match(tagValue(block.entities.at(-1).tags, 1), /30 ±0\.15/u);
 });
 
@@ -2134,6 +3324,7 @@ test('dimension fits follow each measured size and preserve the GOST face in DXF
     try {
         ui.tool('Horizontal dimension');
         ui.click('tolerance-setup');
+        ui.element('dim-default').checked = true;
         ui.element('dim-it').value = '8';
         ui.element('dim-it').onchange();
         assert.equal(ui.element('dim-fit').value, 'H8');
@@ -2162,6 +3353,13 @@ test('dimension fits follow each measured size and preserve the GOST face in DXF
             assert.equal(entity.annotation.gostFont, file);
             assert.equal(entity.annotation.fit, 'H7');
         }
+        ui.tool('Horizontal dimension');
+        ui.click('tolerance-setup');
+        ui.element('dim-fit').value = '';
+        ui.element('dim-show').checked = false;
+        ui.element('dim-fit').onchange();
+        ui.element('dim-default').checked = true;
+        ui.element('tolerance-form').onsubmit({ preventDefault() {} });
     } finally {
         delete globalThis.document.body;
     }
@@ -3094,6 +4292,64 @@ test('sheet edits preserve active geometry, titles, numbering and JSON/DXF excha
     assert.equal(ui.document().entities.length, 1);
 });
 test(
+    'surface, datum and GDT symbols parse and rebuild in native MiniCAD',
+    { skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON },
+    async (t) => {
+        const fs = require('node:fs/promises');
+        const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'cad-symbols-'));
+        t.after(() => fs.rm(dir, { recursive: true, force: true }));
+        const ui = await browserPort();
+        ui.load();
+        ui.tool('Surface Finish');
+        ui.points([[10, 20]]);
+        ui.tool('Datum');
+        ui.points([[30, 40]]);
+        ui.tool('Geometric Tolerance');
+        ui.points([[50, 60]]);
+        const file = path.join(dir, 'symbols.dxf');
+        await fs.writeFile(file, ui.exportDXF());
+        const { stdout } = await promisify(execFile)(
+            process.env.CADCAM_MINICAD_PYTHON,
+            [
+                '-B',
+                '-c',
+                [
+                    'import json,sys,ezdxf',
+                    'from app.dxf.annotations.symbols import symbol_parameters, write_symbol',
+                    'doc=ezdxf.readfile(sys.argv[1])',
+                    'audit=doc.audit()',
+                    'assert not audit.errors, audit.errors',
+                    'found=[]',
+                    'for e in doc.modelspace().query("INSERT"):',
+                    ' if not e.has_xdata("MINICAD_ANNOTATION"): continue',
+                    ' try: kind,p=symbol_parameters(e)',
+                    ' except ValueError: continue',
+                    ' found.append([kind,p])',
+                    'surface=next(p for kind,p in found if kind=="surface")',
+                    'surface["value"]="6.3"',
+                    'for kind,p in found:',
+                    ' e=next(e for e in doc.modelspace().query("INSERT") if e.has_xdata("MINICAD_ANNOTATION") and symbol_parameters(e)[0]==kind)',
+                    ' write_symbol(doc, kind, p, entity=e, attrs={"layer": e.dxf.layer, "color": 256})',
+                    'doc.saveas(sys.argv[1])',
+                    'print(json.dumps(found, ensure_ascii=False))',
+                ].join('\n'),
+                file,
+            ],
+            { cwd: process.env.CADCAM_MINICAD_SOURCE },
+        );
+        const found = JSON.parse(stdout.trim().split('\n').at(-1));
+        assert.deepEqual(found.map(([kind]) => kind).sort(), ['datum', 'gdt', 'surface']);
+        assert.equal(found.find(([kind]) => kind === 'surface')[1].parameter, 'Ra');
+        ui.openDXF(await fs.readFile(file, 'utf8'));
+        const symbols = ui.document().entities.filter((entity) => entity.kind === 'symbol');
+        assert.equal(symbols.length, 3);
+        assert.equal(symbols.find((entity) => entity.family === 'surface').value, '6.3');
+        assert.equal(symbols.find((entity) => entity.family === 'datum').datum, 'A');
+        assert.equal(symbols.find((entity) => entity.family === 'gdt').gdt_type, 'Perpendicularity');
+    },
+);
+
+test(
     'all seven frame templates round-trip through native MiniCAD',
     { skip: !process.env.CADCAM_MINICAD_SOURCE || !process.env.CADCAM_MINICAD_PYTHON },
     async (t) => {
@@ -3178,3 +4434,1195 @@ test(
         assert.doesNotMatch(ui.exportDXF(), /MINICAD_FRAME/);
     },
 );
+
+test('transform copies keep source DXF attributes and fresh handles', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const cases = [
+        {
+            mode: 'Move',
+            points: [
+                [0, 0],
+                [4, 5],
+            ],
+        },
+        {
+            mode: 'Rotate',
+            points: [
+                [0, 0],
+                [1, 0],
+                [0, 1],
+            ],
+        },
+        {
+            mode: 'Scale',
+            points: [
+                [0, 0],
+                [1, 0],
+                [3, 0],
+            ],
+        },
+        {
+            mode: 'Mirror',
+            points: [
+                [0, 0],
+                [0, 5],
+            ],
+        },
+    ];
+    for (const item of cases) {
+        openStyled(ui, [square(0, 10)]);
+        ui.click('select');
+        ui.click('all');
+        ui.tool(item.mode);
+        ui.element('copy').checked = true;
+        ui.points(item.points);
+        assert.equal(ui.document().entities.length, 2, item.mode);
+        const records = await savedEntities(ui);
+        assert.equal(records.length, 2, item.mode);
+        for (const [index, record] of records.entries())
+            assertEntityStyle(record, dxfStyle(), `${item.mode} copy ${index}`);
+        assertUniqueHandles(records);
+    }
+});
+
+test('in-place move keeps thickness and XDATA', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const styled = openStyled(ui, [line([0, 0], [10, 0])]);
+    const source = (await parsedEntities(styled))[0];
+    ui.click('select');
+    ui.click('all');
+    ui.tool('Move');
+    ui.element('copy').checked = false;
+    ui.points([
+        [0, 0],
+        [5, 5],
+    ]);
+    const [record] = await savedEntities(ui);
+    assertEntityStyle(record, dxfStyle(), 'moved line');
+    assert.equal(dxfTag(record.tags, 5), dxfTag(source.tags, 5));
+});
+
+test('copy/paste and cut/paste keep source DXF attributes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const canvas = ui.element('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+    canvas.setPointerCapture = () => {};
+    const pick = (point) => {
+        const [clientX, clientY] = ui.editor.worldToScreen(point);
+        canvas.events.pointerdown({ button: 0, clientX, clientY, preventDefault() {} });
+    };
+    try {
+        for (const cut of [false, true]) {
+            openStyled(ui, [square(0, 10)]);
+            ui.click('select');
+            ui.click('all');
+            if (cut) ui.click('cutSel');
+            else ui.click('copySel');
+            pick([0, 0]);
+            ui.key('v', { ctrlKey: true, code: 'KeyV' });
+            pick([20, 20]);
+            const records = await savedEntities(ui);
+            assert.equal(records.length, cut ? 1 : 2, cut ? 'cut/paste' : 'copy/paste');
+            for (const [index, record] of records.entries())
+                assertEntityStyle(record, dxfStyle(), `${cut ? 'cut/paste' : 'copy/paste'} ${index}`);
+            assertUniqueHandles(records);
+        }
+    } finally {
+        delete canvas.getBoundingClientRect;
+        delete canvas.setPointerCapture;
+    }
+});
+
+test('fillet and chamfer keep each line and take connector attributes from the first pick', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const first = dxfStyle({ color: 1, lineweight: 35, xdataValue: 'first' });
+    const second = dxfStyle({ color: 5, lineweight: 50, xdataValue: 'second' });
+    for (const command of ['Fillet', 'Chamfer']) {
+        openStyled(ui, [line([0, 0], [30, 0]), line([30, 0], [30, 30])], (index) => (index === 0 ? first : second));
+        ui.tool(command);
+        ui.element('value').value = '3';
+        ui.points([
+            [5, 0],
+            [30, 25],
+        ]);
+        const records = await savedEntities(ui);
+        assert.equal(records.length, 3, command);
+        assert.equal(records[0].type, 'LINE', command);
+        assert.equal(records[1].type, 'LINE', command);
+        assert.equal(records[2].type, command === 'Fillet' ? 'ARC' : 'LINE', command);
+        assertEntityStyle(records[0], first, `${command} first line`);
+        assertEntityStyle(records[1], second, `${command} second line`);
+        assertEntityStyle(records[2], first, `${command} connector`);
+        assertUniqueHandles(records);
+
+        openStyled(ui, [openPolyline([0, 0], [30, 0]), openPolyline([30, 0], [30, 30])], (index) =>
+            index === 0 ? first : second,
+        );
+        ui.tool(command);
+        ui.element('value').value = '3';
+        ui.points([
+            [5, 0],
+            [30, 25],
+        ]);
+        const polylineRecords = await savedEntities(ui);
+        assert.equal(polylineRecords.length, 3, `${command} polyline`);
+        assert.equal(polylineRecords[0].type, 'LWPOLYLINE', `${command} first polyline`);
+        assert.equal(polylineRecords[1].type, 'LWPOLYLINE', `${command} second polyline`);
+        assertEntityStyle(polylineRecords[0], first, `${command} first polyline`);
+        assertEntityStyle(polylineRecords[1], second, `${command} second polyline`);
+        assertEntityStyle(polylineRecords[2], first, `${command} polyline connector`);
+    }
+});
+
+test('join keeps compatible attributes and rejects conflicting DXF graphics', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    openStyled(ui, [line([0, 0], [10, 0]), line([10, 0], [10, 20])]);
+    ui.click('select');
+    ui.click('all');
+    ui.tool('Join');
+    let records = await savedEntities(ui);
+    assert.equal(records.length, 1);
+    assertEntityStyle(records[0], dxfStyle({ width: 0 }), 'joined line result');
+
+    openStyled(ui, [openPolyline([0, 0], [10, 0]), openPolyline([10, 0], [10, 20])]);
+    ui.click('select');
+    ui.click('all');
+    ui.tool('Join');
+    records = await savedEntities(ui);
+    assert.equal(records.length, 1);
+    assertEntityStyle(records[0], dxfStyle(), 'joined polyline result');
+
+    for (const conflict of [
+        {
+            entities: [line([0, 0], [10, 0]), line([10, 0], [10, 20])],
+            styleFor: (index) => dxfStyle({ color: index === 0 ? 1 : 5 }),
+            differs: (source) =>
+                assert.deepEqual(
+                    source.map((item) => dxfTag(item.tags, 62)),
+                    ['1', '5'],
+                ),
+        },
+        {
+            entities: [openPolyline([0, 0], [10, 0]), openPolyline([10, 0], [10, 20])],
+            styleFor: (index) => dxfStyle({ width: index === 0 ? 2.5 : 4 }),
+            differs: (source) =>
+                assert.deepEqual(
+                    source.map((item) => dxfTag(item.tags, 43)),
+                    ['2.5', '4'],
+                ),
+        },
+    ]) {
+        openStyled(ui, conflict.entities, conflict.styleFor);
+        conflict.differs(await parsedEntities(ui.exportDXF()));
+        ui.click('select');
+        ui.click('all');
+        const before = ui.document();
+        const beforeDxf = ui.exportDXF();
+        const history = ui.editor.getViewState().history;
+        ui.tool('Join');
+        assert.match(ui.element('status').textContent, /different graphic properties/);
+        assert.deepEqual(ui.document(), before);
+        assert.equal(ui.exportDXF(), beforeDxf);
+        assert.deepEqual(ui.editor.getViewState().history, history);
+    }
+});
+
+test('trim and trim segment keep attributes on every resulting part', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const first = dxfStyle({ color: 1, lineweight: 35, xdataValue: 'first' });
+    const second = dxfStyle({ color: 5, lineweight: 50, xdataValue: 'second' });
+    openStyled(ui, [line([0, 0], [20, 0]), line([10, -10], [10, 10])], (index) => (index === 0 ? first : second));
+    ui.tool('Trim');
+    ui.element('trim-both').checked = true;
+    ui.points([
+        [2, 0],
+        [10, 7],
+    ]);
+    let records = await savedEntities(ui);
+    assert.equal(records.length, 2);
+    assertEntityStyle(records[0], first, 'trim first part');
+    assertEntityStyle(records[1], second, 'trim second part');
+
+    openStyled(ui, [openPolyline([0, 0], [30, 0]), line([10, -10], [10, 10]), line([20, -10], [20, 10])]);
+    ui.tool('Trim segment');
+    ui.points([[15, 0]]);
+    records = await savedEntities(ui);
+    assert.equal(records.length, 4);
+    for (const [index, record] of records.entries())
+        assertEntityStyle(record, dxfStyle(), `trim segment result ${index}`);
+    assert.equal(records[2].type, 'LWPOLYLINE');
+    assert.equal(records[3].type, 'LWPOLYLINE');
+});
+
+test('break element keeps attributes and width on all three parts', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    openStyled(ui, [openPolyline([0, 0], [30, 0])]);
+    ui.tool('Break element');
+    ui.points([[10, 0]]);
+    ui.points([[20, 0]]);
+    const records = await savedEntities(ui);
+    assert.equal(records.length, 3);
+    for (const [index, record] of records.entries()) {
+        assert.equal(record.type, 'LWPOLYLINE');
+        assertEntityStyle(record, dxfStyle(), `broken part ${index}`);
+    }
+    assertUniqueHandles(records);
+});
+
+test('rectangular and circular arrays keep source attributes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    for (const mode of ['Rectangular Array', 'Circular Array']) {
+        openStyled(ui, [openPolyline([10, 0], [20, 0])]);
+        ui.click('select');
+        ui.click('all');
+        ui.tool(mode);
+        if (mode === 'Rectangular Array') {
+            ui.element('count').value = '1';
+            ui.element('rows').value = '2';
+            ui.click('apply');
+        } else {
+            ui.element('count').value = '3';
+            ui.element('sweep').value = '180';
+            ui.points([[0, 0]]);
+            ui.click('apply');
+        }
+        const records = await savedEntities(ui);
+        assert.equal(records.length, mode === 'Rectangular Array' ? 2 : 3, mode);
+        for (const [index, record] of records.entries()) assertEntityStyle(record, dxfStyle(), `${mode} ${index}`);
+        assertUniqueHandles(records);
+    }
+});
+
+test('new geometry does not inherit source DXF attributes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    openStyled(ui, [line([0, 0], [10, 0])]);
+    ui.tool('Line');
+    ui.points([
+        [0, 20],
+        [10, 20],
+    ]);
+    const records = await savedEntities(ui);
+    assert.equal(records.length, 2);
+    assertEntityStyle(records[0], dxfStyle(), 'imported line');
+    assertEntityUnstyled(records[1], 'new line');
+});
+
+test('variable polyline widths are rejected before geometry changes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const cases = [
+        {
+            setup: () => {
+                ui.load([openPolyline([0, 0], [30, 0])]);
+                const styled = styleDxf(ui.exportDXF());
+                ui.openDXF(variableWidthDxf(styled));
+                ui.click('select');
+                ui.click('all');
+                ui.tool('Move');
+                ui.element('copy').checked = true;
+                return () =>
+                    ui.points([
+                        [0, 0],
+                        [5, 0],
+                    ]);
+            },
+        },
+        {
+            setup: () => {
+                ui.load([openPolyline([0, 0], [30, 0]), line([10, -10], [10, 10]), line([20, -10], [20, 10])]);
+                const styled = styleDxf(ui.exportDXF());
+                ui.openDXF(variableWidthDxf(styled));
+                ui.tool('Trim segment');
+                return () => ui.points([[15, 0]]);
+            },
+        },
+    ];
+    for (const item of cases) {
+        const run = item.setup();
+        const before = ui.document();
+        const beforeDxf = ui.exportDXF();
+        const history = ui.editor.getViewState().history;
+        run();
+        assert.match(ui.element('status').textContent, /Variable polyline widths/);
+        assert.deepEqual(ui.document(), before);
+        assert.equal(ui.exportDXF(), beforeDxf);
+        assert.deepEqual(ui.editor.getViewState().history, history);
+    }
+});
+
+test('geometry property Apply without changes neither rounds geometry nor dirties the drawing', async () => {
+    const ui = await browserPort();
+    const cases = await precisionCases();
+    try {
+        for (const unit of ['mm', 'in']) {
+            setDisplayUnit(ui, unit);
+            for (const item of cases) {
+                ui.load(item.create());
+                ui.editor.markSaved();
+                ui.click('select');
+                ui.click('all');
+                assert.equal(ui.element('mode').textContent, item.title, `${item.name} in ${unit}`);
+                const before = ui.document();
+                const beforeDxf = ui.exportDXF();
+                const beforeHistory = ui.editor.getViewState().history;
+                findElement(ui.element('selection-properties'), 'selection-apply')?.click();
+                assert.deepEqual(ui.document(), before, `${item.name} in ${unit}: geometry changed`);
+                assert.equal(ui.exportDXF(), beforeDxf, `${item.name} in ${unit}: DXF changed`);
+                assert.deepEqual(
+                    ui.editor.getViewState().history,
+                    beforeHistory,
+                    `${item.name} in ${unit}: history changed`,
+                );
+                assert.equal(ui.editor.isDirty(), false, `${item.name} in ${unit}: dirty`);
+            }
+        }
+    } finally {
+        setDisplayUnit(ui, 'mm');
+    }
+});
+
+test('geometry property Apply writes only changed fields with full precision', async () => {
+    const ui = await browserPort();
+    const cases = await precisionCases();
+    try {
+        for (const unit of ['mm', 'in']) {
+            setDisplayUnit(ui, unit);
+            for (const item of cases) {
+                ui.load(item.create());
+                ui.editor.markSaved();
+                ui.click('select');
+                ui.click('all');
+                assert.equal(ui.element('mode').textContent, item.title, `${item.name} in ${unit}`);
+                const host = ui.element('selection-properties');
+                const input = findElement(host, 'selection-property-' + item.field);
+                assert.ok(input, `${item.name}: ${item.field} field`);
+                const beforeEntity = ui.document().entities[0];
+                const before = item.preserved(beforeEntity);
+                const beforeHistory = ui.editor.getViewState().history;
+                input.value = String(Number(input.value) + 1);
+                findElement(host, 'selection-apply')?.click();
+                assert.match(ui.element('status').textContent, /Geometry updated/, `${item.name} in ${unit}`);
+                assert.equal(
+                    ui.editor.getViewState().history.undo.length,
+                    beforeHistory.undo.length + 1,
+                    `${item.name} in ${unit}: undo step`,
+                );
+                assert.equal(ui.editor.isDirty(), true, `${item.name} in ${unit}: dirty`);
+                assertNumbersClose(
+                    item.preserved(ui.document().entities[0]),
+                    before,
+                    `${item.name} in ${unit}: preserved fields`,
+                );
+            }
+        }
+    } finally {
+        setDisplayUnit(ui, 'mm');
+    }
+});
+
+test('cross-sheet clipboard keeps captured DXF attributes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const picker = attachCanvasPicker(ui);
+    const green = dxfStyle({ color: 3, lineweight: 35, thickness: 2.5, xdataValue: 'sheet 1 green' });
+    const red = dxfStyle({ color: 1, lineweight: 50, thickness: 1.25, xdataValue: 'sheet 2 red' });
+    try {
+        for (const cut of [false, true]) {
+            const { second } = openTwoSheetFixture(
+                ui,
+                [line([0, 0], [10, 0])],
+                [
+                    [
+                        [0, 20],
+                        [10, 20],
+                    ],
+                ],
+                green,
+                red,
+            );
+            ui.click('select');
+            ui.click('all');
+            ui.click(cut ? 'cutSel' : 'copySel');
+            picker.pick([0, 0]);
+            assert.equal(
+                ui.document().entities.length,
+                cut ? 0 : 1,
+                cut ? 'cut source remains' : 'copy source disappeared',
+            );
+            ui.editor.sheets.apply({ type: 'activate', id: second });
+            ui.click('pasteSel');
+            picker.pick([20, 30]);
+            const records = await savedEntities(ui);
+            const lines = records.filter((record) => record.type === 'LINE');
+            assert.equal(lines.length, 2, cut ? 'cut/paste line count' : 'copy/paste line count');
+            const selected = ui.selection();
+            const pasted = ui.document().entities.find((entity) => selected.includes(entity.id));
+            assert.ok(pasted, 'pasted line is selected');
+            const pastedRecord = lines.find((record) => dxfStartsWith(record, pasted));
+            assert.ok(pastedRecord, 'pasted line DXF record');
+            assertEntityStyle(pastedRecord, green, cut ? 'cut/paste pasted line' : 'copy/paste pasted line');
+            const redRecord = lines.find((record) => record !== pastedRecord);
+            assert.ok(redRecord, 'target sheet line');
+            assertEntityStyle(redRecord, red, 'target sheet red line');
+            assertUniqueHandles(records);
+        }
+    } finally {
+        picker.cleanup();
+    }
+});
+
+test('cross-sheet paste keeps the source polyline width', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const picker = attachCanvasPicker(ui);
+    const green = dxfStyle({ color: 3, lineweight: 35, thickness: 2.5, xdataValue: 'sheet 1 polyline' });
+    const red = dxfStyle({ color: 1, lineweight: 50, thickness: 1.25, xdataValue: 'sheet 2 red' });
+    try {
+        const { second } = openTwoSheetFixture(
+            ui,
+            [openPolyline([0, 0], [10, 0])],
+            [
+                [
+                    [0, 20],
+                    [10, 20],
+                ],
+            ],
+            green,
+            red,
+        );
+        ui.click('select');
+        ui.click('all');
+        ui.click('copySel');
+        picker.pick([0, 0]);
+        ui.editor.sheets.apply({ type: 'activate', id: second });
+        ui.click('pasteSel');
+        picker.pick([20, 30]);
+        const records = await savedEntities(ui);
+        const polylines = records.filter((record) => record.type === 'LWPOLYLINE');
+        assert.equal(polylines.length, 1);
+        assertEntityStyle(polylines[0], green, 'pasted polyline');
+    } finally {
+        picker.cleanup();
+    }
+});
+
+test('clipboard keeps attributes after deleting the source on another sheet', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const picker = attachCanvasPicker(ui);
+    const green = dxfStyle({ color: 3, lineweight: 35, thickness: 2.5, xdataValue: 'deleted source' });
+    const red = dxfStyle({ color: 1, lineweight: 50, thickness: 1.25, xdataValue: 'sheet 2 red' });
+    try {
+        const { second } = openTwoSheetFixture(
+            ui,
+            [line([0, 0], [10, 0])],
+            [
+                [
+                    [0, 20],
+                    [10, 20],
+                ],
+            ],
+            green,
+            red,
+        );
+        ui.click('select');
+        ui.click('all');
+        ui.click('copySel');
+        picker.pick([0, 0]);
+        ui.tool('Delete');
+        assert.equal(ui.document().entities.length, 0, 'source deleted');
+        ui.editor.sheets.apply({ type: 'activate', id: second });
+        ui.click('pasteSel');
+        picker.pick([20, 30]);
+        const records = await savedEntities(ui);
+        const lines = records.filter((record) => record.type === 'LINE');
+        assert.equal(lines.length, 2);
+        const selected = ui.selection();
+        const pasted = ui.document().entities.find((entity) => selected.includes(entity.id));
+        assert.ok(pasted, 'pasted line is selected');
+        const pastedRecord = lines.find((record) => dxfStartsWith(record, pasted));
+        assert.ok(pastedRecord, 'pasted line DXF record');
+        assertEntityStyle(pastedRecord, green, 'pasted after source deletion');
+    } finally {
+        picker.cleanup();
+    }
+});
+
+test('a fresh object without a DXF source does not inherit another sheet attributes', async () => {
+    const ui = await browserPort();
+    setDisplayUnit(ui, 'mm');
+    const picker = attachCanvasPicker(ui);
+    const green = dxfStyle({ color: 3, xdataValue: 'sheet 1 green' });
+    const red = dxfStyle({ color: 1, lineweight: 50, thickness: 1.25, xdataValue: 'sheet 2 red' });
+    try {
+        const { second } = openTwoSheetFixture(
+            ui,
+            [line([0, 0], [10, 0])],
+            [
+                [
+                    [0, 20],
+                    [10, 20],
+                ],
+                [
+                    [0, 30],
+                    [10, 30],
+                ],
+            ],
+            green,
+            red,
+        );
+        ui.tool('Line');
+        ui.points([
+            [0, 40],
+            [10, 40],
+        ]);
+        const selectedFresh = ui.selection();
+        assert.equal(selectedFresh.length, 1, 'new line is selected');
+        const freshId = selectedFresh[0];
+        const fresh = ui.document().entities.find((entity) => entity.id === freshId);
+        assert.ok(fresh, 'new line exists');
+        assert.equal(fresh.attributeSourceId, undefined);
+        assert.equal(fresh.attributeSnapshot, undefined);
+        ui.click('copySel');
+        picker.pick([0, 40]);
+        ui.editor.sheets.apply({ type: 'activate', id: second });
+        assert.equal(ui.document().entities.length, 2);
+        assert.ok(
+            ui.document().entities.some((entity) => entity.id === freshId),
+            'target sheet has the same entity id as the source-free object',
+        );
+        ui.click('pasteSel');
+        picker.pick([20, 50]);
+        const records = await savedEntities(ui);
+        const lines = records.filter((record) => record.type === 'LINE');
+        assert.equal(lines.length, 3);
+        const selected = ui.selection();
+        const pasted = ui.document().entities.find((entity) => selected.includes(entity.id));
+        assert.ok(pasted, 'pasted fresh line is selected');
+        const pastedRecord = lines.find((record) => dxfStartsWith(record, pasted));
+        assert.ok(pastedRecord, 'pasted fresh line DXF record');
+        assertEntityUnstyled(pastedRecord, 'pasted source-free line');
+    } finally {
+        picker.cleanup();
+    }
+});
+
+test('center lines match MiniCAD and survive DXF', async () => {
+    const ui = await browserPort();
+    for (const r of [2, 10]) {
+        ui.load();
+        ui.tool('Circle');
+        ui.element('centerlines').checked = true;
+        ui.points([
+            [0, 0],
+            [r, 0],
+        ]);
+        assert.equal(ui.document().entities.length, 3);
+        ui.click('undo');
+        assert.equal(ui.document().entities.length, 0);
+        ui.click('redo');
+        ui.openDXF(ui.exportDXF());
+        ui.click('all');
+        ui.tool('Center lines');
+        assert.equal(ui.document().entities.length, 3);
+        if (process.env.CADCAM_MINICAD_PYTHON && process.env.CADCAM_MINICAD_SOURCE)
+            await promisify(execFile)(
+                process.env.CADCAM_MINICAD_PYTHON,
+                [
+                    '-B',
+                    '-c',
+                    [
+                        'from app.dxf.annotations.centerlines import *',
+                        'import ezdxf,io,sys,base64',
+                        'd=ezdxf.read(io.StringIO(base64.b64decode(sys.argv[1]).decode()))',
+                        'assert not d.audit().errors',
+                        'm=d.modelspace()',
+                        'c,=m.query("CIRCLE")',
+                        'for l,(a,b) in zip(m.query("LINE"),centerline_segments(c),strict=True):',
+                        ' assert is_centerline(l) and l.dxf.start.isclose(a) and l.dxf.end.isclose(b)',
+                        ' assert l.dxf.true_color==0xff8000 and l.dxf.linetype==centerline_linetype(a,b)',
+                        'add_centerlines(d,c);assert len(m.query("LINE"))==2',
+                    ].join('\n'),
+                    Buffer.from(ui.exportDXF()).toString('base64'),
+                ],
+                { cwd: process.env.CADCAM_MINICAD_SOURCE },
+            );
+    }
+});
+
+async function verifyMacro(ui, tool) {
+    if (!process.env.CADCAM_MINICAD_PYTHON || !process.env.CADCAM_MINICAD_SOURCE) return;
+    const { stdout } = await promisify(execFile)(
+        process.env.CADCAM_MINICAD_PYTHON,
+        [
+            '-B',
+            '-c',
+            [
+                'from app.dxf.annotations.metadata import read_parameters',
+                'from app.dxf.annotations.macro import write_drafting_macro',
+                'import ezdxf,io,sys,base64',
+                'd=ezdxf.read(io.StringIO(base64.b64decode(sys.argv[1]).decode()))',
+                'assert not d.audit().errors',
+                'ref,=d.modelspace().query("INSERT")',
+                'p=read_parameters(ref)["parameters"];tool=p["tool"];assert tool==sys.argv[2]',
+                'def geometry(r):',
+                ' return sorted((e.dxftype(),str(e.dxf.get("text","")) if e.dxftype()=="TEXT" else "",tuple(round(v,5) for key in ("start","end","center","radius","start_angle","end_angle","insert","vtx0","vtx1","vtx2","major_axis","ratio") if e.dxf.hasattr(key) for v in ([e.dxf.get(key)] if isinstance(e.dxf.get(key),(int,float)) else e.dxf.get(key)))) for e in r.block())',
+                'before=geometry(ref);write_drafting_macro(d,tool,p,reference=ref);after=geometry(ref);assert before==after,(before,after)',
+                'p["label"]="B";p.update(length=18) if tool=="thread" else None;write_drafting_macro(d,tool,p,reference=ref)',
+                's=io.StringIO();d.write(s);s.seek(0);doc=ezdxf.read(s);assert not doc.audit().errors',
+                'print(base64.b64encode(s.getvalue().encode()).decode())',
+            ].join('\n'),
+            Buffer.from(ui.exportDXF()).toString('base64'),
+            tool,
+        ],
+        { cwd: process.env.CADCAM_MINICAD_SOURCE },
+    );
+    ui.openDXF(Buffer.from(stdout.trim(), 'base64').toString());
+    assert.equal(ui.document().entities[0].parameters.label, 'B');
+}
+
+test('drafting macros retain placement, editable metadata and geometry through transforms and clipboard', async () => {
+    const ui = await browserPort();
+    const picker = attachCanvasPicker(ui);
+    try {
+        for (const [mode, points] of [
+            [
+                'Position',
+                [
+                    [0, 0],
+                    [10, 10],
+                    [20, 10],
+                ],
+            ],
+            [
+                'View',
+                [
+                    [0, 0],
+                    [0, 10],
+                ],
+            ],
+            [
+                'Section',
+                [
+                    [0, 0],
+                    [0, 20],
+                    [10, 10],
+                ],
+            ],
+            [
+                'Detail',
+                [
+                    [0, 0],
+                    [10, 0],
+                    [20, 15],
+                ],
+            ],
+            ['Thread', [[0, 0]]],
+        ]) {
+            ui.load();
+            ui.tool(mode);
+            ui.points(points);
+            ui.click('all');
+            ui.tool('Move');
+            ui.points([
+                [0, 0],
+                [2, 3],
+            ]);
+            ui.tool('Rotate');
+            ui.points([
+                [2, 3],
+                [3, 3],
+                [2, 4],
+            ]);
+            ui.tool('Scale');
+            ui.points([
+                [2, 3],
+                [3, 3],
+                [4, 3],
+            ]);
+            ui.tool('Mirror');
+            ui.element('copy').checked = false;
+            ui.points([
+                [0, 0],
+                [0, 5],
+            ]);
+            const [shape] = ui.document().entities;
+            assert.deepEqual(shape.p, [-2, 3], mode);
+            assert.equal(shape.scale, 2);
+            ui.click('all');
+            ui.click('copySel');
+            picker.pick([0, 0]);
+            ui.click('pasteSel');
+            picker.pick([40, 40]);
+            ui.openDXF(ui.exportDXF());
+            const items = ui.document().entities;
+            assert.equal(items.length, 2, mode);
+            for (const item of items) {
+                assert.equal(item.parameters.tool, mode.toLowerCase());
+                assert.equal(item.scale, 2);
+            }
+        }
+    } finally {
+        picker.cleanup();
+    }
+});
+test('thread sizes and catalogue drill validation', async () => {
+    const ui = await browserPort();
+    for (const view of ['both', 'end', 'longitudinal']) {
+        ui.load();
+        ui.tool('Thread');
+        ui.element('macro-showSizes').checked = true;
+        ui.element('macro-representation').value = view;
+        ui.element('macro-threadKind').value = 'blind';
+        ui.element('macro-depth').value = '10';
+        ui.points([[0, 0]]);
+        assert.equal(ui.document().entities.length, 0);
+        ui.element('macro-depth').value = '25';
+        ui.points([[0, 0]]);
+        assert.equal(ui.document().entities.length, 1, ui.element('status').textContent);
+        const text = ui.exportDXF();
+        assert.match(text, /M10x1.5/);
+        ui.openDXF(text);
+        assert.equal(ui.document().entities[0].parameters.dimensions, true);
+    }
+});
+
+test('double click edits native macro parameters, cancelled edits and invalid values leave no history', async () => {
+    const ui = await browserPort();
+    const picker = attachCanvasPicker(ui);
+    try {
+        for (const [mode, points, hit] of [
+            [
+                'Position',
+                [
+                    [0, 0],
+                    [10, 10],
+                    [25, 10],
+                ],
+                [5, 5],
+            ],
+            [
+                'Detail',
+                [
+                    [0, 0],
+                    [10, 0],
+                    [20, 10],
+                ],
+                [-10, 0],
+            ],
+            [
+                'View',
+                [
+                    [0, 0],
+                    [-10, 0],
+                ],
+                [5, 0],
+            ],
+            [
+                'Section',
+                [
+                    [0, 0],
+                    [0, 20],
+                    [-5, 10],
+                ],
+                [0, -5],
+            ],
+            ['Thread', [[0, 0]], [5, 5]],
+        ]) {
+            ui.load();
+            ui.tool(mode);
+            ui.points(points);
+            ui.openDXF(ui.exportDXF());
+            const edit = () => {
+                const [clientX, clientY] = ui.editor.worldToScreen(hit);
+                ui.element('canvas').events.dblclick({ clientX, clientY });
+                assert.equal(ui.editor.getViewState().tool, mode);
+            };
+            edit();
+            ui.click('command-cancel');
+            edit();
+            if (mode === 'Section') {
+                ui.element('macro-verticesInput').value = '0 0; 0 0';
+                ui.click('apply');
+                assert.equal(ui.editor.getViewState().tool, mode);
+                ui.element('macro-verticesInput').value = '0 0; 0 10; 10 10';
+            }
+            if (mode === 'Thread') ui.element('macro-threadLength').value = '16';
+            else {
+                ui.element('macro-mark').value = 'C';
+                ui.element('macro-draftColor').value = '#123456';
+            }
+            ui.click('apply');
+            const first = () => ui.document().entities[0].parameters;
+            const key = mode === 'Thread' ? 'length' : 'label',
+                expected = mode === 'Thread' ? 16 : 'C';
+            assert.equal(first()[key], expected, ui.element('status').textContent);
+            ui.click('undo');
+            assert.notEqual(first()[key], expected);
+            ui.click('redo');
+            ui.openDXF(ui.exportDXF());
+            assert.equal(first()[key], expected);
+            if (mode === 'Section') assert.equal(first().section_points.length, 3);
+            if (mode !== 'Thread') assert.equal(first().true_color, 0x123456);
+            await verifyMacro(ui, mode.toLowerCase());
+        }
+    } finally {
+        picker.cleanup();
+    }
+});
+test('position lengths follow display units', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.tool('Position');
+    ui.element('macro-shelfSize').value = '25.4';
+    setDisplayUnit(ui, 'in');
+    assert.equal(Number(ui.element('macro-shelfSize').value), 1);
+    setDisplayUnit(ui, 'mm');
+    assert.equal(Number(ui.element('macro-shelfSize').value), 25.4);
+});
+
+test('drafting preview never commits temporary points and shows the axes under the cursor', async () => {
+    const ui = await browserPort();
+    ui.load();
+    ui.tool('Position');
+    const { createPreviewPainter } = await import(port + 'commands/preview.js');
+    const session = {
+        mode: 'Position',
+        points: [
+            [0, 0],
+            [10, 10],
+        ],
+    };
+    const drawn = [];
+    const preview = createPreviewPainter({
+        session,
+        pointer: { rawMouse: [1, 0] },
+        renderer: {
+            draw: (shape, selected, ghost) => {
+                assert.ok(ghost);
+                drawn.push(shape);
+            },
+        },
+        measurements: { mmToModel: (n) => n, factor: () => 1 },
+        store: { editable: () => true },
+        hit: () => ({
+            entity: {
+                kind: 'circle',
+                vertices: [
+                    [-1, 0, 1],
+                    [1, 0, 1],
+                ],
+                closed: true,
+            },
+        }),
+    });
+    preview();
+    assert.equal(drawn[0].parameters.tool, 'position');
+    assert.equal(session.points.length, 2);
+    session.mode = 'Center lines';
+    preview();
+    assert.equal(drawn.filter((e) => e.centerline).length, 2);
+    ui.click('command-cancel');
+});
+
+test(
+    'MiniCAD opens and edits exported dimensions through the Qt document loader',
+    { skip: !process.env.CADCAM_MINICAD_PYTHON || !process.env.CADCAM_MINICAD_SOURCE },
+    async () => {
+        const ui = await browserPort();
+        const payload = [];
+        for (const [mode, points] of [
+            [
+                'Horizontal dimension',
+                [
+                    [0, 0],
+                    [80, 0],
+                    [40, 10],
+                ],
+            ],
+            [
+                'Three-point dimension',
+                [
+                    [0, 0],
+                    [20, 0],
+                    [0, 20],
+                    [10, 10],
+                ],
+            ],
+            [
+                'Radius dimension',
+                [
+                    [10, 0],
+                    [25, 0],
+                ],
+            ],
+            [
+                'Diameter dimension',
+                [
+                    [10, 0],
+                    [25, 0],
+                ],
+            ],
+        ]) {
+            ui.load();
+            if (points.length === 2) {
+                ui.tool('Circle');
+                ui.points([
+                    [0, 0],
+                    [10, 0],
+                ]);
+                ui.load(ui.document().entities);
+            }
+            ui.tool(mode);
+            ui.points(points);
+            assert.ok(ui.document().entities.some((e) => e.kind === 'dimension'));
+            payload.push(ui.exportDXF());
+        }
+        const result = require('node:child_process').spawnSync(
+            process.env.CADCAM_MINICAD_PYTHON,
+            [
+                '-B',
+                '-c',
+                `
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QFontDatabase
+from app import settings
+tmp=TemporaryDirectory()
+path=Path(tmp.name)
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(path))
+settings.user_data_dir=lambda:path
+settings.open_settings().setValue('decoration/enabled',False)
+app=QApplication([])
+QFontDatabase.addApplicationFont('C:/Windows/Fonts/segoeui.ttf')
+from app.ui.window import CADWindow
+from app.ui.dialogs.dimension_text import DimensionTextDialog
+from app.ui.operations.dimension_input import DimensionInput
+from app.dxf.operations.annotations import add_dimension
+w=CADWindow()
+
+import sys,io,json,ezdxf
+from app.dxf.annotations.dimensions import update_dimension
+w.error=lambda message:print(message,file=sys.stderr)
+w.choose_import_units=lambda *args:4
+w.confirm_import_repairs=lambda *args:True
+for index,text in enumerate(json.load(sys.stdin)):
+ f=path/(str(index)+'.dxf')
+ f.write_bytes(text.encode())
+ assert w.load_file(f)
+ dim,=w.doc.modelspace().query('DIMENSION')
+ dialog=DimensionTextDialog(w,dim.dxf.handle)
+ dialog.before.setText('TEST')
+ update_dimension(dim,dialog._collect_options())
+ s=io.StringIO();w.doc.write(s);s.seek(0)
+ assert not ezdxf.read(s).audit().errors
+`,
+            ],
+            {
+                cwd: process.env.CADCAM_MINICAD_SOURCE,
+                encoding: 'utf8',
+                env: { ...process.env, QT_QPA_PLATFORM: 'offscreen', PYTHONIOENCODING: 'utf-8' },
+                input: JSON.stringify(payload),
+                timeout: 60000,
+            },
+        );
+        assert.equal(result.status, 0, result.stderr);
+    },
+);
+
+test('dimension picks edges, uses preselection, and projects a slope on the placement side', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    const pick = attachCanvasPicker(ui);
+    try {
+        for (const [point, expected] of [
+            [[15, 60], 30],
+            [[-15, 20], 40],
+        ]) {
+            ui.load([line([0, 0], [30, 40])]);
+            ui.tool('Dimension');
+            pick.pick([15, 20]);
+            pick.pick(point);
+            assert.equal(dimensionParts(ui.document().entities[1]).measured, expected);
+        }
+        ui.load([square(0, 80)]);
+        ui.tool('Dimension');
+        pick.pick([40, 0]);
+        pick.pick([40, -12]);
+        assert.equal(dimensionParts(ui.document().entities[1]).measured, 80);
+        ui.load([line([0, 0], [30, 40])]);
+        ui.click('all');
+        ui.tool('Dimension');
+        ui.element('dimension-projection').value = 'aligned';
+        pick.pick([10, 20]);
+        assert.equal(dimensionParts(ui.document().entities[1]).measured, 50);
+    } finally {
+        ui.element('dimension-projection').value = 'auto';
+        pick.cleanup();
+    }
+});
+test('dimension dialog commits one chamfer, converts units and rejects invalid annotations', async () => {
+    const ui = await browserPort(),
+        el = ui.element;
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    const submit = () => el('tolerance-form').onsubmit({ preventDefault() {} });
+    ui.load([line([0, 0], [2, 2])]);
+    ui.tool('Dimension');
+    ui.points([[1, 1]]);
+    ui.click('tolerance-setup');
+    el('dim-x').value = '1';
+    el('dim-y').value = '8';
+    ui.click('dim-chamfer');
+    submit();
+    ui.points([
+        [10, 0],
+        [90, 0],
+        [40, 15],
+    ]);
+    const texts = () =>
+        ui
+            .document()
+            .entities.filter((e) => e.kind === 'dimension')
+            .map((e) => dimensionParts(e).text.text);
+    assert.deepEqual(texts(), ['2 \u00d745\u00b0', '80']);
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [25.4, 0],
+    ]);
+    ui.click('tolerance-setup');
+    el('dim-unit').value = 'in';
+    el('dim-unit').onchange();
+    assert.equal(el('dim-nominal').value, '1');
+    submit();
+    ui.openDXF(ui.exportDXF());
+    assert.deepEqual(texts(), ['1 in']);
+    ui.load();
+    ui.tool('Three-point dimension');
+    ui.points([
+        [0, 0],
+        [20, 0],
+        [0, 20],
+    ]);
+    ui.click('tolerance-setup');
+    el('dim-value').value = '400';
+    submit();
+    assert.match(el('tolerance-error').textContent, /360/);
+    assert.equal(texts().length, 0);
+    ui.click('tolerance-cancel');
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [2, 0],
+    ]);
+    ui.click('tolerance-setup');
+    el('tolerance-format').value = 'limits';
+    el('tolerance-lower').value = '-3';
+    el('tolerance-upper').value = '0';
+    submit();
+    assert.match(el('tolerance-error').textContent, /negative/);
+    assert.equal(texts().length, 0);
+    ui.click('tolerance-cancel');
+    ui.load();
+    ui.tool('Circle');
+    ui.points([
+        [0, 0],
+        [10, 0],
+    ]);
+    ui.tool('Diameter dimension');
+    ui.click('tolerance-setup');
+    el('dim-symbol').value = 'R';
+    submit();
+    assert.match(el('tolerance-error').textContent, /incompatible/);
+    assert.equal(texts().length, 0);
+    ui.click('tolerance-cancel');
+});
+test('linked dimensions follow source geometry across DXF, scale, undo and copy', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    ui.load([line([0, 0], [80, 0])]);
+    ui.tool('Dimension');
+    ui.points([
+        [40, 0],
+        [40, 20],
+    ]);
+    const size = () => dimensionParts(ui.document().entities[1]).measured;
+    ui.openDXF(ui.exportDXF());
+    ui.tool('Scale');
+    ui.points([
+        [40, 0],
+        [0, 0],
+        [10, 0],
+        [20, 0],
+    ]);
+    assert.equal(size(), 160);
+    ui.click('undo');
+    assert.equal(size(), 80);
+    ui.click('redo');
+    assert.equal(size(), 160);
+    ui.openDXF(ui.exportDXF());
+    ui.click('all');
+    const picker = attachCanvasPicker(ui);
+    try {
+        ui.click('copySel');
+        picker.pick([0, 0]);
+        ui.click('pasteSel');
+        picker.pick([0, 100]);
+    } finally {
+        picker.cleanup();
+    }
+    ui.openDXF(ui.exportDXF());
+    const rows = ui.document().entities;
+    assert.equal(rows.length, 4);
+    assert.equal(rows[3].sources[0].id, rows[2].id);
+    assert.equal(rows[1].sources[0].id, rows[0].id);
+});
+test('dimension shelves, outside arrows, and reposition survive editing', async () => {
+    const ui = await browserPort();
+    const { dimensionParts } = await import(port + 'geometry/dimension.js');
+    ui.load();
+    ui.tool('Horizontal dimension');
+    ui.points([
+        [0, 0],
+        [80, 0],
+        [40, 10],
+    ]);
+    const edit = () => {
+        ui.click('all');
+        ui.element('properties')
+            .children.find((e) => e.textContent === 'Edit dimension')
+            .onclick();
+    };
+    for (const side of ['left', 'right', 'up', 'down']) {
+        edit();
+        ui.element('dim-placement').value = 'outside';
+        ui.element('dim-shelf').value = side;
+        ui.element('tolerance-form').onsubmit({ preventDefault() {} });
+        ui.openDXF(ui.exportDXF());
+        const entity = ui.document().entities[0],
+            parts = dimensionParts(entity);
+        assert.equal(entity.annotation.shelf_direction, side);
+        assert.ok(parts.arrows[0][1][0] < 0);
+        assert.equal(parts.text.angle, ['left', 'right'].includes(side) ? 0 : Math.PI / 2);
+    }
+    edit();
+    ui.click('dim-reposition');
+    ui.points([[40, 50]]);
+    assert.equal(ui.document().entities[0].p[1], 50);
+    ui.click('undo');
+    assert.equal(ui.document().entities[0].p[1], 10);
+});

@@ -1,12 +1,12 @@
 // @ts-check
-/** Keep Latin shortcuts layout-aware and recognize Undo/Redo on non-Latin layouts.
+/** Keep Latin shortcuts layout-aware and recognize Ctrl/Cmd combinations on non-Latin layouts.
  * @param {KeyboardEvent} event
  */
 export function shortcutKey(event) {
     const key = event.key.toLowerCase();
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || /^[a-z]$/.test(key)) return key;
-    if (event.code === 'KeyZ') return 'z';
-    if (event.code === 'KeyY') return 'y';
+    const code = /^Key([A-Z])$/.exec(event.code ?? '');
+    if (code) return code[1].toLowerCase();
     return key;
 }
 
@@ -48,6 +48,43 @@ export function shortcutKey(event) {
  * @property {HTMLDialogElement} sheet-dialog
  * @property {HTMLInputElement} coordinate
  * @property {HTMLInputElement} coordinate-y
+ * @property {HTMLInputElement} macro-mark
+ * @property {HTMLInputElement} macro-markHeight
+ * @property {HTMLSelectElement} macro-headStyle
+ * @property {HTMLInputElement} macro-tipLength
+ * @property {HTMLInputElement} macro-tipWidth
+ * @property {HTMLInputElement} macro-tipScale
+ * @property {HTMLInputElement} macro-shelfSize
+ * @property {HTMLSelectElement} macro-shelfSide
+ * @property {HTMLSelectElement} macro-outline
+ * @property {HTMLInputElement} macro-rx
+ * @property {HTMLInputElement} macro-ry
+ * @property {HTMLInputElement} macro-broken
+ * @property {HTMLInputElement} macro-connectors
+ * @property {HTMLInputElement} macro-caption
+ * @property {HTMLInputElement} macro-reverseView
+ * @property {HTMLInputElement} macro-endStroke
+ * @property {HTMLInputElement} macro-tipOffset
+ * @property {HTMLInputElement} macro-captionX
+ * @property {HTMLInputElement} macro-captionY
+ * @property {HTMLSelectElement} macro-threadKind
+ * @property {HTMLSelectElement} macro-diameter
+ * @property {HTMLSelectElement} macro-pitch
+ * @property {HTMLSelectElement} macro-representation
+ * @property {HTMLInputElement} macro-threadLength
+ * @property {HTMLInputElement} macro-drill
+ * @property {HTMLInputElement} macro-depth
+ * @property {HTMLInputElement} macro-chamfer
+ * @property {HTMLInputElement} macro-showSizes
+ * @property {HTMLInputElement} macro-verticesInput
+ * @property {HTMLInputElement} macro-anchorX
+ * @property {HTMLInputElement} macro-anchorY
+ * @property {HTMLInputElement} macro-elbowX
+ * @property {HTMLInputElement} macro-elbowY
+ * @property {HTMLInputElement} macro-draftAngle
+ * @property {HTMLInputElement} macro-draftWeight
+ * @property {HTMLInputElement} macro-draftColor
+ * @property {HTMLInputElement} centerlines
  * @property {HTMLInputElement} infinite
  * @property {HTMLInputElement} parallel-offset
  * @property {HTMLInputElement} parallel-both
@@ -87,6 +124,13 @@ export function shortcutKey(event) {
  * @property {HTMLSelectElement} text-font
  * @property {HTMLInputElement} dim-show
  * @property {HTMLInputElement} dim-grade
+ * @property {HTMLSelectElement} dimension-projection
+ * @property {HTMLSelectElement} dim-placement
+ * @property {HTMLSelectElement} dim-shelf
+ * @property {HTMLInputElement} dim-x
+ * @property {HTMLInputElement} dim-y
+ * @property {HTMLInputElement} dim-extensions
+ * @property {HTMLInputElement} dim-lines
  * @property {HTMLInputElement} dim-nominal
  * @property {HTMLInputElement} dim-auto
  * @property {HTMLInputElement} dim-decimals
@@ -126,6 +170,36 @@ export function shortcutKey(event) {
  * @property {HTMLInputElement} value
  * @property {HTMLInputElement} value2
  * @property {HTMLButtonElement} zoom-fit
+ * @property {HTMLDialogElement} symbol-dialog
+ * @property {HTMLFormElement} symbol-form
+ * @property {HTMLElement} symbol-title
+ * @property {HTMLButtonElement} symbol-close
+ * @property {HTMLElement} symbol-unit
+ * @property {HTMLInputElement} symbol-height
+ * @property {HTMLInputElement} symbol-scale
+ * @property {HTMLInputElement} symbol-rotation
+ * @property {HTMLDivElement} symbol-surface-fields
+ * @property {HTMLDivElement} symbol-datum-fields
+ * @property {HTMLDivElement} symbol-gdt-fields
+ * @property {HTMLSelectElement} surface-type
+ * @property {HTMLInputElement} surface-parameter
+ * @property {HTMLInputElement} surface-value
+ * @property {HTMLInputElement} surface-extra
+ * @property {HTMLInputElement} surface-parenthesized
+ * @property {HTMLInputElement} symbol-datum
+ * @property {HTMLSelectElement} gdt-type
+ * @property {HTMLInputElement} gdt-tolerance
+ * @property {HTMLInputElement} gdt-datum-1
+ * @property {HTMLInputElement} gdt-datum-2
+ * @property {HTMLInputElement} gdt-datum-3
+ * @property {HTMLSelectElement} gdt-datum-modifier-1
+ * @property {HTMLSelectElement} gdt-datum-modifier-2
+ * @property {HTMLSelectElement} gdt-datum-modifier-3
+ * @property {HTMLSelectElement} gdt-modifier
+ * @property {HTMLSelectElement} gdt-prefix
+ * @property {HTMLElement} symbol-error
+ * @property {HTMLButtonElement} symbol-cancel
+ * @property {HTMLButtonElement} symbol-insert
  */
 
 /**

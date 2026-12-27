@@ -1,4 +1,5 @@
 // @ts-check
+import { axisType } from '../geometry/centerlines.js';
 import { required } from '../document/required.js';
 
 /** @typedef {import('../../types.js').Point2} Point2 */
@@ -16,6 +17,7 @@ import { required } from '../document/required.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { gostText } from '../geometry/gost.js';
+import { primitivePath, symbolDrawing } from '../geometry/symbols.js';
 import { wrapText } from '../geometry/text.js';
 import { clone, clamp, rotate, to3d, vectorAngle } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
@@ -254,6 +256,23 @@ export function createEntityGeometry({ measureLine }) {
             const { lines, head, text } = leaderDrawing(entity);
             return [...lines, head, textBox(text)];
         }
+        if (entity.kind === 'symbol') {
+            return symbolDrawing(entity).flatMap((primitive) => {
+                if (primitive.type === 'text')
+                    return [
+                        textBox({
+                            p: primitive.p,
+                            text: primitive.text,
+                            height: primitive.height,
+                            align: primitive.align,
+                            angle: primitive.angle,
+                            attachment: primitive.attachment,
+                        }),
+                    ];
+                const path = primitivePath(primitive);
+                return path ? [path] : [];
+            });
+        }
         return [];
     }
 
@@ -437,6 +456,31 @@ export function createEntityGeometry({ measureLine }) {
      */
     function transform(entity, map, scale = 1, mirrored = false, theta = 0) {
         const result = clone(entity);
+        if (entity.kind === 'symbol') {
+            if (mirrored) {
+                if (result.kind !== 'symbol' || result.family !== 'macro')
+                    throw Error(L('Symbol annotations cannot be mirrored'));
+                const p = result.parameters;
+                if (p.tool === 'section') {
+                    p.section_points = (
+                        p.section_points ?? [
+                            [0, 0],
+                            [0, p.length],
+                        ]
+                    ).map(([x, y]) => [x, -y]);
+                    p.reverse = !p.reverse;
+                    const [x, y] = p.caption_point ?? [6 * result.height, p.length / 2];
+                    p.caption_point = [x, -y];
+                }
+                for (const point of [p.anchor, p.elbow, p.shelf_end]) if (point) point[1] *= -1;
+                if (map(add(entity.p, [1, 0]))[0] < map(entity.p)[0])
+                    p.shelf_side = -(p.shelf_side ?? ((p.shelf_end?.[0] ?? 25) < (p.elbow?.[0] ?? 10) ? -1 : 1));
+            }
+            const reference = entity.p;
+            const direction = sub(map(add(reference, rotate([1, 0], entity.angle || 0))), map(reference));
+            result.angle = vectorAngle(direction);
+            result.scale = entity.scale * scale;
+        }
         result.vertices?.forEach((vertex, index, vertices) => {
             vertices[index] = [...map(vertex.slice(0, 2)), vertex[2] * (mirrored ? -1 : 1)];
         });
@@ -465,7 +509,9 @@ export function createEntityGeometry({ measureLine }) {
             result.loops.forEach((loop, index, loops) => {
                 loops[index] = transform(loop, map, scale, mirrored, theta);
             });
-        if (result.height) result.height *= scale;
+        if (result.kind === 'line' && result.centerline)
+            result.centerline = axisType(G.dist(result.vertices[0], result.vertices[1]));
+        if (result.height && result.kind !== 'symbol') result.height *= scale;
         if (result.spacing) result.spacing *= scale;
         if (result.arrowLength) result.arrowLength *= scale;
         if (result.arrowSize) result.arrowSize *= scale;
@@ -479,6 +525,7 @@ export function createEntityGeometry({ measureLine }) {
             result.angle = vectorAngle(sub(map(add([0, 0], direction)), map([0, 0])));
         }
         if (result.kind === 'dimension') {
+            if (result.annotation?.shelf_elbow) result.annotation.shelf_elbow = map(result.annotation.shelf_elbow);
             if (result.dim === 'angular') {
                 result.center = map(result.center);
                 if (mirrored) [result.a, result.b] = [result.b, result.a];

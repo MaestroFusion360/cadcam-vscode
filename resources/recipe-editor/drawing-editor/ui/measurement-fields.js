@@ -32,6 +32,23 @@ const LENGTH_FIELD_IDS = /** @type {const} */ ([
     'dimension-extension-offset',
     'dimension-extension-overshoot',
     'dimension-text-gap',
+    'macro-elbowX',
+    'macro-elbowY',
+    'macro-anchorX',
+    'macro-anchorY',
+    'macro-markHeight',
+    'macro-rx',
+    'macro-ry',
+    'macro-tipLength',
+    'macro-tipWidth',
+    'macro-shelfSize',
+    'macro-captionX',
+    'macro-captionY',
+    'macro-threadLength',
+    'macro-drill',
+    'macro-depth',
+    'macro-chamfer',
+    'symbol-height',
 ]);
 
 /** @typedef {(typeof LENGTH_FIELD_IDS)[number] | 'value'} LengthFieldId */

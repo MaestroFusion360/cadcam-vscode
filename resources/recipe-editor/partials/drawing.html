@@ -24,6 +24,43 @@ id="toolbox"
             <div class="field"><label id="coordinate-x-label" for="coordinate">X</label><input id="coordinate" autocomplete="off" data-i18n-title="X,Y or @dX,dY" /><span data-command-unit>mm</span></div>
             <div class="field"><label id="coordinate-y-label" for="coordinate-y">Y</label><input id="coordinate-y" type="number" step="any" /><span data-command-unit>mm</span></div>
         </div>
+        <label id="macro-mark-field" hidden><span data-i18n="Label">Label</span><input id="macro-mark" type="text" /></label>
+        <label id="macro-markHeight-field" hidden><span data-i18n="Height">Height</span><input id="macro-markHeight" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-headStyle-field" hidden><span data-i18n="Arrowhead">Arrowhead</span><select id="macro-headStyle"><option data-i18n="Filled" value="filled">Filled</option><option data-i18n="Open" value="open">Open</option><option data-i18n="Closed" value="closed">Closed</option><option data-i18n="Dot" value="dot">Dot</option><option data-i18n="None" value="none">None</option></select></label>
+        <label id="macro-tipLength-field" hidden><span data-i18n="Arrow length">Arrow length</span><input id="macro-tipLength" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-tipWidth-field" hidden><span data-i18n="Arrow width">Arrow width</span><input id="macro-tipWidth" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-tipScale-field" hidden><span data-i18n="Arrow scale">Arrow scale</span><input id="macro-tipScale" type="number" step="any"/></label>
+        <label id="macro-shelfSize-field" hidden><span data-i18n="Shelf length">Shelf length</span><input id="macro-shelfSize" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-shelfSide-field" hidden><span data-i18n="Shelf direction">Shelf direction</span><select id="macro-shelfSide"><option data-i18n="Auto" value="auto">Auto</option><option data-i18n="Left" value="left">Left</option><option data-i18n="Right" value="right">Right</option></select></label>
+        <label id="macro-outline-field" hidden><span data-i18n="Outline">Outline</span><select id="macro-outline"><option data-i18n="Circle" value="circle">Circle</option><option data-i18n="Oval" value="oval">Oval</option></select></label>
+        <label id="macro-rx-field" hidden><span data-i18n="Radius X">Radius X</span><input id="macro-rx" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-ry-field" hidden><span data-i18n="Radius Y">Radius Y</span><input id="macro-ry" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-broken-field" hidden><span data-i18n="Stepped section">Stepped section</span><input id="macro-broken" type="checkbox" /></label>
+        <label id="macro-connectors-field" hidden><span data-i18n="Connect strokes">Connect strokes</span><input id="macro-connectors" type="checkbox" /></label>
+        <label id="macro-caption-field" hidden><span data-i18n="Section title A-A">Section title A-A</span><input id="macro-caption" type="checkbox" /></label>
+        <label id="macro-reverseView-field" hidden><span data-i18n="Reverse viewing direction">Reverse viewing direction</span><input id="macro-reverseView" type="checkbox" /></label>
+        <label id="macro-endStroke-field" hidden><span data-i18n="End stroke length">End stroke length</span><input id="macro-endStroke" type="number" step="any"/><span>mm</span></label>
+        <label id="macro-tipOffset-field" hidden><span data-i18n="Arrow offset from stroke end">Arrow offset from stroke end</span><input id="macro-tipOffset" type="number" step="any"/><span>mm</span></label>
+        <label id="macro-captionX-field" hidden><span data-i18n="Caption X">Caption X</span><input id="macro-captionX" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-captionY-field" hidden><span data-i18n="Caption Y">Caption Y</span><input id="macro-captionY" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-threadKind-field" hidden><span data-i18n="Thread type">Thread type</span><select id="macro-threadKind"><option data-i18n="External thread" value="external">External thread</option><option data-i18n="Internal through hole" value="through">Internal through hole</option><option data-i18n="Internal blind hole" value="blind">Internal blind hole</option></select></label>
+        <label id="macro-diameter-field" hidden><span data-i18n="Nominal diameter">Nominal diameter</span><select id="macro-diameter"></select><span>mm</span></label>
+        <label id="macro-pitch-field" hidden><span data-i18n="Pitch">Pitch</span><select id="macro-pitch"></select><span>mm</span></label>
+        <label id="macro-representation-field" hidden><span data-i18n="Representation">Representation</span><select id="macro-representation"><option data-i18n="Longitudinal" value="longitudinal">Longitudinal</option><option data-i18n="End view" value="end">End view</option><option data-i18n="Both views" value="both">Both views</option></select></label>
+        <label id="macro-threadLength-field" hidden><span data-i18n="Length">Length</span><input id="macro-threadLength" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-drill-field" hidden><span data-i18n="Drill diameter">Drill diameter</span><input id="macro-drill" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-depth-field" hidden><span data-i18n="Hole depth">Hole depth</span><input id="macro-depth" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-chamfer-field" hidden><span data-i18n="Chamfer depth">Chamfer depth</span><input id="macro-chamfer" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-showSizes-field" hidden><span data-i18n="Show dimensions">Show dimensions</span><input id="macro-showSizes" type="checkbox" /></label>
+        <label id="macro-verticesInput-field" hidden><span data-i18n="Section vertices">Section vertices</span><input id="macro-verticesInput" placeholder="0 0; 0 40; 30 40" type="text" /></label>
+        <label id="macro-anchorX-field" hidden><span data-i18n="Anchor X">Anchor X</span><input id="macro-anchorX" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-anchorY-field" hidden><span data-i18n="Anchor Y">Anchor Y</span><input id="macro-anchorY" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-elbowX-field" hidden><span data-i18n="Elbow X">Elbow X</span><input id="macro-elbowX" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-elbowY-field" hidden><span data-i18n="Elbow Y">Elbow Y</span><input id="macro-elbowY" type="number" step="any"/><span data-command-unit>mm</span></label>
+        <label id="macro-draftAngle-field" hidden><span data-i18n="Rotation">Rotation</span><input id="macro-draftAngle" type="number" step="any"/><span>&deg;</span></label>
+        <label id="macro-draftWeight-field" hidden><span data-i18n="Lineweight">Lineweight</span><input id="macro-draftWeight" type="number" step="any"/><span>mm</span></label>
+        <label id="macro-draftColor-field" hidden><span data-i18n="Color">Color</span><input id="macro-draftColor" placeholder="#RRGGBB" type="text" /></label>
+        <label id="centerlines-field" hidden><input id="centerlines" type="checkbox" /><span data-i18n="Center lines">Center lines</span></label>
         <label id="infinite-field" hidden data-i18n-title="Construction line (XLINE)"><input id="infinite" type="checkbox" /> <span data-i18n="Infinite">Infinite</span></label>
         <div class="field" id="parallel-offset-field" hidden>
             <label for="parallel-offset" data-i18n="Distance">Distance</label>
@@ -33,6 +70,7 @@ id="toolbox"
         <div class="field" id="value-field">
             <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" /><span id="value-unit"></span>
         </div>
+        <label id="dimension-projection-field" hidden><span data-i18n="Projection">Projection</span><select id="dimension-projection"><option value="auto" data-i18n="Auto">Auto</option><option value="aligned" data-i18n="Aligned">Aligned</option></select></label>
         <div id="dimension-style-fields" hidden>
             <div class="field">
                 <label for="dimension-arrow-size" data-i18n="Arrow size">Arrow size</label>
@@ -140,6 +178,7 @@ id="toolbox"
         <button id="apply" class="command-action" type="button" data-i18n-title="Apply" data-i18n-aria="Apply"></button>
         <button id="command-cancel" class="command-action" type="button" data-i18n-title="Cancel" data-i18n-aria="Cancel"></button>
     </div>
+    <div id="selection-properties" hidden></div>
 </section>
 <div id="left-splitter" class="recipe-splitter" role="separator" aria-orientation="vertical" aria-label="Resize tool panel" data-i18n-aria="Resize tool panel" data-i18n-title="Double-click to reset panel size" title="Double-click to reset panel size" tabindex="0"></div>
 <section id="drawing-stage" class="recipe-stage">
@@ -267,7 +306,13 @@ id="toolbox"
                 </fieldset>
                 <fieldset><legend data-i18n="Formatting">Formatting</legend>
                     <label class="dim-check"><input id="dim-parentheses" type="checkbox" /><span data-i18n="Parentheses">Parentheses</span></label>
-                    <div id="dim-style"></div>
+                    <div class="cad-row"><label for="dim-placement" data-i18n="Arrow placement">Arrow placement</label><select id="dim-placement"><option value="auto" data-i18n="Auto">Auto</option><option value="inside" data-i18n="Inside">Inside</option><option value="outside" data-i18n="Outside">Outside</option></select></div>
+                    <div class="cad-row"><label for="dim-shelf" data-i18n="Shelf direction">Shelf direction</label><select id="dim-shelf"><option value="" data-i18n="None">None</option><option value="left" data-i18n="Left">Left</option><option value="right" data-i18n="Right">Right</option><option value="up" data-i18n="Up">Up</option><option value="down" data-i18n="Down">Down</option></select></div>
+                    <div class="cad-row" id="dim-location"><span data-i18n="Dimension location">Dimension location</span><label for="dim-x">X</label><input id="dim-x" type="number" step="any"/><label for="dim-y">Y</label><input id="dim-y" type="number" step="any"/><span data-command-unit>mm</span></div>
+                    <details><summary data-i18n="Dimension style">Dimension style</summary>
+                    <label class="dim-check"><input type="checkbox" id="dim-lines"/><span data-i18n="Dimension lines">Dimension lines</span></label>
+                    <label class="dim-check"><input type="checkbox" id="dim-extensions"/><span data-i18n="Extension lines">Extension lines</span></label>
+                    <div id="dim-style"></div></details>
                 </fieldset>
             </div>
         </div>
@@ -278,8 +323,63 @@ id="toolbox"
         <p id="tolerance-error" class="dialog-error" role="alert"></p>
         <div class="text-actions">
             <label class="dim-check"><input id="dim-default" type="checkbox" /><span data-i18n="Use as default">Use as default</span></label>
+            <button type="button" id="dim-reposition" data-i18n="Reposition dimension">Reposition dimension</button>
             <button id="tolerance-cancel" type="button" data-i18n="Cancel">Cancel</button>
             <button type="submit" data-i18n="OK">OK</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="symbol-dialog" class="annotation-dialog" aria-labelledby="symbol-title">
+    <form id="symbol-form">
+        <header class="cad-title"><h2 id="symbol-title">Annotation</h2><button type="button" id="symbol-close" data-i18n-title="Close" title="Close">&#215;</button></header>
+        <div class="cad-tools">
+            <label><span data-i18n="Height">Height</span><input id="symbol-height" type="number" min="0.000001" step="any" required /><span id="symbol-unit"></span></label>
+            <label><span data-i18n="Scale">Scale</span><input id="symbol-scale" type="number" min="0.01" max="100" step="any" required /></label>
+            <label><span data-i18n="Rotation">Rotation</span><input id="symbol-rotation" type="number" step="any" required /><span>&#176;</span></label>
+        </div>
+        <div id="symbol-surface-fields">
+            <div class="cad-row"><span data-i18n="Type">Type</span><select id="surface-type">
+                <option value="Basic" data-i18n="Basic">Basic</option>
+                <option value="Removal required" data-i18n="Removal required">Removal required</option>
+                <option value="Removal prohibited" data-i18n="Removal prohibited">Removal prohibited</option>
+            </select></div>
+            <div class="cad-row"><span data-i18n="Parameter">Parameter</span><input id="surface-parameter" /></div>
+            <div class="cad-row"><span data-i18n="Value">Value</span><input id="surface-value" /></div>
+            <div class="cad-row"><span data-i18n="Above the arrow">Above the arrow</span><input id="surface-extra" /></div>
+            <label class="dim-check"><input id="surface-parenthesized" type="checkbox" /><span data-i18n="Add sign in parentheses">Add sign in parentheses</span></label>
+        </div>
+        <div id="symbol-datum-fields">
+            <div class="cad-row"><span data-i18n="Datum letters">Datum letters</span><input id="symbol-datum" /></div>
+        </div>
+        <div id="symbol-gdt-fields">
+            <div class="cad-row"><span data-i18n="Type">Type</span><select id="gdt-type">
+                <option value="Straightness" data-i18n="Straightness">Straightness</option>
+                <option value="Flatness" data-i18n="Flatness">Flatness</option>
+                <option value="Circularity" data-i18n="Circularity">Circularity</option>
+                <option value="Cylindricity" data-i18n="Cylindricity">Cylindricity</option>
+                <option value="Longitudinal section profile" data-i18n="Longitudinal section profile">Longitudinal section profile</option>
+                <option value="Line profile" data-i18n="Line profile">Line profile</option>
+                <option value="Surface profile" data-i18n="Surface profile">Surface profile</option>
+                <option value="Parallelism" data-i18n="Parallelism">Parallelism</option>
+                <option value="Perpendicularity" data-i18n="Perpendicularity">Perpendicularity</option>
+                <option value="Angularity" data-i18n="Angularity">Angularity</option>
+                <option value="Position" data-i18n="Position">Position</option>
+                <option value="Coaxiality" data-i18n="Coaxiality">Coaxiality</option>
+                <option value="Symmetry" data-i18n="Symmetry">Symmetry</option>
+                <option value="Runout" data-i18n="Runout">Runout</option>
+                <option value="Total runout" data-i18n="Total runout">Total runout</option>
+            </select></div>
+            <div class="cad-row"><span data-i18n="Tolerance">Tolerance</span><input id="gdt-tolerance" /></div>
+            <div class="cad-row"><span data-i18n="Datum 1">Datum 1</span><input id="gdt-datum-1" /><select id="gdt-datum-modifier-1"><option value="" data-i18n="None">None</option><option value="M">M</option><option value="L">L</option></select></div>
+            <div class="cad-row"><span data-i18n="Datum 2">Datum 2</span><input id="gdt-datum-2" /><select id="gdt-datum-modifier-2"><option value="" data-i18n="None">None</option><option value="M">M</option><option value="L">L</option></select></div>
+            <div class="cad-row"><span data-i18n="Datum 3">Datum 3</span><input id="gdt-datum-3" /><select id="gdt-datum-modifier-3"><option value="" data-i18n="None">None</option><option value="M">M</option><option value="L">L</option></select></div>
+            <div class="cad-row"><span data-i18n="Material modifier">Material modifier</span><select id="gdt-modifier"><option value="" data-i18n="None">None</option><option value="M">M</option><option value="L">L</option></select></div>
+            <div class="cad-row"><span data-i18n="Tolerance prefix">Tolerance prefix</span><select id="gdt-prefix"><option value="" data-i18n="None">None</option><option value="&#8960;" data-i18n="Diameter">Diameter</option><option value="T">T</option><option value="T/2">T/2</option><option value="R">R</option></select></div>
+        </div>
+        <p id="symbol-error" class="dialog-error" role="alert"></p>
+        <div class="text-actions">
+            <button id="symbol-cancel" type="button" data-i18n="Cancel">Cancel</button>
+            <button id="symbol-insert" type="submit" data-i18n="Apply">Apply</button>
         </div>
     </form>
 </dialog>

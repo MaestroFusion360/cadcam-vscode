@@ -38,12 +38,18 @@ type Init = {
 export type DebugHostMessage = {
     type: 'debug-request';
     id: number;
-    action: 'snapshot' | 'click' | 'set-value' | 'click-at' | 'wheel';
+    action: 'snapshot' | 'click' | 'set-value' | 'click-at' | 'wheel' | 'press-key';
     selector?: string;
     value?: string;
     deltaY?: number;
     x?: number;
     y?: number;
+    key?: string;
+    code?: string;
+    ctrlKey?: boolean;
+    shiftKey?: boolean;
+    altKey?: boolean;
+    metaKey?: boolean;
 };
 
 export type DebugWebviewMessage = {

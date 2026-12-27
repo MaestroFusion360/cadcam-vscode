@@ -34,8 +34,8 @@ export function createNativeDrawingView(host, onReady) {
         host.classList.remove('ready');
         if (!drawing || !resources) return;
         // The editable canvas owns the complete sheet assembly, including nested ATTRIBs.
-        const frames=new Set(drawing.references?.flatMap(r=>r.frame?[r.frame.id]:[]));
-        if(frames.size&&!drawing.source.entities.some(r=>isModelEntity(r)&&!frames.has(r.id)))return;
+        const frames = new Set(drawing.references?.flatMap((r) => (r.frame ? [r.frame.id] : [])));
+        if (frames.size && !drawing.source.entities.some((r) => isModelEntity(r) && !frames.has(r.id))) return;
         queue = queue
             .then(async () => {
                 if (current !== drawing) return;
@@ -50,10 +50,12 @@ export function createNativeDrawingView(host, onReady) {
                 const view = await renderer.open(bytes);
                 if (current !== drawing) return;
                 const handles = new Map(
-                    drawing.source.entities.filter(record=>isModelEntity(record)&&!frames.has(record.id)).flatMap((record) => {
-                        const handle = tagValue(record.tags, 5)?.trim().toUpperCase();
-                        return handle ? [[record.id, handle]] : [];
-                    }),
+                    drawing.source.entities
+                        .filter((record) => isModelEntity(record) && !frames.has(record.id))
+                        .flatMap((record) => {
+                            const handle = tagValue(record.tags, 5)?.trim().toUpperCase();
+                            return handle ? [[record.id, handle]] : [];
+                        }),
                 );
                 loaded = {
                     handles,

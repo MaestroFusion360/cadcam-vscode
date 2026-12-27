@@ -18,10 +18,20 @@ export function createCommandSession() {
     let dimensionStyle;
     /** @type {number | undefined} */
     let toleranceTarget;
+    /** @type {{ a: import("../../types.js").Point2, b: import("../../types.js").Point2 } | undefined} */
+    let measurement;
+    /** @type {import("../types.js").DrawingEntity | undefined} */
+    let creation;
+    /** @type {import("../types.js").DrawingEntity | undefined} */
+    let propertyPreview;
 
     return {
         /** @type {import("../types.js").TextAppearance} */
         textAppearance: { bold: false, italic: false, underline: false },
+        /** @type {import('../types.js').DraftSymbol & {id:number} | undefined} */
+        draftTarget: undefined,
+        /** @type {number|undefined} */
+        repositionId: undefined,
         get dimensionDefaults() {
             return dimensionDefaults;
         },
@@ -80,11 +90,39 @@ export function createCommandSession() {
         set toleranceTarget(value) {
             toleranceTarget = value;
         },
+        get measurement() {
+            return measurement;
+        },
+        /**
+         * @param {{ a: import("../../types.js").Point2, b: import("../../types.js").Point2 } | undefined} value
+         */
+        set measurement(value) {
+            measurement = value;
+        },
+        get creation() {
+            return creation;
+        },
+        /** @param {import("../types.js").DrawingEntity | undefined} value */
+        set creation(value) {
+            creation = value;
+        },
+        get propertyPreview() {
+            return propertyPreview;
+        },
+        /** @param {import("../types.js").DrawingEntity | undefined} value */
+        set propertyPreview(value) {
+            propertyPreview = value;
+        },
         reset() {
+            this.draftTarget = undefined;
+            this.repositionId = undefined;
             mode = 'Select';
             points = [];
             picks = [];
             textDraft = undefined;
+            measurement = undefined;
+            creation = undefined;
+            propertyPreview = undefined;
         },
         resetPoints() {
             points = [];

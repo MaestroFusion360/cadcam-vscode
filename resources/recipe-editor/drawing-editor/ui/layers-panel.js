@@ -1,6 +1,7 @@
 // @ts-check
 /** @import { DrawingDocument, DrawingStore, Layer } from '../types.js' */
 import { element } from '../../js/core/dom.js';
+import { errorMessage, runSafely } from '../../js/core/errors.js';
 import { L } from '../i18n.js';
 
 // Owns the active layer and renders the layer list.
@@ -9,8 +10,9 @@ import { L } from '../i18n.js';
  * @param {DrawingStore} deps.store
  * @param {() => void} deps.refresh
  * @param {boolean} deps.inspecting
+ * @param {(text: string, error?: boolean) => void} [deps.tell]
  */
-export function createLayersPanel({ store, refresh, inspecting }) {
+export function createLayersPanel({ store, refresh, inspecting, tell = () => {} }) {
     let activeLayer = '0';
     /** @type {DrawingDocument | undefined} */
     let renderedDocument;
@@ -20,6 +22,77 @@ export function createLayersPanel({ store, refresh, inspecting }) {
     let renderedActive;
     /** @type {Map<string, { row: HTMLDivElement, visibility: HTMLInputElement, lock: HTMLInputElement, color: HTMLInputElement, button: HTMLButtonElement }>} */
     const rows = new Map();
+    /** @type {HTMLDivElement | undefined} */
+    let menu;
+    /** @type {{ focus?: () => void } | null | undefined} */
+    let returnFocus;
+
+    function closeMenu() {
+        if (!menu) return;
+        menu.hidden = true;
+        menu.replaceChildren();
+        returnFocus?.focus?.();
+        returnFocus = undefined;
+    }
+
+    /**
+     * @param {string} name
+     * @param {number} clientX
+     * @param {number} clientY
+     */
+    function openLayerMenu(name, clientX, clientY) {
+        if (inspecting) return;
+        const body = document.body;
+        if (!body) return;
+        if (!menu) {
+            menu = document.createElement('div');
+            menu.className = 'canvas-menu';
+            menu.setAttribute('role', 'menu');
+            menu.hidden = true;
+            menu.addEventListener('pointerdown', (event) => event.stopPropagation());
+            document.addEventListener?.('pointerdown', () => closeMenu());
+            document.addEventListener?.('keydown', (event) => {
+                if (event.key === 'Escape') closeMenu();
+            });
+        }
+        if (!menu.isConnected) body.append(menu);
+        const selected = store.selectedEntities();
+        const layer = store.document.layers[name];
+        const movable = selected.some((entity) => entity.layer !== name);
+        closeMenu();
+        returnFocus = /** @type {{ focus?: () => void } | null} */ (document.activeElement);
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'canvas-menu-item';
+        item.setAttribute('role', 'menuitem');
+        const label = document.createElement('span');
+        label.className = 'menu-label';
+        label.textContent = L('Move selection to this layer');
+        item.append(label);
+        item.disabled = !layer || layer.locked || !layer.visible || !selected.length || !movable;
+        item.onclick = () => {
+            closeMenu();
+            runSafely(
+                () =>
+                    store.change(() => {
+                        const entities = store.selectedEntities();
+                        if (!entities.length) throw Error(L('Select entities'));
+                        for (const entity of entities) entity.layer = name;
+                    }),
+                (error) => tell(errorMessage(error), true),
+            );
+            refresh();
+        };
+        menu.append(item);
+        menu.hidden = false;
+        const width = menu.offsetWidth || 210;
+        const height = menu.offsetHeight || 0;
+        const viewportWidth = globalThis.window?.innerWidth || 1024;
+        const viewportHeight = globalThis.window?.innerHeight || 768;
+        menu.style.left = `${Math.max(4, Math.min(clientX, viewportWidth - width - 4))}px`;
+        menu.style.top = `${Math.max(4, Math.min(clientY, viewportHeight - height - 4))}px`;
+        item.focus();
+    }
 
     /**
      * @param {string} name
@@ -58,6 +131,11 @@ export function createLayersPanel({ store, refresh, inspecting }) {
         button.onclick = () => {
             activeLayer = name;
             refresh();
+        };
+        button.oncontextmenu = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openLayerMenu(name, event.clientX, event.clientY);
         };
         row.append(visibility, lock, color, button);
         return { row, visibility, lock, color, button };
@@ -105,6 +183,7 @@ export function createLayersPanel({ store, refresh, inspecting }) {
     }
 
     function render() {
+        if (menu && !menu.hidden) closeMenu();
         if (!store.document.layers[activeLayer]) activeLayer = '0';
         const entries = Object.entries(store.document.layers);
         const names = entries.map(([name]) => name).join('\u0000');

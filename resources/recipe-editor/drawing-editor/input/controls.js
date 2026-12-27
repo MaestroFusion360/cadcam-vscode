@@ -1,14 +1,13 @@
 // @ts-check
-/** @import { CommandSession, DocumentIo, DrawingCommands, DrawingStore, EntityGeometry, LayersPanel, Measurements, Pointer, SnapController } from '../types.js' */
+/** @import { CommandSession, DocumentIo, DrawingCommands, DrawingStore, LayersPanel, Measurements, SnapController } from '../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { element } from '../../js/core/dom.js';
-import { clone } from '../../js/core/math.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
 import { download } from '../../js/ui/download.js';
 import { parseCoordinate } from '../document/coordinate.js';
-import { L, template } from '../i18n.js';
+import { L } from '../i18n.js';
 
-const { add, sub, mul } = G;
+const { add, mul } = G;
 
 // Binds the non-canvas controls: file actions, history, layers, parameters and
 // clipboard. Command semantics stay in the command controller.
@@ -22,8 +21,6 @@ const { add, sub, mul } = G;
  * @param {Measurements} deps.measurements
  * @param {LayersPanel} deps.layersPanel
  * @param {SnapController} deps.snap
- * @param {Pointer} deps.pointer
- * @param {EntityGeometry} deps.entities
  * @param {() => void} deps.refresh
  * @param {() => void} deps.render
  * @param {(text: string, error?: boolean) => void} deps.tell
@@ -38,15 +35,11 @@ export function bindEditorControls({
     measurements,
     layersPanel,
     snap,
-    pointer,
-    entities,
     refresh,
     render,
     tell,
     requestNew,
 }) {
-    /** @type {ReturnType<DrawingStore["selectedEntities"]> | null} */
-    let clipboard = null;
     /** @param {() => void | Promise<void>} action */
     const safely = (action) => runSafely(action, (error) => tell(errorMessage(error), true));
     const selectAll = () => {
@@ -62,29 +55,6 @@ export function bindEditorControls({
         store.clearSelection();
         refresh();
     };
-    const copySelection = () => {
-        clipboard = clone(store.selectedEntities());
-        tell(template('Copied {0} entities', clipboard.length));
-    };
-    const pasteSelection = () =>
-        safely(() => {
-            const copied = clipboard;
-            if (!copied?.length) return;
-            const bounds = entities.unionBounds(copied);
-            const target = pointer.mouse || [0, 0];
-            const delta = sub(target, bounds.slice(0, 2));
-            store.change(() => {
-                store.clearSelection();
-                copied.forEach((entity) =>
-                    store.selection.add(
-                        store.put(
-                            entities.transform(entity, (point) => add(point, delta)),
-                            store.document.layers[entity.layer] ? entity.layer : layersPanel.getActiveLayer(),
-                        ).id,
-                    ),
-                );
-            });
-        });
 
     element('export').onclick = () =>
         safely(() => {
@@ -126,7 +96,8 @@ export function bindEditorControls({
     element('assignLayer').onclick = () =>
         safely(() => {
             const layer = layersPanel.getActiveLayer();
-            if (store.document.layers[layer]?.locked) throw Error(L('Layer is locked'));
+            const target = store.document.layers[layer];
+            if (!target || target.locked || !target.visible) throw Error(L('Choose a visible, unlocked drawing layer'));
             store.change(() => store.selectedEntities().forEach((entity) => (entity.layer = layer)));
         });
     const gridChanged = () => {
@@ -143,6 +114,7 @@ export function bindEditorControls({
         if (target && 'value' in target && typeof target.value === 'string') measurements.setDisplayUnit(target.value);
     };
     element('measure-kind').onchange = () => {
+        session.measurement = undefined;
         session.resetPoints();
         tell(commands.promptFor());
         render();
@@ -173,6 +145,22 @@ export function bindEditorControls({
     ])
         element(id).addEventListener('input', render);
     element('command-cancel').onclick = () => commands.cancel();
+    for (const field of document.querySelectorAll('[id^="macro-"] input, [id^="macro-"] select')) {
+        field.addEventListener('input', render);
+        field.addEventListener('change', render);
+        field.addEventListener('keydown', (event) => {
+            if (event instanceof KeyboardEvent && event.key === 'Enter') {
+                event.preventDefault();
+                event.stopPropagation();
+                submit();
+            }
+        });
+    }
+    for (const control of [element('coordinate'), element('coordinate-y')])
+        control.addEventListener('input', () => {
+            if (session.draftTarget) render();
+        });
+    element('dimension-projection').addEventListener('change', render);
     element('apply').onclick = submit;
     element('closePoly').onclick = () => commands.complete(true);
     for (const field of [element('coordinate'), element('coordinate-y')])
@@ -190,7 +178,7 @@ export function bindEditorControls({
             tell(L('Use X,Y or @dX,dY'), true);
             return;
         }
-        if (!text) {
+        if (session.draftTarget || !text) {
             commands.complete();
             return;
         }
@@ -204,14 +192,12 @@ export function bindEditorControls({
         y.value = '';
         commands.pick(coordinate.relative ? add(session.points.at(-1) || [0, 0], point) : point);
     }
-    element('copySel').onclick = copySelection;
-    element('pasteSel').onclick = pasteSelection;
+    element('copySel').onclick = () => safely(() => commands.beginClipboard('copy'));
+    element('cutSel').onclick = () => safely(() => commands.beginClipboard('cut'));
+    element('pasteSel').onclick = () => safely(() => commands.beginClipboard('paste'));
 
     return {
         clearSelection,
-        copySelection,
-        hasClipboard: () => Boolean(clipboard?.length),
-        pasteSelection,
         selectAll,
         toggleGrid,
     };

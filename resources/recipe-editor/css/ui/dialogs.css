@@ -49,7 +49,8 @@
 }
 
 #text-dialog,
-#tolerance-dialog {
+#tolerance-dialog,
+#symbol-dialog {
     --cad-edge: #383d44;
     --cad-input: #191b1e;
     color: #edf1f8;
@@ -68,11 +69,15 @@
 #tolerance-dialog {
     width: min(860px, 96vw);
 }
-:is(#text-dialog, #tolerance-dialog)::backdrop {
+#symbol-dialog {
+    width: min(560px, 96vw);
+}
+:is(#text-dialog, #tolerance-dialog, #symbol-dialog)::backdrop {
     background: rgb(8 10 14 / 48%);
 }
 #text-form,
-#tolerance-form {
+#tolerance-form,
+#symbol-form {
     padding: 0 11px 9px;
 }
 .cad-title {
@@ -98,10 +103,10 @@
 .cad-title button:hover {
     background: #b63a3a;
 }
-:is(#text-form, #tolerance-form) [hidden] {
+:is(#text-form, #tolerance-form, #symbol-form) [hidden] {
     display: none;
 }
-:is(#text-form, #tolerance-form) :is(input:not([type='checkbox'], [type='radio']), textarea) {
+:is(#text-form, #tolerance-form, #symbol-form) :is(input:not([type='checkbox'], [type='radio']), textarea) {
     background: var(--cad-input);
     border: 1px solid #22262b;
     color: inherit;
@@ -110,7 +115,7 @@
     min-width: 0;
     min-height: 24px;
 }
-:is(#text-form, #tolerance-form) select,
+:is(#text-form, #tolerance-form, #symbol-form) select,
 .text-actions button,
 #dim-chamfer {
     background: linear-gradient(#484b51, #36393e);
@@ -119,10 +124,11 @@
     min-height: 22px;
     color: inherit;
 }
-:is(#text-form, #tolerance-form) input:disabled {
+:is(#text-form, #tolerance-form, #symbol-form) input:disabled,
+:is(#text-form, #tolerance-form, #symbol-form) select:disabled {
     color: #87919f;
 }
-:is(#text-form, #tolerance-form) :focus-visible {
+:is(#text-form, #tolerance-form, #symbol-form) :focus-visible {
     outline: 1px solid #699ddd;
 }
 .cad-tools,
@@ -384,5 +390,9 @@
     min-width: 90px;
 }
 
-#tolerance-form #dim-it { flex: 0 0 70px; }
-#tolerance-form #dim-fit { min-width: 62px; }
+#tolerance-form #dim-it {
+    flex: 0 0 70px;
+}
+#tolerance-form #dim-fit {
+    min-width: 62px;
+}

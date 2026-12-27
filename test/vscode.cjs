@@ -256,7 +256,6 @@ async function checkDrawingSheets(extension, root) {
         const click = (selector) => debug.request('click', { selector });
         await click('#sheet-manager');
         await click('.sheet-grid input');
-        await click('.sheet-grid input');
         await click('#sheet-dialog .primary');
         await waitForRecipeState(debug, (state) => state?.dirty && state.document?.layers?.FRAME);
         await click('#sheet-title');
@@ -274,6 +273,54 @@ async function checkDrawingSheets(extension, root) {
         assert.match(saved.dxf, /a4-vertical2/);
     } finally {
         vscode.window.showSaveDialog = oldDialog;
+        debug?.dispose();
+        panel?.dispose();
+        await pending;
+    }
+}
+
+async function checkDrawingClipboardHotkeys(extension, root) {
+    const { openDrawingEditor } = require('../out/recipeEditor/drawing');
+    const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
+    const source = path.join(root, 'clipboard.dxf');
+    await writeFile(source, stateRestoreDrawing);
+    const before = new Set(recipeWebviewPanels());
+    const pending = openDrawingEditor(extension.extensionUri, {
+        mode: 'edit',
+        source,
+        apply: async () => ({ status: 'ok', steps: [], files: [] }),
+    });
+    let panel, debug;
+    try {
+        panel = await waitForRecipePanel(before);
+        debug = recipeDebugClient(panel);
+        await waitForRecipeState(debug, (state) => state?.loaded === true && state?.document?.entities?.length === 1);
+        const click = (selector) => debug.request('click', { selector });
+        const setValue = (selector, value) => debug.request('set-value', { selector, value });
+        const press = (key, code) => debug.request('press-key', { selector: '#canvas', key, code, ctrlKey: true });
+        const pickPoint = async (x, y, tool) => {
+            await setValue('#coordinate', String(x));
+            await setValue('#coordinate-y', String(y));
+            await click('#apply');
+            await waitForRecipeState(debug, (state) => state?.view?.tool === tool);
+        };
+        await click('#all');
+        await waitForRecipeState(debug, (state) => state?.view?.selection?.length === 1);
+
+        await press('\u0441', 'KeyC');
+        await waitForRecipeState(debug, (state) => state?.view?.tool === 'Copy base point');
+        await pickPoint(0, 0, 'Select');
+
+        await press('\u043c', 'KeyV');
+        await waitForRecipeState(debug, (state) => state?.view?.tool === 'Paste insertion point');
+        await pickPoint(20, 0, 'Select');
+        await waitForRecipeState(debug, (state) => state?.document?.entities?.length === 2);
+
+        await press('\u0447', 'KeyX');
+        await waitForRecipeState(debug, (state) => state?.view?.tool === 'Cut base point');
+        await pickPoint(20, 0, 'Select');
+        await waitForRecipeState(debug, (state) => state?.document?.entities?.length === 1);
+    } finally {
         debug?.dispose();
         panel?.dispose();
         await pending;
@@ -1096,6 +1143,7 @@ process.stdout.write(JSON.stringify(report));
         extension.packageJSON.contributes.commands.map(({ command }) => command).sort(),
     );
     await checkDrawingSheets(extension, root);
+    await checkDrawingClipboardHotkeys(extension, root);
     await checkRecipeEditorStateRestoration(extension, root);
     await checkRecipeEditorMultipleDocuments(extension, root);
     await checkRecipeEditorLoadFailure(extension, root);

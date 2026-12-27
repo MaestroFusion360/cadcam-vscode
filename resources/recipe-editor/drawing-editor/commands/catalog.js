@@ -47,6 +47,9 @@ export const TOOL_GROUPS = [
     [
         'Annotations',
         [
+            ['Surface Finish', 'Ra'],
+            ['Datum', 'datum'],
+            ['Geometric Tolerance', 'tolerance'],
             ['Text', 'text'],
             ['Hatch', 'hatch'],
             ['Dimension', 'dim_aligned'],
@@ -56,6 +59,12 @@ export const TOOL_GROUPS = [
             ['Radius dimension', 'dim_radius'],
             ['Angular dimension', 'dim_angle'],
             ['Three-point dimension', 'dim_angle_points'],
+            ['Center lines', 'snap_center'],
+            ['Detail', 'detail'],
+            ['View', 'view'],
+            ['Section', 'section'],
+            ['Thread', 'thread'],
+            ['Position', 'position'],
             ['Leader', 'arrow'],
             ['Measure', 'distance_point_to_point'],
         ],
@@ -65,6 +74,13 @@ export const TOOL_GROUPS = [
 export const LINE_MODES = ['Line', 'Horizontal', 'Vertical', 'Parallel line', 'Perpendicular line', 'Tangent line'];
 
 export const DRAW_COMMANDS = new Set(TOOL_GROUPS[0][1].map(([name]) => name));
+
+/** @type {ReadonlyMap<string, import('../types.js').SymbolFamily>} */
+export const SYMBOL_COMMANDS = new Map([
+    ['Surface Finish', 'surface'],
+    ['Datum', 'datum'],
+    ['Geometric Tolerance', 'gdt'],
+]);
 
 export const TRANSFORM_COMMANDS = new Set(['Move', 'Rotate', 'Scale', 'Mirror', 'Rectangular Array', 'Circular Array']);
 

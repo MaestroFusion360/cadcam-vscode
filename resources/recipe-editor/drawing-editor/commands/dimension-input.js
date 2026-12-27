@@ -2,13 +2,15 @@
 /** @import { CommandInputs, CommandSession, DrawingHit } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
+import { lineSector } from '../geometry/dimension-links.js';
+import { element } from '../../js/core/dom.js';
 import { L } from '../i18n.js';
 
 /** @typedef {{ center: Point2, radius: number, dim: 'diameter' | 'radius', measured: number }} RadialSource */
 /** @typedef {{ dim: 'diameter' | 'radius', a: Point2, b: Point2, p: Point2, measured: number }} RadialGeometry */
 /** @typedef {{ dim: 'angular', center: Point2, a: Point2, b: Point2, p: Point2, measured: number }} AngularGeometry */
 
-const { add, sub, mul, dist, mod, TAU } = G;
+const { add, sub, mul, dist } = G;
 /** @param {string} mode */
 export const angularMode = (mode) => mode === 'Angular dimension' || mode === 'Three-point dimension';
 /** @param {string} mode */
@@ -32,32 +34,6 @@ export function radialSource(session) {
         dim: diameter ? 'diameter' : 'radius',
         measured: diameter ? 2 * radius : radius,
     };
-}
-
-/**
- * @param {DrawingHit[]} picks
- * @param {Point2} p
- * @returns {[Point2, Point2, Point2]}
- */
-function lineSector(picks, p) {
-    const [first, second] = picks.map((pick) => pick.segment);
-    if (!first || !second) throw Error(L('Pick a straight edge'));
-    const center = G.line_intersection(first.start, first.end, second.start, second.end);
-    if (!center) throw Error(L('The lines must not be parallel or coincident'));
-    /** @param {readonly number[]} v */
-    const direction = (v) => mod(Math.atan2(v[1], v[0]), TAU);
-    const rays = [first, second]
-        .flatMap((line) => {
-            const v = sub(line.end, line.start);
-            return [v, mul(v, -1)];
-        })
-        .sort((a, b) => direction(a) - direction(b));
-    const pointer = direction(sub(p, center));
-    const index = rays.findIndex(
-        (ray, i) =>
-            mod(pointer - direction(ray), TAU) <= mod(direction(rays[(i + 1) % 4]) - direction(ray), TAU) + 1e-12,
-    );
-    return [center, add(center, rays[index]), add(center, rays[(index + 1) % 4])];
 }
 
 /**
@@ -87,20 +63,75 @@ export function angularGeometry(session, p) {
  * @param {CommandSession} session
  * @param {CommandInputs} inputs
  * @param {Point2} p
- * @returns {import("../types.js").Shape}
+ * @returns {import("../types.js").DimensionShape}
  */
 export function placedDimension(session, inputs, p) {
     const source = radialSource(session);
-    /** @type {RadialGeometry | AngularGeometry} */
+    /** @type {RadialGeometry | AngularGeometry | {a:Point2,b:Point2,p:Point2,dim:"horizontal"|"vertical"|"aligned",measured:number}} */
     let geometry;
     if (source) {
         const { center, radius, dim, measured } = source;
         if (dist(center, p) < 1e-9) throw Error(L('Place the dimension away from the center or vertex'));
         const rim = add(center, mul(G.unit(sub(p, center)), radius));
         geometry = { dim, a: center, b: rim, p, measured };
-    } else geometry = angularGeometry(session, p);
+    } else if (angularMode(session.mode)) geometry = angularGeometry(session, p);
+    else {
+        const [a, b] = session.points;
+        const dim = projection(session.mode, a, b, p);
+        const measured =
+            dim === 'horizontal' ? Math.abs(a[0] - b[0]) : dim === 'vertical' ? Math.abs(a[1] - b[1]) : dist(a, b);
+        if (measured < 1e-9) throw Error(L('Dimension must have a nonzero measured length'));
+        geometry = { a, b, p, dim, measured };
+    }
     const { measured, ...shape } = geometry;
     const fields = inputs.dimensionFields(measured, shape.dim);
     if (!(fields.height > 0)) throw Error(L('Use a positive text height'));
-    return { ...fields, ...shape, kind: 'dimension' };
+    const shelfElbow = /** @type {Point2} */ ([p[0], p[1]]);
+    const annotation = fields.annotation?.shelf_direction
+        ? { ...fields.annotation, shelf_elbow: shelfElbow }
+        : fields.annotation;
+    const sources = session.picks.map(({ entity, index }) => ({ id: entity.id, index }));
+    return {
+        ...fields,
+        ...(annotation ? { annotation } : {}),
+        ...shape,
+        kind: 'dimension',
+        ...(sources.length ? { sources } : {}),
+    };
+}
+
+/** @param {string} mode @param {Point2} a @param {Point2} b @param {Point2} p */
+export function projection(mode, a, b, p) {
+    if (mode === 'Horizontal dimension') return 'horizontal';
+    if (mode === 'Vertical dimension') return 'vertical';
+    if (element('dimension-projection').value === 'aligned') return 'aligned';
+    const dx = Math.abs(a[0] - b[0]),
+        dy = Math.abs(a[1] - b[1]);
+    if (dx < 1e-9) return 'vertical';
+    if (dy < 1e-9) return 'horizontal';
+    const [x, y] = sub(p, mul(add(a, b), 0.5));
+    return Math.abs(x) * dy > Math.abs(y) * dx ? 'vertical' : 'horizontal';
+}
+/** @param {CommandSession} session */
+export function dimensionReady(session) {
+    if (session.mode === 'Angular dimension') return session.picks.length === 2;
+    if (session.mode === 'Three-point dimension') return session.points.length === 3;
+    return !!radialSource(session) || session.points.length === 2;
+}
+
+/** @param {import('../types.js').DimensionShape} entity @param {Point2} p */
+export function moveDimension(entity, p) {
+    if (entity.dim === 'radius' || entity.dim === 'diameter') {
+        if (dist(entity.a, p) < 1e-9) throw Error(L('Place the dimension away from the center or vertex'));
+        entity.b = add(entity.a, mul(G.unit(sub(p, entity.a)), dist(entity.a, entity.b)));
+    }
+    if (entity.dim === 'angular' && dist(entity.center, p) < 1e-9)
+        throw Error(L('Place the dimension away from the center or vertex'));
+    entity.p = p;
+    delete entity.textPosition;
+    delete entity.textAngle;
+    if (entity.annotation) {
+        if (entity.annotation.shelf_direction) entity.annotation.shelf_elbow = [p[0], p[1]];
+        else delete entity.annotation.shelf_elbow;
+    }
 }

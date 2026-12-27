@@ -3,16 +3,55 @@
 import { element, inputField } from '../../js/core/dom.js';
 import { fieldValue } from '../document/units.js';
 import { L } from '../i18n.js';
+import { CLIPBOARD_MODES } from '../commands/clipboard.js';
+import { CREATION_PANEL_MODES } from '../commands/creation.js';
 
 /**
- * @typedef {'copy'|'solid'|'trim-both'|'rotate-items'|'infinite'|'parallel-both'} Flag
+ * @typedef {'copy'|'solid'|'trim-both'|'rotate-items'|'infinite'|'parallel-both'|'centerlines'} Flag
  * @typedef {{labelId?:string,minimum?:number,id:string, label?:string, unit?:'length'|'angle',
  * initial?:number, count?:number, angle?:number, flags?:Partial<Record<Flag,boolean>>,
  * defaults?:Record<string,string|number>, lengths?:Partial<Record<Parameters<Measurements['setLengthField']>[0],number>>}} Field
  */
 /** @satisfies {Record<string,Field>} */
 const fields = {
+    draftColor: { id: 'macro-draftColor-field' },
+    draftWeight: { id: 'macro-draftWeight-field' },
+    draftAngle: { id: 'macro-draftAngle-field' },
+    elbowY: { id: 'macro-elbowY-field' },
+    elbowX: { id: 'macro-elbowX-field' },
+    anchorY: { id: 'macro-anchorY-field' },
+    anchorX: { id: 'macro-anchorX-field' },
+    verticesInput: { id: 'macro-verticesInput-field' },
+    showSizes: { id: 'macro-showSizes-field' },
+    chamfer: { id: 'macro-chamfer-field' },
+    depth: { id: 'macro-depth-field' },
+    drill: { id: 'macro-drill-field' },
+    threadLength: { id: 'macro-threadLength-field' },
+    representation: { id: 'macro-representation-field' },
+    pitch: { id: 'macro-pitch-field' },
+    diameter: { id: 'macro-diameter-field' },
+    threadKind: { id: 'macro-threadKind-field' },
+    captionY: { id: 'macro-captionY-field' },
+    captionX: { id: 'macro-captionX-field' },
+    tipOffset: { id: 'macro-tipOffset-field' },
+    endStroke: { id: 'macro-endStroke-field' },
+    reverseView: { id: 'macro-reverseView-field' },
+    caption: { id: 'macro-caption-field' },
+    connectors: { id: 'macro-connectors-field' },
+    broken: { id: 'macro-broken-field' },
+    ry: { id: 'macro-ry-field' },
+    rx: { id: 'macro-rx-field' },
+    outline: { id: 'macro-outline-field' },
+    shelfSide: { id: 'macro-shelfSide-field' },
+    shelfSize: { id: 'macro-shelfSize-field' },
+    tipScale: { id: 'macro-tipScale-field' },
+    tipWidth: { id: 'macro-tipWidth-field' },
+    tipLength: { id: 'macro-tipLength-field' },
+    headStyle: { id: 'macro-headStyle-field' },
+    markHeight: { id: 'macro-markHeight-field' },
+    mark: { id: 'macro-mark-field' },
     point: { id: 'coordinate-field' },
+    axes: { id: 'centerlines-field', flags: { centerlines: false } },
     infinite: { id: 'infinite-field', flags: { infinite: false } },
     length: { id: 'value-field', label: 'Length', unit: 'length', initial: 10 },
     parallel: { id: 'parallel-offset-field', defaults: { 'parallel-offset': '' } },
@@ -47,11 +86,13 @@ const fields = {
     hatchAngle: { id: 'angle-field', unit: 'angle', labelId: 'angle-label', label: 'Angle', angle: 45 },
     solid: { id: 'solid-field', flags: { solid: false } },
     height: { id: 'value-field', label: 'Text height', unit: 'length' },
+    projection: { id: 'dimension-projection-field' },
     style: { id: 'dimension-style-fields' },
     options: { id: 'tolerance-setup' },
     measure: { id: 'measure-kind-field', defaults: { 'measure-kind': 'distance' } },
 };
 /** @typedef {(keyof typeof fields)[]} FieldList */
+export const commandFieldElements = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.id]));
 /** @type {FieldList} */
 const dimension = ['point', 'height', 'style', 'options'];
 /** @type {FieldList} */
@@ -60,6 +101,7 @@ const axisLine = ['point', 'infinite'];
 const reference = ['point', 'length', 'infinite'];
 /** @type {Record<string,FieldList>} */
 export const commandFields = {
+    'Center lines': [],
     Select: [],
     Delete: [],
     Line: axisLine,
@@ -70,11 +112,11 @@ export const commandFields = {
     'Tangent line': reference,
     Polyline: ['point', 'close'],
     Rectangle: ['point'],
-    'Rectangle from center': ['point'],
-    'Regular polygon': ['point', 'sides'],
-    Circle: ['point'],
-    'Circle 2 points': ['point'],
-    'Circle 3 points': ['point'],
+    'Rectangle from center': ['point', 'axes'],
+    'Regular polygon': ['point', 'sides', 'axes'],
+    Circle: ['point', 'axes'],
+    'Circle 2 points': ['point', 'axes'],
+    'Circle 3 points': ['point', 'axes'],
     'Arc 3 points': ['point'],
     'Arc 2 points + R': ['point', 'radius', 'side'],
     'Arc angles': ['point', 'radius', 'start', 'sweep'],
@@ -94,11 +136,100 @@ export const commandFields = {
     Chamfer: ['setback', 'point'],
     'Rectangular Array': ['rows', 'columns', 'dx', 'dy', 'point'],
     'Circular Array': ['cx', 'cy', 'revolution', 'count', 'rotate', 'point'],
+    'Surface Finish': ['point'],
+    Datum: ['point'],
+    'Geometric Tolerance': ['point'],
     Text: ['point'],
     Hatch: ['spacing', 'hatchAngle', 'solid', 'point'],
+    Detail: [
+        'headStyle',
+        'elbowX',
+        'elbowY',
+        'draftAngle',
+        'draftColor',
+        'draftWeight',
+        'mark',
+        'outline',
+        'rx',
+        'ry',
+        'markHeight',
+        'shelfSize',
+        'shelfSide',
+        'point',
+    ],
+    View: [
+        'draftAngle',
+        'draftColor',
+        'draftWeight',
+        'mark',
+        'markHeight',
+        'headStyle',
+        'tipLength',
+        'tipWidth',
+        'tipScale',
+        'reverseView',
+        'point',
+    ],
+    Section: [
+        'verticesInput',
+        'draftAngle',
+        'draftColor',
+        'draftWeight',
+        'mark',
+        'markHeight',
+        'broken',
+        'connectors',
+        'reverseView',
+        'caption',
+        'captionX',
+        'captionY',
+        'endStroke',
+        'tipOffset',
+        'headStyle',
+        'tipLength',
+        'tipWidth',
+        'tipScale',
+        'point',
+    ],
+    Thread: [
+        'draftAngle',
+        'threadKind',
+        'diameter',
+        'pitch',
+        'representation',
+        'threadLength',
+        'drill',
+        'depth',
+        'chamfer',
+        'showSizes',
+        'markHeight',
+        'point',
+    ],
+    Position: [
+        'anchorX',
+        'anchorY',
+        'elbowX',
+        'elbowY',
+        'draftAngle',
+        'draftColor',
+        'draftWeight',
+        'mark',
+        'markHeight',
+        'headStyle',
+        'tipLength',
+        'tipWidth',
+        'tipScale',
+        'shelfSize',
+        'shelfSide',
+        'point',
+    ],
     Leader: ['point'],
     Measure: ['measure', 'point'],
-    Dimension: dimension,
+    [CLIPBOARD_MODES.copy]: ['point'],
+    [CLIPBOARD_MODES.cut]: ['point'],
+    [CLIPBOARD_MODES.paste]: ['point'],
+    'Reposition dimension': ['point'],
+    Dimension: ['projection', ...dimension],
     'Horizontal dimension': dimension,
     'Vertical dimension': dimension,
     'Diameter dimension': dimension,
@@ -107,12 +238,20 @@ export const commandFields = {
     'Three-point dimension': dimension,
 };
 
-/** @param {{toolbar:Toolbar, measurements:Measurements}} deps */
-export function createToolPanel({ toolbar, measurements }) {
+/** @param {{toolbar:Toolbar, measurements:Measurements, onSync?: () => void}} deps */
+export function createToolPanel({ toolbar, measurements, onSync = () => {} }) {
     const panel = element('command-parameters');
     panel.hidden = false;
     const ids = new Set(Object.values(fields).map((field) => field.id));
-    const flags = /** @type {const} */ (['copy', 'solid', 'trim-both', 'rotate-items', 'infinite', 'parallel-both']);
+    const flags = /** @type {const} */ ([
+        'copy',
+        'solid',
+        'trim-both',
+        'rotate-items',
+        'infinite',
+        'parallel-both',
+        'centerlines',
+    ]);
     /** @type {Map<string,boolean>} */
     const remembered = new Map();
     let active = '';
@@ -216,15 +355,28 @@ export function createToolPanel({ toolbar, measurements }) {
         element('coordinate-y-label').textContent = label + 'Y';
     }
     function dependencies() {
+        if (order.includes('ry')) element('macro-ry-field').hidden = element('macro-outline').value !== 'oval';
+        if (order.includes('drill')) {
+            element('macro-drill-field').hidden = element('macro-threadKind').value === 'external';
+            element('macro-depth-field').hidden = element('macro-threadKind').value !== 'blind';
+        }
+        if (order.includes('captionX'))
+            for (const id of ['macro-captionX-field', 'macro-captionY-field'])
+                element(id).hidden = !element('macro-caption').checked;
         if (order.includes('length')) element('value-field').hidden = element('infinite').checked;
         element('offset-right-field').hidden = !order.includes('right') || element('offset-side').value !== 'both';
     }
 
+    for (const id of ['macro-outline', 'macro-threadKind', 'macro-caption'])
+        element(id).addEventListener('change', dependencies);
     element('offset-side').addEventListener('change', dependencies);
     /** @param {string} mode */
     function sync(mode) {
         toolbar.setActiveMode(mode);
-        element('mode').textContent = L(mode);
+        element('mode').textContent = mode === 'Section' ? L('Section designation') : L(mode);
+        const creationPanel = CREATION_PANEL_MODES.has(mode);
+        panel.hidden = creationPanel;
+        if (panel.style) panel.style.display = creationPanel ? 'none' : '';
         if (active !== mode) {
             active = mode;
             element('infinite').checked = false;
@@ -248,6 +400,7 @@ export function createToolPanel({ toolbar, measurements }) {
         }
         dependencies();
         updateLabels();
+        onSync();
     }
     return { sync, updateLabels, updateCoordinates, showOrigin };
 }

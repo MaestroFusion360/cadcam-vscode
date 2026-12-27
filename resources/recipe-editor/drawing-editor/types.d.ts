@@ -9,6 +9,17 @@ export interface Layer {
 }
 
 export interface Annotation {
+    placement?: 'auto' | 'inside' | 'outside';
+    shelf_direction?: '' | 'left' | 'right' | 'up' | 'down';
+    shelf_elbow?: Point2;
+    radial_location?: Point2;
+    extension_lines?: boolean;
+    dimension_lines?: boolean;
+    arrow?: string;
+    symbol_explicit?: boolean;
+    layout_version?: number;
+    source_binding?: { kind: string; handles: string[]; indices: number[] };
+    source_signature?: unknown;
     gostFont?: string;
     fit?: string;
     show_fit?: boolean;
@@ -50,8 +61,13 @@ export interface DimensionStyle {
     tolerance?: DimensionTolerance;
 }
 
+export interface DxfAttributeSnapshot {
+    type: string;
+    tags: DxfTag[];
+}
 interface ShapeBase {
     attributeSourceId?: number;
+    attributeSnapshot?: DxfAttributeSnapshot;
     angle?: number;
 }
 interface Lettering extends ShapeBase {
@@ -67,6 +83,8 @@ interface Lettering extends ShapeBase {
 }
 export type ContourKind = 'line' | 'arc' | 'circle' | 'polyline' | 'rectangle';
 export interface ContourShape extends ShapeBase {
+    dashdot?: boolean;
+    centerline?: 'DASHDOT' | 'CONTINUOUS';
     kind: ContourKind;
     vertices: [Vertex, Vertex, ...Vertex[]];
     closed: boolean;
@@ -89,6 +107,7 @@ export type DimensionKind = 'horizontal' | 'vertical' | 'aligned' | 'radius' | '
 export type DimensionShape = ShapeBase &
     Omit<DimensionStyle, 'height'> & {
         kind: 'dimension';
+        sources?: { id: number; index: number }[];
         height?: number;
         a: Point2;
         b: Point2;
@@ -103,6 +122,100 @@ export interface HatchShape extends ShapeBase {
     spacing?: number;
     solid?: boolean;
 }
+export type SymbolFamily = 'surface' | 'datum' | 'gdt';
+export type SurfaceFinishType = 'Basic' | 'Removal required' | 'Removal prohibited';
+export interface GdtDatum {
+    label: string;
+    modifier: string;
+}
+interface SymbolShapeBase extends ShapeBase {
+    kind: 'symbol';
+    p: Point2;
+    scale: number;
+    height: number;
+}
+export interface SurfaceSymbolShape extends SymbolShapeBase {
+    family: 'surface';
+    surface_type: SurfaceFinishType;
+    parameter: string;
+    value: string;
+    extra?: string;
+    parenthesized_sign?: boolean;
+}
+export interface DatumSymbolShape extends SymbolShapeBase {
+    family: 'datum';
+    datum: string;
+}
+export interface GdtSymbolShape extends SymbolShapeBase {
+    family: 'gdt';
+    gdt_type: string;
+    tolerance: string;
+    datums: GdtDatum[];
+    modifier?: string;
+    tolerance_prefix?: string;
+    diameter?: boolean;
+}
+export interface DraftParameters {
+    tool: 'detail' | 'view' | 'section' | 'thread' | 'position';
+    color?: number;
+    true_color?: number | null;
+    lineweight?: number;
+    section_points?: Point2[];
+    caption_point?: Point2;
+    section_caption?: boolean;
+    section_text_version?: number;
+    section_connectors?: boolean;
+    reverse?: boolean;
+    stroke_length?: number;
+    arrow_offset?: number;
+    diameter?: number;
+    pitch?: number;
+    internal?: boolean;
+    blind?: boolean;
+    hole_diameter?: number;
+    hole_depth?: number;
+    chamfer_depth?: number;
+    dimensions?: boolean;
+    representation?: string;
+    unit_factor?: number;
+    centerline_color?: string;
+    label: string;
+    detail_shape?: 'circle' | 'oval';
+    radius_x?: number;
+    radius_y?: number;
+    detail_mode?: 'annotation';
+    anchor?: Point2;
+    elbow?: Point2;
+    shelf_end?: Point2;
+    shelf_length?: number;
+    shelf_side?: number;
+    arrow_length: number;
+    arrow_width: number;
+    arrow_scale: number;
+    head: string;
+    length: number;
+}
+export interface DraftSymbol extends SymbolShapeBase {
+    family: 'macro';
+    parameters: DraftParameters;
+}
+export type SymbolShape = DraftSymbol | SurfaceSymbolShape | DatumSymbolShape | GdtSymbolShape;
+export interface SymbolTextPrimitive {
+    type: 'text';
+    p: Point2;
+    text: string;
+    height: number;
+    angle: number;
+    align: 'left' | 'center';
+    attachment?: 5;
+}
+export type SymbolPrimitive =
+    | { type: 'line'; a: Point2; b: Point2; weight?: number; linetype?: string }
+    | { type: 'circle'; center: Point2; radius: number; weight?: number; filled?: boolean }
+    | { type: 'arc'; center: Point2; radius: number; weight?: number; start: number; sweep: number }
+    | { type: 'triangle'; points: [Point2, Point2, Point2] }
+    | { type: 'ellipse'; center: Point2; rx: number; ry: number; angle: number }
+    | SymbolTextPrimitive;
 // Shared geometry code probes optional properties. Forbid fields belonging
 // exclusively to a different variant, while preserving discriminant narrowing.
 type Keys<T> = T extends object ? keyof T : never;
@@ -115,6 +228,7 @@ export type Shape = Exclusive<
     | LeaderShape
     | DimensionShape
     | HatchShape
+    | SymbolShape
     | (ShapeBase & { kind: 'point'; p: Point2 })
     | (ShapeBase & { kind: 'xline'; p: Point2; direction: Point2; segmentLength?: number })
     | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
@@ -211,6 +325,7 @@ export interface ImportedDrawing {
     retained: RetainedEntity[];
 }
 export type EntityGeometry = ReturnType<typeof createEntityGeometry>;
+export type PropertyTransfer = ReturnType<typeof import('./document/property-transfer.js').createPropertyTransfer>;
 export type EntitySpec =
     | ['LINE', [Point2, Point2]]
     | ['CIRCLE', [Point2, number]]
@@ -231,7 +346,16 @@ export type DrawingHit = {
 };
 export type DrawingDrag =
     | { type: 'pan'; start: Point2; origin: Point2 }
-    | { type: 'window'; start: Point2; end: Point2; add: boolean; subtract: boolean };
+    | { type: 'window'; start: Point2; end: Point2; add: boolean; subtract: boolean }
+    | {
+          type: 'text';
+          start: Point2;
+          startCanvas: Point2;
+          current: Point2;
+          offset: Point2;
+          ids: number[];
+          active: boolean;
+      };
 export type SnapTarget = { point: readonly number[]; kind: string };
 export type RenderInput = { drag?: DrawingDrag; mouse?: Point2; snapPoint?: SnapTarget };
 

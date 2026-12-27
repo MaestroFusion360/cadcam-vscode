@@ -1,4 +1,5 @@
 // @ts-check
+import { refreshDimensions } from '../geometry/dimension-links.js';
 import { required } from '../document/required.js';
 
 /** @typedef {import('../types.js').DrawingDocument} DrawingDocument */
@@ -198,6 +199,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         let entry;
         try {
             mutate();
+            refreshDimensions(document, (e) => before.rows.get(e.id) !== snapshotOf(e));
             const snapshot = capture(document);
             entry = difference(before, snapshot);
             if (entry) currentSnapshot = snapshot;
