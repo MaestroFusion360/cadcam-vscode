@@ -14,6 +14,45 @@ const { presets } = require('../presets/builtin.json');
 const russianManifest = require('../package.nls.ru.json');
 const bundle = require('../l10n/bundle.l10n.ru.json');
 
+test('README indexes all published commands and native IDs', () => {
+    const readme = readFileSync(path.join(__dirname, '../README.md'), 'utf8');
+    const manifest = require('../package.json');
+    const labels = require('../package.nls.json');
+    for (const { title } of manifest.contributes.commands) {
+        const name = labels[title.slice(1, -1)] ?? title;
+        assert.ok(readme.includes('| ' + name + ' |'), name);
+    }
+    for (const app of ['minicad', 'egp']) {
+        for (const { id } of listNativeCommands(app).commands) assert.ok(readme.includes('| `' + id + '` |'), id);
+    }
+});
+
+test('additional native commands are contributed to the Command Palette with both locales', () => {
+    const manifest = require('../package.json');
+    const english = require('../package.nls.json');
+    const guided = new Set(
+        operations.flatMap((operation) => operation.steps.map((step) => `${step.app}.${step.command.join('.')}`)),
+    );
+    const additional = ['minicad', 'egp'].flatMap((app) =>
+        listNativeCommands(app)
+            .commands.map(({ id }) => id)
+            .filter((id) => !guided.has(id)),
+    );
+    assert.equal(additional.length, 24);
+    assert.equal(
+        manifest.contributes.commands.filter(({ command }) => /^cadcam\.(minicad|egp)\./.test(command)).length,
+        additional.length,
+    );
+    for (const id of additional) {
+        const entry = manifest.contributes.commands.find(({ command }) => command === `cadcam.${id}`);
+        assert.ok(entry, id);
+        assert.equal(entry.category, '%command.category%');
+        const key = entry.title.slice(1, -1);
+        assert.match(english[key], /\S/, id);
+        assert.match(russianManifest[key], /[А-Яа-яЁё]/, id);
+    }
+});
+
 test('every adapter and built-in preset uses catalogued native commands and flags', () => {
     const errors = [];
     for (const preset of [...operations, ...presets]) {
@@ -110,6 +149,14 @@ test('filtered catalog keeps the legacy catalog and native expansion available',
     );
     assert.ok(search.commands.every((command) => !('parameters' in command) && !('arguments' in command)));
     assert.deepEqual(await commands.list(settings, { query: 'no-such-operation' }), { commands: [] });
+    assert.deepEqual(
+        (await commands.list(settings, { query: 'readReport' })).commands.map(({ id }) => id),
+        ['readReport'],
+    );
+    assert.ok(legacy.commands.some(({ id }) => id === 'readReport'));
+    assert.deepEqual(await commands.list(settings, { commandIds: ['readReport'] }), {
+        commands: [legacy.commands.find(({ id }) => id === 'readReport')],
+    });
     const selected = await commands.list(settings, {
         commandIds: ['generateCamOperations', 'postprocess', 'minicad.inspect', 'postprocess'],
         recipeFormat: 'camRecipe',
@@ -185,7 +232,9 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
     for (const locale of [english, russianManifest]) {
         assert.match(locale['tool.list.model'], /drawing-cam/);
         assert.match(locale['tool.list.model'], /cadcam_list_templates/);
+        assert.match(locale['tool.list.model'], /readReport/);
         assert.match(locale['tool.run.model'], /contour_details/);
+        assert.match(locale['tool.run.model'], /readReport/);
         assert.match(locale['tool.templates.list.model'], /drawing-cam/);
     }
 });

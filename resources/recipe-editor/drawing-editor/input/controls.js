@@ -87,12 +87,6 @@ export function bindEditorControls({
                 layersPanel.setActiveLayer(name);
             }, []);
         });
-    element('layerSelect').onchange = ({ target }) => {
-        if (target && 'value' in target && typeof target.value === 'string') {
-            layersPanel.setActiveLayer(target.value);
-            refresh();
-        }
-    };
     element('assignLayer').onclick = () =>
         safely(() => {
             const layer = layersPanel.getActiveLayer();

@@ -9,6 +9,7 @@ import {
     cancelled,
     commandApplication,
     commandIds,
+    nativeCommandIds,
     createCommands,
     engineeringResourceProviders,
     Invocation,
@@ -534,7 +535,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     // Palette commands and agent tools share the command catalog and the same workflow runner.
-    for (const id of commandIds) {
+    for (const id of [...commandIds, ...nativeCommandIds]) {
         context.subscriptions.push(
             vscode.commands.registerCommand('cadcam.' + id, (value, temporarySource) =>
                 invoke(id, value, undefined, false, undefined, id === 'generateDimensions' && temporarySource === true),

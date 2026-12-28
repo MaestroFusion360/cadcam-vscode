@@ -313,7 +313,7 @@
 }
 
 .scene-tree {
-    background: var(--recipe-canvas);
+    background: transparent;
 }
 
 .scene-tree .scene-tree-row.selected,

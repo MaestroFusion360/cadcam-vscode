@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { promptNativeCommand } from './nativePrompts';
 import { commandText } from './commandText';
 import type { CommandPrompts } from './commands';
 import { t } from './localization';
@@ -170,6 +171,89 @@ export function promptsFor(
         },
         async outputDirectory(suggested) {
             return folderPath(t('Output folder'), suggested);
+        },
+        async native(command) {
+            return promptNativeCommand(
+                command,
+                {
+                    input: inputFile,
+                    async output(field, suggested) {
+                        if (field.kind === 'directory') return folderPath(field.label, suggested);
+                        return (
+                            await vscode.window.showSaveDialog({
+                                title: field.label,
+                                defaultUri: vscode.Uri.file(suggested),
+                                filters: field.extensions ? { [t('Supported files')]: field.extensions } : undefined,
+                            })
+                        )?.fsPath;
+                    },
+                    async value(argument, label) {
+                        const title = `${commandText(command.id).title}: ${label}`;
+                        if (argument.type === 'boolean') {
+                            return (
+                                await vscode.window.showQuickPick(
+                                    [
+                                        { label: t('Yes'), value: true },
+                                        { label: t('No'), value: false },
+                                    ],
+                                    { title, ignoreFocusOut: true },
+                                )
+                            )?.value;
+                        }
+                        const multiple =
+                            argument.arity === '+' ||
+                            argument.arity === '*' ||
+                            (typeof argument.arity === 'number' && argument.arity > 1);
+                        if (argument.choices) {
+                            const items = argument.choices.map((value) => ({ label: String(value), value }));
+                            if (multiple) {
+                                const selected = await vscode.window.showQuickPick(items, {
+                                    title,
+                                    canPickMany: true,
+                                    ignoreFocusOut: true,
+                                });
+                                return selected?.map(({ value }) => value);
+                            }
+                            return (await vscode.window.showQuickPick(items, { title, ignoreFocusOut: true }))?.value;
+                        }
+                        const numeric = argument.type === 'number' || argument.type === 'integer';
+                        const parse = (value: string) => (multiple ? value.trim().split(/\s+/) : [value]);
+                        const supplied = await vscode.window.showInputBox({
+                            title,
+                            prompt: argument.description,
+                            value:
+                                argument.default === undefined
+                                    ? ''
+                                    : Array.isArray(argument.default)
+                                      ? argument.default.join(' ')
+                                      : String(argument.default),
+                            ignoreFocusOut: true,
+                            validateInput: (value) => {
+                                const values = parse(value);
+                                if (
+                                    !value.trim() ||
+                                    (typeof argument.arity === 'number' && values.length !== argument.arity)
+                                )
+                                    return t('Enter a value.');
+                                if (
+                                    numeric &&
+                                    values.some(
+                                        (item) =>
+                                            !Number.isFinite(Number(item)) ||
+                                            (argument.type === 'integer' && !Number.isInteger(Number(item))),
+                                    )
+                                )
+                                    return t('Enter a valid number.');
+                                return undefined;
+                            },
+                        });
+                        if (supplied === undefined) return;
+                        const values = parse(supplied).map((value) => (numeric ? Number(value) : value));
+                        return multiple ? values : values[0];
+                    },
+                },
+                settings.outputDirectory || settings.workingDirectory,
+            );
         },
         async args(app) {
             const supplied = await vscode.window.showInputBox({

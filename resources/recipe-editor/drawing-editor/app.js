@@ -33,7 +33,7 @@ import { createEditorView } from './ui/editor-view.js';
 import { createSelectionProperties } from './ui/selection-properties.js';
 import { createInspector } from './document/inspect.js';
 import { createCanvasContextMenu } from './ui/context-menu.js';
-import { bindSplitters } from './ui/splitters.js';
+import { bindSplitters } from '../js/ui/splitters.js';
 import { bindCanvas } from './input/canvas.js';
 import { bindKeyboard } from './input/keyboard.js';
 import { bindEditorControls } from './input/controls.js';

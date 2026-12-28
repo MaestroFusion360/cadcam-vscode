@@ -1,7 +1,7 @@
 #layers {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
     max-height: clamp(168px, 34vh, 300px);
     margin: 4px 0 8px;
     padding: 3px;
@@ -9,18 +9,18 @@
     overflow-y: auto;
     border: 1px solid var(--recipe-border);
     border-radius: var(--recipe-radius-large);
-    background: var(--recipe-canvas);
+    background: transparent;
 }
 
 .layer {
     display: grid;
-    grid-template-columns: 14px 14px 20px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 18px 18px 18px;
     flex: 0 0 auto;
     gap: 6px;
     align-items: center;
-    min-height: var(--recipe-row-height, 26px);
+    min-height: 28px;
     margin: 0;
-    padding: 2px 5px;
+    padding: 3px 6px;
     border-left: 2px solid transparent;
     border-radius: var(--recipe-radius);
     color: var(--recipe-muted);
@@ -32,21 +32,65 @@
 
 .layer.layerActive {
     border-left-color: var(--recipe-accent);
-    background: var(--recipe-selected);
-    border-radius: 0;
+    background: color-mix(in srgb, var(--recipe-accent) 20%, transparent);
+    border-radius: 0 var(--recipe-radius) var(--recipe-radius) 0;
 }
 
 .layer.layerActive:hover {
-    background: var(--recipe-active-hover);
+    background: color-mix(in srgb, var(--recipe-accent) 28%, transparent);
+}
+
+#layers .layer input[type='checkbox'] {
+    appearance: none;
+    justify-self: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background-color: var(--recipe-muted);
+    background-image: none;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-size: 16px 16px;
+    mask-size: 16px 16px;
+    cursor: pointer;
+}
+
+#layers .layer .layer-visibility {
+    background-color: var(--recipe-accent);
+    -webkit-mask-image: url('../../icons/eye.svg');
+    mask-image: url('../../icons/eye.svg');
+}
+
+#layers .layer .layer-visibility:not(:checked) {
+    background-color: var(--recipe-muted);
+    -webkit-mask-image: url('../../icons/eye-off.svg');
+    mask-image: url('../../icons/eye-off.svg');
+}
+
+#layers .layer .layer-lock {
+    background-color: var(--recipe-muted);
+    -webkit-mask-image: url('../../icons/lock-open.svg');
+    mask-image: url('../../icons/lock-open.svg');
+}
+
+#layers .layer .layer-lock:checked {
+    background-color: var(--recipe-warning);
+    -webkit-mask-image: url('../../icons/lock.svg');
+    mask-image: url('../../icons/lock.svg');
 }
 
 .layer input[type='color'] {
-    flex: 0 0 20px;
-    width: 20px;
+    justify-self: center;
+    width: 18px;
     height: 18px;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--recipe-border);
+    border: 1px solid var(--recipe-border-strong);
     border-radius: var(--recipe-radius);
     background: transparent;
     cursor: pointer;
@@ -70,14 +114,19 @@
     border-radius: 2px;
 }
 
+.layer input[type='color']::-moz-color-swatch {
+    border: 0;
+    border-radius: 2px;
+}
+
 #layers .layer button {
     min-width: 0;
-    height: 22px;
-    padding: 0 4px;
+    height: 24px;
+    padding: 0 2px;
     overflow: hidden;
     color: var(--recipe-foreground);
     font-size: 12px;
-    line-height: 22px;
+    line-height: 24px;
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;

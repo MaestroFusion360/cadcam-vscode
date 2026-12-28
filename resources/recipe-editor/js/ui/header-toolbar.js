@@ -6,6 +6,7 @@ const DRAWING_TOOLS = [
     { id: 'new', icon: 'file-plus', title: 'New drawing' },
     { id: 'open', icon: 'folder-open', title: 'Open JSON or DXF' },
     { id: 'save', icon: 'save', title: 'Save editable JSON' },
+    { id: 'save-dxf', icon: 'save', title: 'Save DXF…', text: 'DXF' },
     { id: 'export', icon: 'file-down', title: 'Export DXF', text: 'DXF' },
     { id: 'sheet-defaults', icon: 'settings', title: 'Decoration' },
     { id: 'undo', icon: 'undo-2', title: 'Undo' },

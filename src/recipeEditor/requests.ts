@@ -31,6 +31,8 @@ export function drawingRequest(value: unknown): value is DrawingRequest<Document
             return typeof value.dxf === 'string';
         case 'save':
             return record(value.document);
+        case 'save-dxf':
+            return typeof value.dxf === 'string';
         default:
             return false;
     }

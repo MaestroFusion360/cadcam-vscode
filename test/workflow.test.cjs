@@ -60,7 +60,7 @@ async function workspace(t) {
             '    const manifest = args[args.indexOf("--bundle") + 1];',
             '    const dialect = JSON.parse(fs.readFileSync(manifest)).dialect;',
             '    const detected = args[0].includes("collision.nc"); const incomplete = args[0].includes("incomplete.nc");',
-            '    const report = {kind:"egp.simulation.verification",version:1,dialect,programSha256:args[0].includes("stale.nc")?"0".repeat(64):hash(args[0]),manifestSha256:hash(manifest),completion:incomplete?"incomplete":"complete",verdict:detected?"failed":incomplete?"inconclusive":"passed",analysis:{ok:true,complete:true,programEnd:"M30",motionCount:2,diagnostics:[],review:[]},collisions:{scope:"rapid_tool_stock",status:incomplete?"not_checked":detected?"detected":"clear"},stock:incomplete?{status:"not_checked"}:{status:"computed",model:dialect==="fanuc_turn"?"axisymmetric_turning":"gpu_milling_heightfield",motionsProcessed:2,initialVolumeMm3:20,remainingVolumeMm3:10},issues:incomplete?["GPU unavailable"]:[],limitations:["Modeled stock only"]};',
+            '    const report = {kind:"egp.simulation.verification",version:1,dialect,programSha256:args[0].includes("stale.nc")?"0".repeat(64):hash(args[0]),manifestSha256:hash(manifest),completion:incomplete?"incomplete":"complete",verdict:detected?"failed":incomplete?"inconclusive":"passed",analysis:{ok:true,complete:true,programEnd:"M30",motionCount:2,diagnostics:[],review:args[0].includes("review-error.nc")?[{severity:"error"}]:[]},collisions:{scope:"rapid_tool_stock",status:incomplete?"not_checked":detected?"detected":"clear"},stock:incomplete?{status:"not_checked"}:{status:"computed",model:dialect==="fanuc_turn"?"axisymmetric_turning":"gpu_milling_heightfield",motionsProcessed:2,initialVolumeMm3:20,remainingVolumeMm3:10},issues:incomplete?["GPU unavailable"]:[],limitations:["Modeled stock only"]};',
             '    if (output !== -1) fs.writeFileSync(args[output+1], JSON.stringify(report)); console.log(JSON.stringify(report)); process.exit(detected||incomplete?2:0);',
             '}',
             'if (action === "simulate" && args[0] === "reject") { process.stderr.write("bad manifest"); process.exit(2); }',
@@ -151,7 +151,9 @@ test('agent PDF inspection extracts native text and recovers CAD vectors by page
         assert.equal(layers.PDF_DIMENSIONS.TEXT, 1);
         assert.equal(layers.PDF_SYMBOLS.LWPOLYLINE, 2);
     }
-    await assert.rejects(() => convertPdfToDxf(project, file, output, 1, 2, signal), { code: 'EEXIST' });
+    await writeFile(output, 'old DXF');
+    await convertPdfToDxf(project, file, output, 1, 2, signal);
+    assert.equal(await readFile(output, 'utf8'), dxf);
     await assert.rejects(
         () => convertPdfToDxf(project, file, path.join(root, 'empty.dxf'), 2, 1, signal),
         /no convertible vector/,
@@ -322,24 +324,46 @@ test('passes each argument unchanged and returns stdout JSON and output paths', 
     assert.deepEqual(result.steps[0].report.args, [input, '-o', output]);
 });
 
-test('refuses an existing destination or DXF sidecar before starting the CLI', async (t) => {
+test('replaces existing outputs and allows existing DXF sidecars', async (t) => {
     const { root, settings } = await workspace(t);
     const source = path.join(root, 'original.dxf');
+    const output = path.join(root, 'result.dxf');
     const sidecar = path.join(root, 'result.cam.json');
     await writeFile(source, 'original geometry');
     await writeFile(sidecar, 'existing CAM');
-    for (const destination of [source, path.join(root, 'result.dxf')]) {
+    for (const existingOutput of [false, true]) {
+        if (existingOutput) await writeFile(output, 'old output');
         const result = await execute(
-            [rawJob('minicad', ['dimension', source, '-o', destination], settings)],
+            [rawJob('minicad', ['dimension', source, '-o', output], settings)],
             settings,
             context(),
         );
-        assert.equal(result.status, 'error');
-        assert.equal(result.steps.length, 0);
-        assert.match(result.error, /already exists/);
+        assert.equal(result.status, 'ok', result.error);
+        assert.equal(result.steps.length, 1);
+        assert.ok(result.steps[0].args.includes('--overwrite'));
+        assert.notEqual(await readFile(output, 'utf8'), 'old output');
     }
-    assert.equal(await readFile(sidecar, 'utf8'), 'existing CAM');
     assert.equal(await readFile(source, 'utf8'), 'original geometry');
+});
+
+test('Excel and EGP exports replace existing destinations without an existence error', async (t) => {
+    const { root, settings } = await workspace(t);
+    for (const [app, command, name] of [
+        ['minicad', ['cam', 'export-excel'], 'part.xlsx'],
+        ['egp', ['analyze'], 'report.json'],
+    ]) {
+        const output = path.join(root, name);
+        await writeFile(output, 'old result');
+        const result = await execute(
+            [rawJob(app, [...command, 'part.cnc', '-o', output], settings)],
+            settings,
+            context(),
+        );
+        assert.equal(result.status, 'ok', result.error);
+        assert.notEqual(await readFile(output, 'utf8'), 'old result');
+        if (app === 'minicad') assert.ok(result.steps[0].args.includes('--overwrite'));
+        else assert.equal(result.steps[0].args.includes('--overwrite'), false);
+    }
 });
 
 test('protects batch input trees and rejects implicit batch destinations', async (t) => {
@@ -469,6 +493,32 @@ test('standalone CLI discovers commands and runs them with JSON input and output
     assert.match(missing.json.error, /Supply the input source/);
 });
 
+test('standalone CLI uses the requested locale for expand-template constraints', async (t) => {
+    const { root } = await workspace(t);
+    const cli = path.join(project, 'out/cli.js');
+    const invoke = (input, env = {}) => {
+        const result = spawnSync(process.execPath, [cli, 'expand-template', '-'], {
+            cwd: root,
+            input: JSON.stringify(input),
+            encoding: 'utf8',
+            env: { ...process.env, ...env },
+        });
+        assert.ifError(result.error);
+        return { ...result, json: JSON.parse(result.stdout) };
+    };
+    const input = { id: 'plate-with-hole-grid', values: { hole_radius: 20 } };
+    const requested = invoke({ ...input, locale: 'ru' }, { CADCAM_LOCALE: 'en' });
+    assert.equal(requested.status, 1);
+    assert.match(requested.json.error, /Template constraint failed:/);
+    assert.match(requested.json.error, /Отверстие должно оставаться внутри края\./);
+    const environment = invoke(input, { CADCAM_LOCALE: 'ru' });
+    assert.equal(environment.status, 1);
+    assert.match(environment.json.error, /Отверстие должно оставаться внутри края\./);
+    const english = invoke({ ...input, locale: 'en' }, { CADCAM_LOCALE: 'ru' });
+    assert.equal(english.status, 1);
+    assert.match(english.json.error, /Hole must stay inside the edge\./);
+});
+
 test('runs preset steps in order and stops on the first nonzero exit', async (t) => {
     const { settings } = await workspace(t);
     const [preset] = parsePresets({
@@ -573,6 +623,43 @@ test('uses the reported postprocess source and rejects a different bundle projec
     assert.deepEqual(manifest.stock, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, zmin: -1, zmax: 0 });
 });
 
+test('Postprocessing stops when the CNC project or DXF sidecar changes before CAM list', async (t) => {
+    const { root, settings } = await workspace(t);
+    const preset = (await loadPresets(builtinPath)).find((item) => item.id === 'minicad-to-simulation');
+    for (const ext of ['cnc', 'dxf']) {
+        const source = path.join(root, 'model.' + ext);
+        const changed = ext === 'cnc' ? source : path.join(root, 'model.cam.json');
+        await writeFile(source, 'A');
+        await writeFile(changed, 'A');
+        const plan = await preparePreset(preset, settings, { inputs: { project: source }, outputDirectory: ext });
+        const result = await execute(plan.jobs, settings, {
+            ...context(),
+            log(line) {
+                if (line.includes('[exit 0]')) require('node:fs').writeFileSync(changed, 'B');
+            },
+        });
+        assert.equal(result.status, 'error');
+        assert.match(result.error, /project changed/);
+        assert.equal(result.steps.length, 1);
+        await assert.rejects(access(path.join(plan.directory, 'simulation.json')), { code: 'ENOENT' });
+    }
+});
+
+test('Duplicate T1 cannot stand in for T2 in a milling manifest', async (t) => {
+    const { root } = await workspace(t);
+    const source = path.join(root, 'program.nc');
+    await writeFile(source, 'T1 T2');
+    const report = {
+        setup: { machine: 'milling', lcs: 'wcs', wcs: 'G54', stock: [0, 1, 0, 1, -1, 0] },
+        operations: [1, 2].map((tool) => ({ kind: 'face', lcs: 'wcs', parameters: { tool } })),
+        tools: [1, 1].map((number) => ({ number, type: 'mill_flat', diameter: 10 })),
+    };
+    await assert.rejects(
+        require('../out/simulation').writeSimulationBundle(report, source, path.join(root, 'bundle.json')),
+        /every tool/,
+    );
+});
+
 test('turning setup selects Fanuc Turn and transfers full NC tool identifiers', async (t) => {
     const { root, settings } = await workspace(t);
     const source = path.join(root, 'lathe.cnc');
@@ -599,6 +686,7 @@ test('verification never reports a collision, incomplete calculation or stale re
         ['collision.nc', 'failed', 'detected'],
         ['incomplete.nc', 'inconclusive', 'not_checked'],
         ['stale.nc', undefined, undefined],
+        ['review-error.nc', undefined, undefined],
     ]) {
         const program = path.join(root, file);
         const report = program + '.json';
@@ -799,7 +887,24 @@ test('external results omit duplicate successful stdout and retain text diagnost
     assert.equal(failed.steps[0].stdout, result.steps[0].stdout);
 });
 
-test('external result limits retain UTF-8 head and tail without altering internal data', () => {
+test('Large JSON stdout stays pageable past the diagnostic capture limit', async (t) => {
+    const { root } = await workspace(t);
+    const { forAgent, readAgentReport } = require('../out/agentResult');
+    const result = await runProcess(
+        { path: process.execPath },
+        ['-e', 'process.stdout.write(JSON.stringify({data:"X".repeat(32*1024*1024),rows:[{last:true}]}))'],
+        root,
+        context(),
+    );
+    assert.match(result.stdout.slice(-60), /capture truncated/);
+    assert.equal(result.report.data.length, 32 * 1024 * 1024);
+    const compact = forAgent({ status: 'ok', files: [], steps: [{ app: 'egp', args: [], ...result }] }, root);
+    const { reportId } = compact.steps[0].report;
+    assert.deepEqual(readAgentReport({ reportId, path: '/rows' }, root).items, [{ last: true }]);
+});
+
+test('external result limits retain UTF-8 head and tail without altering internal data', async (t) => {
+    const { root } = await workspace(t);
     const { forAgent } = require('../out/agentResult');
     const big = 'BEGIN' + 'Ч😀'.repeat(30000) + 'END';
     const step = {
@@ -812,7 +917,7 @@ test('external result limits retain UTF-8 head and tail without altering interna
         report: { text: big },
     };
     const result = { status: 'error', steps: [step], files: ['large.json'], error: 'failed' };
-    const compact = forAgent(result);
+    const compact = forAgent(result, root);
     for (const field of ['stdout', 'stderr']) {
         const value = compact.steps[0][field];
         assert.ok(Buffer.byteLength(value) <= 64 * 1024);
@@ -1452,6 +1557,13 @@ test('EGP turning trace retains a nonzero physical arc center and requires unani
     assert.throws(() => previewTrace({ motions: [{ ...motion, move: 4 }] }), /invalid trajectory/);
 });
 
+test('Native arguments reject alias collisions and positional overrides', () => {
+    const { nativeCommand, nativeArgv } = require('../out/nativeCommands');
+    const trace = nativeCommand('egp.trace');
+    assert.throws(() => nativeArgv(trace, { output: 'A.json', o: 'B.json' }), /more than once/);
+    assert.throws(() => nativeArgv(trace, { file: 'A.nc' }, ['B.nc']), /more than once/);
+});
+
 test('empty native option arrays do not emit empty or bare flags', () => {
     const { nativeCommand, nativeArgv } = require('../out/nativeCommands');
     const command = nativeCommand('egp.trace');
@@ -1772,7 +1884,16 @@ test('EGP lexical motion colors preserve dialect and ignore comments', () => {
     assert.equal(ncTokens('G03 X1 ;G0', 'mpf', 1).motion, 2);
     assert.equal(ncTokens('12 L X+1 FMAX', 'h', 2).motion, 0);
     assert.equal(ncTokens('13 CC X+1 Y+1', 'h', 0).motion, 2);
-    assert.equal(ncTokens('CYCLE81(1,2,3)', 'mpf', 0).ranges[0][0], 5);
+    for (const dialect of ['mpf', 'spf']) {
+        const cycle = ncTokens('CYCLE81(10,0,2,-15) ;G00', dialect, 1);
+        assert.equal(cycle.ranges[0][0], 5);
+        assert.equal(cycle.ranges.filter(([kind]) => kind === 3).length, 1);
+        assert.equal(cycle.ranges.at(-1)[1], 20);
+        assert.equal(cycle.motion, 1);
+    }
+    const incomplete = ncTokens('G01 X10 (G00 X20', 'nc', 0);
+    assert.equal(incomplete.motion, 1);
+    assert.deepEqual(incomplete.ranges.at(-1), [3, 8, 16]);
 });
 
 test(
@@ -2043,7 +2164,8 @@ test('existing SQLite scenarios remain writable after a failed import', async (t
     assert.equal((await loadUserPresets(settings))[0].name, 'Second');
 });
 
-test('oversize geometry remains structured and can be paged by layer, type and handle', () => {
+test('oversize geometry remains structured and can be paged by layer, type and handle', async (t) => {
+    const { root } = await workspace(t);
     const { forAgent, readAgentReport } = require('../out/agentResult');
     const contour_details = Array.from({ length: 3000 }, (_, i) => ({
         handles: [i.toString(16)],
@@ -2053,29 +2175,35 @@ test('oversize geometry remains structured and can be paged by layer, type and h
         label: 'geometry',
     }));
     const report = { contour_details };
-    const result = forAgent({
-        status: 'ok',
-        files: [],
-        steps: [{ app: 'minicad', args: [], exitCode: 0, signal: null, stdout: '', stderr: '', report }],
-    });
+    const result = forAgent(
+        {
+            status: 'ok',
+            files: [],
+            steps: [{ app: 'minicad', args: [], exitCode: 0, signal: null, stdout: '', stderr: '', report }],
+        },
+        root,
+    );
     const reference = result.steps[0].report;
     try {
         assert.equal(reference.collections[0].count, 3000);
-        const page = readAgentReport({
-            reportId: reference.reportId,
-            path: '/contour_details',
-            layer: 'A',
-            type: 'LINE',
-            offset: '100',
-            limit: '10',
-            properties: 'handles,bbox',
-        });
+        const page = readAgentReport(
+            {
+                reportId: reference.reportId,
+                path: '/contour_details',
+                layer: 'A',
+                type: 'LINE',
+                offset: '100',
+                limit: '10',
+                properties: 'handles,bbox',
+            },
+            root,
+        );
         assert.equal(page.total, 1500);
         assert.equal(page.items.length, 10);
         assert.equal(page.nextOffset, 110);
         assert.deepEqual(page.items[0].handles, ['c9']);
         assert.deepEqual(
-            readAgentReport({ reportId: reference.reportId, path: '/contour_details', handle: 'c9' }).items[0],
+            readAgentReport({ reportId: reference.reportId, path: '/contour_details', handle: 'c9' }, root).items[0],
             contour_details[201],
         );
     } finally {

@@ -1,4 +1,4 @@
-import { link, mkdtemp, open, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { rename, mkdtemp, open, rmdir, unlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { oneShotWorker } from '../oneShotWorker';
 import { t } from '../localization';
@@ -78,7 +78,7 @@ export async function convertPdfToDxf(
     try {
         await writeFile(staging, dxf, { signal });
         signal.throwIfAborted();
-        await link(staging, output);
+        await rename(staging, output);
     } finally {
         await unlink(staging).catch((error: NodeJS.ErrnoException) => {
             if (error.code !== 'ENOENT') throw error;

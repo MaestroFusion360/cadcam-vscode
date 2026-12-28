@@ -29,6 +29,7 @@ import { createNativePreview } from './vscode/native-preview.js';
 import { createSceneBridge } from './vscode/bridge.js';
 import { createCanvasPicking } from './ui/canvas-picking.js';
 import { renderSceneHeaderTools } from '../js/ui/header-toolbar.js';
+import { bindSplitters } from '../js/ui/splitters.js';
 
 // Composition root: creates the scene editor services, wires them together
 // and starts the VS Code message bridge.
@@ -216,5 +217,6 @@ export function startSceneEditor({ post, onMessage, getState, setState }) {
         status,
     });
     renderSceneHeaderTools(L);
+    bindSplitters({ storageKey: 'cadcam.scene.layout' });
     bridge.start();
 }

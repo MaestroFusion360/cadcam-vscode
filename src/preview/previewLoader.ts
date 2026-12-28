@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
+import type { CamSession } from './camSession';
 import type { Settings } from '../model';
 import type { PreviewLanguage } from './previewLaunch';
 import type { PreviewFormat } from './previewFormats';
@@ -24,13 +25,14 @@ export async function loadPreviewData(
     request: PreviewLoadRequest,
     profiles: readonly string[] | undefined,
     context: RunContext,
-    project?: Buffer,
+    session?: CamSession,
 ) {
     const { uri } = document;
     if (document.format === 'drawing' && path.extname(uri.fsPath).toLowerCase() === '.cnc') {
-        const { drawing, cam } = readCncProject(
-            project ?? (await readBoundedFile(uri.fsPath, 64 * 1024 * 1024, context.signal)),
-        );
+        const data = session?.working ?? (await readBoundedFile(uri.fsPath, 64 * 1024 * 1024, context.signal));
+        const { drawing, cam } = readCncProject(data);
+        context.signal.throwIfAborted();
+        session?.loaded(data);
         return { data: { project: { drawing: Uint8Array.from(drawing).buffer, cam: Uint8Array.from(cam).buffer } } };
     }
     if (document.format !== 'nc') {

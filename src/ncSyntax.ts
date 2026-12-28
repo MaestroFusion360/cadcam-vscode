@@ -1,12 +1,19 @@
 // EGP motion styles: rapid, linear, circular. Keep lexical styling separate from execution.
-const tokens =
-    /"(?:""|[^"])*"|;.*|\([^)]*\)|\b(?:CYCL\s+(?:DEF|CALL)|CYCLE\d+|MCALL|HOLES[12]|POCKET[1-4]|IF|THEN|ELSE|ENDIF|WHILE|ENDWHILE|DO|END|GOTO[BF]?|LBL|CALL|FN|FOR|ENDFOR|BEGIN|PGM|TOOL|FMAX)\b|#[\d]+|(?:Q[LR]?|R)\d+|[A-Z_][A-Z_]+|[A-Z]\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+|#\d+|Q[LR]?\d+)|[LCT]\b/gi;
+const words =
+    /\b(?:CYCL\s+(?:DEF|CALL)|CYCLE\d+|MCALL|HOLES[12]|POCKET[1-4]|IF|THEN|ELSE|ENDIF|WHILE|ENDWHILE|DO|END|GOTO[BF]?|LBL|CALL|FN|FOR|ENDFOR|BEGIN|PGM|TOOL|FMAX)\b|#[\d]+|(?:Q[LR]?|R)\d+|[A-Z_][A-Z_]+|[A-Z]\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+|#\d+|Q[LR]?\d+)|[LCT]\b/;
+const common = /"(?:""|[^"])*"|;.*/;
+const tokens = new RegExp([common.source, /\([^)]*(?:\)|$)/.source, words.source].join('|'), 'gi');
+const sinumerikTokens = new RegExp(
+    [common.source, words.source, /[+-]?(?:\d+(?:\.\d*)?|\.\d+)/.source].join('|'),
+    'gi',
+);
 
 export function ncTokens(line: string, dialect: string, previous: number) {
     const ranges: number[][] = [];
     const h = dialect === 'h';
     const native = dialect === 'mpf' || dialect === 'spf';
-    const parts = [...line.matchAll(tokens)];
+    // In MPF/SPF parentheses delimit expressions and cycle arguments.
+    const parts = [...line.matchAll(native ? sinumerikTokens : tokens)];
     let motion = previous;
     const rapid = h && parts.some((match) => match[0].toUpperCase() === 'FMAX');
     for (const part of parts) {

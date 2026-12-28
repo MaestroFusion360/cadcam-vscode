@@ -134,6 +134,7 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                     if (request.type === 'cancel') post({ type: 'cancel-finished' });
                     if (request.type === 'open' || request.type === 'new') post({ type: 'open-finished' });
                     if (request.type === 'save') post({ type: 'save-finished' });
+                    if (request.type === 'save-dxf') post({ type: 'save-dxf-finished' });
                     if (request.type === 'apply') post({ type: 'apply-finished' });
                     return;
                 }
@@ -187,6 +188,15 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                             );
                             post({ type: 'saved', path: target.fsPath });
                         }
+                    } else if (request.type === 'save-dxf' && options.mode !== 'inspect') {
+                        const target = await vscode.window.showSaveDialog({
+                            defaultUri: vscode.Uri.file(path.join(directory(), 'drawing.dxf')),
+                            filters: { DXF: ['dxf'] },
+                        });
+                        if (!disposed && target) {
+                            await vscode.workspace.fs.writeFile(target, Buffer.from(request.dxf, 'utf8'));
+                            post({ type: 'saved', path: target.fsPath });
+                        }
                     } else if (
                         request.type === 'apply' &&
                         options.mode !== 'inspect' &&
@@ -207,6 +217,7 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                     if (!disposed) {
                         if (request.type === 'open' || request.type === 'new') post({ type: 'open-finished', error });
                         if (request.type === 'save') post({ type: 'save-finished', error });
+                        if (request.type === 'save-dxf') post({ type: 'save-dxf-finished', error });
                         if (request.type === 'apply') post({ type: 'apply-finished', error });
                         if (request.type === 'cancel') post({ type: 'cancel-finished', error });
                     }

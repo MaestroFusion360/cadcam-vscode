@@ -65,7 +65,10 @@ export type DrawingHostMessage =
           { drawing: string; document?: never } | { drawing?: never; document: DrawingDocument | EditableDrawingFile }
       ))
     | { type: 'new-approved' }
-    | { type: 'open-finished' | 'save-finished' | 'apply-finished' | 'cancel-finished'; error?: string }
+    | {
+          type: 'open-finished' | 'save-finished' | 'save-dxf-finished' | 'apply-finished' | 'cancel-finished';
+          error?: string;
+      }
     | { type: 'saved'; path: string }
     | { type: 'live-error'; message: string }
     | DebugHostMessage;

@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { activeUri, fileKind } from './activeFile';
 import { operations } from './adapters';
 import { commandText } from './commandText';
-import { commandApplication, commandIds, commandScope, miniCadCommandFormats } from './commands';
+import { commandApplication, commandIds, commandScope, miniCadCommandFormats, nativeCommandIds } from './commands';
 import { t } from './localization';
 import { commandViewRequest, type CommandViewMessage } from './webviewMessages';
 
@@ -18,7 +18,7 @@ function commandButton(id: string) {
     const app = commandApplication(id);
     const scope = commandScope(id);
     const formats = miniCadCommandFormats(id);
-    return `<button type="button" data-command="${escapeHtml(id)}"${app ? ` data-app="${app}"` : ''}${scope ? ` data-scope="${scope}"` : ''}${formats ? ` data-formats="${formats.join(' ')}"` : ''} title="${escapeHtml(description)}">${escapeHtml(title)}</button>`;
+    return `<button type="button" data-command="${escapeHtml(id)}"${app ? ` data-app="${app}"` : ''}${scope ? ` data-scope="${scope}"` : ''}${formats ? ` data-formats="${formats.join(' ')}"` : ''} title="${escapeHtml(`${description}${id.includes('.') ? ` (${id})` : ''}`)}">${escapeHtml(title)}</button>`;
 }
 
 function commandsHtml() {
@@ -29,6 +29,16 @@ function commandsHtml() {
         const step = operation.steps[0];
         const items = step.app === 'egp' ? gcode : step.command[0] === 'cam' ? cam : cad;
         items.push(commandButton(operation.id));
+    }
+    // Use the existing editors and guided prompts for commands already exposed
+    // as operations. A second native button would bypass that interface.
+    const guidedNativeIds = new Set(
+        operations.flatMap((operation) => operation.steps.map((step) => `${step.app}.${step.command.join('.')}`)),
+    );
+    for (const id of nativeCommandIds) {
+        if (guidedNativeIds.has(id)) continue;
+        const items = id.startsWith('egp.') ? gcode : id.startsWith('minicad.cam.') ? cam : cad;
+        items.push(commandButton(id));
     }
     const operationIds = new Set(operations.map(({ id }) => id));
     const other = commandIds.filter((id) => !operationIds.has(id)).map(commandButton);
@@ -141,7 +151,7 @@ export function registerCommandsView(context: vscode.ExtensionContext) {
                         await refreshKind();
                         return;
                     }
-                    if (commandIds.includes(input.command)) {
+                    if (commandIds.includes(input.command) || nativeCommandIds.includes(input.command)) {
                         await vscode.commands.executeCommand(`cadcam.${input.command}`);
                     }
                 });

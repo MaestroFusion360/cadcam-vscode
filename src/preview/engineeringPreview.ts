@@ -16,7 +16,6 @@ import { listEgpKinematics } from '../egp';
 import { t } from '../localization';
 import { findMiniCadInstallationAsync } from '../minicadInstallation';
 import { Settings, message, record } from '../model';
-import { requireNew } from '../destinations';
 import { convertPdfToDxf } from './pdfInspection';
 import { resolvePreviewAssets } from './previewAssets';
 import { savePreview } from './previewExport';
@@ -67,7 +66,6 @@ export async function savePdfPageAsDxf(extension: string, file: string, page: nu
     if (destination.scheme !== 'file' || path.extname(destination.fsPath).toLowerCase() !== '.dxf') {
         throw new Error(t('Choose a new local DXF file.'));
     }
-    await requireNew({ path: destination.fsPath, kind: 'file' });
     await convertPdfToDxf(
         extension,
         file,
@@ -300,6 +298,29 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         return document;
     }
 
+    private async releaseCam(document: Document) {
+        const key = document.uri.toString();
+        const session = this.#cam.get(key);
+        if (!session) return;
+        if (session.state.unsaved) {
+            const discard = t('Discard CAM changes');
+            const answer = await vscode.window.showWarningMessage(
+                t(
+                    'Discard unsaved CAM changes to {0}? Cancel to reopen the project.',
+                    path.basename(document.uri.fsPath),
+                ),
+                { modal: true },
+                discard,
+            );
+            if (this.#panels.has(key) || this.#cam.get(key) !== session) return;
+            if (answer !== discard) {
+                await this.open(document.uri, document.settings);
+                return;
+            }
+        }
+        this.#cam.delete(key);
+    }
+
     async resolveCustomEditor(document: Document, panel: vscode.WebviewPanel, token: vscode.CancellationToken) {
         // Bind before the first await. A later selection may already have replaced this one.
         const owner = this.#owners.get(document);
@@ -322,7 +343,12 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             camRequests.clear();
             const panels = this.#panels.get(key);
             panels?.delete(panel);
-            if (!panels?.size) this.#panels.delete(key);
+            if (!panels?.size) {
+                this.#panels.delete(key);
+                void this.releaseCam(document).catch((error: unknown) =>
+                    vscode.window.showErrorMessage(message(error)),
+                );
+            }
             this.#selectionStates.delete(panel);
             selection.dispose();
         });
@@ -367,7 +393,16 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                 : undefined;
         if (navigation) panel.onDidDispose(() => navigation.dispose());
         const listener = webview.onDidReceiveMessage(async (request: unknown) => {
-            if (closed || !previewWebviewRequest(request)) return;
+            if (closed) return;
+            if (!previewWebviewRequest(request)) {
+                if (record(request) && ['camAction', 'camExcel', 'camStock'].includes(String(request.type))) {
+                    await post({
+                        type: 'camIdle',
+                        message: t('Invalid CAM request. Check the tool numbers and operation parameters.'),
+                    });
+                }
+                return;
+            }
             try {
                 this.requireTrust();
                 switch (request.type) {
@@ -502,7 +537,9 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             action: request.type === 'camExcel' ? ('excel' as const) : ('stock' as const),
                         };
                         try {
-                            const result = await exportCam(session, document.uri, request, signal);
+                            const result = await session.exportDraft((copy) =>
+                                exportCam(copy, document.uri, request, signal),
+                            );
                             if (result.stock) lastStock = Uint8Array.from(new Uint8Array(result.stock.bytes));
                             await post({ ...base, ...result, camState: session.state });
                         } catch (error) {
@@ -638,7 +675,11 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         const active = new AbortController();
                         controller = active;
                         try {
-                            const cam = this.#cam.get(key);
+                            const cam =
+                                document.format === 'drawing' &&
+                                path.extname(document.uri.fsPath).toLowerCase() === '.cnc'
+                                    ? this.#camSession(document.uri, getNativeSettings)
+                                    : undefined;
                             const camState = cam?.state;
                             const result = await loadPreviewData(
                                 document,
@@ -649,10 +690,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                                     signal: active.signal,
                                     log: (text) => this.output.append(text),
                                 },
-                                document.format === 'drawing' &&
-                                    path.extname(document.uri.fsPath).toLowerCase() === '.cnc'
-                                    ? cam?.working
-                                    : undefined,
+                                cam,
                             );
                             if (active.signal.aborted) return;
                             navigation?.activate(request.id, result.source);

@@ -193,10 +193,10 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         globalThis.ResizeObserver = previous.resize;
     });
     const { operationPanel } = await import('../src/preview/webview/cnc-viewer.js');
-    const { defaultSetup } = await import('../src/preview/webview/cam-project.js');
+    const { defaultSetup, newTool } = await import('../src/preview/webview/cam-project.js');
     const project = {
         setup: structuredClone(defaultSetup),
-        tools: [],
+        tools: [newTool(false, 1), newTool(false, 2)],
         operations: [
             {
                 id: 'op1',
@@ -275,6 +275,10 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         operations: [{ id: 'op1', parameters: { bottom: -5 } }],
     });
     assert.equal(undo.disabled, false);
+    bottom.value = '';
+    bottom.valueAsNumber = NaN;
+    bottom.onchange();
+    assert.equal(bottom.value, '-5');
     undo.onclick();
     assert.deepEqual(sent.at(-1).draft, { operations: [] });
     assert.equal(parameter(0).value, '-1');
@@ -367,7 +371,203 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         walk(panel).find((node) => node.classes.has('cam-project-status')).textContent,
         'Remaining stock saved as STL.',
     );
+    const message = async (data) => {
+        for (const listener of listeners.get('message') ?? []) await listener({ data });
+    };
+    const number = projectField('number');
+    const save = icon('save');
+    for (const value of ['1.5', '2', '0', '10000']) {
+        number.value = value;
+        number.onchange();
+        assert.equal(number.checkValidity(), false);
+        assert.equal(save.disabled, true);
+    }
+    number.value = '3';
+    number.onchange();
+    assert.equal(save.disabled, false);
+    save.onclick();
+    const { previewWebviewRequest } = require('../out/preview/previewMessages');
+    assert.equal(previewWebviewRequest(sent.at(-1)), true);
+    assert.equal(save.disabled, true);
+    await message({ type: 'camIdle', message: 'Invalid CAM request' });
+    assert.equal(save.disabled, false);
+    assert.equal(number.disabled, false);
+    for (const result of ['cancelled', 'error']) {
+        textButton('Export Excel').onclick();
+        const { id, draft } = sent.at(-1);
+        assert.equal(undo.disabled, true);
+        await message({
+            type: 'camResult',
+            id,
+            status: result,
+            action: 'excel',
+            camState: { ...draft, unsaved: true },
+        });
+        assert.equal(undo.disabled, false);
+        undo.onclick();
+        assert.equal(projectField('number').value, '1');
+        assert.equal(redo.disabled, false);
+        redo.onclick();
+        assert.equal(projectField('number').value, '3');
+    }
     dispose();
     assert.equal(viewport.children.includes(panel), false);
     assert.equal(walk(body).includes(menu), false);
+});
+
+test('CAM panel edits string and enum parameters without losing unknown fields', async (t) => {
+    const previous = {
+        document: globalThis.document,
+        window: globalThis.window,
+        select: globalThis.HTMLSelectElement,
+        resize: globalThis.ResizeObserver,
+    };
+    const listeners = new Map();
+    globalThis.HTMLSelectElement = FakeSelect;
+    globalThis.ResizeObserver = undefined;
+    const body = new FakeElement('body');
+    body.dataset.camLabels = '{}';
+    globalThis.document = {
+        body,
+        createElement: (tag) => (tag === 'select' ? new FakeSelect() : new FakeElement(tag)),
+    };
+    globalThis.window = {
+        innerWidth: 900,
+        innerHeight: 700,
+        addEventListener(type, listener) {
+            const list = listeners.get(type) ?? [];
+            list.push(listener);
+            listeners.set(type, list);
+        },
+        removeEventListener(type, listener) {
+            listeners.set(
+                type,
+                (listeners.get(type) ?? []).filter((item) => item !== listener),
+            );
+        },
+    };
+    t.after(() => {
+        globalThis.document = previous.document;
+        globalThis.window = previous.window;
+        globalThis.HTMLSelectElement = previous.select;
+        globalThis.ResizeObserver = previous.resize;
+    });
+    const { operationPanel } = await import('../src/preview/webview/cnc-viewer.js');
+    const { defaultSetup, newTool } = await import('../src/preview/webview/cam-project.js');
+    const project = {
+        setup: structuredClone(defaultSetup),
+        tools: [newTool(false, 1)],
+        operations: [
+            {
+                id: 'op1',
+                name: 'Contour',
+                kind: 'contour',
+                state: 'current',
+                sheet: 0,
+                parameters: {
+                    tool: 1,
+                    bottom: -1,
+                    comment: 'Rough pass',
+                    side: 'inside',
+                    direction: 'cw',
+                    custom_note: 'keep me',
+                    custom_data: { kept: true },
+                },
+            },
+            {
+                id: 'op2',
+                name: 'Face',
+                kind: 'face',
+                state: 'current',
+                sheet: 0,
+                parameters: { tool: 1, bottom: -2, direction: 'zigzag' },
+            },
+        ],
+    };
+    const sent = [];
+    const modes = { show: async () => {}, paths: async () => {}, stock: async () => {}, reset: () => {} };
+    const viewport = new FakeElement('main');
+    viewport.append(new FakeElement('div'));
+    const dispose = operationPanel(
+        viewport,
+        project,
+        modes,
+        () => {},
+        (message) => sent.push(message),
+        undefined,
+    );
+    const panel = viewport.children.find((child) => child.classes.has('cam-operation-panel'));
+    assert.ok(panel);
+    const button = (predicate) => walk(panel).find((node) => node.tag === 'button' && predicate(node));
+    const icon = (name) =>
+        button((node) => node.children.some((child) => String(child.className).includes(`codicon-${name}`)));
+    const parameter = (key, index = 0) => {
+        const label = walk(panel).filter((node) => node.tag === 'label' && node.dataset.parameterKey === key)[index];
+        return label && control(label);
+    };
+
+    const comment = parameter('comment');
+    assert.equal(comment.type, 'text');
+    assert.equal(comment.value, 'Rough pass');
+    comment.value = 'Finish pass';
+    comment.onchange();
+    assert.deepEqual(sent.at(-1).draft.operations, [{ id: 'op1', parameters: { comment: 'Finish pass' } }]);
+
+    const side = parameter('side');
+    assert.equal(side.tag, 'select');
+    assert.deepEqual(
+        side.options.map((option) => option.value),
+        ['inside', 'outside', 'center', 'left', 'right'],
+    );
+    side.value = 'outside';
+    side.onchange();
+    assert.deepEqual(sent.at(-1).draft.operations, [
+        { id: 'op1', parameters: { comment: 'Finish pass', side: 'outside' } },
+    ]);
+
+    const direction = parameter('direction');
+    assert.equal(direction.tag, 'select');
+    assert.deepEqual(
+        direction.options.map((option) => option.value),
+        ['keep', 'cw', 'ccw'],
+    );
+    direction.value = 'ccw';
+    direction.onchange();
+    assert.deepEqual(sent.at(-1).draft.operations, [
+        { id: 'op1', parameters: { comment: 'Finish pass', side: 'outside', direction: 'ccw' } },
+    ]);
+
+    const faceDirection = parameter('direction', 1);
+    assert.deepEqual(
+        faceDirection.options.map((option) => option.value),
+        ['zigzag', 'oneway'],
+    );
+    assert.equal(faceDirection.value, 'zigzag');
+    assert.equal(parameter('custom_data'), undefined);
+    const note = parameter('custom_note');
+    assert.equal(note.type, 'text');
+    note.value = 'updated note';
+    note.onchange();
+    assert.deepEqual(sent.at(-1).draft.operations, [
+        {
+            id: 'op1',
+            parameters: { comment: 'Finish pass', side: 'outside', direction: 'ccw', custom_note: 'updated note' },
+        },
+    ]);
+
+    const undo = icon('debug-step-back');
+    const redo = icon('redo');
+    undo.onclick();
+    assert.equal(sent.at(-1).draft.operations[0].parameters.custom_note, undefined);
+    assert.equal(sent.at(-1).draft.operations[0].parameters.comment, 'Finish pass');
+    redo.onclick();
+    assert.equal(sent.at(-1).draft.operations[0].parameters.custom_note, 'updated note');
+    icon('save').onclick();
+    assert.equal(sent.at(-1).type, 'camAction');
+    assert.equal(sent.at(-1).action, 'save');
+    assert.equal(sent.at(-1).draft.operations[0].parameters.side, 'outside');
+    assert.equal(sent.at(-1).draft.operations[0].parameters.direction, 'ccw');
+    const { previewWebviewRequest } = require('../out/preview/previewMessages');
+    assert.equal(previewWebviewRequest(sent.at(-1)), true);
+    dispose();
 });

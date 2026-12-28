@@ -324,6 +324,14 @@ test(
         });
         const document = { uri: uri(source), dispose() {}, format: 'drawing', settings: {} };
         await provider.resolveCustomEditor(document, panel, { isCancellationRequested: false });
+        await listener({
+            type: 'camAction',
+            action: 'save',
+            ids: [],
+            draft: { operations: [], tools: [{ number: 1.5, name: 'bad' }] },
+        });
+        assert.equal(messages.at(-1).type, 'camIdle');
+        assert.match(messages.at(-1).message, /Invalid CAM/);
         const pending = listener({ type: 'camExcel', id: 1, draft: { operations: [] } });
         await started.promise;
         assert.equal(query.method, 'cam-excel');
@@ -339,6 +347,47 @@ test(
         panel.dispose();
     },
 );
+
+test('Only the last CAM panel asks about unsaved changes and cancellation reopens the project', async (t) => {
+    const provider = create();
+    const document = { uri: uri('/part.cnc'), format: 'drawing', settings: {}, dispose() {} };
+    const open = async () => {
+        const view = panel();
+        view.webview.onDidReceiveMessage = (listener) => {
+            view.receive = listener;
+            return { dispose() {} };
+        };
+        await provider.resolveCustomEditor(document, view, { isCancellationRequested: false });
+        return view;
+    };
+    const previous = vscode.window.showWarningMessage;
+    t.after(() => {
+        vscode.window.showWarningMessage = previous;
+    });
+    let prompts = 0;
+    vscode.window.showWarningMessage = async (_text, options, discard) => {
+        assert.equal(options.modal, true);
+        prompts++;
+        return prompts === 1 ? undefined : discard;
+    };
+    const reopen = t.mock.method(provider, 'open', async () => {});
+    const a = await open();
+    const b = await open();
+    await a.receive({ type: 'camDraft', draft: { operations: [], order: ['op1'] } });
+    a.dispose();
+    assert.equal(prompts, 0);
+    b.dispose();
+    await tick();
+    assert.equal(reopen.mock.callCount(), 1);
+    const c = await open();
+    c.dispose();
+    await tick();
+    assert.equal(prompts, 2);
+    const d = await open();
+    d.dispose();
+    await tick();
+    assert.equal(prompts, 2);
+});
 
 test('saved STL is the displayed stock and does not call the worker again', { timeout: 15000 }, async (t) => {
     const fs = require('node:fs/promises');

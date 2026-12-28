@@ -130,7 +130,7 @@ test('panel splitters clamp widths, persist the layout and reset with a double-c
     globalThis.ResizeObserver = class {
         observe() {}
     };
-    const { bindSplitters } = await import(port + 'ui/splitters.js');
+    const { bindSplitters } = await import('../resources/recipe-editor/js/ui/splitters.js');
     bindSplitters();
     assert.equal(workspace.style['--recipe-left-width'], undefined);
 
@@ -158,6 +158,77 @@ test('panel splitters clamp widths, persist the layout and reset with a double-c
     assert.equal(workspace.style['--recipe-left-width'], undefined);
     assert.equal(workspace.style['--recipe-right-width'], '300px');
     assert.deepEqual(JSON.parse(stored.get('cadcam.drawing.layout')), { right: 300 });
+});
+
+test('drawing settings share one text size and place Ortho with Polar in one row', () => {
+    const { readFileSync } = require('node:fs');
+    const path = require('node:path');
+    const css = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/editors/drawing.css'), 'utf8');
+    assert.match(css, /#drawing-settings\s*\{[^}]*font-size:\s*12px;/);
+    assert.match(css, /#polar-settings\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/);
+    assert.match(css, /\.check-row\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/);
+    assert.match(css, /\.check-row \.check-field\s*\{\s*margin:\s*0;\s*\}/);
+});
+
+test('layer rows use distinct visibility and lock icons and a restrained active highlight', () => {
+    const { readFileSync } = require('node:fs');
+    const path = require('node:path');
+    const lists = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/ui/lists.css'), 'utf8');
+    const drawing = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/editors/drawing.css'), 'utf8');
+    assert.match(lists, /#layers \.layer \.layer-visibility\s*\{[^}]*eye\.svg/);
+    assert.match(lists, /#layers \.layer \.layer-visibility:not\(:checked\)\s*\{[^}]*eye-off\.svg/);
+    assert.match(lists, /#layers \.layer \.layer-lock\s*\{[^}]*lock-open\.svg/);
+    assert.match(lists, /#layers \.layer \.layer-lock:checked\s*\{[^}]*lock\.svg/);
+    assert.match(lists, /\.layer\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 18px 18px 18px;/);
+    assert.match(lists, /\.layer input\[type='color'\]\s*\{[^}]*border-radius:\s*var\(--recipe-radius\);/);
+    assert.match(lists, /\.layer\.layerActive\s*\{[^}]*color-mix\(in srgb, var\(--recipe-accent\) 20%/);
+    assert.match(drawing, /#assignLayer:disabled\s*\{\s*opacity:/);
+});
+
+test('scene splitter layout uses its own storage and resets only the changed panel', async () => {
+    const workspace = new FakeElement('main');
+    workspace._rect = { left: 0, top: 0, width: 1000, height: 800 };
+    const left = new FakeElement('aside');
+    left._rect = { left: 0, top: 0, width: 200, height: 800 };
+    const right = new FakeElement('aside');
+    right._rect = { left: 700, top: 0, width: 300, height: 800 };
+    const leftHandle = new FakeElement('div');
+    const rightHandle = new FakeElement('div');
+    fakeDocument({
+        'recipe-workspace': workspace,
+        'recipe-left-panel': left,
+        'recipe-right-panel': right,
+        'left-splitter': leftHandle,
+        'right-splitter': rightHandle,
+    });
+    const stored = new Map();
+    globalThis.localStorage = {
+        getItem: (key) => stored.get(key) ?? null,
+        setItem: (key, value) => stored.set(key, String(value)),
+        removeItem: (key) => stored.delete(key),
+    };
+    globalThis.ResizeObserver = class {
+        observe() {}
+    };
+    const { bindSplitters } = await import('../resources/recipe-editor/js/ui/splitters.js');
+    bindSplitters({ storageKey: 'cadcam.scene.layout' });
+
+    dispatch(rightHandle, 'pointerdown', { button: 0, pointerId: 1, clientX: 700 });
+    dispatch(rightHandle, 'pointermove', { pointerId: 1, clientX: 660 });
+    dispatch(rightHandle, 'pointerup', { pointerId: 1 });
+    assert.equal(workspace.style['--recipe-left-width'], '200px');
+    assert.equal(workspace.style['--recipe-right-width'], '340px');
+    assert.equal(rightHandle.attributes['aria-valuenow'], '340');
+    assert.deepEqual(JSON.parse(stored.get('cadcam.scene.layout')), { left: 200, right: 340 });
+    assert.equal(stored.has('cadcam.drawing.layout'), false);
+
+    right._rect.width = 340;
+    dispatch(rightHandle, 'keydown', { key: 'ArrowLeft' });
+    assert.equal(workspace.style['--recipe-right-width'], '356px');
+    dispatch(rightHandle, 'dblclick');
+    assert.equal(workspace.style['--recipe-left-width'], '200px');
+    assert.equal(workspace.style['--recipe-right-width'], undefined);
+    assert.deepEqual(JSON.parse(stored.get('cadcam.scene.layout')), { left: 200 });
 });
 
 test('canvas context menu follows selection and command state', async () => {

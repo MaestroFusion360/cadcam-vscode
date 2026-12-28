@@ -104,13 +104,21 @@ export async function runProcess(
 
     return new Promise((resolve, reject) => {
         const maxCapture = 32 * 1024 * 1024;
+        // Diagnostic capture is independent of parsing a complete native JSON result.
+        const maxReport = 128 * 1024 * 1024;
+        let structured: boolean | undefined;
         let stdout = '';
         let stderr = '';
         let killTimer: NodeJS.Timeout | undefined;
         let finished = false;
         child.stdout.setEncoding('utf8').on('data', (data: string) => {
             context.log(data);
-            stdout += data.slice(0, Math.max(0, maxCapture + 1 - stdout.length));
+            if (structured === undefined) {
+                const first = data.trimStart()[0];
+                if (first) structured = first === '{' || first === '[';
+            }
+            const limit = structured ? maxReport : maxCapture;
+            stdout += data.slice(0, Math.max(0, limit + 1 - stdout.length));
         });
         child.stderr.setEncoding('utf8').on('data', (data: string) => {
             context.log(`[stderr] ${data}`);
@@ -143,19 +151,23 @@ export async function runProcess(
             finished = true;
             cleanup();
             context.log(`\n[${context.signal.aborted ? 'cancelled' : (signal ?? `exit ${exitCode}`)}]\n`);
-            if (stdout.length > maxCapture) {
-                stdout = stdout.slice(0, maxCapture) + '\n[stdout capture truncated]\n';
-            }
             if (stderr.length > maxCapture) {
                 stderr = stderr.slice(0, maxCapture) + '\n[stderr capture truncated]\n';
             }
             let report: unknown;
-            if (stdout.trimStart().startsWith('{')) {
+            if (structured && stdout.length > maxReport && !context.signal.aborted) {
+                reject(new Error(t('Native JSON exceeds the capture limit. Use a file output.')));
+                return;
+            }
+            if (structured) {
                 try {
-                    report = JSON.parse(stdout);
+                    report = JSON.parse(stdout.replace(/^\uFEFF/, ''));
                 } catch {
                     // Retain the original stdout for diagnostics.
                 }
+            }
+            if (stdout.length > maxCapture) {
+                stdout = stdout.slice(0, maxCapture) + '\n[stdout capture truncated]\n';
             }
             resolve({
                 exitCode,

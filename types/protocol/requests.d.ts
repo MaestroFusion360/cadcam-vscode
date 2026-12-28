@@ -5,6 +5,7 @@ export type DrawingRequest<File> =
     | { type: 'opened'; documentSource: string }
     | { type: 'open' | 'new'; dirty: boolean }
     | { type: 'save'; document: File }
+    | { type: 'save-dxf'; dxf: string }
     | { type: 'apply'; dxf: string };
 type DocumentRequest<Doc> = { id: number; base: string; document: Doc };
 export type SceneRequest<Doc, Selection> =

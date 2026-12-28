@@ -227,8 +227,9 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     assert.equal(element('mode').textContent, 'Выбрать');
     assert.equal(element('count-field').hidden, true);
     const layerRow = element('layers').children[0];
+    assert.equal(layerRow.children[0].textContent, '0');
     assert.deepEqual(
-        layerRow.children.slice(0, 3).map((field) => field.title),
+        layerRow.children.slice(1, 4).map((field) => field.title),
         ['Видимость', 'Блокировка', 'Цвет'],
     );
 
@@ -285,14 +286,41 @@ test('drawing VS Code adapter loads, saves, applies and reopens the drawing', as
     assert.match(element('selection').textContent, /0/);
 });
 
+test('drawing VS Code adapter saves DXF locally without marking the editable draft clean', async () => {
+    const { element, posted, receive, labels } = await startEditor();
+    receive({ type: 'init', mode: 'create', title: 'Drawing', labels });
+    receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
+    receive({ type: 'open-finished' });
+    element('all').onclick();
+    const [, , bulge] = firstVertexFields(element);
+    bulge.value = '0.5';
+    bulge.onchange();
+    element('save-dxf').onclick();
+    const saved = posted.at(-1);
+    assert.equal(saved.type, 'save-dxf');
+    assert.match(saved.dxf, /SECTION/);
+    assert.match(saved.dxf, /ENTITIES/);
+    assert.match(saved.dxf, /ARC/);
+    assert.equal(element('recipe-workspace').inert, true);
+    receive({ type: 'saved', path: '/tmp/drawing.dxf' });
+    assert.equal(element('status').textContent, 'DXF сохранён в /tmp/drawing.dxf');
+    receive({ type: 'save-dxf-finished' });
+    assert.equal(element('recipe-workspace').inert, false);
+    element('open').onclick();
+    assert.equal(posted.at(-1).type, 'open');
+    assert.equal(posted.at(-1).dirty, true);
+    receive({ type: 'open-finished' });
+});
+
 test('drawing inspection keeps visibility interactive after a redraw and disables editing controls', async () => {
     const { element, posted, receive, labels } = await startEditor();
     receive({ type: 'init', mode: 'inspect', title: 'Inspection', labels, locale: 'ru' });
     receive({ type: 'loaded', source: 'drawing.dxf', drawing: MINIMAL_DXF });
     receive({ type: 'open-finished' });
+    assert.equal(element('save-dxf').hidden, true);
 
     element('all').onclick();
-    const [visibility, lock, color] = element('layers').children[0].children;
+    const [, visibility, lock, color] = element('layers').children[0].children;
     assert.equal(visibility.disabled, false);
     assert.equal(lock.disabled, true);
     assert.equal(color.disabled, true);
@@ -300,7 +328,7 @@ test('drawing inspection keeps visibility interactive after a redraw and disable
 
     visibility.checked = false;
     visibility.onchange();
-    const redrawn = element('layers').children[0].children[0];
+    const redrawn = element('layers').children[0].children[1];
     assert.equal(redrawn.disabled, false);
     assert.equal(redrawn.checked, false);
     element('save').onclick();

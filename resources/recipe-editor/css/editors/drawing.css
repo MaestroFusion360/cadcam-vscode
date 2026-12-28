@@ -161,6 +161,22 @@ hr {
 
 #assignLayer {
     width: 100%;
+    min-height: 28px;
+    margin: 4px 0 2px;
+    padding: 4px 8px;
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    background: transparent;
+    border-color: var(--recipe-border);
+}
+
+#assignLayer:hover:not(:disabled) {
+    background: var(--recipe-hover);
+    border-color: var(--recipe-accent);
+}
+
+#assignLayer:disabled {
+    opacity: 0.45;
 }
 
 .hint {
@@ -168,11 +184,6 @@ hr {
     color: var(--recipe-muted);
     font-size: 11px;
     line-height: 1.45;
-}
-
-.active-layer-field {
-    flex-direction: column;
-    align-items: stretch;
 }
 
 #recipe-right-panel {
@@ -195,6 +206,7 @@ hr {
     overflow: auto;
     margin: 0;
     padding: 5px 8px;
+    font-size: 12px;
     background: var(--recipe-panel);
     border-top: 1px solid var(--recipe-border-strong);
 }
@@ -206,10 +218,21 @@ hr {
 #polar-settings {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     padding-bottom: 5px;
     margin-bottom: 5px;
     border-bottom: 1px solid var(--recipe-border-strong);
+}
+
+.check-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+}
+
+.check-row .check-field {
+    margin: 0;
 }
 
 #polar-settings .field {
@@ -225,7 +248,6 @@ hr {
     cursor: pointer;
 }
 
-#layerSelect,
 #drawing-settings #gridStep {
     width: 100%;
 }

@@ -1,7 +1,6 @@
 // @ts-check
-import { element } from '../../js/core/dom.js';
+import { element } from '../core/dom.js';
 
-const STORAGE_KEY = 'cadcam.drawing.layout';
 const MIN_LEFT = 148;
 const MIN_RIGHT = 196;
 const MIN_CANVAS = 220;
@@ -10,10 +9,13 @@ const STEP = 16;
 
 /** @typedef {{ left?: number | null, right?: number | null }} LayoutWidths */
 
-/** @returns {LayoutWidths} */
-function load() {
+/**
+ * @param {string} storageKey
+ * @returns {LayoutWidths}
+ */
+function load(storageKey) {
     try {
-        const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+        const raw = globalThis.localStorage?.getItem(storageKey);
         if (!raw) return {};
         const value = JSON.parse(raw);
         /** @param {unknown} item */
@@ -27,14 +29,17 @@ function load() {
     }
 }
 
-/** @param {LayoutWidths} state */
-function save(state) {
+/**
+ * @param {LayoutWidths} state
+ * @param {string} storageKey
+ */
+function save(state, storageKey) {
     try {
         const stored = {};
         if (state.left != null) stored.left = state.left;
         if (state.right != null) stored.right = state.right;
-        if (!Object.keys(stored).length) globalThis.localStorage?.removeItem(STORAGE_KEY);
-        else globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(stored));
+        if (!Object.keys(stored).length) globalThis.localStorage?.removeItem(storageKey);
+        else globalThis.localStorage?.setItem(storageKey, JSON.stringify(stored));
     } catch {
         /* The layout still works for this session. */
     }
@@ -44,6 +49,7 @@ function save(state) {
  * Makes the two panel gaps draggable and remembers their widths.
  *
  * @param {object} [deps]
+ * @param {string} [deps.storageKey]
  * @param {string} [deps.workspaceId]
  * @param {string} [deps.leftPanelId]
  * @param {string} [deps.rightPanelId]
@@ -51,6 +57,7 @@ function save(state) {
  * @param {string} [deps.rightHandleId]
  */
 export function bindSplitters({
+    storageKey = 'cadcam.drawing.layout',
     workspaceId = 'recipe-workspace',
     leftPanelId = 'recipe-left-panel',
     rightPanelId = 'recipe-right-panel',
@@ -66,7 +73,7 @@ export function bindSplitters({
         return { reset: () => {}, left: () => undefined, right: () => undefined };
 
     /** @type {LayoutWidths} */
-    const state = load();
+    const state = load(storageKey);
     if (!Object.keys(state).length) {
         state.left = null;
         state.right = null;
@@ -132,7 +139,7 @@ export function bindSplitters({
         if (side === 'left') state.left = next;
         else state.right = next;
         fit();
-        save(state);
+        save(state, storageKey);
     }
 
     /** @param {HTMLElement} handle @param {'left' | 'right'} side */
@@ -171,7 +178,7 @@ export function bindSplitters({
             if (side === 'left') state.left = null;
             else state.right = null;
             fit();
-            save(state);
+            save(state, storageKey);
         });
         handle.addEventListener('keydown', (event) => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -198,7 +205,7 @@ export function bindSplitters({
             state.left = null;
             state.right = null;
             fit();
-            save(state);
+            save(state, storageKey);
         },
         left: () => state.left,
         right: () => state.right,

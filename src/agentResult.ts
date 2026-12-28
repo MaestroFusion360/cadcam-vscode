@@ -28,9 +28,9 @@ function truncate(text: string) {
     );
 }
 
-const reportDirectory = join(homedir(), '.cadcam', 'agent-reports');
+const defaultReportDirectory = join(homedir(), '.cadcam', 'agent-reports');
 
-function saveReport(serialized: string, report: unknown) {
+function saveReport(serialized: string, report: unknown, reportDirectory: string) {
     mkdirSync(reportDirectory, { recursive: true, mode: 0o700 });
     const reportId = randomUUID();
     const file = join(reportDirectory, `${reportId}.json`);
@@ -55,7 +55,7 @@ function saveReport(serialized: string, report: unknown) {
 }
 
 /** Read only generated report IDs, never arbitrary filesystem paths. JSON Pointer addresses nested fields. */
-export function readAgentReport(parameters: Record<string, string> = {}) {
+export function readAgentReport(parameters: Record<string, string> = {}, reportDirectory = defaultReportDirectory) {
     const { reportId, path: pointer = '', layer, type, handle, properties } = parameters;
     if (!reportId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId))
         throw Error('Supply a generated reportId.');
@@ -122,7 +122,7 @@ export function readAgentReport(parameters: Record<string, string> = {}) {
 
 // Only the external representation is compacted. Output logging and internal
 // reports are unchanged; paths are preserved verbatim in a bounded list.
-export function forAgent(result: RunResult) {
+export function forAgent(result: RunResult, reportDirectory = defaultReportDirectory) {
     return {
         ...result,
         files: result.files.slice(0, 100),
@@ -132,7 +132,7 @@ export function forAgent(result: RunResult) {
             const compact =
                 serialized === undefined || Buffer.byteLength(serialized) <= limit
                     ? report
-                    : saveReport(serialized, report);
+                    : saveReport(serialized, report, reportDirectory);
             return {
                 ...step,
                 ...(!parsedStdout || step.exitCode !== 0 ? { stdout: truncate(stdout) } : {}),

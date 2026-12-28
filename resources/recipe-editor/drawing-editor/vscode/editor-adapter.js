@@ -48,7 +48,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     let mode;
     let live = false;
     let loaded = false;
-    /** @type {'open'|'apply'|'save'|'cancel'|undefined} */
+    /** @type {'open'|'apply'|'save'|'save-dxf'|'cancel'|undefined} */
     let operation;
     const busy = () => operation !== undefined;
     /** @type {HTMLButtonElement | undefined} */
@@ -158,6 +158,21 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
         }
     }
 
+    function saveDxf() {
+        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (live || !drawing || !loaded || busy()) return;
+        try {
+            const dxf = drawing.exportDXF();
+            operation = 'save-dxf';
+            updateButtons();
+            send({ type: 'save-dxf', dxf });
+        } catch (error) {
+            operation = undefined;
+            updateButtons();
+            status(errorMessage(error), true);
+        }
+    }
+
     /**
      * @param {"open" | "new" | "cancel"} type
      */
@@ -176,7 +191,18 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     }
 
     function setInspectionMode() {
-        for (const id of ['new', 'open', 'export', 'undo', 'redo', 'copySel', 'pasteSel', 'addLayer', 'assignLayer']) {
+        for (const id of [
+            'new',
+            'open',
+            'save-dxf',
+            'export',
+            'undo',
+            'redo',
+            'copySel',
+            'pasteSel',
+            'addLayer',
+            'assignLayer',
+        ]) {
             element(id).hidden = true;
         }
         element('drawing-tool-groups').hidden = true;
@@ -255,6 +281,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             save.setAttribute('aria-label', save.title);
         }
         element('save').onclick = save;
+        element('save-dxf').onclick = saveDxf;
         element('open').onclick = () => requestDocument('open');
         const closeButton = element('close-drawing');
         closeButton.textContent = mode === 'inspect' ? L('Close') : L('Cancel');
@@ -267,7 +294,10 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             applyButton.onclick = apply;
             applyButton.hidden = false;
         }
-        if (data.live) element('save').hidden = true;
+        if (data.live) {
+            element('save').hidden = true;
+            element('save-dxf').hidden = true;
+        }
         loaded = mode === 'create' || data.live === true;
         operation = loaded ? undefined : 'open';
         if (!live && mode !== 'inspect') {
@@ -305,6 +335,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
         element('recipe-header').inert = busy();
         element('recipe-workspace').inert = busy() || !loaded;
         element('save').disabled = !loaded || busy();
+        element('save-dxf').disabled = !loaded || busy();
         element('open').disabled = busy();
         if (applyButton) applyButton.disabled = !loaded || busy();
     }
@@ -423,6 +454,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             case 'open-finished':
             case 'cancel-finished':
             case 'save-finished':
+            case 'save-dxf-finished':
             case 'apply-finished':
                 if (data.type === 'open-finished') restored = false;
                 if (operation && data.type !== operation + '-finished') break;
@@ -431,6 +463,10 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
                 if (data.error) status(data.error, true);
                 break;
             case 'saved':
+                if (operation === 'save-dxf') {
+                    status(template('DXF saved to {0}', data.path));
+                    break;
+                }
                 if (operation !== 'save') break;
                 if (mode !== 'inspect') drawing.markSaved();
                 scheduleDraft();

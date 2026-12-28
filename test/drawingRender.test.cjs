@@ -494,7 +494,11 @@ test('layers panel reuses rows on geometry refreshes and rebuilds for new docume
             0: { color: '#e4e6eb', visible: true, locked: false },
             Wall: { color: '#55aaff', visible: true, locked: false },
         };
-        const store = { document: { entities: [], layers }, change: (mutate) => mutate() };
+        const store = {
+            document: { entities: [], layers },
+            selectedEntities: () => [],
+            change: (mutate) => mutate(),
+        };
         const panel = createLayersPanel({ store, inspecting: false, refresh: () => {} });
         panel.render();
         const rendered = find('layers').children;
@@ -505,7 +509,7 @@ test('layers panel reuses rows on geometry refreshes and rebuilds for new docume
         layers.Wall.visible = false;
         panel.render();
         assert.equal(find('layers').children, rendered, 'property updates must not rebuild rows');
-        assert.equal(rendered[1].children[0].checked, false);
+        assert.equal(rendered[1].children[1].checked, false);
 
         store.document = {
             entities: [],

@@ -113,7 +113,7 @@ export type PreviewHostMessage =
     | { type: 'nativeError'; id: number; message: string }
     | { type: 'sourceText'; id?: number; text?: string; diagnostic?: boolean }
     | { type: 'error'; id: number; message: string }
-    | { type: 'camIdle' }
+    | { type: 'camIdle'; message?: string }
     | { type: 'camSaveStockDone'; id: number; status: 'ok' | 'cancelled' | 'error'; message?: string }
     | { type: 'camToolsResult'; id: number; tools?: CamTool[]; message?: string }
     | {

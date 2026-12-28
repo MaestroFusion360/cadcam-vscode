@@ -43,6 +43,9 @@ export interface CommandPrompts extends Prompts {
     miniCad?: RecipePrompts;
     preset(presets: Preset[]): Promise<Preset | undefined>;
     args(app: App): Promise<string[] | undefined>;
+    native?(
+        command: NonNullable<ReturnType<typeof nativeCommand>>,
+    ): Promise<Pick<Invocation, 'options' | 'positionals'> | undefined>;
     presetError(error: unknown): void;
     savePreset?(id: string): Promise<boolean>;
 }
@@ -72,10 +75,14 @@ export const engineeringResourceProviders = {
     'egp-generators': { app: 'egp', args: ['catalog', '--resource', 'generators', '--action', 'list'] },
 } satisfies Record<string, { app: App; args: string[] }>;
 
+export const nativeCommandIds = (['minicad', 'egp'] as const).flatMap((app) =>
+    listNativeCommands(app).commands.map(({ id }) => id),
+);
+
 export const commandIds = [...byId.keys(), ...rawApps.keys(), 'runPreset'];
 
 export function commandApplication(id: string): App | undefined {
-    return byId.get(id)?.steps[0]?.app ?? rawApps.get(id);
+    return byId.get(id)?.steps[0]?.app ?? rawApps.get(id) ?? nativeCommand(id)?.app;
 }
 
 // Folder commands (batch analysis/export) never take the active file as an input.
@@ -201,7 +208,7 @@ const limits = [
     'inspectDrawing returns a summary report (bounds, entity type counts, contour counts), not per-entity coordinates.',
     'The json-to-step preset takes a 3D scene recipe, not a DXF drawing.',
     'export3DModel exports one body when parameters.object is set and the whole scene when parameters.object is empty.',
-    'Catalog operations and presets require new output paths, even if a preset step contains --overwrite. Use a native command with --overwrite (options.overwrite true) where the native CLI supports replacement. A STEP output needs a .step or .stp path.',
+    'Existing output files can be replaced. The extension enables native overwrite when supported. A STEP output needs a .step or .stp path.',
 ];
 
 export const cancelled = (): RunResult => ({ status: 'cancelled', steps: [], files: [] });
@@ -355,13 +362,23 @@ export function createCommands(builtinPath: string, text: CommandText) {
             parameters,
             steps: steps.map((step) => ({ app: step.app, command: step.command })),
         });
-        const commands = commandIds.map((id) => {
-            const { title: name, description } = text(id);
-            const operation = byId.get(id);
-            return operation
-                ? describe(localizePreset({ ...operation, name, description }))
-                : { id, name, description, app: rawApps.get(id) };
+        const readReport = () => ({
+            id: 'readReport',
+            name: t('Read saved report'),
+            description: t(
+                'Read a saved agent report by reportId and JSON Pointer; parameters: reportId, path, offset, limit, layer, type, handle, properties.',
+            ),
         });
+        const commands = [
+            ...commandIds.map((id) => {
+                const { title: name, description } = text(id);
+                const operation = byId.get(id);
+                return operation
+                    ? describe(localizePreset({ ...operation, name, description }))
+                    : { id, name, description, app: rawApps.get(id) };
+            }),
+            readReport(),
+        ];
         if (filtered) {
             const exact = (id: string) => {
                 if (id === 'engineeringResources')
@@ -370,12 +387,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                         parameters: { provider: { choices: Object.keys(engineeringResourceProviders) } },
                         description: 'Read an engineering resource catalog from its native provider.',
                     };
-                if (id === 'readReport')
-                    return {
-                        id,
-                        description:
-                            'Read a saved agent report by reportId and JSON Pointer; parameters: reportId, path, offset, limit, layer, type, handle, properties.',
-                    };
+                if (id === 'readReport') return readReport();
                 const command = commands.find((item) => item.id === id) ?? nativeCommand(id);
                 if (!command) throw new Error(t('Unknown CAD/CAM command: {0}', id));
                 return command;
@@ -486,7 +498,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     'Catalog commands take inputs, outputs, parameters, cwd and outputDirectory. Native commands take options keyed by argument name (positionals included), positionals in catalog order, or subcommand plus options.',
                 ),
                 t(
-                    'Relative request paths resolve against cwd (relative to workspaceFolder), or the configured workingDirectory when cwd is omitted. Preset outputs must be new paths.',
+                    'Relative request paths resolve against cwd (relative to workspaceFolder), or the configured workingDirectory when cwd is omitted. Existing outputs can be replaced.',
                 ),
                 t(
                     'For native commands, options.help true prints native CLI help. Unrestricted calls can pass flags missing from the catalog as raw keys; workspace-restricted calls require known catalog arguments so paths can be checked.',
@@ -614,6 +626,11 @@ export function createCommands(builtinPath: string, text: CommandText) {
         if (native) {
             if (request.args || request.subcommand) {
                 throw new Error(t('Use the named arguments for {0}.', id));
+            }
+            if (prompts?.native && request.options === undefined && request.positionals === undefined) {
+                const supplied = await prompts.native(native);
+                if (!supplied) return cancelled();
+                request = { ...request, ...supplied };
             }
             const args = nativeArgv(native, request.options, request.positionals);
             const job = await nativeJob(native.app, args);

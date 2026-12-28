@@ -173,6 +173,43 @@ test('project forms restore step snapshots and keep native-applied values as the
     assert.ok(changes >= 3);
 });
 
+test('a turning project with no stock cylinder stays valid and keeps turning_stock as null', async (t) => {
+    const previousDocument = globalThis.document;
+    const previousSelect = globalThis.HTMLSelectElement;
+    globalThis.document = { createElement: (tag) => (tag === 'select' ? new Select(tag) : new Element(tag)) };
+    globalThis.HTMLSelectElement = Select;
+    t.after(() => {
+        globalThis.document = previousDocument;
+        globalThis.HTMLSelectElement = previousSelect;
+    });
+    const { projectForms, defaultSetup } = await import('../src/preview/webview/cam-project.js');
+    const root = new Element('root');
+    const setup = {
+        ...structuredClone(defaultSetup),
+        machine: 'turning',
+        turning_stock: null,
+        stock: [-25, 25, -25, 25, -100, 0],
+        postprocessor: 'fanuc',
+        comment: 'saved turning setup',
+    };
+    const ui = projectForms(
+        root,
+        { setup, tools: [] },
+        undefined,
+        () => {},
+        (text) => text,
+    );
+    const turningStock = field(root, 'turning_stock');
+    assert.equal(turningStock.required, false);
+    assert.equal(turningStock.value, '');
+    assert.equal(ui.valid(), true);
+    change(root, 'comment', 'updated comment');
+    assert.equal(ui.draft().setup.turning_stock, null);
+    assert.deepEqual(ui.draft().setup.stock, setup.stock);
+    assert.equal(ui.draft().setup.comment, 'updated comment');
+    assert.equal(ui.valid(), true);
+});
+
 test('tool forms add both families, keep insert numbering, and send an empty replacement on removal', async (t) => {
     const previousDocument = globalThis.document;
     const previousSelect = globalThis.HTMLSelectElement;

@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -358,6 +358,126 @@
         "category": "%command.category%",
         "title": "%command.deleteScenario.title%",
         "icon": "$(trash)"
+      },
+      {
+        "command": "cadcam.minicad.3d.topology",
+        "category": "%command.category%",
+        "title": "%command.minicad.3d.topology.title%"
+      },
+      {
+        "command": "cadcam.minicad.3d.select",
+        "category": "%command.category%",
+        "title": "%command.minicad.3d.select.title%"
+      },
+      {
+        "command": "cadcam.minicad.3d.measure",
+        "category": "%command.category%",
+        "title": "%command.minicad.3d.measure.title%"
+      },
+      {
+        "command": "cadcam.minicad.cad.fasteners",
+        "category": "%command.category%",
+        "title": "%command.minicad.cad.fasteners.title%"
+      },
+      {
+        "command": "cadcam.minicad.cad.validate",
+        "category": "%command.category%",
+        "title": "%command.minicad.cad.validate.title%"
+      },
+      {
+        "command": "cadcam.minicad.batch",
+        "category": "%command.category%",
+        "title": "%command.minicad.batch.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.list",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.list.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.validate",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.validate.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.edit",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.edit.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.copy",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.copy.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.delete",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.delete.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.reorder",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.reorder.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.export-excel",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.export-excel.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.list",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.list.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.save",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.save.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.save-project",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.save-project.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.copy",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.copy.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.delete",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.delete.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.import",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.import.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.export",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.export.title%"
+      },
+      {
+        "command": "cadcam.minicad.cam.library.use",
+        "category": "%command.category%",
+        "title": "%command.minicad.cam.library.use.title%"
+      },
+      {
+        "command": "cadcam.egp.parse",
+        "category": "%command.category%",
+        "title": "%command.egp.parse.title%"
+      },
+      {
+        "command": "cadcam.egp.trace",
+        "category": "%command.category%",
+        "title": "%command.egp.trace.title%"
+      },
+      {
+        "command": "cadcam.egp.catalog",
+        "category": "%command.category%",
+        "title": "%command.egp.catalog.title%"
       }
     ],
     "menus": {

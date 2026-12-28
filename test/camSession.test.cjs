@@ -81,6 +81,56 @@ test('a failed step keeps the draft and the next action still runs', async (t) =
     assert.deepEqual(writes, ['v0+']);
 });
 
+test('Save snapshots the draft at enqueue time and leaves subsequent edits dirty', async (t) => {
+    const { session, steps, writes } = await fixture(t);
+    session.setDraft(edit);
+    const save = session.perform('save', [], signal);
+    const later = { operations: [], order: ['op2', 'op1'] };
+    session.setDraft(later);
+    await save;
+    assert.deepEqual(steps[0].edits, edit.operations);
+    assert.equal(steps[0].order, undefined);
+    assert.deepEqual(session.state, { ...later, unsaved: true });
+    assert.deepEqual(writes, ['v0+']);
+});
+
+test('Queued actions apply a shared draft once', async (t) => {
+    const { session, steps, writes } = await fixture(t);
+    session.setDraft(edit);
+    await Promise.all([session.perform('regenerate', ['op1'], signal), session.perform('save', [], signal)]);
+    assert.equal(steps.length, 1);
+    assert.deepEqual(writes, ['v0+']);
+});
+
+test('Save detects an external change before the first calculation', async (t) => {
+    const { session, source, steps, writes } = await fixture(t);
+    session.loaded(await fs.readFile(source));
+    session.setDraft(edit);
+    await fs.writeFile(source, 'v1');
+    await assert.rejects(session.perform('save', [], signal), /changed on disk/);
+    assert.deepEqual(steps, []);
+    assert.deepEqual(writes, []);
+    assert.equal(session.state.unsaved, true);
+});
+
+test('Panel export failure leaves undo based on the original project', async (t) => {
+    const { session, writes, directory } = await fixture(t, undefined, {
+        excel: async () => {
+            throw Error('locked');
+        },
+        stock: async () => ({}),
+    });
+    session.setDraft(edit);
+    await assert.rejects(
+        session.exportDraft((copy) => copy.exportExcel(path.join(directory, 'out.xlsx'), signal)),
+        /locked/,
+    );
+    assert.deepEqual(session.state.operations, edit.operations);
+    session.setDraft({ operations: [] });
+    await session.perform('save', [], signal);
+    assert.deepEqual(writes, []);
+});
+
 test('Save refuses to overwrite a file changed on disk', async (t) => {
     const { source, session, writes } = await fixture(t);
     await session.perform('regenerate', ['op1'], signal);

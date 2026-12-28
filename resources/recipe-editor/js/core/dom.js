@@ -20,6 +20,7 @@ export function shortcutKey(event) {
  * @property {HTMLButtonElement} run-operation
  * @property {HTMLButtonElement} open
  * @property {HTMLButtonElement} save
+ * @property {HTMLButtonElement} save-dxf
  * @property {HTMLButtonElement} undo
  * @property {HTMLButtonElement} redo
  * @property {HTMLButtonElement} delete
@@ -106,7 +107,6 @@ export function shortcutKey(event) {
  * @property {HTMLInputElement} polar-step
  * @property {HTMLTextAreaElement} json
  * @property {HTMLInputElement} layerName
- * @property {HTMLSelectElement} layerSelect
  * @property {HTMLSelectElement} leader-head
  * @property {HTMLInputElement} leader-length
  * @property {HTMLInputElement} leader-width

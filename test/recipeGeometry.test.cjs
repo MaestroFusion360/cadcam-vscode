@@ -60,6 +60,15 @@ test('recipe WebViews share one entry and render mode-specific controls in their
             html,
             /id="properties"[\s\S]*id="grid-toggle"[\s\S]*id="grid-step-field"[\s\S]*id="drawing-units"/,
         );
+        assert.match(
+            html,
+            /id="polar-settings"[\s\S]*class="check-row"[\s\S]*id="ortho"[\s\S]*id="polar"[\s\S]*id="polar-step"/,
+        );
+        assert.doesNotMatch(html, /id="layerSelect"/);
+        assert.match(
+            html,
+            /id="assignLayer" data-i18n="Move selection to layer \{0\}" disabled>Move selection to layer \{0\}</,
+        );
         assert.match(html, /id="left-splitter"[^>]*>[\s\S]*id="drawing-stage"[\s\S]*id="right-splitter"/);
         assert.match(html, /id="coordinate-field"[^>]*>[\s\S]*id="coordinate"[\s\S]*id="coordinate-y"/);
         const footer = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
@@ -74,6 +83,7 @@ test('recipe WebViews share one entry and render mode-specific controls in their
         );
     }
     const sceneEditor = await layout({ editor: 'scene', mode: 'scene' });
+    assert.match(sceneEditor, /id="left-splitter"[^>]*>[\s\S]*id="stage"[\s\S]*id="right-splitter"/);
     assert.match(sceneEditor, /class="toolTitle" id="scene-parameters-title" data-i18n="Parameters">Parameters</);
     assert.match(sceneEditor, /id="transform-tools"[^>]*><\/div>\s*<div[^>]*id="boolean-tools"/);
     assert.doesNotMatch(sceneEditor, /id="body-transforms"/);

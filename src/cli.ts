@@ -9,7 +9,6 @@ import { message, record, RunResult } from './model';
 import { getTemplate, listTemplates, loadLibrary } from './templates/library';
 import { expand } from './templates/expand';
 import { inspectPdf, convertPdfToDxf } from './preview/pdfInspection';
-import { requireNew } from './destinations';
 import { resolveSettings } from './settings';
 import { findMiniCadInstallationAsync } from './minicadInstallation';
 import { execute } from './workflow';
@@ -40,11 +39,16 @@ async function auxiliary(action: string, value: unknown, restricted: boolean) {
         const template = getTemplate(library, value.id);
         if (action === 'get-template')
             return Object.fromEntries(Object.entries(template).filter(([key]) => key !== 'recipe'));
+        const locale = (
+            typeof value.locale === 'string'
+                ? value.locale
+                : (process.env.CADCAM_LOCALE ?? Intl.DateTimeFormat().resolvedOptions().locale)
+        ).toLowerCase();
         return {
             id: template.id,
             category: template.category,
             source: template.source,
-            ...expand(template, value.values ?? {}),
+            ...expand(template, value.values ?? {}, locale.startsWith('ru') ? 'ru' : 'en'),
         };
     }
     if (typeof value.file !== 'string' || path.extname(value.file).toLowerCase() !== '.pdf')
@@ -62,10 +66,9 @@ async function auxiliary(action: string, value: unknown, restricted: boolean) {
         !Number.isFinite(value.scale) ||
         value.scale <= 0
     )
-        throw Error('Supply a new DXF output and a positive scale.');
+        throw Error('Supply a DXF output and a positive scale.');
     const output = path.resolve(value.output);
     if (restricted) await assertWithinRoots([process.cwd()], [output]);
-    await requireNew({ path: output, kind: 'file' });
     return convertPdfToDxf(extensionRoot, file, output, page, value.scale, signal);
 }
 

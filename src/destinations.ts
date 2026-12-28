@@ -85,23 +85,9 @@ export function outerDestinations(outputs: Destination[]) {
     );
 }
 
-export async function requireNew(destination: Destination) {
-    if (await exists(destination.path)) {
-        throw new Error(t('The output already exists. Choose a new path: {0}', destination.path));
-    }
-}
-
-export async function reserve(
-    destinations: Destination[],
-    batchSources: string[],
-    overwritable: readonly string[] = [],
-) {
-    const forced = new Set(overwritable.map(key));
+export async function reserve(destinations: Destination[], batchSources: string[]) {
     const keys = await Promise.all(
         destinations.map(async (destination) => {
-            if (!forced.has(key(destination.path))) {
-                await requireNew(destination);
-            }
             return {
                 path: key(await canonical(destination.path)),
                 kind: destination.kind,

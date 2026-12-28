@@ -210,6 +210,7 @@ export function previewHtml(
         'Stock model saved as STL.': t('Stock model saved as STL.'),
         'Undo (Ctrl+Z)': t('Undo (Ctrl+Z)'),
         'Redo (Ctrl+Y)': t('Redo (Ctrl+Y)'),
+        'Enter an unused tool number.': t('Enter an unused tool number.'),
         'Resize CAM panel': t('Resize CAM panel'),
         'Remaining volume (mm³)': t('Remaining volume (mm³)'),
         'Removed volume (mm³)': t('Removed volume (mm³)'),

@@ -301,6 +301,47 @@ function camParameterInfo(key, kind, properties) {
     return { group: 'other', label: camParameterName(key), order: Number.MAX_SAFE_INTEGER };
 }
 
+/**
+ * Enum values already known from the recipe contracts used by this extension.
+ * Unknown values are still shown in the select, so native data is never lost.
+ * @param {string} key
+ * @param {string} kind
+ * @returns {string[] | undefined}
+ */
+function camParameterChoices(key, kind) {
+    switch (key) {
+        case 'direction':
+            if (kind === 'face') return ['zigzag', 'oneway'];
+            if (['contour', 'pocket', 'adaptive', 'engrave', 'cutting'].includes(kind)) return ['keep', 'cw', 'ccw'];
+            return undefined;
+        case 'side':
+            if (kind === 'contour') return ['inside', 'outside', 'center', 'left', 'right'];
+            if (kind === 'pocket') return ['inside', 'left', 'right'];
+            if (kind === 'adaptive') return ['inside', 'outside'];
+            return undefined;
+        case 'pocket_order':
+            return kind === 'pocket' ? ['contour', 'depth'] : undefined;
+        case 'cycle':
+            return kind === 'drilling' ? ['G81', 'G82', 'G83', 'G84', 'G1/G0'] : undefined;
+        case 'bore_mode':
+            return kind === 'bore' ? ['internal', 'external'] : undefined;
+        case 'milling_direction':
+            return kind === 'bore' ? ['climb', 'conventional'] : undefined;
+        case 'handedness':
+            return kind === 'threadmill' ? ['right', 'left'] : undefined;
+        case 'spindle_mode':
+            return kind.startsWith('turn_') ? ['G97', 'G96'] : undefined;
+        case 'feed_mode':
+            return kind.startsWith('turn_') ? ['G99', 'G98'] : undefined;
+        case 'rough_direction':
+            return kind === 'turn_rough' ? ['z', 'x'] : undefined;
+        case 'spindle_direction':
+            return kind.startsWith('turn_') ? ['cw', 'ccw'] : undefined;
+        default:
+            return undefined;
+    }
+}
+
 /** @param {HTMLElement} viewport @param {CncWorkerResult} project @param {{show:(bytes:ArrayBuffer)=>Promise<void>, paths:()=>Promise<void>, stock:()=>Promise<void>, reset:()=>void}} modes @param {(ids:string[])=>void} [select] @param {(action:import('../../../types/protocol/preview.js').PreviewWebviewRequest)=>void} [send] @param {import('../../../types/protocol/preview.js').CamState} [state] */
 export function operationPanel(viewport, project, modes, select, send, state) {
     const source = project.trace?.operations ?? project.operations ?? [];
@@ -841,8 +882,11 @@ export function operationPanel(viewport, project, modes, select, send, state) {
                     });
                     continue;
                 }
-                if (typeof value !== 'number' && typeof value !== 'boolean') continue;
+                if (typeof value !== 'number' && typeof value !== 'boolean' && typeof value !== 'string') continue;
                 if (key === 'program_number') continue;
+                // These strings identify the operation or its machine; they are
+                // not editable operation parameters.
+                if (typeof value === 'string' && ['kind', 'type', 'machine'].includes(key)) continue;
                 fields.push({
                     key,
                     value,
@@ -906,6 +950,30 @@ export function operationPanel(viewport, project, modes, select, send, state) {
                             input.onchange = () => {
                                 rememberEdit(row.id, field.key, input.checked);
                             };
+                        } else if (typeof field.value === 'string') {
+                            const choices = camParameterChoices(field.key, row.kind);
+                            if (choices) {
+                                const select = document.createElement('select');
+                                select.value = field.value;
+                                for (const choice of choices.includes(field.value)
+                                    ? choices
+                                    : [...choices, field.value]) {
+                                    const option = document.createElement('option');
+                                    option.value = choice;
+                                    option.textContent = choice;
+                                    select.append(option);
+                                }
+                                select.value = field.value;
+                                select.onchange = () => rememberEdit(row.id, field.key, select.value);
+                                label.append(caption, select);
+                            } else {
+                                const input = document.createElement('input');
+                                input.type = 'text';
+                                input.className = 'cam-text';
+                                input.value = field.value;
+                                label.append(caption, input);
+                                input.onchange = () => rememberEdit(row.id, field.key, input.value);
+                            }
                         } else {
                             const input = document.createElement('input');
                             input.type = 'number';
@@ -919,6 +987,7 @@ export function operationPanel(viewport, project, modes, select, send, state) {
                                     input.value = String(field.value);
                                     return;
                                 }
+                                field.value = next;
                                 rememberEdit(row.id, field.key, next);
                             };
                         }
@@ -1022,6 +1091,9 @@ export function operationPanel(viewport, project, modes, select, send, state) {
             return;
         }
         if (data?.type === 'camIdle') {
+            if (data.message) status.textContent = data.message;
+            pendingRequest = 0;
+            cancelling = false;
             busy = false;
             updateHeaderActions();
             return;
@@ -1030,6 +1102,11 @@ export function operationPanel(viewport, project, modes, select, send, state) {
         pendingRequest = 0;
         cancelling = false;
         try {
+            if (data.status !== 'ok') {
+                status.textContent =
+                    data.message ?? (data.status === 'cancelled' ? camLabel('project.Cancelled', 'Cancelled') : '');
+                return;
+            }
             pendingEdits.clear();
             for (const edit of data.camState.operations) pendingEdits.set(edit.id, edit.parameters);
             if (!data.camState.order) savedOrder.splice(0, savedOrder.length, ...rows.map((row) => row.id));
@@ -1037,10 +1114,7 @@ export function operationPanel(viewport, project, modes, select, send, state) {
             baseUnsaved = data.camState.unsaved === true;
             unsaved = baseUnsaved;
             status.textContent = data.message ?? '';
-            if (data.status === 'cancelled') {
-                status.textContent = data.message ?? camLabel('project.Cancelled', 'Cancelled');
-                return;
-            }
+            history?.reset(draft());
             if (data.stock) {
                 await modes.show(data.stock.bytes);
                 hasStock = true;
@@ -1064,7 +1138,6 @@ export function operationPanel(viewport, project, modes, select, send, state) {
         } catch (error) {
             status.textContent = error instanceof Error ? error.message : String(error);
         } finally {
-            history?.reset(draft());
             busy = false;
             updateHeaderActions();
         }

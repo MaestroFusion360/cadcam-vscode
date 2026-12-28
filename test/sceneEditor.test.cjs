@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 
 class Element {
@@ -1264,4 +1266,15 @@ test('native preview requests all meshes once and does not repeat failed request
     fallback.query = async () => undefined;
     await nativeScenePreview(fallback, recipe, { separate: true });
     assert.deepEqual(legacy, ['stats']);
+});
+
+test('scene list rows are transparent until selected, then use the blue selected color', () => {
+    const css = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/editors/scene.css'), 'utf8');
+    const tokens = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/base/tokens.css'), 'utf8');
+    assert.match(css, /\.scene-tree\s*\{\s*background:\s*transparent;\s*\}/);
+    assert.match(
+        css,
+        /\.scene-tree \.scene-tree-row\.selected,\s*\.scene-tree \.scene-tree-row\.selected:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--recipe-selected\);/,
+    );
+    assert.match(tokens, /--recipe-selected:\s*#245ba8;/i);
 });

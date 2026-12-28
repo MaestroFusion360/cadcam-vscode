@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { ArtifactCollector, resultStat, uniquePaths } from './artifactCollector';
 import * as path from 'node:path';
-import { assertWithinRoots, cliDestinations, outerDestinations, requireNew, reserve } from './destinations';
+import { assertWithinRoots, cliDestinations, outerDestinations, reserve } from './destinations';
 import { manifestLanguage, resolveEgpLanguage } from './egp';
-import { nativePaths } from './nativeCommands';
+import { nativeCommandForArgv, nativePaths } from './nativeCommands';
 import { t } from './localization';
 import {
     App,
@@ -305,6 +306,24 @@ function postprocessOptions(args: string[]) {
     };
 }
 
+// DXF geometry and its optional CAM sidecar form a single project revision.
+async function bundleRevision(source: string) {
+    const files = [source];
+    if (/\.dxf$/i.test(source)) files.push(source.slice(0, -4) + '.cam.json');
+    return Promise.all(
+        files.map(async (file, index) => {
+            try {
+                return createHash('sha256')
+                    .update(await readFile(file))
+                    .digest('hex');
+            } catch (error) {
+                if (index && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+                throw error;
+            }
+        }),
+    );
+}
+
 async function verifyBundleSource(job: Job, bundle: NonNullable<Job['bundle']>, report: unknown) {
     const cwd = job.launcher.cwd ?? job.cwd;
     if (
@@ -330,6 +349,18 @@ async function verifyBundleSource(job: Job, bundle: NonNullable<Job['bundle']>, 
 export async function planJob(job: Job, settings: Settings) {
     const cwd = job.launcher.cwd ?? job.cwd;
     const { outputs, sourceFolders } = await cliDestinations(job.app, job.args, cwd);
+    const existing = await Promise.all(outputs.map((output) => resultStat(output.path)));
+    if (existing.some(Boolean)) {
+        const native = nativeCommandForArgv(job.app, job.args)?.command;
+        if (native?.arguments.some((argument) => argument.flags?.includes('--overwrite'))) {
+            const separator = job.args.indexOf('--');
+            const end = separator < 0 ? job.args.length : separator;
+            if (!job.args.slice(0, end).includes('--overwrite')) {
+                job.args = [...job.args.slice(0, end), '--overwrite', ...job.args.slice(end)];
+            }
+        }
+        job.overwrite = true;
+    }
     if (settings.allowedRoots) {
         // Preserve native path spelling when checking symlink/.. traversal.
         const absolute = (value: string) => (path.isAbsolute(value) ? value : cwd + path.sep + value);
@@ -379,7 +410,6 @@ export async function execute(
         release = await reserve(
             planned.flatMap((item) => outerDestinations(item.outputs)),
             planned.flatMap((item) => item.sourceFolders),
-            planned.flatMap((item) => (item.job.overwrite ? item.outputs.map((output) => output.path) : [])),
         );
         for (const [index, { job, outputs, postprocess }] of planned.entries()) {
             checkCancelled(context.signal);
@@ -391,11 +421,6 @@ export async function execute(
                 await stat(filename).catch((error) => {
                     throw new Error(t('Input is unavailable: {0} ({1})', filename, message(error)));
                 });
-            }
-            for (const output of outputs) {
-                if (!job.overwrite) {
-                    await requireNew(output);
-                }
             }
             for (const output of outerDestinations(outputs)) {
                 await mkdir(path.dirname(output.path), { recursive: true });
@@ -458,9 +483,19 @@ export async function execute(
                     !desktop && job.prepared && job.app === 'egp'
                         ? await resolveEgpLanguage(job.args, job.launcher.cwd ?? job.cwd)
                         : (postprocess?.args ?? launch.args);
+                const revision = job.bundle ? await bundleRevision(job.bundle.source) : undefined;
                 const step = await run(launch, args, mode);
-                if (job.bundle && postprocess) {
-                    const source = await verifyBundleSource(job, job.bundle, step.report);
+                if (job.bundle && postprocess && revision) {
+                    const bundle = job.bundle;
+                    const source = await verifyBundleSource(job, bundle, step.report);
+                    const checkRevision = async () => {
+                        const current = await bundleRevision(bundle.source);
+                        if (current.some((hash, i) => hash !== revision[i]))
+                            throw new Error(
+                                t('The CAM project changed during postprocessing. Generate the program again.'),
+                            );
+                    };
+                    await checkRevision();
                     const listArgs = [
                         'cam',
                         'list',
@@ -471,6 +506,8 @@ export async function execute(
                         source,
                     ];
                     const { report } = await run(job, listArgs);
+                    checkCancelled(context.signal);
+                    await checkRevision();
                     checkCancelled(context.signal);
                     const warning = await writeSimulationBundle(report, job.bundle.program, job.bundle.manifest);
                     if (warning) {
@@ -484,7 +521,7 @@ export async function execute(
                     }
                     await writeFile(job.report, JSON.stringify(step.report, null, 2) + '\n', {
                         encoding: 'utf8',
-                        flag: 'wx',
+                        flag: 'w',
                     });
                 }
                 if (step.report === undefined) {

@@ -110,6 +110,10 @@ export function nativeArgv(
     positionals: string[] = [],
 ) {
     const provided = new Map<string, { value: NativeValue; negative?: boolean }>();
+    function provide(name: string, value: NativeValue, negative = false) {
+        if (provided.has(name)) throw new Error(t('Argument supplied more than once: {0}', name));
+        provided.set(name, { value, negative });
+    }
     const raw: string[] = [];
     for (const [name, value] of Object.entries(options)) {
         if (Array.isArray(value) && value.length === 0) continue;
@@ -121,17 +125,14 @@ export function nativeArgv(
             raw.push(...rawTokens(name.startsWith('-') ? name : `--${word}`, value));
             continue;
         }
-        provided.set(argument.name, {
-            value,
-            negative: word.startsWith('no-') && argument.flags?.includes(`--${word}`),
-        });
+        provide(argument.name, value, word.startsWith('no-') && argument.flags?.includes(`--${word}`));
     }
     const positionalArguments = command.arguments.filter((item) => !item.flags);
     const extra: string[] = [];
     for (const [index, value] of positionals.entries()) {
         const argument = positionalArguments[index];
         if (argument) {
-            provided.set(argument.name, { value });
+            provide(argument.name, value);
         } else {
             extra.push(value);
         }

@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { activeUri } from '../activeFile';
 import { forAgent } from '../agentResult';
 import { settingsForCommand } from '../configuration';
-import { assertWithinRoots, requireNew } from '../destinations';
+import { assertWithinRoots } from '../destinations';
 import { drawingFontPaths } from '../drawingFonts';
 import { t } from '../localization';
 import { message } from '../model';
@@ -67,14 +67,13 @@ export function registerPdfTools(
             async invoke({ input }, token) {
                 const { roots, root, source, page } = await resolveInput(input);
                 if (typeof input.output !== 'string' || path.extname(input.output).toLowerCase() !== '.dxf') {
-                    throw new Error(t('Specify a new DXF output path in the workspace.'));
+                    throw new Error(t('Specify a DXF output path in the workspace.'));
                 }
                 if (!Number.isFinite(input.scale) || input.scale <= 0) {
                     throw new Error(t('Enter a positive PDF drawing scale.'));
                 }
                 const output = path.resolve(root, input.output);
                 await assertWithinRoots(roots, [output]);
-                await requireNew({ path: output, kind: 'file' });
                 const conversion = await cancellable(token, (signal) =>
                     convertPdfToDxf(
                         context.extensionUri.fsPath,

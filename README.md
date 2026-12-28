@@ -92,9 +92,9 @@ The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or anot
 
 ## CAD/CAM sidebar
 
-Select the cube in the Activity Bar to open CAD/CAM. Use the filter above the commands to find an operation. Selecting a command opens the same prompts as the Command Palette. The gear opens the extension settings.
+Select the cube in the Activity Bar to open CAD/CAM. **Commands** groups ready-made operations and the full bundled MiniCAD/EGP native command catalog under **CAD and 3D**, **CAM** and **G-code**. CAM includes project operations and tool library commands in addition to the four guided operations. Commands with an existing guided operation appear once and use its editor or prompts. Use the filter above the commands to search by title, description or command ID. Native entries have short action names; their tooltips show the full description and command ID. The gear opens the extension settings.
 
-**Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained and new output paths are requested. Native arguments are retained verbatim; existing-output protection still applies. Repeat Run is unavailable when the serialized replay data, including any generated recipe, exceeds 512 KiB. The run record and its results remain available. Confirm the planned run before execution.
+**Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained and existing output paths are reused; existing output files can be replaced. Repeat Run is unavailable when the serialized replay data, including any generated recipe, exceeds 512 KiB. The run record and its results remain available. Confirm the planned run before execution.
 
 In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the JSON in the normal VS Code editor. Each editor contains one preset object (not the enclosing `version`/`presets` object). Keep the generated `id` unchanged. The new scenario is stored in the workspace's `.cadcam/scenarios.sqlite3` database and appears in the list immediately, even with an empty `steps` array. Use **Save** (Ctrl+S) to validate and store edits. Add at least one step before running the scenario. Use the view title actions to add, refresh or clear scenarios, and the inline actions to edit or delete individual scenarios. Empty scenarios are marked as drafts and open in the editor when clicked. Clicking a ready scenario saves any unsaved edits before running it; a failed save prevents execution. In a multi-root workspace, each folder has its own database. Existing presets from the configured `cadcam.presetsPath` are imported once per path when the database is opened. After import, SQLite is the source of truth; later JSON edits are not synchronized, and existing scenario IDs are not overwritten. Use the scenario editor to update imported definitions.
 
@@ -102,13 +102,13 @@ In **Custom Scenarios**, choose **Add Scenario**, enter a name, and fill in the 
 
 All commands use the `CAD/CAM:` prefix. Numeric recipe prompts use a decimal point without thousands separators; spaces separate coordinates. The standalone CLI requires Node.js 22.13 or later.
 
-Commands use a compatible file from the active editor or preview as the default input. The sidebar filters file-specific MiniCAD commands by format. Use the Command Palette to pick another input file. EGP commands still take the active NC program, while batch analysis and batch export ask for a folder.
+Guided operations use a compatible file from the active editor or preview as the default input. The sidebar filters file-specific guided MiniCAD operations by format and shows commands for the active file's application. Use the Command Palette to pick another input file for a guided operation. Guided EGP operations take the active NC program, while batch analysis and batch export ask for a folder. Additional commands ask for their input files explicitly; they do not fill in the active file automatically.
 
 ### Drawing editor
 
 The drawing and 3D editors keep a temporary draft. During editing, they record document changes at most once per second and track camera changes separately. They save undo history when the panel is hidden or unloaded. Use **Save** to keep a file you can reopen after closing the panel.
 
-**Create Drawing**, **Edit Drawing Geometry**, and **Inspect Drawing** use the internal MiniCAD editor. The editor opens text and binary DXF, DWG and the drawing embedded in a CNC project. Create and edit calculate geometry locally. **Apply** writes a new DXF or CNC file through MiniCAD CLI. Source blocks and dimensions are retained as native entities. The original drawing and its CAM setup stay in the source file. **Inspect Drawing** opens the same canvas with entity properties and can save the local inspection report as JSON.
+**Create Drawing**, **Edit Drawing Geometry**, and **Inspect Drawing** use the internal MiniCAD editor. The editor opens text and binary DXF, DWG and the drawing embedded in a CNC project. Create and edit calculate geometry locally. **Save DXF** opens a VS Code save dialog and writes the drawing with the local DXF writer without starting MiniCAD; it is a separate artifact and does not replace native **Apply** or mark the editable JSON draft as saved. **Apply** writes a new DXF or CNC file through MiniCAD CLI. Source blocks and dimensions are retained as native entities. The original drawing and its CAM setup stay in the source file. **Inspect Drawing** opens the same canvas with entity properties and can save the local inspection report as JSON.
 
 The **Snap** toolbar under **Annotations** controls drawing snaps, including optional quadrants, tangents and perpendicular feet. **F9** toggles grid snap. In the right **Properties** panel, **Ortho**, **Polar tracking** and **Polar angle step** sit above **Grid** and constrain pointer directions; object snaps take precedence. To insert text, choose **Text**, pick two opposite corners and enter the contents in the text editor. Linear dimensions use a 5 mm text height and 1.25 mm filled arrows by default and are saved as DXF dimensions.
 
@@ -120,7 +120,7 @@ To insert a **Leader**, pick the arrow tip, elbow and shelf end, then enter its 
 
 Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
 
-With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
+With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. Drag either border of the scene and parameters panels to resize them; double-click a border to reset its default width, or focus it and use the arrow keys. See [process lifecycle and preview benchmarks](docs/scene-worker.md).
 
 The 3D toolbar opens scene recipes and STEP/STL models, saves scene recipes, and supports multi-selection, copy and paste. Use **Alt+↑** or **Alt+↓** to move the selected body or action in its list.
 
@@ -134,46 +134,102 @@ Use **Generate CAM Toolpaths** from a drawing or CNC project. Reuse its saved Se
 
 **Use an existing recipe file** is available for CAD, CAM and 3D scenes. Custom scenarios and agent calls accept file paths through `inputs.recipe` and `inputs.scene`. **Repeat Run** retains the recipe and lets you choose a new destination.
 
+Native command IDs work with `cadcam_run_command` and `node out/cli.js run <id>`, and are represented in the sidebar by guided operations or additional commands. Additional native commands are also contributed to the Command Palette with localized titles; guided operations keep their existing single entry. Select **Generate CAM Toolpaths** to create trajectories with geometry selection, tools and machining parameters.
+
+Additional commands collect their required arguments through file dialogs, choice lists and parameter fields. For example, **Export CAM to Excel** first asks for the source CNC/DXF project, then opens a save dialog for the XLSX workbook. Optional CLI flags use the native defaults. Cancelling a dialog stops the command. These sidebar commands do not require entering a JSON argument object.
+
+From the Command Palette, use **Run MiniCAD Command** or **Run EGP Command** with a JSON array of CLI argument strings, for example `["cam", "library", "list", "--kind", "milling", "--json"]`. Guided operations in the tables below retain their individual prompts and editors.
+
 ### CAD and 3D — requires MiniCAD CLI
 
-| Command | Description |
-| --- | --- |
-| Inspect Drawing | View drawing geometry, layers and entity properties. |
-| Create Drawing | Draw geometry in the internal editor and save it as DXF or CNC. |
-| Edit Drawing Geometry | Edit geometry from a DXF drawing or CNC project and save it to a new file. |
-| Dimension Plate Drawing | Add coordinate dimensions, a dimension table or both, with optional hole fit and thread tolerance class. |
-| Render Drawing | Export a drawing or selected sheet as SVG. |
-| Build 3D Model | Define primitives and imported bodies, then execute ordered 3D scene actions. |
-| Inspect 3D Model | Report properties of a STEP/STL file or bodies in a scene. |
-| Export 3D Model | Export a model file, scene or selected body as STEP or STL. |
-| Insert 3D Reference into CNC Project | Insert a reference mesh and, for an exact body, its projected outline. |
-| Extrude Closed Profiles | Extrude selected DXF/CNC profiles by a specified depth. |
-| Revolve Closed Profiles | Revolve selected DXF/CNC profiles around a specified axis. |
+| Command | Native ID | Description |
+| --- | --- | --- |
+| Inspect Drawing | `minicad.inspect` | View drawing geometry, layers and entity properties. |
+| Create Drawing | `minicad.cad.apply` | Draw geometry in the internal editor and save it as DXF or CNC. |
+| Edit Drawing Geometry | `minicad.cad.apply` | Edit geometry from a DXF drawing or CNC project and save it to a new file. |
+| Dimension Plate Drawing | `minicad.dimension` | Add coordinate dimensions, a dimension table or both, with optional hole fit and thread tolerance class. |
+| Render Drawing | `minicad.render` | Export a drawing or selected sheet as SVG. |
+| Build 3D Model | `minicad.3d.apply` | Define primitives and imported bodies, then execute ordered 3D scene actions. |
+| Inspect 3D Model | `minicad.3d.stats` | Report properties of a STEP/STL file or bodies in a scene. |
+| Export 3D Model | `minicad.3d.apply` | Export a model file, scene or selected body as STEP or STL. |
+| Insert 3D Reference into CNC Project | `minicad.3d.to-cam` | Insert a reference mesh and, for an exact body, its projected outline. |
+| Extrude Closed Profiles | `minicad.3d.extrude` | Extrude selected DXF/CNC profiles by a specified depth. |
+| Revolve Closed Profiles | `minicad.3d.revolve` | Revolve selected DXF/CNC profiles around a specified axis. |
+
+#### Additional CAD and 3D commands
+
+| Command | Native command ID | Task |
+| --- | --- | --- |
+| Standard Fasteners | `minicad.cad.fasteners` | Read dimensions of standard fasteners from the built-in catalogue. |
+| Validate CAD Recipe | `minicad.cad.validate` | Validate a CAD recipe without writing an output file. |
+| 3D Topology | `minicad.3d.topology` | Get indexed vertices, edges or faces from a scene body. |
+| Select 3D Elements | `minicad.3d.select` | Resolve a JSON selection query against a 3D scene. |
+| Measure 3D Model | `minicad.3d.measure` | Measure a scene, its bodies or the distance between selected elements using a JSON query. |
+| Batch CAD Processing | `minicad.batch` | Run a JSON recipe pipeline for a folder of CAD files. |
+
+The extension starts `3d worker` internally when supported.
 
 ### CAM — requires MiniCAD CLI
 
-| Command | Description |
-| --- | --- |
-| Generate CAM Toolpaths | Select geometry, tools and machining parameters, then generate toolpaths. |
-| Regenerate Toolpath | Recalculate saved machining operations. |
-| Analyze Remaining Milling Stock | Generate a report of remaining stock from saved milling toolpaths. |
-| Postprocess | Generate an NC program using the saved Setup or a selected postprocessor. |
-| Run MiniCAD Command | Run a MiniCAD command with custom arguments. |
+| Command | Native ID | Description |
+| --- | --- | --- |
+| Generate CAM Toolpaths | `minicad.cam.generate` | Select geometry, tools and machining parameters, then generate toolpaths. |
+| Regenerate Toolpath | `minicad.cam.regenerate` | Recalculate saved machining operations. |
+| Analyze Remaining Milling Stock | `minicad.cam.stock-removal` | Generate a report of remaining stock from saved milling toolpaths. |
+| Postprocess | `minicad.cam.postprocess` | Generate an NC program using the saved Setup or a selected postprocessor. |
+| Run MiniCAD Command | Custom arguments | Run a MiniCAD command with custom arguments. |
+
+#### Additional CAM commands and panel actions
+
+Open a `.cnc` file to edit Setup, project tools, operation parameters and machining order in the [CAM panel](#cam-project-panel-minicad-0940). Operation parameters include numeric, boolean, text and known enum fields; applying them still uses the normal native Save or Recalculate path. The panel also supports Undo/Redo, selective recalculation, Excel export, stock calculation and saving the displayed remainder as STL. Use native commands for recipe validation and copying or deleting operations.
+
+| Command | Native command ID | Task |
+| --- | --- | --- |
+| Project CAM Data | `minicad.cam.list` | Read saved Setup, tools, operations and their states from a project. Use --summary to omit toolpath moves and source geometry. |
+| Validate CAM Recipe | `minicad.cam.validate` | Validate a CAM recipe and generate it on a private copy without writing an output file. |
+| Edit CAM Operations | `minicad.cam.edit` | Apply CAM recipe changes to Setup, tools or operation parameters. |
+| Copy CAM Operations | `minicad.cam.copy` | Copy selected machining operations and related geometry to another project. |
+| Delete CAM Operations | `minicad.cam.delete` | Remove selected operations and their related CAM geometry from an exported copy. |
+| Reorder CAM Operations | `minicad.cam.reorder` | Save a project with its machining operations reordered. |
+| Export CAM to Excel | `minicad.cam.export-excel` | Export active-sheet CAM operation and tool tables to an XLSX workbook. |
+
+#### MiniCAD tool library
+
+**Engineering Resources** lists reusable milling and turning tools. **Project tools** edits the tables in the open project. Use the native commands below to manage library records.
+
+| Command | Native command ID | Task |
+| --- | --- | --- |
+| Tool Library | `minicad.cam.library.list` | List tools in a persistent tool library. |
+| Save Library Tool | `minicad.cam.library.save` | Add a tool from a JSON file or update an existing library entry. |
+| Save Project Tool to Library | `minicad.cam.library.save-project` | Copy a numbered project tool into the library. |
+| Copy Library Tool | `minicad.cam.library.copy` | Duplicate a library tool by its record key. |
+| Delete Library Tool | `minicad.cam.library.delete` | Delete a library record by its key. |
+| Import Tool Library | `minicad.cam.library.import` | Import tool records from a library JSON file. |
+| Export Tool Library | `minicad.cam.library.export` | Write tool library records to a JSON file. |
+| Use Library Tool | `minicad.cam.library.use` | Copy a library tool into a project or assign it to an existing number. |
 
 ### G-code — requires EGP
 
-Analysis, export and raw CLI commands require EGP CLI. **Simulate NC** launches the EGP desktop application.
+EGP CLI handles analysis, export and verification. Playback opens the EGP desktop application.
 
-| Command | Description |
-| --- | --- |
-| Analyze active NC editor with EGP | Check the open program, including unsaved edits, and compare the results with the previous analysis. |
-| Analyze G-Code | Generate a JSON analysis report. |
-| Export NC | Export an NC program in expanded or full mode. |
-| Export DXF | Export toolpath geometry as DXF. |
-| Batch Analysis | Analyze NC programs in a directory. |
-| Batch Export | Export NC programs or DXF toolpaths in a directory. |
-| Simulate NC | Launch simulation in EGP, with optional stock and tooling data. |
-| Run EGP Command | Run an EGP command with custom arguments. |
+| Command | Native ID | Description |
+| --- | --- | --- |
+| Analyze active NC editor with EGP | `egp.analyze` | Check the open program, including unsaved edits, and compare the results with the previous analysis. |
+| Analyze G-Code | `egp.analyze` | Generate a JSON analysis report. |
+| Export NC | `egp.export` | Export an NC program in expanded or full mode. |
+| Export DXF | `egp.export` | Export toolpath geometry as DXF. |
+| Batch Analysis | `egp.batch` | Analyze NC programs in a directory. |
+| Batch Export | `egp.batch-export` | Export NC programs or DXF toolpaths in a directory. |
+| Simulate NC | `egp.simulate` | Choose playback in EGP or verify execution, rapid tool contact with modeled stock and remaining material via CLI. |
+| Run EGP Command | Custom arguments | Run an EGP command with custom arguments. |
+
+#### Additional EGP commands
+
+| Command | Native command ID | Task |
+| --- | --- | --- |
+| Parse NC Program | `egp.parse` | Summarize program structure and syntax. |
+| Trace NC Program | `egp.trace` | Calculate the motion trace used by NC Preview. |
+| EGP Resources | `egp.catalog` | Manage tools, kinematics, templates, generators and simulation manifests. |
 
 ### Workflows and results
 
@@ -181,6 +237,7 @@ Presets require the applications used by their steps. Opening an existing result
 
 | Command | Description |
 | --- | --- |
+| Engineering Resources | Browse MiniCAD tool libraries and EGP resource catalogs. |
 | Run Preset | Run a sequence of engineering operations. |
 | Open Result | Open a file generated during the current extension session. |
 | Configure MiniCAD and EGP | Select the CLI or desktop executable for either application. |
@@ -215,7 +272,7 @@ Custom workflows are defined as individual JSON objects in the Custom Scenarios 
 
 The **CAD/CAM** output channel shows command output, diagnostics, exit codes and result paths. Running commands can be cancelled using the progress notification.
 
-The save dialog starts in the working directory. For presets with several outputs, enter one output folder and the preset writes its files there. Use `cadcam.outputDirectory` to set another default. Choose a new filename or destination when a result already exists. EGP batch export requires a new destination outside the input folder.
+The save dialog starts in the working directory. For presets with several outputs, enter one output folder and the preset writes its files there. Use `cadcam.outputDirectory` to set another default. Existing output files can be replaced. EGP batch export requires a destination outside the input folder.
 
 For expanded NC export and batch NC export, the **Target post profile** field offers SINUMERIK 840D (`.mpf`) and HEIDENHAIN iTNC 530 (`.h`) for milling programs. Agent and CLI requests use `parameters.targetProfile` with `sinumerik_840d` or `heidenhain_itnc530`. **Auto** leaves the choice of controller to EGP.
 
@@ -239,9 +296,9 @@ Open [Extension Settings](#quick-start) from the gear menu or search for `@ext:M
 
 Relative executable paths with directory separators are resolved from the workspace folder. A bare executable name uses `PATH`. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
 
-For the standalone `cadcam` CLI, set `CADCAM_MINICAD_LAUNCHER` or `CADCAM_EGP_LAUNCHER` to an executable path or a JSON launcher object. A JSON-encoded path string is also accepted.
+For the standalone `cadcam` CLI, set `CADCAM_MINICAD_LAUNCHER` or `CADCAM_EGP_LAUNCHER` to an executable path or a JSON launcher object. A JSON-encoded path string is also accepted. For `expand-template`, `locale` in the request or `CADCAM_LOCALE` (`en` or `ru`) selects the language of template constraint messages; otherwise the system locale is used.
 
-Catalog operations and presets always require new output paths, even if a custom preset includes `--overwrite` in a step. To replace an existing output, use a native command with `--overwrite` where the native CLI supports it.
+Commands and presets allow existing output paths. The extension enables `--overwrite` for native commands that support it when an output already exists.
 
 ## Parameterized recipe templates
 
@@ -295,8 +352,9 @@ In **Stock** view, right-click the model surface and choose **Save As STL** to s
 the displayed remainder. This writes the already calculated STL bytes without
 starting MiniCAD again; a new calculation is not required.
 While Excel export or stock removal is running, **Cancel** stops the native
-calculation without changing the source project or losing the draft. A working copy
-already recalculated for the export remains available for Save.
+calculation. Cancellation or export failure leaves the existing working copy,
+draft and Undo/Redo history intact. When you close the last panel with unsaved edits,
+choose **Discard CAM changes** to release the draft or **Cancel** to reopen the project.
 
 Operation names and descriptions wrap without ellipses. Tool pickers use the saved
 type and cutter diameter, for example `T6 — Face mill Ø50 mm`; default names such as

@@ -2,7 +2,7 @@
 /** @import { DrawingDocument, DrawingStore, Layer } from '../types.js' */
 import { element } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
-import { L } from '../i18n.js';
+import { L, template } from '../i18n.js';
 
 // Owns the active layer and renders the layer list.
 /**
@@ -105,12 +105,14 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
         row.classList.toggle('layerLocked', layer.locked);
         const visibility = document.createElement('input');
         visibility.type = 'checkbox';
+        visibility.className = 'layer-visibility';
         visibility.checked = layer.visible;
         visibility.title = L('Visibility');
         visibility.setAttribute('aria-label', `${visibility.title}: ${name}`);
         visibility.onchange = () => store.change(() => (layer.visible = visibility.checked), []);
         const lock = document.createElement('input');
         lock.type = 'checkbox';
+        lock.className = 'layer-lock';
         lock.disabled = inspecting;
         lock.checked = layer.locked;
         lock.title = L('Lock');
@@ -137,7 +139,7 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
             event.stopPropagation();
             openLayerMenu(name, event.clientX, event.clientY);
         };
-        row.append(visibility, lock, color, button);
+        row.append(button, visibility, lock, color);
         return { row, visibility, lock, color, button };
     }
 
@@ -151,9 +153,6 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
             rows.set(name, controls);
             list.append(controls.row);
         }
-        const select = element('layerSelect');
-        select.replaceChildren();
-        for (const [name] of entries) select.add(new Option(name, name));
     }
 
     /** @param {[string, Layer][]} entries */
@@ -172,14 +171,23 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
     }
 
     function updateActive() {
-        const select = element('layerSelect');
-        select.value = activeLayer;
         for (const [name, row] of rows) {
             const active = name === activeLayer;
             row.row.classList.toggle('layerActive', active);
             row.button.classList.toggle('layerActive', active);
             row.button.setAttribute('aria-pressed', String(active));
         }
+        updateAssignment();
+    }
+
+    function updateAssignment() {
+        const button = element('assignLayer');
+        const layer = store.document.layers[activeLayer];
+        const movable = store.selectedEntities().some((entity) => entity.layer !== activeLayer);
+        button.disabled = !layer || layer.locked || !layer.visible || !movable;
+        const label = template(L('Move selection to layer {0}'), activeLayer);
+        button.textContent = label;
+        button.title = label;
     }
 
     function render() {
@@ -202,6 +210,7 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
             updateActive();
             renderedActive = activeLayer;
         }
+        updateAssignment();
     }
 
     /** @param {string} name */

@@ -2,7 +2,7 @@
 
 ## What the agent can discover
 
-The catalog includes 33 native MiniCAD commands and 8 native EGP commands. VS Code displays localized descriptions. Use the original command IDs, argument names and option values in requests. Native command searches accept English descriptions even when VS Code displays Russian text.
+The catalog includes 34 native MiniCAD commands and 8 native EGP commands. VS Code displays localized descriptions. Use the original command IDs, argument names and option values in requests. Native command searches accept English descriptions even when VS Code displays Russian text.
 
 The extension uses VS Code's `contributes.languageModelTools` API; it does not implement its own chat agent or inject a system message into arbitrary chat sessions. See the [VS Code Language Model Tool API](https://code.visualstudio.com/api/extension-guides/ai/tools) and [contribution point reference](https://code.visualstudio.com/api/references/contribution-points#contributes.languageModelTools).
 
@@ -34,6 +34,8 @@ The previous list description directed every engineering request to the full cat
 - `{ "commandIds": ["generateCamOperations", "postprocess"], "recipeFormat": "camRecipe" }`: exact schemas plus one recipe contract. Native IDs also work, e.g. `minicad.inspect`. Unknown IDs are rejected. At most 16 requested IDs; duplicates are removed.
 - `{ "recipeFormat": "sceneRecipe" }`: one contract only. Allowed contracts are `cadRecipe`, `camRecipe`, `sceneRecipe`. It may also accompany `query` or `commandIds`.
 - `{}`: the original complete response, including usage, examples, all formats, limits, commands, native index and presets. Existing `app` / `subcommand` calls are unchanged; the new filters cannot be combined with them. Workspace presets remain available through the original full catalog.
+
+`{ "query": "readReport" }` returns the compact entry for reading oversized saved agent reports. The same entry is present in the complete command list and returned by exact `commandIds: ["readReport"]`; it describes `reportId` and JSON Pointer, paging, filters and property selection without loading report contents into the catalog.
 
 The implementation in `src/commands.ts` (list, lines 300 onward) uses the same operation definitions and native argument catalog as existing callers, not a duplicate command schema. No new CLI command is introduced. The existing standalone `list` action also accepts the optional filters through the shared implementation.
 
@@ -71,7 +73,7 @@ Example user input: `Подготовь обработку по приложен
 3. Select actual entity handles from the complete contour groups. Use a matching template only if its source geometry/layers fit; otherwise plan a custom version 1 recipe. Confirm missing machining values and file paths. Save the recipe through an authorized workspace editor after confirmation.
 4. Invoke `generateCamOperations` with `inputs.source`, `inputs.recipe`, and `outputs.result` (`.cnc`). On success, invoke `postprocess` with the resulting CNC file, `parameters.postprocessor: fanuc` and `outputs.result` (`.nc`). The command schemas include the postprocessor choices, so a native help request is not needed for this route.
 
-The existing `confirmRun()` (`src/extension.ts:517`, call at line 667) and `planJob()` / scoped path checks (`src/workflow.ts`) remain unchanged. The tool still requires confirmation before executing jobs. Recipe-file editing uses the agent's authorized workspace editor; its pre-write approval is guidance, not a new file-writing API or security mechanism. Native report text is still bounded at 64 KiB by `src/agentResult.ts`; if a large inspection report is truncated or missing fields, do not guess missing handles. A saved complete detailed inspection report is not introduced by this change. Milling authoring hints are based on `src/minicad/camRecipe.ts` and existing recipes, not a complete native CAM schema.
+The existing `confirmRun()` (`src/extension.ts:517`, call at line 667) and `planJob()` / scoped path checks (`src/workflow.ts`) remain unchanged. The tool still requires confirmation before executing jobs. Recipe-file editing uses the agent's authorized workspace editor; its pre-write approval is guidance, not a new file-writing API or security mechanism. Inline report text is bounded by `src/agentResult.ts`; oversized structured reports are saved in full and returned with a reportId, then read with `readReport`. If an inline inspection report is truncated or missing fields, read the saved report instead of guessing missing handles. Milling authoring hints are based on `src/minicad/camRecipe.ts` and existing recipes, not a complete native CAM schema.
 
 ## Validation performed in the provided environment
 

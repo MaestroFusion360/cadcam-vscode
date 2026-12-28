@@ -97,6 +97,8 @@ export interface RunResult {
     status: 'ok' | 'error' | 'cancelled';
     steps: StepResult[];
     files: string[];
+    /** Page returned by readReport, which runs without a native step. */
+    report?: ReturnType<typeof import('./agentResult').readAgentReport>;
     warnings?: string[];
     runDirectory?: string;
     error?: string;

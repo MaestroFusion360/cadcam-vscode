@@ -244,7 +244,7 @@ export function projectForms(parent, project, state, changed, text, loadTools) {
             }
         } else {
             input.type = field.numeric ? 'number' : 'text';
-            input.step = 'any';
+            input.step = field.key === 'number' ? '1' : 'any';
             input.required = !field.optional && (field.numeric === true || field.size !== undefined);
             if (field.size) input.placeholder = `${field.size} ${text('numbers separated by commas')}`;
         }
@@ -271,6 +271,18 @@ export function projectForms(parent, project, state, changed, text, loadTools) {
                 next = input.value === '' && field.optional ? null : Number(input.value);
                 if (next !== null && (!input.value.trim() || !Number.isFinite(next)))
                     input.setCustomValidity(text('Enter the required finite numbers.'));
+            }
+            if (field.key === 'number') {
+                const table = turning.some((tool) => tool === object) ? turning : milling;
+                if (
+                    typeof next !== 'number' ||
+                    !Number.isSafeInteger(next) ||
+                    next < 1 ||
+                    next > (table === turning ? 99 : 9999) ||
+                    table.some((tool) => tool !== object && tool.number === next)
+                ) {
+                    input.setCustomValidity(text('Enter an unused tool number.'));
+                }
             }
             if (input.checkValidity()) {
                 object[field.key] = next;
@@ -319,6 +331,7 @@ export function projectForms(parent, project, state, changed, text, loadTools) {
                 key: 'turning_stock',
                 label: 'Turning stock: outer/inner diameter, length, front Z',
                 size: 4,
+                optional: true,
             });
         if (setup.machine === 'cutting')
             fields.push(

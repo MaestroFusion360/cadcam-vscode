@@ -207,7 +207,7 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
         );
         if (used.has(undefined) || used.has(null)) throw new Error(t('MiniCAD operation does not specify a tool.'));
         selected = tools.filter((tool) => record(tool) && used.has(tool.number)).map(toolRecord);
-        if (selected.length !== used.size)
+        if (selected.length !== used.size || new Set(selected.map((tool) => tool.number)).size !== used.size)
             throw new Error(t('MiniCAD did not report every tool referenced by the program.'));
     }
     const nc = path.basename(program);
@@ -231,7 +231,7 @@ export async function writeSimulationBundle(report: unknown, program: string, ma
     };
     await writeFile(manifest, JSON.stringify(bundle, null, 2) + '\n', {
         encoding: 'utf8',
-        flag: 'wx',
+        flag: 'w',
     });
     if (!turning && Array.isArray(setup.milling_cylinder)) {
         return t(
@@ -333,7 +333,9 @@ export async function verificationResult(
                 (analysis.diagnostics as Record<string, unknown>[]).some(
                     (item) => item.severity === 'error' || item.severity === 'warning',
                 ) ||
-                (analysis.review as Record<string, unknown>[]).some((item) => item.severity === 'warning'))) ||
+                (analysis.review as Record<string, unknown>[]).some(
+                    (item) => item.severity === 'error' || item.severity === 'warning',
+                ))) ||
         ((collisions.status === 'detected' || !analysis.ok) && report.verdict !== 'failed')
     ) {
         throw invalid();

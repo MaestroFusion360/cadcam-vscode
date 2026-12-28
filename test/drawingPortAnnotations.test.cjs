@@ -198,11 +198,31 @@ test('the layer context menu moves selected geometry to another layer', async ()
 test('selected geometry can be assigned to another layer', async () => {
     const ui = await browserPort();
     ui.load([line([0, 0], [10, 0])], { 0: layer(), A: layer() });
+    const row = ui
+        .element('layers')
+        .children.find((entry) => entry.children.some((child) => child.textContent === 'A'));
+    const [layerButton, visibility, lock, color] = row.children;
+    assert.equal(visibility.className, 'layer-visibility');
+    assert.equal(lock.className, 'layer-lock');
+    assert.equal(color.type, 'color');
+    const assign = ui.element('assignLayer');
+    assert.equal(assign.disabled, true);
     ui.click('all');
-    ui.element('layerSelect').onchange({ target: { value: 'A' } });
+    assert.equal(assign.disabled, true);
+    layerButton.onclick();
     assert.equal(ui.editor.getViewState().layer, 'A');
+    assert.equal(layerButton.attributes['aria-pressed'], 'true');
+    assert.equal(assign.disabled, false);
+    assert.equal(assign.textContent, 'Move selection to layer A');
+    lock.checked = true;
+    lock.onchange();
+    assert.equal(assign.disabled, true);
+    lock.checked = false;
+    lock.onchange();
+    assert.equal(assign.disabled, false);
     ui.click('assignLayer');
     assert.equal(ui.document().entities[0].layer, 'A');
+    assert.equal(assign.disabled, true);
 });
 
 test('text drags freely in Select mode and commits one undo step', async () => {

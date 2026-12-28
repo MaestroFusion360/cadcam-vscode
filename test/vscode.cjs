@@ -242,9 +242,13 @@ async function checkDrawingSheets(extension, root) {
     const { openDrawingEditor } = require('../out/recipeEditor/drawing');
     const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
     const before = new Set(recipeWebviewPanels());
+    let applyCalls = 0;
     const pending = openDrawingEditor(extension.extensionUri, {
         mode: 'create',
-        apply: async () => ({ status: 'ok', steps: [], files: [] }),
+        apply: async () => {
+            applyCalls++;
+            return { status: 'ok', steps: [], files: [] };
+        },
     });
     const oldDialog = vscode.window.showSaveDialog;
     const file = path.join(root, 'sheets.json');
@@ -271,6 +275,24 @@ async function checkDrawingSheets(extension, root) {
         assert.match(saved.dxf, /MINICAD_SHEETS/);
         assert.ok(saved.dxf.split('MC-123').length >= 5);
         assert.match(saved.dxf, /a4-vertical2/);
+
+        const dxfFile = path.join(root, 'sheets.dxf');
+        vscode.window.showSaveDialog = async () => vscode.Uri.file(dxfFile);
+        await click('#save-dxf');
+        let dxf = '';
+        const deadline = Date.now() + 2000;
+        while (Date.now() < deadline) {
+            try {
+                dxf = await readFile(dxfFile, 'utf8');
+                break;
+            } catch {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+        }
+        assert.match(dxf, /MINICAD_SHEETS/);
+        assert.match(dxf, /MC-123/);
+        assert.match(dxf, /LINE/);
+        assert.equal(applyCalls, 0);
     } finally {
         vscode.window.showSaveDialog = oldDialog;
         debug?.dispose();
@@ -930,6 +952,7 @@ process.stdout.write(JSON.stringify(report));
     const registered = vscode.lm.tools.find(({ name }) => name === 'cadcam_list_commands');
     assert.ok(registered);
     assert.match(registered.description, /drawing-cam/);
+    assert.match(registered.description, /readReport/);
     assert.deepEqual(registered.inputSchema.properties.workflow.enum, ['drawing-cam']);
     const templates = await tool('cadcam_list_templates', {});
     assert.equal(templates.length, 18);
@@ -952,7 +975,7 @@ process.stdout.write(JSON.stringify(report));
     );
     assert.ok(Buffer.byteLength(JSON.stringify(compact)) < Buffer.byteLength(JSON.stringify(catalog)) / 5);
 
-    assert.equal(catalog.commands.length, cases.length + 4);
+    assert.equal(catalog.commands.length, cases.length + 5);
     assert.ok(catalog.presets.some((preset) => preset.id === 'local-custom'));
     if (process.env.CADCAM_TEST_LOCALE === 'ru') {
         assert.equal(vscode.env.language, 'ru');
@@ -1149,8 +1172,29 @@ process.stdout.write(JSON.stringify(report));
     await command('engineeringResources', { parameters: { provider: 'egp-milling' } });
     tested.add('cadcam.openSettings');
     await vscode.commands.executeCommand('cadcam.openSettings');
+    const { operations } = require('../out/adapters');
+    const { listNativeCommands } = require('../out/nativeCommands');
+    const guidedNativeIds = new Set(
+        operations.flatMap((operation) => operation.steps.map((step) => `${step.app}.${step.command.join('.')}`)),
+    );
+    const registeredCommands = await vscode.commands.getCommands(true);
+    const paletteOnly = [];
+    for (const app of ['minicad', 'egp']) {
+        for (const { id } of listNativeCommands(app).commands) {
+            if (guidedNativeIds.has(id)) continue;
+            const command = `cadcam.${id}`;
+            assert.ok(
+                extension.packageJSON.contributes.commands.some((item) => item.command === command),
+                command,
+            );
+            assert.ok(registeredCommands.includes(command), command);
+            // Native execution has its own tests; this checks the contributed
+            // Command Palette entry and runtime registration.
+            paletteOnly.push(command);
+        }
+    }
     assert.deepEqual(
-        [...tested].sort(),
+        [...tested, ...paletteOnly].sort(),
         extension.packageJSON.contributes.commands.map(({ command }) => command).sort(),
     );
     await checkDrawingSheets(extension, root);
@@ -1161,5 +1205,7 @@ process.stdout.write(JSON.stringify(report));
     if (process.env.CADCAM_TEST_COMPLETION) {
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }
-    console.log(`CAD/CAM extension host passed all ${tested.size} commands and eight agent tools.`);
+    console.log(
+        `CAD/CAM extension host passed all ${tested.size} commands and eight agent tools; verified ${paletteOnly.length} additional native palette registrations.`,
+    );
 };

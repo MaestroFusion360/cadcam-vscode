@@ -196,19 +196,17 @@ id="toolbox"
     <input id="layerName" placeholder="Layer name" data-i18n-placeholder="Layer name" aria-label="Layer name" data-i18n-aria="Layer name" />
     <button id="addLayer" type="button" aria-label="Add layer" data-i18n-aria="Add layer" data-i18n-title="Add layer">+</button>
 </div>
-<div class="field active-layer-field">
-    <label for="layerSelect" data-i18n="Active">Active</label
-    ><select id="layerSelect"></select>
-</div>
-<button id="assignLayer" data-i18n="Assign selected">Assign selected</button>
+<button id="assignLayer" data-i18n="Move selection to layer {0}" disabled>Move selection to layer {0}</button>
 <hr />
 <div class="toolTitle" data-i18n="Properties">Properties</div>
 <div id="properties"></div>
 </div>
 <section id="drawing-settings">
     <div id="polar-settings" class="settings-group">
-        <label class="check-field"><input id="ortho" type="checkbox" /><span data-i18n="Ortho">Ortho</span></label>
-        <label class="check-field"><input id="polar" type="checkbox" /><span data-i18n="Polar">Polar</span></label>
+        <div class="check-row">
+            <label class="check-field"><input id="ortho" type="checkbox" /><span data-i18n="Ortho">Ortho</span></label>
+            <label class="check-field"><input id="polar" type="checkbox" /><span data-i18n="Polar">Polar</span></label>
+        </div>
         <div class="field">
             <label for="polar-step" data-i18n="Polar angle step">Polar angle step</label>
             <input id="polar-step" type="number" min="1" max="180" step="1" value="45" />
