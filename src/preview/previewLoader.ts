@@ -24,10 +24,13 @@ export async function loadPreviewData(
     request: PreviewLoadRequest,
     profiles: readonly string[] | undefined,
     context: RunContext,
+    project?: Buffer,
 ) {
     const { uri } = document;
     if (document.format === 'drawing' && path.extname(uri.fsPath).toLowerCase() === '.cnc') {
-        const { drawing, cam } = readCncProject(await readBoundedFile(uri.fsPath, 64 * 1024 * 1024, context.signal));
+        const { drawing, cam } = readCncProject(
+            project ?? (await readBoundedFile(uri.fsPath, 64 * 1024 * 1024, context.signal)),
+        );
         return { data: { project: { drawing: Uint8Array.from(drawing).buffer, cam: Uint8Array.from(cam).buffer } } };
     }
     if (document.format !== 'nc') {

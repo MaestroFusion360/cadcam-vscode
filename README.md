@@ -110,7 +110,9 @@ The drawing and 3D editors keep a temporary draft. During editing, they record d
 
 **Create Drawing**, **Edit Drawing Geometry**, and **Inspect Drawing** use the internal MiniCAD editor. The editor opens text and binary DXF, DWG and the drawing embedded in a CNC project. Create and edit calculate geometry locally. **Apply** writes a new DXF or CNC file through MiniCAD CLI. Source blocks and dimensions are retained as native entities. The original drawing and its CAM setup stay in the source file. **Inspect Drawing** opens the same canvas with entity properties and can save the local inspection report as JSON.
 
-The **Snap** toolbar under **Annotations** controls drawing snaps. **F9** toggles grid snap. To insert text, choose **Text**, pick two opposite corners and enter the contents in the text editor. Linear dimensions use a 5 mm text height and 1.25 mm filled arrows by default and are saved as DXF dimensions.
+The **Snap** toolbar under **Annotations** controls drawing snaps, including optional quadrants, tangents and perpendicular feet. **F9** toggles grid snap. In the right **Properties** panel, **Ortho**, **Polar tracking** and **Polar angle step** sit above **Grid** and constrain pointer directions; object snaps take precedence. To insert text, choose **Text**, pick two opposite corners and enter the contents in the text editor. Linear dimensions use a 5 mm text height and 1.25 mm filled arrows by default and are saved as DXF dimensions.
+
+Use **Extend** to pick a line or arc near the end to extend, then its boundary. Hold **Shift** and drag a rectangular frame to stretch: geometry fully inside the frame moves as a whole, while only the vertices inside the frame move for lines, polylines and splines that cross it. Move the frame and click to apply; **Esc** cancels. Both preserve entity IDs and support undo.
 
 To insert a **Leader**, pick the arrow tip, elbow and shelf end, then enter its label. Select a linear dimension and use **Edit tolerance** in Properties to set deviations, limits or a symmetric tolerance. **Mirror** keeps the original by default. Rectangular and circular arrays show their copies while you adjust the parameters. **Finish** inserts the copies.
 
@@ -205,7 +207,7 @@ Use **CAD/CAM: Run Preset** to select a built-in workflow.
 | NC → EGP analysis | JSON report for an NC program. | EGP |
 | MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations. | MiniCAD and EGP |
 
-For example, create a drawing with **CAD recipe → DXF → SVG**, then select its geometry and enter machining parameters in **Drawing → CAM → NC**. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to inspect the machining process in EGP.
+For example, create a drawing with **CAD recipe → DXF → SVG**, then select its geometry and enter machining parameters in **Drawing → CAM → NC**. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to complete the modeled EGP verification and save its report. Use **Simulate NC** in playback mode to open the result in the desktop simulator.
 
 Custom workflows are defined as individual JSON objects in the Custom Scenarios editor. Workflow steps run in sequence and stop on the first error. Completed results remain available.
 
@@ -259,13 +261,63 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 
 ## Requirements and limitations
 
+### CAM project panel (MiniCAD 0.9.40)
+
+The CNC preview keeps CAM changes in a draft. Expand **Setup** to edit the machine,
+stock, work offset and postprocessor; **Project tools** edits the complete milling
+and turning tool tables. Existing postprocessor options are retained. For older
+projects without a stored tool table, opening Project tools reads MiniCAD's derived
+table through `cam list --summary --json`. A tool used by an operation must be
+reassigned before it can be removed.
+
+**Save** applies the draft and writes the source project; **Discard** drops the draft
+and working copy. **Recalculate** recalculates the checked operations. Operation
+checkboxes select paths and action targets; the arrow button opens parameters
+independently. Several operations can stay expanded without changing the checked
+set. Setup, tool tables and exports use MiniCAD for validation and calculation.
+**Undo** and **Redo** (`Ctrl+Z` / `Ctrl+Y`) step through individual draft changes to
+operation parameters, order, Setup and tool tables without discarding the other
+edits; **Discard** remains the full reset. Reorder and Recalculate controls appear
+with the checked-operation row. Drag the panel's right edge to resize it; a
+double-click restores the default width.
+
+**Export Excel** writes the active-sheet Operations/Tools workbook to the selected
+XLSX file. **Calculate stock** calculates milling stock through the last checked
+operation in project order, including preceding operations on its sheet; with no
+checks it uses the active sheet. The scope is shown next to the controls when
+operations are checked; without checks it is available in the button tooltip. Separate
+**Toolpaths** and **Stock** view buttons display the paths or the calculated STL
+remainder and its volume report. **All toolpaths** clears the checks. New edits or
+a different checked set invalidate the displayed remainder. Stale paths must be
+recalculated. The report's material-removal warning and limitations are retained;
+this calculation does not verify the machine, holders, fixtures or target part.
+In **Stock** view, right-click the model surface and choose **Save As STL** to save
+the displayed remainder. This writes the already calculated STL bytes without
+starting MiniCAD again; a new calculation is not required.
+While Excel export or stock removal is running, **Cancel** stops the native
+calculation without changing the source project or losing the draft. A working copy
+already recalculated for the export remains available for Save.
+
+Operation names and descriptions wrap without ellipses. Tool pickers use the saved
+type and cutter diameter, for example `T6 — Face mill Ø50 mm`; default names such as
+`Tool 6` are omitted, while custom names are retained.
+
+Both exports use the current draft/working copy and leave the source CNC unchanged
+until Save. Operations share the document queue and closing the panel cancels work.
+Updating MiniCAD in place does not update an already running worker: reopen/reload the
+extension window to use the new process. New project-editing capabilities require
+MiniCAD 0.9.40. A missing worker/method can use the equivalent CLI command when that
+command exists; native calculation errors are not retried through another path.
+
+### Applications
+
 - VS Code 1.101 or later on Windows or Linux. macOS is not tested or officially supported.
 - No MiniCAD or EGP installation is required for the built-in DXF, DWG, STEP/STP, STL, PDF and MiniCAD `.cnc` project viewers.
 - Local MiniCAD and/or EGP executables are required only for the corresponding engineering operations, NC toolpath previews and external application launches.
 - A trusted VS Code workspace for previews and engineering commands.
-- Automatic stock and tooling exchange between MiniCAD and EGP supports FANUC milling projects with saved Setup, stock bounds, tools and machining operations in the WCS.
-- Existing milling and turning simulation manifests can be used with **Simulate NC**.
-- A successful simulation launch does not indicate that playback has completed. Check the simulation in EGP. Simulation does not replace verification on the actual CNC machine.
+- Automatic exchange supports FANUC milling and turning projects with a saved WCS Setup, valid stock and tools. Turning transfers cylindrical stock and the full FANUC tool word (logical T1 → T0101).
+- Existing milling and turning manifests can be used with **Simulate NC** in playback or verification mode.
+- Playback reports only the GUI submission. The automatic exchange preset completes modeled verification and saves `simulation-report.json`; it reports errors, rapid tool/stock contacts and remaining volume. Machine, holder, fixture and target-part verification are outside these models.
 
 ## EGP editor and simulation
 
@@ -279,9 +331,23 @@ Drag the divider above diagnostics to resize the pane, or focus it and use the a
 
 The row below the NC Preview toolbar shows the current motion endpoint **X/Y/Z** and arc values **I/J/K** in millimetres. Turning **X** uses the programmed diameter. **F** shows the feed resolved by EGP in the active feed mode, or **Rapid** for a G0 move.
 
-Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. A simulation manifest is passed to `egp.simulate` together with its NC file.
+Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. For a structured result call `egp.simulate` with `file`, `bundle`, `verify: true` and an optional `output` path. The EGP CLI must support `simulate --verify`. The milling check requires an OpenGL 4.3 context; an unavailable calculation returns an incomplete report rather than a passing verdict.
 
 ## Development and testing
+
+After extracting a trusted repository ZIP on Windows, PowerShell may report that
+`scripts/ps1/install.ps1` is not digitally signed. With `RemoteSigned`, remove the
+download marker from the repository's PowerShell scripts once:
+
+```powershell
+.\scripts\ps1\unblock.cmd
+.\scripts\ps1\install.ps1
+```
+
+The CMD helper unblocks only `.ps1` files directly inside `scripts/ps1`; it does not
+run them or change the execution policy. Repeat after extracting another downloaded
+ZIP. Installation requires the built VSIX in `dist` and the VS Code `code` command
+on `PATH`.
 
 Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
 

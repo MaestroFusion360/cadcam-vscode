@@ -104,6 +104,28 @@ export function createPreviewPainter({
     return function paintPreview() {
         if (session.mode !== 'Offset') offsetPreview = undefined;
         const mouse = pointer.mouse;
+        const drag = pointer.drag;
+        if (drag?.type === 'stretch') {
+            const second = drag.stage === 'define' ? drag.current : drag.anchor;
+            const offset = drag.stage === 'move' ? sub(drag.current, drag.anchor) : /** @type {Point2} */ ([0, 0]);
+            const a = screen(add(drag.origin, offset));
+            const b = screen(add(second, offset));
+            context.strokeRect(
+                Math.min(a[0], b[0]),
+                Math.min(a[1], b[1]),
+                Math.abs(a[0] - b[0]),
+                Math.abs(a[1] - b[1]),
+            );
+            if (drag.stage === 'move') {
+                try {
+                    for (const candidate of editing.stretchCandidates([drag.origin, drag.anchor, drag.current]))
+                        renderer.draw(candidate, false, true);
+                } catch {
+                    /* Invalid intermediate geometry is not committed. */
+                }
+            }
+            return;
+        }
         if (session.propertyPreview) {
             renderer.draw(session.propertyPreview, false, true);
             if (session.mode === 'Select' || CREATION_GEOMETRY_MODES.has(session.mode)) return;

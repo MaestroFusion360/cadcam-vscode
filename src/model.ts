@@ -80,7 +80,17 @@ export interface ProcessResult {
 export interface StepResult extends ProcessResult {
     app: App;
     args: string[];
-    simulation?: { status: 'submitted'; completion: 'unreported' };
+    simulation?:
+        | { status: 'submitted'; completion: 'unreported' }
+        | {
+              status: 'completed' | 'incomplete';
+              completion: 'complete' | 'incomplete';
+              verdict: 'passed' | 'failed' | 'inconclusive';
+              diagnosticCount: number;
+              collisions: 'clear' | 'detected' | 'not_checked';
+              stock: 'computed' | 'not_checked';
+              remainingVolumeMm3?: number;
+          };
 }
 
 export interface RunResult {

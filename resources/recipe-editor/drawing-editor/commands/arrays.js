@@ -88,7 +88,7 @@ export function createArrayCommands({
                 const added = created.slice(i, i + selected.length).map((entity) => store.put(entity, entity.layer));
                 relinkCopies(added, new Map(selected.map((e, index) => [e.id, added[index].id])));
             }
-        });
+        }, []);
         cancel();
         finish(L('Array created'));
     }

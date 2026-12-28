@@ -15,11 +15,14 @@ export const snapButtons = [
     ['Ends', 'snap_endpoints', 'Snap to endpoints'],
     ['Intersections', 'snap_intersection', 'Snap to intersections'],
     ['Nearest', 'snap_entity', 'Snap to the nearest point on an entity'],
+    ['Quadrants', 'snap_quadrant', 'Snap to quadrants'],
+    ['Tangents', 'snap_tangent', 'Snap to tangent points'],
+    ['Perpendicular', 'snap_perpendicular', 'Snap to perpendicular points'],
     ['All', 'select_all', 'Enable all snap types'],
     ['None', 'deselect_all', 'Disable all snap types'],
 ];
 
-const priority = ['Points', 'Centers', 'Midpoints', 'Ends'];
+const priority = ['Points', 'Centers', 'Midpoints', 'Ends', 'Quadrants'];
 /** @param {Coordinates} point @param {number} r */
 const queryBox = ([x, y], r) => [x - r, y - r, x + r, y + r];
 
@@ -85,8 +88,11 @@ export function createSnapIndex(entities, splineEvaluator) {
                     [0, radius],
                     [-radius, 0],
                     [0, -radius],
-                ])
-                    mark('Midpoints', G.add(center, delta));
+                ]) {
+                    const point = G.add(center, delta);
+                    mark('Midpoints', point);
+                    mark('Quadrants', point);
+                }
                 continue;
             }
             for (const segment of contour.segments()) {
@@ -105,7 +111,17 @@ export function createSnapIndex(entities, splineEvaluator) {
                     mark('Centers', center);
                     const start = G.degrees(start_angle + Math.min(0, sweep));
                     const end = G.degrees(start_angle + Math.max(0, sweep));
-                    shapes.push(new S.CircularArc(center, radius, start, end));
+                    const arc = new S.CircularArc(center, radius, start, end);
+                    shapes.push(arc);
+                    for (const [dx, dy] of [
+                        [radius, 0],
+                        [0, radius],
+                        [-radius, 0],
+                        [0, -radius],
+                    ]) {
+                        const point = G.add(center, [dx, dy]);
+                        if (onCircularArc(arc, point)) mark('Quadrants', point);
+                    }
                 }
             }
         }
@@ -114,6 +130,50 @@ export function createSnapIndex(entities, splineEvaluator) {
         points: new S.SpatialIndex(points, ({ point }) => queryBox(point, 0)),
         shapes: new S.SpatialIndex(shapes, S.shape_bounds),
     };
+}
+
+/** @param {InstanceType<typeof S.Circle>} shape @param {Coordinates} point */
+function onCircularArc(shape, point) {
+    if (!(shape instanceof S.CircularArc)) return true;
+    const [dx, dy] = G.sub(point, shape.center);
+    const angle = G.degrees(Math.atan2(dy, dx));
+    const sweep = G.mod(shape.end_angle - shape.start_angle, 360);
+    return G.mod(angle - shape.start_angle, 360) <= sweep + 1e-8 || G.dist(point, shape.start_point) <= G.TOL;
+}
+
+/** @param {SnapShape} shape @param {Point2} origin @param {Set<string>} enabled @param {(p: Coordinates, kind: string)=>void} offer */
+function directionalSnaps(shape, origin, enabled, offer) {
+    if (shape instanceof S.Line) {
+        if (!enabled.has('Perpendicular')) return;
+        const d = G.sub(shape.end, shape.start);
+        const t = G.dot(G.sub(origin, shape.start), d) / G.dot(d, d);
+        if (shape instanceof S.InfiniteLine || (t >= 0 && t <= 1))
+            offer(G.add(shape.start, G.mul(d, t)), 'Perpendicular');
+        return;
+    }
+    if (!(shape instanceof S.Circle)) return;
+    const vector = G.sub(origin, shape.center);
+    const distance = Math.hypot(...vector);
+    if (distance <= G.TOL) return;
+    const axis = G.mul(vector, 1 / distance);
+    /** @param {Coordinates} point @param {string} kind */
+    const candidate = (point, kind) => {
+        if (onCircularArc(shape, point)) offer(point, kind);
+    };
+    if (enabled.has('Perpendicular')) {
+        for (const sign of [-1, 1]) candidate(G.add(shape.center, G.mul(axis, sign * shape.radius)), 'Perpendicular');
+    }
+    if (enabled.has('Tangents') && distance >= shape.radius) {
+        const along = shape.radius ** 2 / distance;
+        const sideways = Math.sqrt(Math.max(0, shape.radius ** 2 - along ** 2));
+        for (const sign of [-1, 1]) {
+            const perpendicular = [-axis[1], axis[0]];
+            candidate(
+                G.add(shape.center, G.add(G.mul(axis, along), G.mul(perpendicular, sideways * sign))),
+                'Tangents',
+            );
+        }
+    }
 }
 
 /**
@@ -125,7 +185,7 @@ function gridRound(value) {
 }
 
 /**
- * @param {ReturnType<typeof createSnapIndex>} index
+ * @param {{points: Pick<ReturnType<typeof createSnapIndex>['points'], 'nearest'>, shapes: Pick<ReturnType<typeof createSnapIndex>['shapes'], 'query'>}} index
  * @param {Coordinates} point
  * @param {number} tolerance
  * @param {Set<string>} enabled
@@ -166,6 +226,11 @@ export function snapAt(index, point, tolerance, enabled, construction, gridStep)
             return !target || G.dist(target, point) <= distance + 1e-9;
         });
         for (const candidate of S.intersections(shapes)) offer(candidate, 'Intersections');
+    }
+    const origin = construction.at(-1);
+    if (origin && (enabled.has('Tangents') || enabled.has('Perpendicular'))) {
+        for (const shape of index.shapes.query(queryBox(point, distance)))
+            directionalSnaps(shape, origin, enabled, offer);
     }
     if (!best && enabled.has('Nearest')) {
         const candidate = S.nearest_shapes_point(shapes ?? index.shapes.query(queryBox(point, tolerance)), point);

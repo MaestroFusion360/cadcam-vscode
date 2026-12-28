@@ -4,6 +4,179 @@
     --cadcam-control-radius: 4px;
 }
 
+.cam-model-surface {
+    position: absolute;
+    inset: 0;
+    min-width: 0;
+    min-height: 0;
+}
+
+.cam-project-actions,
+.cam-view-modes {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px;
+}
+
+.cam-project-forms,
+.cam-project-status {
+    flex: none;
+    padding: 4px 8px;
+    max-height: 35vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.cam-project-forms {
+    max-height: 40vh;
+}
+
+.cam-project-forms summary {
+    padding: 5px 0;
+    cursor: pointer;
+}
+
+.cam-project-forms input,
+.cam-project-forms select,
+.cam-operation-panel select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 3px;
+    border: 1px solid var(--vscode-input-border, transparent);
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+}
+
+.cam-project-status pre {
+    max-height: 20vh;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+.cam-operation-panel .cam-project-actions button,
+.cam-operation-panel .cam-view-modes button,
+.cam-operation-panel .cam-selection-clear,
+.cam-operation-panel .cam-project-forms button {
+    display: inline-flex;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 24px;
+    padding: 4px 6px;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-color: var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent));
+}
+
+.cam-operation-panel .cam-project-actions button,
+.cam-operation-panel .cam-view-modes button {
+    flex: 1 1 70px;
+}
+
+.cam-operation-panel .cam-view-modes button[aria-pressed='true'] {
+    background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-button-secondaryBackground));
+    border-color: var(--vscode-focusBorder);
+}
+
+.cam-operation-panel .cam-cancel-button:not([hidden]) {
+    border-color: var(--vscode-focusBorder);
+    color: var(--vscode-errorForeground);
+}
+
+.cam-selection-controls {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 4px 8px;
+}
+
+.cam-selection-count {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cam-stock-scope {
+    flex: none;
+    padding: 4px 8px;
+    overflow-wrap: anywhere;
+    color: var(--vscode-descriptionForeground);
+}
+
+.cam-operation-panel [hidden] {
+    display: none !important;
+}
+
+.cam-stock-menu {
+    position: fixed;
+    z-index: 20;
+    min-width: 160px;
+    max-width: min(260px, calc(100vw - 16px));
+    padding: 4px;
+    border: 1px solid
+        var(--vscode-menu-border, var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent)));
+    border-radius: 4px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)));
+    color: var(--vscode-menu-foreground, var(--vscode-editorWidget-foreground, var(--vscode-foreground)));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 26%));
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.3;
+}
+
+.cam-stock-menu[hidden] {
+    display: none;
+}
+
+.cam-stock-menu button {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+}
+
+.cam-stock-menu button:hover,
+.cam-stock-menu button:focus-visible {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+    outline: none;
+}
+
+.cam-project-status:empty {
+    display: none;
+}
+
+.cam-parameter-field.cam-parameter-tool {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.cam-project-forms .cam-parameter-field {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    margin: 6px 0;
+}
+
 body {
     box-sizing: border-box;
     display: flex;
@@ -536,4 +709,462 @@ select:focus-visible {
     border-radius: 50%;
     box-shadow: 0 0 0 1px var(--vscode-editor-background);
     pointer-events: none;
+}
+
+.cam-operation-panel {
+    box-sizing: border-box;
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    width: clamp(280px, 30vw, 420px);
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent));
+    border-radius: 5px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 26%));
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.3;
+}
+
+.cam-panel-resize {
+    position: absolute;
+    z-index: 6;
+    width: 9px;
+    margin-left: -4px;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.cam-panel-resize::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background: transparent;
+    content: '';
+}
+
+.cam-operation-panel:hover ~ .cam-panel-resize::after,
+.cam-panel-resize:hover::after,
+.cam-panel-resize:focus-visible::after {
+    background: var(--vscode-scrollbarSlider-background, var(--vscode-focusBorder));
+}
+
+.cam-operation-panel :is(input, select, textarea, button) {
+    font: inherit;
+}
+
+@media (max-width: 360px) {
+    .cam-operation-panel {
+        top: 148px;
+        max-height: calc(100% - 156px);
+    }
+}
+
+.cam-panel-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 3px 4px 3px 8px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.cam-panel-title {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.cam-panel-title .codicon {
+    flex: none;
+    color: var(--vscode-icon-foreground, currentColor);
+    font-size: 13px;
+}
+
+.cam-panel-title strong {
+    overflow: hidden;
+    font-size: inherit;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cam-operation-panel button {
+    box-sizing: border-box;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 22px;
+    height: 22px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--cadcam-control-radius);
+    background: transparent;
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.cam-operation-panel button:hover:enabled {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.cam-operation-panel button:active:enabled {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+.cam-operation-panel button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.cam-operation-panel button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.cam-operation-panel button .codicon {
+    font-size: 14px;
+}
+
+.cam-operation-panel .cam-button-primary {
+    border-color: var(--vscode-button-border, transparent);
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.cam-operation-panel .cam-button-primary:hover:enabled,
+.cam-operation-panel .cam-button-primary:active:enabled {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.cam-panel-unsaved strong::after {
+    content: ' •';
+}
+
+.cam-operation-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-color: var(--vscode-scrollbarSlider-background, transparent) transparent;
+    scrollbar-width: thin;
+}
+
+.cam-operation-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.cam-operation-list::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.cam-operation-list::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: var(--vscode-scrollbarSlider-background, transparent);
+}
+
+.cam-operation-list::-webkit-scrollbar-thumb:hover {
+    background: var(--vscode-scrollbarSlider-hoverBackground, var(--vscode-scrollbarSlider-background, transparent));
+}
+
+.cam-operation {
+    flex: none;
+    min-width: 0;
+}
+
+.cam-operation + .cam-operation {
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.cam-operation-summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 3px 6px 3px 4px;
+    border-left: 2px solid transparent;
+    list-style: none;
+    user-select: none;
+}
+
+.cam-operation-choice {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.cam-operation-check-control {
+    margin-top: 2px;
+}
+
+.cam-operation-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    white-space: normal;
+}
+
+.cam-operation-summary:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.cam-operation-selected > .cam-operation-summary {
+    border-left-color: var(--vscode-focusBorder);
+    background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-list-inactiveSelectionForeground, inherit);
+}
+
+.cam-operation-summary:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.cam-operation-chevron {
+    flex: none;
+    width: 14px;
+    color: var(--vscode-icon-foreground, currentColor);
+    font-size: 12px;
+    transition: transform 80ms ease;
+}
+
+.cam-operation-expand[aria-expanded='true'] .cam-operation-chevron {
+    transform: rotate(90deg);
+}
+
+.cam-operation-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.cam-operation-kind {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--vscode-descriptionForeground);
+    font-size: inherit;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.cam-operation-state {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--vscode-descriptionForeground);
+}
+
+.cam-operation-current .cam-operation-state {
+    background: var(--vscode-testing-iconPassed, var(--vscode-charts-green, var(--vscode-descriptionForeground)));
+}
+
+.cam-operation-stale .cam-operation-state,
+.cam-operation-missing .cam-operation-state {
+    background: var(--vscode-descriptionForeground);
+    opacity: 0.7;
+}
+
+.cam-operation-unsupported .cam-operation-state {
+    background: var(--vscode-errorForeground);
+}
+
+.cam-operation-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px 8px 7px;
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.cam-operation-body[hidden] {
+    display: none;
+}
+
+.cam-parameter-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cam-parameter-group {
+    min-width: 0;
+}
+
+.cam-parameter-group + .cam-parameter-group {
+    padding-top: 6px;
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.cam-parameter-group-title {
+    margin: 0 0 3px;
+    color: var(--vscode-descriptionForeground);
+    font-size: inherit;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1.25;
+    text-transform: uppercase;
+}
+
+.cam-parameter-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(54px, 70px);
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    color: var(--vscode-foreground);
+    font-size: inherit;
+    line-height: 1.3;
+}
+
+.cam-parameter-field + .cam-parameter-field {
+    margin-top: 2px;
+}
+
+.cam-parameter-boolean,
+.cam-parameter-readonly {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.cam-parameter-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cam-parameter-value {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 54px;
+    min-height: 22px;
+    padding: 0 5px;
+    border: 1px solid var(--vscode-panel-border, transparent);
+    border-radius: var(--cadcam-control-radius);
+    background: var(--vscode-textCodeBlock-background, var(--vscode-input-background));
+    color: var(--vscode-foreground);
+    font-size: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.cam-number {
+    box-sizing: border-box;
+    appearance: textfield;
+    -moz-appearance: textfield;
+    width: 100%;
+    min-width: 0;
+    height: 22px;
+    margin: 0;
+    padding: 0 4px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
+    border-radius: var(--cadcam-control-radius);
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+.cam-number::-webkit-inner-spin-button,
+.cam-number::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    appearance: none;
+    margin: 0;
+}
+
+.cam-number:hover:enabled,
+.cam-number:focus-visible {
+    border-color: var(--vscode-focusBorder);
+}
+
+.cam-number:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.cam-checkbox-control {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 13px;
+    height: 13px;
+}
+
+.cam-checkbox {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    cursor: pointer;
+    opacity: 0;
+}
+
+.cam-checkbox-mark {
+    box-sizing: border-box;
+    position: relative;
+    display: block;
+    width: 13px;
+    height: 13px;
+    border: 1px solid var(--vscode-checkbox-border, var(--vscode-input-border, var(--vscode-panel-border, transparent)));
+    border-radius: 3px;
+    background: var(--vscode-checkbox-background, var(--vscode-input-background));
+}
+
+.cam-checkbox-control:hover .cam-checkbox-mark {
+    border-color: var(--vscode-focusBorder);
+}
+
+.cam-checkbox:focus-visible + .cam-checkbox-mark {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+.cam-checkbox:checked + .cam-checkbox-mark {
+    border-color: var(--vscode-button-background);
+    background: var(--vscode-button-background);
+}
+
+.cam-checkbox:checked + .cam-checkbox-mark::after {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 3px;
+    height: 7px;
+    border: solid var(--vscode-checkbox-foreground, var(--vscode-button-foreground));
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    content: '';
 }

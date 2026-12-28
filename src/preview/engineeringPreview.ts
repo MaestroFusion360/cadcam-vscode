@@ -1,3 +1,8 @@
+import { CamSession, runCamStep, runCamExcel, runCamStock, type CamStep } from './camSession';
+import { exportCam, camError } from './camExport';
+import { readFile } from 'node:fs/promises';
+import { readCncProject } from '../minicad/zip';
+import type { SceneWorkers } from '../minicad/sceneWorkers';
 import { SelectionController, type PreviewSelection, type PreviewSelectionOptions } from './previewSelection';
 import { previewWebviewRequest, type PreviewHostMessage } from './previewMessages';
 import { drawingFontDirectories, drawingFontPaths, drawingFontUrls } from '../drawingFonts';
@@ -10,7 +15,7 @@ import { settingsFor } from '../configuration';
 import { listEgpKinematics } from '../egp';
 import { t } from '../localization';
 import { findMiniCadInstallationAsync } from '../minicadInstallation';
-import { Settings, message } from '../model';
+import { Settings, message, record } from '../model';
 import { requireNew } from '../destinations';
 import { convertPdfToDxf } from './pdfInspection';
 import { resolvePreviewAssets } from './previewAssets';
@@ -18,6 +23,7 @@ import { savePreview } from './previewExport';
 import { isOptionalPreview, isPreviewExtension, previewFormat } from './previewFormats';
 import { launchPreview, resolvePreviewLaunch } from './previewLaunch';
 import { previewHtml } from './previewHtml';
+import { execute, rawJob } from '../workflow';
 
 const viewType = 'cadcam.engineeringPreview';
 const ncViewType = 'cadcam.engineeringNcPreview';
@@ -94,12 +100,14 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     readonly #panels = new Map<string, Set<vscode.WebviewPanel>>();
     readonly #opening = new Map<string, Opening>();
     readonly #owners = new WeakMap<Document, Opening>();
+    readonly #cam = new Map<string, CamSession>();
     readonly #selectionStates = new WeakMap<vscode.WebviewPanel, SelectionController>();
 
     constructor(
         private readonly extension: vscode.Uri,
         private readonly requireTrust: () => void,
         private readonly output: vscode.OutputChannel,
+        private readonly workers?: SceneWorkers,
     ) {}
 
     register() {
@@ -108,6 +116,75 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             vscode.window.registerCustomEditorProvider(viewType, this, options),
             vscode.window.registerCustomEditorProvider(ncViewType, this, options),
         );
+    }
+
+    async #runMiniCad(args: string[], settings: Settings, signal: AbortSignal) {
+        const result = await execute([rawJob('minicad', args, settings)], settings, {
+            signal,
+            log: (text) => this.output.append(text),
+        });
+        if (result.status === 'cancelled') throw new Error(t('Operation cancelled.'));
+        if (result.status !== 'ok') throw new Error(result.error ?? 'MiniCAD command failed.');
+        return result.steps.at(-1)?.report;
+    }
+
+    #camSession(uri: vscode.Uri, settings: () => Promise<Settings | undefined>) {
+        const key = uri.toString();
+        let session = this.#cam.get(key);
+        if (!session) {
+            const configured = async () => {
+                const current = await settings();
+                if (!current) throw new Error(t('Configure the MiniCAD desktop executable in CAD/CAM settings.'));
+                return current;
+            };
+            const run = async (step: CamStep, signal: AbortSignal) => {
+                const current = await configured();
+                await runCamStep(
+                    step,
+                    async (query, abort) => this.workers?.get(current).request({ method: 'cam', ...query }, abort),
+                    (args, abort) => this.#runMiniCad(args, current, abort),
+                    signal,
+                );
+            };
+            session = new CamSession(uri.fsPath, run, (data) => vscode.workspace.fs.writeFile(uri, data), {
+                inspect: async (source, signal) => {
+                    const current = await configured();
+                    const report = await this.#runMiniCad(
+                        ['cam', 'list', source, '--summary', '--json'],
+                        current,
+                        signal,
+                    );
+                    if (!record(report)) throw new Error(t('Invalid MiniCAD worker response.'));
+                    return report;
+                },
+                excel: async (step, signal) => {
+                    const current = await configured();
+                    return runCamExcel(
+                        step,
+                        async (query, abort) =>
+                            this.workers?.get(current).request({ method: 'cam-excel', ...query }, abort),
+                        (args, abort) => this.#runMiniCad(args, current, abort),
+                        signal,
+                    );
+                },
+                stock: async (step, signal) => {
+                    const { cam } = readCncProject(await readFile(step.source));
+                    const project: unknown = JSON.parse(cam.toString('utf8'));
+                    if (!record(project) || !record(project.setup) || project.setup.machine !== 'milling')
+                        throw new Error(t('Stock removal requires a Milling Setup'));
+                    const current = await configured();
+                    return runCamStock(
+                        step,
+                        async (query, abort) =>
+                            this.workers?.get(current).request({ method: 'cam-stock', ...query }, abort),
+                        (args, abort) => this.#runMiniCad(args, current, abort),
+                        signal,
+                    );
+                },
+            });
+            this.#cam.set(key, session);
+        }
+        return session;
     }
 
     async open(uri: vscode.Uri, settings?: Settings, viewColumn = vscode.ViewColumn.Active, refresh = false) {
@@ -234,10 +311,15 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
         let loadingKinematics = false;
         const key = document.uri.toString();
         const selection = new SelectionController(panel);
+        const camRequests = new Map<number, AbortController>();
+        // Last successfully displayed STL remainder of this panel, saved without recalculation.
+        let lastStock: Uint8Array | undefined;
         panel.onDidDispose(() => {
             closed = true;
             controller?.abort();
             lifetime.abort();
+            for (const operation of camRequests.values()) operation.abort();
+            camRequests.clear();
             const panels = this.#panels.get(key);
             panels?.delete(panel);
             if (!panels?.size) this.#panels.delete(key);
@@ -354,6 +436,116 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                     case 'pickLine':
                         await navigation?.navigate(request.type, request.id, request.line);
                         return;
+                    case 'camDraft':
+                    case 'camAction': {
+                        if (path.extname(document.uri.fsPath).toLowerCase() !== '.cnc') return;
+                        const session = this.#camSession(document.uri, getNativeSettings);
+                        session.setDraft(request.draft);
+                        if (request.type === 'camDraft') return;
+                        try {
+                            await session.perform(request.action, request.ids, lifetime.signal);
+                            await post({ type: 'reload' });
+                        } catch (error) {
+                            // Keep the draft and the panel as they are so the input can be corrected.
+                            await post({ type: 'camIdle' });
+                            throw new Error(camError(error));
+                        }
+                        return;
+                    }
+                    case 'camCancel':
+                        camRequests.get(request.id)?.abort();
+                        return;
+                    case 'camSaveStock': {
+                        if (path.extname(document.uri.fsPath).toLowerCase() !== '.cnc') return;
+                        const base = { type: 'camSaveStockDone' as const, id: request.id };
+                        try {
+                            if (!lastStock?.byteLength)
+                                throw new Error(t('Calculate stock again to save the STL model.'));
+                            const destination = await vscode.window.showSaveDialog({
+                                title: t('Save stock as STL'),
+                                defaultUri: vscode.Uri.file(
+                                    path.join(
+                                        path.dirname(document.uri.fsPath),
+                                        path.parse(document.uri.fsPath).name + '-stock.stl',
+                                    ),
+                                ),
+                                filters: { STL: ['stl'] },
+                            });
+                            if (!destination) {
+                                await post({ ...base, status: 'cancelled' });
+                                return;
+                            }
+                            if (!destination.path.toLowerCase().endsWith('.stl'))
+                                throw new Error(t('Choose an STL file.'));
+                            await vscode.workspace.fs.writeFile(destination, lastStock);
+                            await post({
+                                ...base,
+                                status: 'ok',
+                                message: t('Remaining stock saved as STL.'),
+                            });
+                        } catch (error) {
+                            await post({ ...base, status: 'error', message: message(error) });
+                        }
+                        return;
+                    }
+                    case 'camExcel':
+                    case 'camStock': {
+                        if (path.extname(document.uri.fsPath).toLowerCase() !== '.cnc') return;
+                        const session = this.#camSession(document.uri, getNativeSettings);
+                        session.setDraft(request.draft);
+                        const camController = new AbortController();
+                        camRequests.set(request.id, camController);
+                        const signal = AbortSignal.any([lifetime.signal, camController.signal]);
+                        const base = {
+                            type: 'camResult' as const,
+                            id: request.id,
+                            action: request.type === 'camExcel' ? ('excel' as const) : ('stock' as const),
+                        };
+                        try {
+                            const result = await exportCam(session, document.uri, request, signal);
+                            if (result.stock) lastStock = Uint8Array.from(new Uint8Array(result.stock.bytes));
+                            await post({ ...base, ...result, camState: session.state });
+                        } catch (error) {
+                            const cancelled = signal.aborted;
+                            await post({
+                                ...base,
+                                status: cancelled ? 'cancelled' : 'error',
+                                message: cancelled ? t('Operation cancelled.') : camError(error),
+                                camState: session.state,
+                            });
+                        } finally {
+                            camRequests.delete(request.id);
+                        }
+                        return;
+                    }
+                    case 'camTools': {
+                        if (path.extname(document.uri.fsPath).toLowerCase() !== '.cnc') return;
+                        try {
+                            const report = await this.#camSession(document.uri, getNativeSettings).inspect(
+                                lifetime.signal,
+                            );
+                            const tools = [
+                                ...(Array.isArray(report.tools) ? report.tools : []),
+                                ...(Array.isArray(report.turning_tool_table) ? report.turning_tool_table : []),
+                            ];
+                            // Validate native records before reusing them as editable protocol data.
+                            if (
+                                !previewWebviewRequest({
+                                    type: 'camDraft',
+                                    draft: {
+                                        operations: [],
+                                        tools: tools.filter((tool) => !record(tool) || !tool.insert),
+                                        turning_tools: tools.filter((tool) => record(tool) && tool.insert),
+                                    },
+                                })
+                            )
+                                throw new Error(t('Invalid MiniCAD worker response.'));
+                            await post({ type: 'camToolsResult', id: request.id, tools });
+                        } catch (error) {
+                            await post({ type: 'camToolsResult', id: request.id, message: camError(error) });
+                        }
+                        return;
+                    }
                     case 'source': {
                         const extension = path.extname(document.uri.fsPath).toLowerCase();
                         if (document.format === 'nc' || extension === '.dxf') {
@@ -446,13 +638,25 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         const active = new AbortController();
                         controller = active;
                         try {
-                            const result = await loadPreviewData(document, webview, request, kinematicsProfiles, {
-                                signal: active.signal,
-                                log: (text) => this.output.append(text),
-                            });
+                            const cam = this.#cam.get(key);
+                            const camState = cam?.state;
+                            const result = await loadPreviewData(
+                                document,
+                                webview,
+                                request,
+                                kinematicsProfiles,
+                                {
+                                    signal: active.signal,
+                                    log: (text) => this.output.append(text),
+                                },
+                                document.format === 'drawing' &&
+                                    path.extname(document.uri.fsPath).toLowerCase() === '.cnc'
+                                    ? cam?.working
+                                    : undefined,
+                            );
                             if (active.signal.aborted) return;
                             navigation?.activate(request.id, result.source);
-                            await post({ type: 'data', id: request.id, ...result.data });
+                            await post({ type: 'data', id: request.id, camState, ...result.data });
                         } catch (error) {
                             if (!active.signal.aborted) {
                                 this.output.appendLine(message(error));

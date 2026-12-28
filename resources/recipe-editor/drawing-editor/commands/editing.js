@@ -4,6 +4,7 @@ import { closedLoops } from '../document/closed-loops.js';
 /** @import { Point2 } from '../../types.js' */
 /** @typedef {InstanceType<typeof G.Segment>} Segment */
 import { Geometry as G } from '../geometry/geometry.js';
+import { extendSegment } from '../geometry/extend.js';
 import { element } from '../../js/core/dom.js';
 import { magnitude, vectorAngle } from '../../js/core/math.js';
 import { hatchRegion } from '../geometry/hatch-region.js';
@@ -59,7 +60,7 @@ export function createEditingCommands({
         store.change(() => {
             store.remove(selection.map((entity) => entity.id));
             store.put(propertyTransfer.inherit(contourEntity(joined), selection[0]), selection[0].layer);
-        });
+        }, []);
         finish(L('Joined'));
     }
 
@@ -135,7 +136,7 @@ export function createEditingCommands({
                 splitReplace(second, [secondSegment]);
                 store.put(propertyTransfer.inherit(segmentEntity(connector), first.entity), first.entity.layer);
             }
-        });
+        }, [first.entity.id, second.entity.id]);
     }
 
     /** @param {Point2} point */
@@ -143,17 +144,19 @@ export function createEditingCommands({
         const loops = hatchRegion(store.entities().filter(store.visible).flatMap(segments), point);
         const spacing = inputs.value();
         if (!(spacing > 0)) throw Error(L('Spacing must be positive'));
-        store.change(() =>
-            store.put(
-                {
-                    kind: 'hatch',
-                    loops: closedLoops(loops.map((loop) => contourEntity(loop))),
-                    spacing,
-                    angle: radians(inputs.value2()),
-                    solid: element('solid').checked,
-                },
-                getActiveLayer(),
-            ),
+        store.change(
+            () =>
+                store.put(
+                    {
+                        kind: 'hatch',
+                        loops: closedLoops(loops.map((loop) => contourEntity(loop))),
+                        spacing,
+                        angle: radians(inputs.value2()),
+                        solid: element('solid').checked,
+                    },
+                    getActiveLayer(),
+                ),
+            [],
         );
         finish(L('Hatch created'));
     }
@@ -241,7 +244,7 @@ export function createEditingCommands({
         store.change(() => {
             if (!inputs.copyOriginal()) store.remove([hit.entity.id]);
             created.forEach((entity) => store.put(entity, hit.entity.layer));
-        });
+        }, []);
         finish(L(usedRoundFallback ? 'Offset created using Round because Cut was not possible' : 'Offset created'));
     }
 
@@ -278,7 +281,7 @@ export function createEditingCommands({
         const layer = getActiveLayer();
         store.change(() => {
             for (const line of lines) store.put(line, layer);
-        });
+        }, []);
         finish(L(lines.length === 2 ? 'Parallel lines created' : 'Line created'));
     }
 
@@ -294,7 +297,7 @@ export function createEditingCommands({
                 contours.forEach((item) =>
                     store.put(propertyTransfer.inherit(contourEntity(item), hit.entity), hit.entity.layer),
                 );
-            });
+            }, []);
             finish(L('Broken'));
             return true;
         }
@@ -306,7 +309,7 @@ export function createEditingCommands({
                     segments(entity).filter((_, index) => entity.id !== hit.entity.id || index !== hit.index),
                 );
             const parts = G.remove_segment_interval(hit.segment, cutters, hit.point);
-            store.change(() => splitReplace(hit, parts));
+            store.change(() => splitReplace(hit, parts), []);
             finish(L('Trimmed'));
             return true;
         }
@@ -315,6 +318,15 @@ export function createEditingCommands({
             return false;
         }
         const first = session.picks[0];
+        if (session.mode === 'Extend') {
+            if (!first.segment || first.entity.id === hit.entity.id || !['line', 'arc'].includes(first.entity.kind))
+                throw Error(L('Pick an open line or arc and a separate boundary'));
+            propertyTransfer.validate(first.entity);
+            const result = extendSegment(first.segment, hit.segment, first.point, hit.entity.kind === 'xline');
+            store.change(() => Object.assign(first.entity, segmentEntity(result)), [first.entity.id]);
+            finish(L('Extended'));
+            return true;
+        }
         if (session.mode === 'Trim') {
             if (!first.segment) throw Error(L('Pick a different cutting segment'));
             if (first.entity.id === hit.entity.id && first.index === hit.index)
@@ -337,13 +349,71 @@ export function createEditingCommands({
                     splitReplace(first, [firstPart]);
                     if (secondPart) splitReplace(hit, [secondPart]);
                 }
-            });
+            }, []);
             finish(L('Trimmed'));
             return true;
         }
         corner(first, hit);
         finish(template('{0} complete', L(session.mode)));
         return true;
+    }
+
+    /** @param {Point2[]} points */
+    function stretchCandidates(points) {
+        const [first, anchor, target] = points;
+        if (!first || !anchor || !target) return [];
+        const low = [Math.min(first[0], anchor[0]), Math.min(first[1], anchor[1])];
+        const high = [Math.max(first[0], anchor[0]), Math.max(first[1], anchor[1])];
+        if (high[0] - low[0] <= G.TOL || high[1] - low[1] <= G.TOL) throw Error(L('Stretch area needs a nonzero size'));
+        const offset = G.sub(target, anchor);
+        /** @param {readonly number[]} p */
+        const inside = (p) =>
+            p[0] >= low[0] - 1e-9 && p[0] <= high[0] + 1e-9 && p[1] >= low[1] - 1e-9 && p[1] <= high[1] + 1e-9;
+        /** @type {DrawingEntity[]} */
+        const result = [];
+        for (const entity of store.entities().filter(store.editable)) {
+            if (entity.kind === 'xline') continue;
+            const [x0, y0, x1, y1] = entities.bounds(entity);
+            const whole = inside([x0, y0]) && inside([x1, y1]);
+            if (whole) {
+                propertyTransfer.validate(entity);
+                result.push(entities.transform(entity, (p) => G.add(p, offset)));
+                continue;
+            }
+            const partial = structuredClone(entity);
+            if (partial.vertices && ['line', 'polyline', 'rectangle'].includes(partial.kind)) {
+                if (!partial.vertices.some(inside)) continue;
+                propertyTransfer.validate(entity);
+                partial.vertices.forEach((vertex, index, vertices) => {
+                    if (inside(vertex)) vertices[index] = [...G.add(vertex, offset), vertex[2]];
+                });
+                if (partial.kind === 'rectangle') partial.kind = 'polyline';
+                if ([...contour(partial).segments()].some((s) => G.dist(s.start, s.end) <= G.TOL))
+                    throw Error(L('Stretch would create a zero-length line'));
+            } else if (partial.kind === 'spline') {
+                if (!partial.points.some(inside)) continue;
+                partial.points.forEach((point, index) => {
+                    if (inside(point)) partial.points[index] = G.add(point, offset);
+                });
+            } else continue;
+            result.push(partial);
+        }
+        return result;
+    }
+
+    /** @param {Point2[]} points */
+    function stretch(points) {
+        const candidates = stretchCandidates(points);
+        if (!candidates.length) throw Error(L('No geometry in the stretch area'));
+        store.change(
+            () =>
+                candidates.forEach((candidate) => {
+                    const original = store.find(candidate.id);
+                    if (original) Object.assign(original, candidate);
+                }),
+            candidates.map((entity) => entity.id),
+        );
+        return candidates.length;
     }
 
     return {
@@ -356,5 +426,7 @@ export function createEditingCommands({
         referenceCommands: REFERENCE_LINE_MODES,
         referenceCandidates,
         referenceLine,
+        stretch,
+        stretchCandidates,
     };
 }

@@ -410,3 +410,43 @@ test('failed fit restores drawing, history, selection, viewport and rendered dat
     assert.throws(() => io.load({ ...store.document, entities: [] }), /fit failed/);
     assert.deepEqual(snapshot(), before);
 });
+
+test('scoped drawing transactions preserve order, history, selection and saved state across failures', async () => {
+    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const store = createDrawingStore();
+    store.change(() => {
+        for (let x = 0; x < 5; x++) store.put({ kind: 'point', p: [x, 0] }, '0');
+    }, []);
+    store.markSaved();
+    const initial = structuredClone(store.document);
+    store.change(() => store.remove([5, 4]), []);
+    store.travel(true);
+    assert.deepEqual(store.document, initial);
+    assert.equal(store.dirty, false);
+    store.change(() => {
+        store.remove([2]);
+        store.put({ kind: 'point', p: [5, 0] }, '0');
+    }, []);
+    const modified = structuredClone(store.document);
+    store.travel(true);
+    assert.deepEqual(store.document, initial);
+    assert.equal(store.dirty, false);
+    store.travel(false);
+    assert.deepEqual(store.document, modified);
+    store.setSelection([1]);
+    const history = store.getHistoryState();
+    assert.throws(
+        () =>
+            store.change(() => {
+                store.find(1).p[0] = NaN;
+                store.remove([3]);
+                store.clearSelection();
+            }, [1]),
+        /Invalid document/,
+    );
+    assert.deepEqual(store.document, modified);
+    assert.deepEqual(store.getHistoryState(), history);
+    assert.deepEqual([...store.selection], [1]);
+    store.travel(true);
+    assert.deepEqual(store.document, initial);
+});

@@ -29,7 +29,7 @@ The previous list description directed every engineering request to the full cat
 
 ## Compact catalog calls
 
-- `{ "workflow": "drawing-cam" }`: an existing drawing to CAM/NC. Returns a focused workflow, three exact command schemas, the CAM recipe contract, example requests and milling recipe authoring guidance. Do not combine with other filters. Paths in examples are placeholders, and the FANUC postprocessor is an example.
+- `{ "workflow": "drawing-cam" }`: an existing drawing to CAM/NC. Returns a focused workflow, three exact command schemas, the CAM recipe contract, example requests, a simulation verification request and milling recipe authoring guidance. Do not combine with other filters. Paths in examples are placeholders, and the FANUC postprocessor is an example.
 - `{ "query": "postprocess" }`: a compact search over extension command IDs, localized names/descriptions and the native command index. Words must all match; it is not a natural-language ranking engine. No detailed schemas.
 - `{ "commandIds": ["generateCamOperations", "postprocess"], "recipeFormat": "camRecipe" }`: exact schemas plus one recipe contract. Native IDs also work, e.g. `minicad.inspect`. Unknown IDs are rejected. At most 16 requested IDs; duplicates are removed.
 - `{ "recipeFormat": "sceneRecipe" }`: one contract only. Allowed contracts are `cadRecipe`, `camRecipe`, `sceneRecipe`. It may also accompany `query` or `commandIds`.
@@ -113,3 +113,17 @@ Live progress is reported through the VS Code notification and CAD/CAM Output
 channel. The existing LM invocation/result contract remains unchanged; a
 registered LM tool cannot stream arbitrary chat messages through the stable
 VS Code 1.100 API.
+
+### Large reports
+
+Reports over 64 KiB are stored in the user's `.cadcam/agent-reports` directory and the response contains a `reportId`, complete file path, byte count and collection paths. Use `cadcam_run_command` with `command: "readReport"` and string parameters, for example:
+
+```json
+{"command":"readReport","parameters":{"reportId":"<reportId>","path":"/contour_details","offset":"0","limit":"100","layer":"OUTLINE","properties":"handles,layer,bbox"}}
+```
+
+The same request can be passed to `cadcam run readReport`. The result contains `total`, `items`, and `nextOffset`. Filters support `layer`, `type`, and `handle`. JSON Pointer addresses nested properties. Full JSON remains available in the saved file.
+
+`engineeringResources` accepts a provider such as `minicad-milling`, `minicad-turning`, `egp-milling`, `egp-turning`, `egp-kinematics`, `egp-templates`, or `egp-generators`. It queries the existing native catalog. Native create/edit operations retain their existing command contracts.
+
+The standalone CLI also exposes `list-templates`, `get-template`, `expand-template`, `inspect-pdf`, and `convert-pdf` with JSON requests. Editor analysis still requires an active editor in VS Code; standalone NC analysis uses a saved program.

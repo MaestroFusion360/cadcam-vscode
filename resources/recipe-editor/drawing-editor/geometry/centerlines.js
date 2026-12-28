@@ -60,6 +60,7 @@ export function addAxes(store, source) {
         });
         if (!duplicate) store.put(axis, source.layer);
         else if (duplicate.kind === 'line') {
+            store.touch(duplicate.id);
             duplicate.vertices = axis.vertices;
             duplicate.centerline = axis.centerline;
             delete duplicate.dashdot;

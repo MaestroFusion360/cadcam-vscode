@@ -3,6 +3,8 @@
 /** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
 import { TRANSFORM_COMMANDS, VARIABLE_POINT_COMMANDS } from '../commands/catalog.js';
+import { L } from '../i18n.js';
+import { errorMessage } from '../../js/core/errors.js';
 
 const { add, dist, sub } = G;
 
@@ -16,6 +18,7 @@ const { add, dist, sub } = G;
  * @param {Pointer} deps.pointer
  * @param {SnapController} deps.snap
  * @param {DrawingCommands} deps.commands
+ * @param {import('../types.js').EditingCommands} deps.editing
  * @param {(point: Point2, onlySegments?: boolean) => DrawingHit | null} deps.hit
  * @param {EntityGeometry} deps.entities
  * @param {Measurements} deps.measurements
@@ -33,6 +36,7 @@ export function bindCanvas({
     pointer,
     snap,
     commands,
+    editing,
     hit,
     entities,
     measurements,
@@ -48,6 +52,27 @@ export function bindCanvas({
     canvas.addEventListener('pointerdown', (event) => {
         canvas.focus();
         const position = viewport.canvasPoint(event);
+        const active = pointer.drag;
+        const activeStretch = active?.type === 'stretch' && active.stage === 'move' ? active : null;
+        if (activeStretch) {
+            if (event.button === 0) {
+                pointer.setDrag(null);
+                try {
+                    editing.stretch([activeStretch.origin, activeStretch.anchor, viewport.world(position)]);
+                    tell(L('Stretch applied'));
+                    refresh();
+                } catch (error) {
+                    tell(errorMessage(error), true);
+                }
+                render();
+            } else if (event.button === 2) {
+                pointer.setDrag(null);
+                event.preventDefault();
+                tell(L('Stretch cancelled'));
+                render();
+            }
+            return;
+        }
         if (event.button === 1) {
             pointer.setDrag({ type: 'pan', start: position, origin: [viewport.ox, viewport.oy] });
             canvas.setPointerCapture(event.pointerId);
@@ -67,6 +92,19 @@ export function bindCanvas({
         }
         if (event.button !== 0) return;
         const raw = viewport.world(position);
+        if (session.mode === 'Select' && event.shiftKey && !event.ctrlKey && !event.altKey) {
+            pointer.setDrag({
+                type: 'stretch',
+                stage: 'define',
+                start: position,
+                origin: snap.snap(raw),
+                current: raw,
+            });
+            canvas.setPointerCapture?.(event.pointerId);
+            tell(L('Drag a stretch area, then move it and click to apply; Esc cancels'));
+            render();
+            return;
+        }
         if (session.mode === 'Select' && !event.shiftKey && !event.ctrlKey && !event.altKey) {
             const found = hit(raw);
             if (found?.entity.kind === 'text' && store.editable(found.entity)) {
@@ -131,6 +169,7 @@ export function bindCanvas({
             );
         if (drag?.type === 'window') drag.end = position;
         const raw = viewport.world(position);
+        if (drag?.type === 'stretch') drag.current = raw;
         pointer.setRawMouse(raw);
         const snapped = snap.snap(raw, { grid: !(drag?.type === 'text' && drag.active) });
         if (drag?.type === 'text' && drag.active) {
@@ -163,6 +202,50 @@ export function bindCanvas({
         const drag = pointer.drag;
         if (!drag) return;
         const position = viewport.canvasPoint(event);
+        if (drag.type === 'stretch') {
+            if (drag.stage === 'define') {
+                if (dist(drag.start, position) < 4) {
+                    pointer.setDrag(null);
+                    const found = hit(viewport.world(position));
+                    if (found) {
+                        if (store.selection.has(found.entity.id)) store.selection.delete(found.entity.id);
+                        else store.selection.add(found.entity.id);
+                        refresh();
+                    }
+                    tell(commands.promptFor());
+                    render();
+                    return;
+                }
+                const second = viewport.world(position);
+                let candidates;
+                try {
+                    candidates = editing.stretchCandidates([drag.origin, second, second]);
+                } catch (error) {
+                    pointer.setDrag(null);
+                    tell(errorMessage(error), true);
+                    render();
+                    return;
+                }
+                if (!candidates.length) {
+                    pointer.setDrag(null);
+                    tell(L('No geometry in the stretch area'), true);
+                    render();
+                    return;
+                }
+                pointer.setDrag({
+                    type: 'stretch',
+                    stage: 'move',
+                    origin: drag.origin,
+                    anchor: second,
+                    current: second,
+                });
+                tell(L('Move the area and click to stretch; Esc cancels'));
+                render();
+                return;
+            }
+            render();
+            return;
+        }
         pointer.setDrag(null);
         if (drag.type === 'text') {
             if (drag.active) {
@@ -177,12 +260,15 @@ export function bindCanvas({
                     moved.push(entities.transform(entity, (point) => add(point, offset)));
                 }
                 if (moved.length && (Math.abs(offset[0]) > 1e-9 || Math.abs(offset[1]) > 1e-9)) {
-                    store.change(() => {
-                        for (const entity of moved) {
-                            const target = store.find(entity.id);
-                            if (target) Object.assign(target, entity);
-                        }
-                    });
+                    store.change(
+                        () => {
+                            for (const entity of moved) {
+                                const target = store.find(entity.id);
+                                if (target) Object.assign(target, entity);
+                            }
+                        },
+                        moved.map((entity) => entity.id),
+                    );
                     refresh();
                 }
             }

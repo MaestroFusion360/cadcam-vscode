@@ -514,6 +514,8 @@ window.addEventListener('message', async ({ data: result }) => {
                     sourceName,
                     savedView('drawingCamera', isDrawingCameraView),
                     savedView('camera', isModelCameraView),
+                    (action) => api.postMessage(action),
+                    result.camState,
                 );
             } else {
                 const { drawingViewer } = await import('./drawing-viewer.js');

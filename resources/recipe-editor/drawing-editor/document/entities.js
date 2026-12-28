@@ -16,6 +16,7 @@ import { required } from '../document/required.js';
 
 import { Geometry as G } from '../geometry/geometry.js';
 import { dimensionParts } from '../geometry/dimension.js';
+import { inscriptionWidth } from '../geometry/text-metrics.js';
 import { gostText } from '../geometry/gost.js';
 import { primitivePath, symbolDrawing } from '../geometry/symbols.js';
 import { wrapText } from '../geometry/text.js';
@@ -211,12 +212,14 @@ export function createEntityGeometry({ measureLine }) {
     /**
      * @param {{ p: Point2, text: string, width?: number, height: number, align?: string, angle?: number, attachment?: number, top?: boolean }} entity
      */
-    function textBox(entity) {
+    function textBox(entity, dimension = false) {
         const height = entity.height || 3;
         const lines = textLines(entity);
         const gost = gostText(entity);
         const width =
-            entity.width || gost?.width || Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
+            entity.width ||
+            (dimension ? inscriptionWidth(entity) : gost?.width) ||
+            Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
         const boxHeight = lines.length * height * 1.25;
         const dx = entity.width ? 0 : entity.align === 'center' ? -width / 2 : entity.align === 'right' ? -width : 0;
         const top = entity.top ? 0 : height;
@@ -228,18 +231,33 @@ export function createEntityGeometry({ measureLine }) {
         ].map((point) => add(entity.p, rotate(point, entity.angle || 0)));
     }
 
+    /** @param {import('../types.js').BlockShape} entity */
+    function blockMembers(entity) {
+        return entity.members.map((member) =>
+            transform(
+                member,
+                (p) => add(entity.p, rotate(mul(p, entity.scale), entity.angle || 0)),
+                entity.scale,
+                false,
+                entity.angle || 0,
+            ),
+        );
+    }
+
     /**
      * @param {Shape | DrawingReference} entity
+     * @returns {Readonly<Point2>[][]}
      */
     function outlines(entity) {
         if (entity.kind === 'reference') return entity.paths;
+        if (entity.kind === 'block') return blockMembers(entity).flatMap(outlines);
         if (entity.kind === 'spline') return [splinePoints(entity.points)];
         if (entity.vertices || entity.kind === 'ellipse') return [curvePoints(entity)];
         if (entity.kind === 'point' || entity.kind === 'xline') return [[entity.p]];
         if (entity.kind === 'text') return [textBox(entity)];
         if (entity.kind === 'dimension') {
             const parts = dimensionParts(entity);
-            const paths = [...parts.lines, ...parts.arrows, textBox(parts.text)];
+            const paths = [...parts.lines, ...parts.arrows, textBox(parts.text, true)];
             if ('arc' in parts && parts.arc) {
                 const { center, radius, start, sweep } = parts.arc;
                 const count = Math.ceil(sweep * 32);
@@ -456,6 +474,13 @@ export function createEntityGeometry({ measureLine }) {
      */
     function transform(entity, map, scale = 1, mirrored = false, theta = 0) {
         const result = clone(entity);
+        if (result.kind === 'block') {
+            if (mirrored) throw Error(L('Block instances cannot be mirrored'));
+            result.p = map(result.p);
+            result.angle = (result.angle ?? 0) + theta;
+            result.scale *= scale;
+            return result;
+        }
         if (entity.kind === 'symbol') {
             if (mirrored) {
                 if (result.kind !== 'symbol' || result.family !== 'macro')
@@ -574,6 +599,7 @@ export function createEntityGeometry({ measureLine }) {
         splineEvaluator,
         splinePoints,
         textBox,
+        blockMembers,
         textLines,
         transform,
         unionBounds,

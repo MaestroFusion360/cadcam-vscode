@@ -117,6 +117,7 @@ const snapshotOf = (value) =>
 // Owns the drawing document, its selection and the undo/redo timeline. UI
 // concerns are delegated through callbacks so command modules never mutate the
 // document directly.
+/** @param {{onChange?: () => void, onInvalidate?: (entry?: HistoryEntry) => void, onRestore?: () => void}} [callbacks] */
 export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {}, onRestore = () => {} } = {}) {
     let document = emptyDocument();
     /** @type {ImportedDrawing | undefined} */
@@ -128,7 +129,25 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
     let redo = [];
     /** @type {Snapshot | undefined} */
     let savedSnapshot = capture(document);
-    let currentSnapshot = savedSnapshot;
+    let currentSnapshot = capture(document);
+    let revision = {};
+    /** @type {Set<(entry?: HistoryEntry) => void>} */
+    const listeners = new Set();
+    /** @param {HistoryEntry} [entry] */
+    function invalidate(entry) {
+        for (const listener of listeners) listener(entry);
+        onInvalidate(entry);
+    }
+    /** @type {Map<number, number>} */
+    let positions = new Map();
+    /** @type {Set<number>} */
+    let linkedDimensions = new Set();
+    /** @type {Set<number> | undefined} */
+    let touched;
+    let unscopedMutation = false;
+    /** @type {Set<number>} */
+    let dirtyRows = new Set();
+    let dirtyOrder = false;
     /** @type {Set<number>} */
     let selection = new Set();
 
@@ -136,7 +155,41 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
     /**
      * @param {number} id
      */
-    const find = (id) => entities().find((entity) => entity.id === id);
+    const find = (id) => {
+        if (unscopedMutation) return entities().find((entity) => entity.id === id);
+        const index = positions.get(id);
+        return index === undefined ? undefined : entities()[index];
+    };
+    /** @param {number} id */
+    const position = (id) => positions.get(id) ?? -1;
+    function rebuildPositions() {
+        positions = new Map();
+        for (const [index, entity] of entities().entries()) positions.set(entity.id, index);
+    }
+    /** @param {number} id */
+    function updateDimension(id) {
+        const entity = find(id);
+        if (entity?.kind === 'dimension' && entity.sources?.length) linkedDimensions.add(id);
+        else linkedDimensions.delete(id);
+    }
+    function rebuildDimensions() {
+        linkedDimensions = new Set();
+        for (const entity of entities()) updateDimension(entity.id);
+    }
+    /** @param {HistoryEntry} entry */
+    function updateDirty(entry) {
+        if (!savedSnapshot) return;
+        for (const { id } of entry.changes) {
+            if (currentSnapshot.rows.get(id) === savedSnapshot.rows.get(id)) dirtyRows.delete(id);
+            else dirtyRows.add(id);
+        }
+        if (entry.beforeOrder || dirtyOrder) {
+            const saved = savedSnapshot.rows.keys();
+            dirtyOrder =
+                currentSnapshot.rows.size !== savedSnapshot.rows.size ||
+                entities().some(({ id }) => saved.next().value !== id);
+        }
+    }
     /**
      * @param {{ layer: string }} entity
      */
@@ -145,7 +198,13 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
      * @param {{ layer: string }} entity
      */
     const editable = (entity) => visible(entity) && !document.layers[entity.layer]?.locked;
-    const selectedEntities = () => entities().filter((entity) => selection.has(entity.id) && editable(entity));
+    const selectedEntities = () =>
+        [...selection]
+            .sort((a, b) => position(a) - position(b))
+            .flatMap((id) => {
+                const entity = find(id);
+                return entity && editable(entity) ? [entity] : [];
+            });
     const references = () => imported?.references ?? [];
     const retained = () => imported?.retained ?? [];
     const selectionCount = () => selection.size;
@@ -175,7 +234,9 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         if (!Number.isSafeInteger(nextId)) throw Error(L('Invalid document'));
         const created = { ...JSON.parse(snapshotOf(entity)), id: nextId, layer };
         nextId += 1;
+        positions.set(created.id, entities().length);
         entities().push(created);
+        touched?.add(created.id);
         return created;
     }
 
@@ -184,34 +245,110 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
      */
     function remove(ids) {
         const removed = new Set(ids);
-        if (entities().some((entity) => removed.has(entity.id) && !editable(entity))) throw Error(L('Layer is locked'));
+        for (const id of removed) {
+            const entity = find(id);
+            if (entity && !editable(entity)) throw Error(L('Layer is locked'));
+            touched?.add(id);
+        }
         document.entities = entities().filter((entity) => !removed.has(entity.id));
+        rebuildPositions();
         for (const id of ids) selection.delete(id);
     }
 
     /**
+     * Journal the IDs that a command mutates directly. put/remove register their
+     * own IDs. The unscoped form also supports arbitrary document/order edits.
      * @param {() => void} mutate
+     * @param {Iterable<number>} [ids]
      */
-    function change(mutate) {
+    function change(mutate, ids) {
         const before = currentSnapshot;
         const previousSelection = new Set(selection);
         const previousNextId = nextId;
+        touched = ids === undefined ? undefined : new Set(ids);
+        unscopedMutation = touched === undefined;
         let entry;
         try {
             mutate();
-            refreshDimensions(document, (e) => before.rows.get(e.id) !== snapshotOf(e));
-            const snapshot = capture(document);
-            entry = difference(before, snapshot);
-            if (entry) currentSnapshot = snapshot;
+            unscopedMutation = false;
+            if (touched) {
+                const changed = touched;
+                const candidates = new Set([...linkedDimensions, ...changed]);
+                refreshDimensions(document, (e) => changed.has(e.id) && before.rows.get(e.id) !== snapshotOf(e), {
+                    candidates: [...candidates].flatMap((id) => {
+                        const entity = find(id);
+                        return entity ? [entity] : [];
+                    }),
+                    find,
+                    onUpdate: (e) => changed.add(e.id),
+                });
+                /** @type {EntityChange[]} */
+                let changes = [];
+                for (const id of changed) {
+                    const entity = find(id);
+                    const previous = before.rows.get(id);
+                    const after = entity ? snapshotOf(entity) : undefined;
+                    if (previous !== after) changes.push({ id, before: previous, after });
+                }
+                const fields = snapshotOf({ ...document, entities: [] });
+                if (changes.length || fields !== before.fields) {
+                    // Retain explicit ordering only for deletions that cannot be
+                    // replayed as trimming a suffix followed by appends.
+                    const removed = changes.filter((item) => item.after === undefined);
+                    let order;
+                    if (removed.length) {
+                        const beforeOrder = [...before.rows.keys()];
+                        const afterOrder = entities().map(({ id }) => id);
+                        const suffix =
+                            afterOrder.length === beforeOrder.length - removed.length &&
+                            afterOrder.every((id, index) => id === beforeOrder[index]);
+                        if (suffix) {
+                            const byId = new Map(removed.map((change) => [change.id, change]));
+                            changes = [
+                                ...changes.filter((item) => item.after !== undefined),
+                                ...beforeOrder.slice(afterOrder.length).map((id) => required(byId.get(id))),
+                            ];
+                        } else order = { beforeOrder, afterOrder };
+                    }
+                    entry = {
+                        changes,
+                        ...order,
+                        ...(fields !== before.fields ? { beforeFields: before.fields, afterFields: fields } : {}),
+                        bytes: 0,
+                    };
+                    entry.bytes = JSON.stringify(entry).length * 2;
+                    for (const item of changes) {
+                        if (item.after === undefined) before.rows.delete(item.id);
+                        else before.rows.set(item.id, item.after);
+                    }
+                    currentSnapshot = { fields, rows: before.rows };
+                }
+                for (const id of changed) updateDimension(id);
+            } else {
+                rebuildPositions();
+                refreshDimensions(document, (e) => before.rows.get(e.id) !== snapshotOf(e));
+                const snapshot = capture(document);
+                entry = difference(before, snapshot);
+                if (entry) currentSnapshot = snapshot;
+                rebuildDimensions();
+            }
         } catch (error) {
+            unscopedMutation = false;
             document = restore(before);
+            rebuildPositions();
+            rebuildDimensions();
             selection = previousSelection;
             nextId = previousNextId;
-            onInvalidate();
+            invalidate();
             onChange();
             throw error;
+        } finally {
+            touched = undefined;
+            unscopedMutation = false;
         }
         if (entry) {
+            revision = {};
+            updateDirty(entry);
             undo.push(entry);
             let bytes = undo.reduce((sum, entry) => sum + entry.bytes, 0);
             while (undo.length > HISTORY_LIMIT || bytes > HISTORY_BYTES) {
@@ -220,7 +357,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
                 bytes -= oldest.bytes;
             }
             redo = [];
-            onInvalidate();
+            invalidate(entry);
         }
         onChange();
     }
@@ -236,7 +373,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         undo = [...value.undo];
         redo = [...value.redo];
         nextId = value.nextId;
-        onInvalidate();
+        invalidate();
         onChange();
         return true;
     }
@@ -247,30 +384,59 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
     function travel(back) {
         const source = back ? undo : redo;
         const target = back ? redo : undo;
-        const entry = source.pop();
+        const entry = source.at(-1);
         if (!entry) return;
-        const rows = new Map(currentSnapshot.rows);
-        for (const change of entry.changes) {
-            const row = back ? change.before : change.after;
-            if (row === undefined) rows.delete(change.id);
-            else rows.set(change.id, row);
-        }
         const order = back ? entry.beforeOrder : entry.afterOrder;
-        currentSnapshot = {
-            fields: (back ? entry.beforeFields : entry.afterFields) ?? currentSnapshot.fields,
-            rows: order
-                ? new Map(
-                      order.map((id) => {
-                          const row = rows.get(id);
-                          if (row === undefined) throw Error(L('Invalid document'));
-                          return [id, row];
-                      }),
-                  )
-                : rows,
-        };
-        document = restore(currentSnapshot);
+        const fields = back ? entry.beforeFields : entry.afterFields;
+        // Parse and validate every changed row before modifying the document.
+        const updates = entry.changes.map((item) => {
+            const row = back ? item.before : item.after;
+            return {
+                id: item.id,
+                row,
+                entity: row === undefined ? undefined : /** @type {DrawingEntity} */ (JSON.parse(row)),
+            };
+        });
+        const metadata = fields === undefined ? undefined : JSON.parse(fields);
+        const removed = new Set(updates.filter((item) => item.entity === undefined).map((item) => item.id));
+        if (order) {
+            const additions = new Map(updates.map((item) => [item.id, item.entity]));
+            const reordered = order.map((id) => required(additions.has(id) ? additions.get(id) : find(id)));
+            document.entities = reordered;
+            rebuildPositions();
+        } else {
+            for (const { id, entity } of updates) {
+                if (!entity) continue;
+                const index = positions.get(id);
+                if (index === undefined) {
+                    positions.set(id, entities().length);
+                    entities().push(entity);
+                } else entities()[index] = entity;
+            }
+            if (removed.size) {
+                document.entities = entities().filter((entity) => !removed.has(entity.id));
+                rebuildPositions();
+            }
+        }
+        for (const { id, row } of updates) {
+            if (row === undefined) currentSnapshot.rows.delete(id);
+            else currentSnapshot.rows.set(id, row);
+            updateDimension(id);
+        }
+        if (order) {
+            const rows = new Map();
+            for (const id of order) rows.set(id, required(currentSnapshot.rows.get(id)));
+            currentSnapshot.rows = rows;
+        }
+        if (fields !== undefined) {
+            document = { ...metadata, entities: entities() };
+            currentSnapshot.fields = fields;
+        }
+        source.pop();
         target.push(entry);
-        onInvalidate();
+        revision = {};
+        updateDirty(entry);
+        invalidate(entry);
         selection.clear();
         onRestore();
         onChange();
@@ -288,7 +454,21 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
             candidate.entities.reduce((max, entity) => Math.max(max, entity.id), drawing?.source.entities.length ?? 0) +
             1;
         if (!Number.isSafeInteger(candidateNextId)) throw Error(L('Invalid document'));
-        const previous = { document, imported, nextId, selection, undo, redo, savedSnapshot, currentSnapshot };
+        const previous = {
+            document,
+            imported,
+            nextId,
+            selection,
+            undo,
+            redo,
+            savedSnapshot,
+            currentSnapshot,
+            revision,
+            positions,
+            linkedDimensions,
+            dirtyRows,
+            dirtyOrder,
+        };
         try {
             document = candidate;
             imported = drawing;
@@ -296,19 +476,44 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
             selection = new Set();
             undo = [];
             redo = [];
-            savedSnapshot = currentSnapshot = snapshot;
-            onInvalidate();
+            currentSnapshot = snapshot;
+            savedSnapshot = { ...snapshot, rows: new Map(snapshot.rows) };
+            revision = {};
+            dirtyRows = new Set();
+            dirtyOrder = false;
+            rebuildPositions();
+            rebuildDimensions();
+            invalidate();
             prepareView();
         } catch (error) {
-            ({ document, imported, nextId, selection, undo, redo, savedSnapshot, currentSnapshot } = previous);
-            onInvalidate();
+            ({
+                document,
+                imported,
+                nextId,
+                selection,
+                undo,
+                redo,
+                savedSnapshot,
+                currentSnapshot,
+                revision,
+                positions,
+                linkedDimensions,
+                dirtyRows,
+                dirtyOrder,
+            } = previous);
+            invalidate();
             throw error;
         }
     }
 
     return {
+        /** @param {(entry?: HistoryEntry) => void} listener */
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
         get revision() {
-            return currentSnapshot;
+            return revision;
         },
         get document() {
             return document;
@@ -316,32 +521,26 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         /** @param {ImportedDrawing} drawing */
         replaceReferences(drawing) {
             imported = drawing;
-            currentSnapshot = { ...currentSnapshot };
+            revision = {};
             savedSnapshot = undefined;
-            onInvalidate();
+            invalidate();
             onChange();
         },
         get imported() {
             return imported;
         },
         get dirty() {
-            if (!savedSnapshot) return true;
-            if (currentSnapshot === savedSnapshot) return false;
-            if (
-                currentSnapshot.fields !== savedSnapshot.fields ||
-                currentSnapshot.rows.size !== savedSnapshot.rows.size
-            )
-                return true;
-            const keys = savedSnapshot.rows.keys();
-            for (const [id, row] of currentSnapshot.rows)
-                if (keys.next().value !== id || savedSnapshot.rows.get(id) !== row) return true;
-            return false;
+            return (
+                !savedSnapshot || dirtyRows.size > 0 || dirtyOrder || currentSnapshot.fields !== savedSnapshot.fields
+            );
         },
         get selection() {
             return selection;
         },
         markSaved: () => {
-            savedSnapshot = currentSnapshot;
+            savedSnapshot = { ...currentSnapshot, rows: new Map(currentSnapshot.rows) };
+            dirtyRows.clear();
+            dirtyOrder = false;
         },
         markUnsaved: () => {
             savedSnapshot = undefined;
@@ -353,6 +552,11 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         editable,
         entities,
         find,
+        position,
+        /** @param {number} id */
+        entitySnapshot: (id) => currentSnapshot.rows.get(id),
+        /** @param {number} id */
+        touch: (id) => touched?.add(id),
         getHistoryState,
         load,
         put,

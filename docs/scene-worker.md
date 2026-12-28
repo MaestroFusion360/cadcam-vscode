@@ -13,7 +13,7 @@ No change to the editor settings is necessary when updating the executable in pl
 
 The version 1 protocol is UTF-8 JSON Lines. MiniCAD sends `{"ready":1}` after
 loading OCP. Each request carries an increasing integer id, a method
-(`preview`, `stats` or `topology`) and the path of a version 1 recipe or source.
+(`preview`, `stats`, `topology`, `cam`, `cam-excel` or `cam-stock`) and its input paths.
 The preview response contains the normal stats report and ordered base64
 binary STL meshes. Hidden bodies stay in the report. Display sections affect
 only the mesh. The request size limit is 1 MiB and the response limit is 256 MiB.
@@ -29,6 +29,36 @@ Closing a panel cancels its outstanding requests. The extension checks for idle
 workers every 30 seconds. It removes workers idle for at least 60 seconds and
 keeps up to four idle workers, evicting the oldest first. A later request starts
 a worker if needed. Deactivation stops all workers and cancels outstanding work.
+
+## CAM transactions (MiniCAD 0.9.40)
+
+`cam` accepts `source`, `output` and optional `edits`, `order`, `regenerate`, `setup`,
+`tools`, `turning_tools`. It loads once, applies edits, reorder and regeneration,
+then writes one separate CNC/DXF output. Setup and each tool family are complete
+replacement structures. Preserve fields not exposed in the form, including
+`post_formats`. Empty tool arrays mean removing that family; empty selection arrays
+are omitted. MiniCAD accepts `edits: []` as a copy, but rejects a request without any
+change fields. The extension avoids unnecessary no-op requests.
+
+`cam-excel` accepts `source`, `output` (XLSX) and optional `overwrite`. `cam-stock`
+accepts `source`, optional `operations`, and optional `output` (STL/STEP). Its stop
+is the last selected operation in saved order, including all earlier operations on
+the same sheet. Without a stop it uses the active sheet. Stock requires milling
+Setup and current paths. Its full report, verification limits and STL are returned
+to the panel; it is separate from EGP machine-program verification.
+
+CamSession serializes exports with Save/Recalculate/Discard, materializes the draft
+to a temporary CNC and keeps the original unchanged. Export output is staged and
+cleaned on success, error or cancellation. XLSX bytes are published through VS Code's
+filesystem after successful native completion.
+
+Only an absent worker or the exact unsupported-method reply `Expected preview, stats
+or topology` permits CLI fallback. Geometry errors, timeouts, cancellation and
+protocol errors are never replayed. A CLI build without the corresponding command
+requires an upgrade. For files with no embedded tool table, Tools reads the derived
+table via the existing `cam list --summary --json` CLI command, without applying the
+draft. No schema-discovery method is provided by MiniCAD 0.9.40: form enums and fields
+follow that version's schema and MiniCAD performs final validation.
 
 ## Reproducing the benchmark
 

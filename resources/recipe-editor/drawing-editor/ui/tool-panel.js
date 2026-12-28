@@ -129,6 +129,7 @@ export const commandFields = {
     Mirror: ['point', 'copy'],
     Offset: ['distance', 'copy', 'offsetSide', 'right', 'corners', 'point'],
     Trim: ['trim', 'point'],
+    Extend: ['point'],
     'Trim segment': ['point'],
     'Break element': ['point'],
     Join: [],

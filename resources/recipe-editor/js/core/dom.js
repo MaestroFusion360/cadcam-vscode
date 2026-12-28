@@ -101,6 +101,9 @@ export function shortcutKey(event) {
  * @property {HTMLSelectElement} drawing-units
  * @property {HTMLInputElement} grid
  * @property {HTMLInputElement} gridStep
+ * @property {HTMLInputElement} ortho
+ * @property {HTMLInputElement} polar
+ * @property {HTMLInputElement} polar-step
  * @property {HTMLTextAreaElement} json
  * @property {HTMLInputElement} layerName
  * @property {HTMLSelectElement} layerSelect

@@ -163,9 +163,6 @@ export function createEditorView({
     tell,
     render,
 }) {
-    /** @param {() => void} change */
-    const commit = (change) => store.change(change);
-
     /**
      * A layer selector for one or more editable entities. The live document is
      * consulted again on change, so the control is not tied to a stale entity
@@ -215,7 +212,7 @@ export function createEditorView({
                         if (!entity || !store.editable(entity)) throw Error(L('Layer is locked'));
                         entity.layer = layer;
                     }
-                });
+                }, ids);
             } catch (error) {
                 tell(errorMessage(error), true);
                 layers.value = common.size > 1 ? '' : (entities[0].layer ?? '');
@@ -270,7 +267,7 @@ export function createEditorView({
                         attributeSourceId: entity.attributeSourceId,
                         attributeSnapshot: entity.attributeSnapshot,
                     };
-                });
+                }, [id]);
             } catch (error) {
                 infinite.checked = entity.kind === 'xline';
                 tell(errorMessage(error), true);
@@ -365,7 +362,7 @@ export function createEditorView({
                                 if (kind === 'line' || kind === 'arc')
                                     kind = entities.segmentEntity([...updated.segments()][0]).kind;
                                 Object.assign(entity, entities.contourEntity(updated), { kind });
-                            });
+                            }, [entity.id]);
                         } catch (error) {
                             input.value = previous;
                             tell(errorMessage(error), true);
@@ -394,7 +391,7 @@ export function createEditorView({
                         input.value = measurements.lengthText(value);
                         return;
                     }
-                    store.change(() => (entity.p[axis] = Number(input.value) / measurements.factor()));
+                    store.change(() => (entity.p[axis] = Number(input.value) / measurements.factor()), [entity.id]);
                 };
                 row.append(label, input);
             });
@@ -411,7 +408,7 @@ export function createEditorView({
                 store.change(() => {
                     if (entity.kind === 'xline') entity.direction = [Math.cos(next), Math.sin(next)];
                     else entity.angle = next;
-                });
+                }, [entity.id]);
             };
             const caption = document.createElement('label');
             caption.textContent = L('Rotation (\u00b0)');
@@ -444,7 +441,7 @@ export function createEditorView({
             input.title = L('Hatch spacing');
             input.onchange = () => {
                 if (Number(input.value) > 0)
-                    store.change(() => (entity.spacing = Number(input.value) / measurements.factor()));
+                    store.change(() => (entity.spacing = Number(input.value) / measurements.factor()), [entity.id]);
             };
             panel.append(input);
         }
@@ -457,7 +454,14 @@ export function createEditorView({
             button.textContent = L('Edit dimension');
             button.onclick = () => openTolerance(entity);
             panel.append(button);
-            addDimensionStyle(panel, entity, disabled, measurements, commit, tell);
+            addDimensionStyle(
+                panel,
+                entity,
+                disabled,
+                measurements,
+                (change) => store.change(change, [entity.id]),
+                tell,
+            );
         }
     }
 

@@ -83,6 +83,18 @@ export type PreviewWebviewRequest =
           name: string;
           data: PreviewExportData;
       }
+    | {
+          type: 'camAction';
+          action: 'regenerate' | 'save' | 'discard';
+          ids: string[];
+          draft: CamDraft;
+      }
+    | { type: 'camDraft'; draft: CamDraft }
+    | { type: 'camExcel'; id: number; draft: CamDraft }
+    | { type: 'camStock'; id: number; ids: string[]; draft: CamDraft }
+    | { type: 'camSaveStock'; id: number }
+    | { type: 'camCancel'; id: number }
+    | { type: 'camTools'; id: number }
     | { type: 'source' }
     | { type: 'openNative'; id: number; language?: string }
     | { type: 'exportPdfDxf'; id: number; page: number }
@@ -101,7 +113,34 @@ export type PreviewHostMessage =
     | { type: 'nativeError'; id: number; message: string }
     | { type: 'sourceText'; id?: number; text?: string; diagnostic?: boolean }
     | { type: 'error'; id: number; message: string }
-    | ({ type: 'data'; id: number } & PreviewLoadData);
+    | { type: 'camIdle' }
+    | { type: 'camSaveStockDone'; id: number; status: 'ok' | 'cancelled' | 'error'; message?: string }
+    | { type: 'camToolsResult'; id: number; tools?: CamTool[]; message?: string }
+    | {
+          type: 'camResult';
+          id: number;
+          action: 'excel' | 'stock';
+          status: 'ok' | 'cancelled' | 'error';
+          message?: string;
+          camState: CamState;
+          stock?: { bytes: ArrayBuffer; report: Record<string, unknown> };
+      }
+    | ({ type: 'data'; id: number; camState?: CamState } & PreviewLoadData);
+
+export type CamEdit = { id: string; parameters: CamFields };
+export type CamValue = string | number | boolean | null | CamValue[] | { [key: string]: CamValue };
+export type CamFields = Record<string, CamValue>;
+export type CamSetup = CamFields & { machine?: string; stock?: number[] };
+export type CamTool = CamFields & { number: number; name: string; insert?: CamFields };
+/** Changes that exist only in memory until Recalculate or Save. */
+export type CamDraft = {
+    operations: CamEdit[];
+    order?: string[];
+    setup?: CamSetup;
+    tools?: CamTool[];
+    turning_tools?: CamTool[];
+};
+export type CamState = CamDraft & { unsaved: boolean };
 
 export type PreviewLoadRequest = Extract<PreviewWebviewRequest, { type: 'load' }>;
 export type PreviewExportRequest = Extract<PreviewWebviewRequest, { type: 'export' }>;

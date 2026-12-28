@@ -26,6 +26,8 @@ if grep -Eiq '/gost_[ab]u\.shx$' <<< "$entries"; then
 fi
 require_entry extension/out/extension.js
 require_entry extension/out/preview/traceWorker.js
+require_entry extension/out/preview/camSession.js
+require_entry extension/out/preview/camExport.js
 require_entry extension/out/recipe-editor/app.js
 require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs
 require_entry extension/package.nls.ru.json
@@ -35,7 +37,7 @@ if ! grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"; then
 fi
 
 assets="$preview/webview/$revision"
-for file in viewer.js viewer.css preview-worker.js three-view.js cad/cad.js \
+for file in viewer.js viewer.css cnc-viewer.js cam-project.js cam-selection.js geometry.js preview-worker.js three-view.js cad/cad.js \
     cad/dwg-to-dxf.mjs cad/libredwg-parser-worker.js cad/libredwg-web.wasm \
     vendor/occt/occt-import-js.wasm vendor/codicons/codicon.css \
     vendor/codicons/codicon.ttf vendor/codicons/LICENSE vendor/codicons/LICENSE-CODE; do

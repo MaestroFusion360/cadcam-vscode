@@ -62,23 +62,27 @@ export function nativeBinding(dimension, handles) {
     };
 }
 /** Rebuild measured geometry inside the same undo transaction as the source edit.
- * @param {import('../types.js').DrawingDocument} doc @param {(e:DrawingEntity)=>boolean} changed */
-export function refreshDimensions(doc, changed) {
-    if (!doc.entities.some((e) => e.kind === 'dimension' && e.sources?.length)) return;
-    const byId = new Map(doc.entities.map((e) => [e.id, e]));
-    for (const e of doc.entities) {
+ * @param {import('../types.js').DrawingDocument} doc @param {(e:DrawingEntity)=>boolean} changed
+ * @param {{candidates: DrawingEntity[], find: (id:number)=>DrawingEntity|undefined, onUpdate:(e:DrawingEntity)=>void}} [scope] */
+export function refreshDimensions(doc, changed, scope) {
+    const candidates = scope?.candidates ?? doc.entities;
+    if (!candidates.some((e) => e.kind === 'dimension' && e.sources?.length)) return;
+    const byId = scope ? undefined : new Map(doc.entities.map((e) => [e.id, e]));
+    const find = scope?.find ?? ((id) => byId?.get(id));
+    for (const e of candidates) {
         if (e.kind !== 'dimension' || !e.sources?.length) continue;
         if (
             !e.sources.some((s) => {
-                const source = byId.get(s.id);
+                const source = find(s.id);
                 return !source || changed(source);
             })
         )
             continue;
+        scope?.onUpdate(e);
         /** @type {DrawingHit[]} */
         const picks = [];
         for (const source of e.sources) {
-            const entity = byId.get(source.id);
+            const entity = find(source.id);
             if (!entity?.vertices) break;
             const segment = [...new G.Contour(entity.vertices, entity.closed).segments()][source.index];
             if (!segment) break;

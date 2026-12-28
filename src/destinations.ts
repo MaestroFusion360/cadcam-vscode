@@ -177,7 +177,8 @@ export async function cliDestinations(app: App, args: string[], cwd: string) {
         const main = ['-o', '--output', '--output-dir'].includes(name);
         explicitBatchOutput ||= main;
         const kind = (main && batch) || (name === '--html' && batch) ? 'directory' : 'file';
-        const jsonReport = name === '--report' || (main && app === 'egp' && ['trace', 'analyze'].includes(args[0]));
+        const jsonReport =
+            name === '--report' || (main && app === 'egp' && ['trace', 'analyze', 'simulate'].includes(args[0]));
         const destination: Destination = { path: path.resolve(cwd, value), kind, jsonReport };
         const output: OutputArgument = {
             destination,

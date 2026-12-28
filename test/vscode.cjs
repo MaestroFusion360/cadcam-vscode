@@ -575,6 +575,16 @@ if (args[0] === 'cam' && args[1] === 'list') {
         tools: [{ number: 1, type: 'mill_flat' }],
     });
 }
+if (args[0] === 'simulate' && args.includes('--verify')) {
+    const hash = (file) => require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const manifest = args[args.indexOf('--bundle') + 1];
+    report = { kind: 'egp.simulation.verification', version: 1, dialect: JSON.parse(fs.readFileSync(manifest)).dialect,
+        programSha256: hash(args[1]), manifestSha256: hash(manifest), completion: 'complete', verdict: 'passed',
+        analysis: { ok: true, complete: true, programEnd: 'M30', motionCount: 1, diagnostics: [], review: [] },
+        collisions: { status: 'clear', scope: 'rapid_tool_stock' }, stock: { status: 'computed', model: 'gpu_milling_heightfield', motionsProcessed: 1, initialVolumeMm3: 2, remainingVolumeMm3: 1 },
+        issues: [], limitations: ['Modeled stock only'] };
+    if (output >= 0) fs.writeFileSync(args[output + 1], JSON.stringify(report));
+}
 const recipe = args.indexOf('--recipe');
 if (recipe >= 0) {
     const data = fs.readFileSync(args[recipe + 1], 'utf8');
@@ -1136,6 +1146,7 @@ process.stdout.write(JSON.stringify(report));
     assert.equal(revised.delta.total_length, 10);
     assert.equal(await readFile(checkFile, 'utf8'), before);
     await vscode.commands.executeCommand('workbench.action.files.revert');
+    await command('engineeringResources', { parameters: { provider: 'egp-milling' } });
     tested.add('cadcam.openSettings');
     await vscode.commands.executeCommand('cadcam.openSettings');
     assert.deepEqual(

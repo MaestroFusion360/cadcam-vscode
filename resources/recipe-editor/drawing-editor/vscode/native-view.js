@@ -79,8 +79,9 @@ export function createNativeDrawingView(host, onReady) {
      * @param {import("../types.js").DrawingDocument} document
      * @param {ReadonlySet<number>} selected
      * @param {Pick<import("../types.js").Viewport, "width" | "height" | "ox" | "oy" | "zoom">} viewport
+     * @param {(id:number) => string | undefined} [snapshot]
      */
-    function sync(document, selected, viewport) {
+    function sync(document, selected, viewport, snapshot) {
         if (!loaded || !current || !renderer || !viewport.width || !viewport.height) return undefined;
         const { handles, rendered, originals, units } = loaded;
         const hiddenLayers = new Set(
@@ -106,7 +107,7 @@ export function createNativeDrawingView(host, onReady) {
             if (
                 !handle ||
                 !rendered.has(handle) ||
-                JSON.stringify(entity) !== originals.get(entity.id) ||
+                (snapshot ? snapshot(entity.id) : JSON.stringify(entity)) !== originals.get(entity.id) ||
                 document.layers[entity.layer]?.color !== current.initial.layers[entity.layer]?.color
             )
                 continue;

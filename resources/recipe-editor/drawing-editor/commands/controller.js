@@ -26,6 +26,7 @@ const { dist, sub } = G;
 
 const EDIT_MODES = new Set([
     'Trim',
+    'Extend',
     'Trim segment',
     'Break element',
     'Fillet',
@@ -108,13 +109,16 @@ export function createCommandController({
     function saveDraft(points) {
         const shape = buildDraft(session, measurements, points);
         const target = session.draftTarget;
-        store.change(() => {
-            if (target) {
-                const current = store.find(target.id);
-                if (!current || !store.editable(current)) throw Error(L('Select an annotation'));
-                Object.assign(current, shape);
-            } else store.setSelection([store.put(shape, getActiveLayer()).id]);
-        });
+        store.change(
+            () => {
+                if (target) {
+                    const current = store.find(target.id);
+                    if (!current || !store.editable(current)) throw Error(L('Select an annotation'));
+                    Object.assign(current, shape);
+                } else store.setSelection([store.put(shape, getActiveLayer()).id]);
+            },
+            target ? [target.id] : [],
+        );
         activate('Select');
         refresh();
         finish();
@@ -122,7 +126,7 @@ export function createCommandController({
     /** @param {Point2} p */
     function commitDimension(p) {
         const dimension = placedDimension(session, inputs, p);
-        store.change(() => store.put(dimension, getActiveLayer()));
+        store.change(() => store.put(dimension, getActiveLayer()), []);
         session.dimensionOptions = session.dimensionDefaults;
         finish(L('Dimension created'));
     }
@@ -199,6 +203,10 @@ export function createCommandController({
                 ],
             );
         if (session.mode === 'Join') return L('Select connected entities and press Enter.');
+        if (session.mode === 'Extend')
+            return L(
+                session.picks.length ? 'Pick the extension boundary' : 'Pick the line or arc near the end to extend',
+            );
         if (session.mode === 'Trim')
             return L(session.picks.length ? 'Pick the cutting segment.' : 'Pick the segment on the side to KEEP.');
         if (session.mode === 'Trim segment')
@@ -285,7 +293,7 @@ export function createCommandController({
             const created = store.put(createdShape, getActiveLayer());
             if (centerlines) addAxes(store, created);
             store.setSelection([created.id]);
-        });
+        }, []);
         session.creation = undefined;
         activate('Select');
         refresh();
@@ -339,13 +347,13 @@ export function createCommandController({
         if (nextMode === 'Center lines') {
             const circles = store.selectedEntities().filter((e) => e.kind === 'circle');
             if (circles.length) {
-                store.change(() => circles.forEach((c) => addAxes(store, c)));
+                store.change(() => circles.forEach((c) => addAxes(store, c)), []);
                 return;
             }
         }
         if (nextMode === 'Delete') {
             if (store.selectedEntities().length)
-                store.change(() => store.remove(store.selectedEntities().map((entity) => entity.id)));
+                store.change(() => store.remove(store.selectedEntities().map((entity) => entity.id)), []);
             return;
         }
         if (nextMode === 'Join' && store.selectedEntities().length >= 2) {
@@ -410,14 +418,14 @@ export function createCommandController({
             if (session.repositionId !== undefined) {
                 const entity = store.find(session.repositionId);
                 if (entity?.kind !== 'dimension' || !store.editable(entity)) throw Error(L('Select a dimension'));
-                store.change(() => moveDimension(entity, point));
+                store.change(() => moveDimension(entity, point), [entity.id]);
                 cancel();
                 return;
             }
             if (session.mode === 'Center lines') {
                 const circle = hit(raw)?.entity;
                 if (circle?.kind !== 'circle') throw Error(L('Select a circle'));
-                store.change(() => addAxes(store, circle));
+                store.change(() => addAxes(store, circle), []);
                 finish();
                 return;
             }
@@ -456,7 +464,7 @@ export function createCommandController({
                         symbolDefaults(symbolFamily, point, measurements.mmToModel(5)),
                         getActiveLayer(),
                     ).id;
-                });
+                }, []);
                 store.setSelection([created]);
                 refresh();
                 activate('Select');
@@ -532,7 +540,12 @@ export function createCommandController({
                     return;
                 }
                 const found = hit(raw, true);
-                if (!found || !store.editable(found.entity)) throw Error(L('Pick an editable curve'));
+                if (
+                    !found ||
+                    (!store.editable(found.entity) &&
+                        !(session.mode === 'Extend' && session.picks.length && store.visible(found.entity)))
+                )
+                    throw Error(L('Pick an editable curve'));
                 if (session.mode === 'Offset') {
                     editing.offset(found);
                     return;
@@ -578,7 +591,7 @@ export function createCommandController({
                     session.points.push(point);
                 } else {
                     const dimension = placedDimension(session, inputs, point);
-                    store.change(() => store.put(dimension, getActiveLayer()));
+                    store.change(() => store.put(dimension, getActiveLayer()), []);
                     finish(L('Dimension created'));
                     return;
                 }
@@ -663,7 +676,7 @@ export function createCommandController({
                     const created = store.put(entity, getActiveLayer());
                     if (!element('centerlines-field').hidden && element('centerlines').checked) addAxes(store, created);
                     store.setSelection([created.id]);
-                });
+                }, []);
                 toolPanel.showOrigin(session.points[0]);
                 finish(template('{0} created', L(session.mode)));
             } else {
@@ -729,7 +742,7 @@ export function createCommandController({
                 store.change(() => {
                     const created = store.put(entity, getActiveLayer());
                     store.setSelection([created.id]);
-                });
+                }, []);
                 finish(template('{0} created', L(session.mode)));
                 return;
             }

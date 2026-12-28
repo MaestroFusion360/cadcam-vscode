@@ -5,6 +5,8 @@ import { EllipseCurve, MathUtils } from 'three';
 
 /**
  * @typedef {object} CamParameterFields
+ * @property {string} [kind]
+ * @property {string} [comment]
  * @property {number} [safe]
  * @property {number} [retract]
  * @property {number} [peck_depth]
@@ -15,6 +17,8 @@ import { EllipseCurve, MathUtils } from 'three';
  * @property {number} [safe]
  * @property {number} [retract]
  * @property {number} [peck_depth]
+ * @property {string} [kind]
+ * @property {string} [comment]
  * @property {CamParameterFields} [common]
  * @property {CamParameterFields} [specific]
  */
@@ -39,6 +43,8 @@ import { EllipseCurve, MathUtils } from 'three';
 
 /**
  * @typedef {object} CamOperation
+ * @property {string} [id]
+ * @property {number} [sheet]
  * @property {boolean} [calculation_current]
  * @property {string} [machine]
  * @property {number[]} [origin]
@@ -47,14 +53,14 @@ import { EllipseCurve, MathUtils } from 'three';
  */
 
 /**
- * @typedef {object} CamSetup
- * @property {string} [machine]
+ * @typedef {import('../../../types/protocol/preview.js').CamSetup} CamSetup
  */
 
 /**
  * @typedef {object} CamProject
  * @property {CamSetup} [setup]
  * @property {CamOperation[]} [operations]
+ * @property {import('../../../types/protocol/preview.js').CamTool[]} [tools]
  */
 
 /** @type {Map<number, Point3>} */
@@ -161,7 +167,7 @@ function appendDrilling(before, { end, code }, parameters, rapid, feed) {
 // cycle geometry come from the project cache, never from machine program text.
 /**
  * @param {CamProject} project
- * @returns {{ rapid: ArrayBuffer; cutting: ArrayBuffer; progress: ArrayBuffer; complete: boolean; diagnostics: string[] }}
+ * @returns {{ rapid: ArrayBuffer; cutting: ArrayBuffer; progress: ArrayBuffer; complete: boolean; diagnostics: string[]; operations: {id:string; name:string; kind:string; sheet:number; state:string; start:number; end:number; parameters:CamParameters}[] }}
  */
 export function cncToolpath(project) {
     const operations = project?.operations;
@@ -174,6 +180,8 @@ export function cncToolpath(project) {
     let complete = true;
     /** @type {string[]} */
     const diagnostics = [];
+    /** @type {ReturnType<typeof cncToolpath>['operations']} */
+    const operationRows = [];
     const recordMove = () => {
         const rapidCount = rapid.length / 3;
         const cuttingCount = cutting.length / 3;
@@ -182,9 +190,27 @@ export function cncToolpath(project) {
         }
     };
     for (const [operationIndex, operation] of operations.entries()) {
+        const start = progress.length / 2 - 1;
+        const row = {
+            id: String(operation?.id ?? operationIndex + 1),
+            name:
+                operation?.parameters?.comment ??
+                operation?.parameters?.common?.comment ??
+                `Operation ${operationIndex + 1}`,
+            kind: operation?.parameters?.kind ?? operation?.parameters?.common?.kind ?? '',
+            sheet: operation?.sheet ?? 0,
+            state: 'current',
+            start,
+            end: start,
+            parameters: operation?.parameters ?? {},
+        };
+        if ((operation.machine ?? project.setup?.machine) === 'turning' && !row.kind.startsWith('turn_'))
+            row.kind = 'turn_' + row.kind;
+        operationRows.push(row);
         const motions = operation?.result_cache?.toolpath?.motions;
         if (!Array.isArray(motions) || operation.calculation_current === false) {
             complete = false;
+            row.state = operation?.calculation_current === false ? 'stale' : 'missing';
             continue;
         }
         const checkpoint = [rapid.length, cutting.length, progress.length];
@@ -243,12 +269,15 @@ export function cncToolpath(project) {
             cutting.length = checkpoint[1];
             progress.length = checkpoint[2];
             complete = false;
+            row.state = 'unsupported';
             diagnostics.push(
                 `CAM operation ${operationIndex + 1}: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
+        row.end = progress.length / 2 - 1;
     }
     return {
+        operations: operationRows,
         rapid: Float64Array.from(rapid).buffer,
         cutting: Float64Array.from(cutting).buffer,
         progress: Uint32Array.from(progress).buffer,

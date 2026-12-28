@@ -94,6 +94,7 @@ test('filtered catalog keeps the legacy catalog and native expansion available',
         'formats',
         'limits',
         'commands',
+        'engineeringResources',
         'nativeCommands',
         'presets',
     ]);
@@ -144,6 +145,8 @@ test('filtered catalog keeps the legacy catalog and native expansion available',
     assert.equal(workflow.requests[0].options.geometry, true);
     assert.equal(workflow.requests[0].options.json, true);
     assert.equal(workflow.requests[2].parameters.postprocessor, 'fanuc');
+    assert.equal(workflow.verification.request.preset, 'minicad-to-simulation');
+    assert.equal(workflow.verification.request.inputs.project, 'part.cnc');
     assert.ok(Buffer.byteLength(JSON.stringify(workflow)) < Buffer.byteLength(JSON.stringify(legacy)) / 5);
     assert.deepEqual(await commands.list(settings, {}), legacy);
 });

@@ -336,10 +336,13 @@ export const operations = [
     egp(
         'simulateNc',
         'simulate',
-        ['${source}', option('bundle', '--bundle')],
+        ['${source}', option('bundle', '--bundle'), { when: 'simulationMode', equals: 'verify', values: ['--verify'] }],
         { source: program, bundle: simulationBundle },
         undefined,
-        { language },
+        {
+            language,
+            simulationMode: { label: 'Simulation mode', choices: ['playback', 'verify'], default: 'playback' },
+        },
     ),
 ];
 

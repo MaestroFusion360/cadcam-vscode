@@ -8,7 +8,7 @@ import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults } from '../geometry/leader.js';
 import { symbolLocalPrimitives, symbolNativeParameters } from '../geometry/symbols.js';
-import { styledText } from '../geometry/text.js';
+import { readStyledText, styledText } from '../geometry/text.js';
 import { rotate } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
 import { dimensionFactor } from '../document/units.js';
@@ -22,7 +22,8 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 /** @typedef {{ owner: string | undefined, name: string, kind: 'dimension', parts: DimensionParts }} DimensionBlock */
 /** @typedef {{ owner: string | undefined, name: string, kind: 'leader', parts: LeaderParts }} LeaderBlock */
 /** @typedef {{ owner: string | undefined, name: string, kind: 'symbol', style?:import('../types.js').DraftParameters, primitives: import('../types.js').SymbolPrimitive[] }} SymbolBlock */
-/** @typedef {DimensionBlock | LeaderBlock | SymbolBlock} Block */
+/** @typedef {{owner:string|undefined,name:string,kind:'user',members:import('../types.js').BlockMember[]}} UserBlock */
+/** @typedef {DimensionBlock | LeaderBlock | SymbolBlock | UserBlock} Block */
 /** @typedef {Shape & { layer?: string }} DrawableShape */
 
 /** @type {Record<string, string>} */
@@ -73,10 +74,26 @@ export function createDxfWriter({ store, entities }) {
         /** @type {Map<DrawableShape, Block>} */
         const blocks = new Map();
         const blockEntities = list.filter(
-            (entity) => entity.kind === 'dimension' || entity.kind === 'leader' || entity.kind === 'symbol',
+            (entity) =>
+                entity.kind === 'dimension' ||
+                entity.kind === 'leader' ||
+                entity.kind === 'symbol' ||
+                entity.kind === 'block',
         );
+        /** @type {Map<string, UserBlock>} */
+        const userBlocks = new Map();
         blockEntities.forEach((entity, index) => {
-            if (entity.kind === 'dimension')
+            if (entity.kind === 'block') {
+                const key = entity.name.toUpperCase();
+                let block = userBlocks.get(key);
+                if (block && JSON.stringify(block.members) !== JSON.stringify(entity.members))
+                    throw Error(L('Conflicting block definitions'));
+                if (!block) {
+                    block = { owner: undefined, name: entity.name, kind: 'user', members: entity.members };
+                    userBlocks.set(key, block);
+                }
+                blocks.set(entity, block);
+            } else if (entity.kind === 'dimension')
                 blocks.set(entity, {
                     owner: undefined,
                     name: '*D' + (index + 1),
@@ -156,7 +173,15 @@ export function createDxfWriter({ store, entities }) {
          */
         function emit(entity, layer = entity.layer || '0', owner) {
             const kind = entity.kind;
-            if (entity.kind === 'xline') {
+            if (entity.kind === 'block') {
+                const block = blocks.get(entity);
+                if (!block || block.kind !== 'user') throw Error(L('Invalid document'));
+                start('INSERT', layer, owner);
+                pair(2, block.name);
+                xy(10, entity.p);
+                pairs([41, entity.scale], [42, entity.scale], [43, entity.scale], [50, degrees(entity.angle || 0)]);
+                pairs(...annotationTags('user_block', { name: entity.name }));
+            } else if (entity.kind === 'xline') {
                 start('XLINE', layer, owner);
                 xy(10, entity.p);
                 xy(11, entity.direction);
@@ -235,7 +260,10 @@ export function createDxfWriter({ store, entities }) {
                     [71, entity.attachment ?? (entity.top ? alignment : alignment + 6)],
                     [50, degrees(entity.angle || 0)],
                 );
-                const characters = [...(entity.rawText ?? styledText(entity))];
+                const raw = entity.rawText;
+                const characters = [
+                    ...(raw !== undefined && readStyledText(raw).text === entity.text ? raw : styledText(entity)),
+                ];
                 let index = 0;
                 for (; index + 250 < characters.length; index += 250)
                     pair(3, characters.slice(index, index + 250).join(''));
@@ -573,7 +601,11 @@ export function createDxfWriter({ store, entities }) {
         for (const entity of list) {
             if (entity.kind === 'dimension' && entity.annotation?.gostFont)
                 fonts.set(entity.annotation.gostFont, entity.annotation.gostFont);
-            else if (entity.kind === 'text' && entity.gostFont)
+            else if (entity.kind === 'block') {
+                for (const member of entity.members)
+                    if (member.kind === 'text' && member.gostFont)
+                        fonts.set(member.textStyle || member.gostFont, member.gostFont);
+            } else if (entity.kind === 'text' && entity.gostFont)
                 fonts.set(entity.textStyle || entity.gostFont, entity.gostFont);
         }
         if (fonts.size) {
@@ -598,7 +630,8 @@ export function createDxfWriter({ store, entities }) {
             }
             pairs([0, 'ENDTAB']);
         }
-        if (blocks.size) {
+        const definitions = new Set(blocks.values());
+        if (definitions.size) {
             pairs(
                 [0, 'TABLE'],
                 [2, 'APPID'],
@@ -621,9 +654,9 @@ export function createDxfWriter({ store, entities }) {
                 [5, '81'],
                 [330, '0'],
                 [100, 'AcDbSymbolTable'],
-                [70, blocks.size],
+                [70, definitions.size],
             );
-            for (const block of blocks.values()) {
+            for (const block of definitions) {
                 block.owner = (handle++).toString(16).toUpperCase();
                 pairs(
                     [0, 'BLOCK_RECORD'],
@@ -639,7 +672,10 @@ export function createDxfWriter({ store, entities }) {
                 );
             }
             pairs([0, 'ENDTAB'], [0, 'ENDSEC'], [0, 'SECTION'], [2, 'BLOCKS']);
+            const emitted = new Set();
             for (const [entity, block] of blocks) {
+                if (emitted.has(block)) continue;
+                emitted.add(block);
                 const { name } = block;
                 const owner = String(block.owner);
                 pairs(
@@ -654,7 +690,9 @@ export function createDxfWriter({ store, entities }) {
                 );
                 xy(10, [0, 0]);
                 pairs([3, name], [1, '']);
-                if (block.kind === 'symbol') {
+                if (block.kind === 'user') {
+                    block.members.forEach((member) => emit(member, member.layer, owner));
+                } else if (block.kind === 'symbol') {
                     block.primitives.forEach((primitive) => emitSymbolPrimitive(primitive, owner, block.style));
                 } else if (block.kind === 'dimension') {
                     const { parts } = block;

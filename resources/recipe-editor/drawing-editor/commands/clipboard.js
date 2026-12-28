@@ -112,7 +112,7 @@ export function createClipboard({ store, entities, pointer, getActiveLayer, prop
                     store.selection.add(created.id);
                 }
                 relinkCopies(added, ids);
-            });
+            }, []);
             return copied.entities.length;
         }
         const prepared = pending;
@@ -123,7 +123,7 @@ export function createClipboard({ store, entities, pointer, getActiveLayer, prop
                 const entity = store.find(id);
                 if (!entity || !store.editable(entity)) throw Error(L('Layer is locked'));
             }
-            store.change(() => store.remove(prepared.ids));
+            store.change(() => store.remove(prepared.ids), []);
         }
         data = { entities: prepared.entities, anchor: [point[0], point[1]] };
         pending = null;

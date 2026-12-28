@@ -320,7 +320,7 @@ export function createSelectionProperties({
                     const target = store.find(current.id);
                     if (!target || !store.editable(target)) throw Error(L('Layer is locked'));
                     shape.apply(target, changes);
-                });
+                }, [current.id]);
                 store.setSelection([]);
                 refresh();
                 render();

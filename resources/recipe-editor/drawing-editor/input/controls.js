@@ -85,7 +85,7 @@ export function bindEditorControls({
                     configurable: true,
                 });
                 layersPanel.setActiveLayer(name);
-            });
+            }, []);
         });
     element('layerSelect').onchange = ({ target }) => {
         if (target && 'value' in target && typeof target.value === 'string') {
@@ -98,13 +98,14 @@ export function bindEditorControls({
             const layer = layersPanel.getActiveLayer();
             const target = store.document.layers[layer];
             if (!target || target.locked || !target.visible) throw Error(L('Choose a visible, unlocked drawing layer'));
-            store.change(() => store.selectedEntities().forEach((entity) => (entity.layer = layer)));
+            store.change(() => store.selectedEntities().forEach((entity) => (entity.layer = layer)), store.selection);
         });
     const gridChanged = () => {
         snap.refreshPointer();
         render();
     };
     element('grid').onchange = element('gridStep').onchange = gridChanged;
+    element('ortho').onchange = element('polar').onchange = element('polar-step').onchange = gridChanged;
     const toggleGrid = () => {
         const grid = element('grid');
         grid.checked = !grid.checked;

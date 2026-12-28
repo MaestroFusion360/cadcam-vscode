@@ -4,6 +4,7 @@ import { L } from '../i18n.js';
 import { Geometry as G } from './geometry.js';
 import { annotationData } from '../document/annotation-data.js';
 import { encodeMText } from './text.js';
+import { inscriptionWidth } from './text-metrics.js';
 
 /** @import { Point2 } from '../../types.js' */
 /** @import { DimensionShape, DimensionStyle } from '../types.js' */
@@ -337,7 +338,12 @@ function curvedParts(entity) {
     const label = dimensionLabel(entity, measured);
     const direction = unit(sub(p, arc?.center ?? a));
     const offset = arc ? direction : [-direction[1], direction[0]];
-    const clearance = height / 2 + textGap + Math.abs(required(offset[0])) * height * label.text.length * 0.32;
+    const clearance =
+        height / 2 +
+        textGap +
+        (Math.abs(required(offset[0])) *
+            inscriptionWidth({ ...label, height, gostFont: entity.annotation?.gostFont })) /
+            2;
     const midpoint = entity.textPosition ?? add(p, mul(offset, clearance));
     return {
         position,
@@ -432,7 +438,7 @@ export function dimensionParts(entity) {
         parts.arrows.length = 0;
     }
     if (!radial && options?.extension_lines === false) parts.lines.splice(0, 2);
-    const width = Math.max(...parts.text.text.split('\n').map((row) => row.length), 1) * height * 0.65 + 2 * textGap;
+    const width = inscriptionWidth(parts.text) + 2 * textGap;
     const available = angular && 'arc' in parts && parts.arc ? parts.arc.radius * parts.arc.sweep : parts.measured;
     const outside =
         options?.placement === 'outside' || (options?.placement !== 'inside' && available < width + 2 * arrowSize);

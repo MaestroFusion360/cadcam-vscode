@@ -203,6 +203,19 @@ hr {
     flex-wrap: wrap;
 }
 
+#polar-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 5px;
+    margin-bottom: 5px;
+    border-bottom: 1px solid var(--recipe-border-strong);
+}
+
+#polar-settings .field {
+    margin: 2px 0;
+}
+
 #grid-toggle {
     display: inline-flex;
     align-items: center;

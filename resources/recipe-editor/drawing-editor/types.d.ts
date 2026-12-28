@@ -222,6 +222,20 @@ type Keys<T> = T extends object ? keyof T : never;
 type Exclusive<T, K extends PropertyKey = Keys<T>> = T extends object
     ? T & { [P in Exclude<K, keyof T>]?: never }
     : never;
+export type BlockMember = (
+    | ContourShape
+    | TextShape
+    | (ShapeBase & { kind: 'point'; p: Point2 })
+    | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
+    | (ShapeBase & { kind: 'spline'; points: [Point2, Point2, Point2, Point2, ...Point2[]] })
+) & { layer: string };
+export interface BlockShape extends ShapeBase {
+    kind: 'block';
+    name: string;
+    p: Point2;
+    scale: number;
+    members: BlockMember[];
+}
 export type Shape = Exclusive<
     | ContourShape
     | TextShape
@@ -229,6 +243,7 @@ export type Shape = Exclusive<
     | DimensionShape
     | HatchShape
     | SymbolShape
+    | BlockShape
     | (ShapeBase & { kind: 'point'; p: Point2 })
     | (ShapeBase & { kind: 'xline'; p: Point2; direction: Point2; segmentLength?: number })
     | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
@@ -347,6 +362,20 @@ export type DrawingHit = {
 export type DrawingDrag =
     | { type: 'pan'; start: Point2; origin: Point2 }
     | { type: 'window'; start: Point2; end: Point2; add: boolean; subtract: boolean }
+    | {
+          type: 'stretch';
+          stage: 'define';
+          start: Point2;
+          origin: Point2;
+          current: Point2;
+      }
+    | {
+          type: 'stretch';
+          stage: 'move';
+          origin: Point2;
+          anchor: Point2;
+          current: Point2;
+      }
     | {
           type: 'text';
           start: Point2;

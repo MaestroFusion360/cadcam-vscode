@@ -1,12 +1,16 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import { t } from '../localization';
+import type { CamStep, CamExcelStep, CamStockStep } from '../preview/camSession';
 import { Launcher, record } from '../model';
 import { stopProcess, trackComputation } from '../processRunner';
 
 export type SceneQuery =
     | { method: 'stats'; scene: string }
     | { method: 'topology'; scene: string; object: string; kind: string }
-    | ({ method: 'preview'; object?: string } & ({ scene: string } | { source: string }));
+    | ({ method: 'preview'; object?: string } & ({ scene: string } | { source: string }))
+    | ({ method: 'cam' } & CamStep)
+    | ({ method: 'cam-excel' } & CamExcelStep)
+    | ({ method: 'cam-stock' } & CamStockStep);
 
 type Pending = {
     id: number;

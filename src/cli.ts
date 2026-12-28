@@ -5,7 +5,11 @@ import { createCommands, parseInvocation } from './commands';
 import { commandText } from './commandText';
 import { forAgent } from './agentResult';
 import { assertWithinRoots } from './destinations';
-import { message, RunResult } from './model';
+import { message, record, RunResult } from './model';
+import { getTemplate, listTemplates, loadLibrary } from './templates/library';
+import { expand } from './templates/expand';
+import { inspectPdf, convertPdfToDxf } from './preview/pdfInspection';
+import { requireNew } from './destinations';
 import { resolveSettings } from './settings';
 import { findMiniCadInstallationAsync } from './minicadInstallation';
 import { execute } from './workflow';
@@ -27,13 +31,62 @@ async function requestText(file?: string) {
     return text;
 }
 
+async function auxiliary(action: string, value: unknown, restricted: boolean) {
+    if (!record(value)) throw Error('Supply a JSON request object.');
+    const extensionRoot = path.join(__dirname, '..');
+    if (['list-templates', 'get-template', 'expand-template'].includes(action)) {
+        const library = await loadLibrary(path.join(extensionRoot, 'templates'));
+        if (action === 'list-templates') return listTemplates(library, value);
+        const template = getTemplate(library, value.id);
+        if (action === 'get-template')
+            return Object.fromEntries(Object.entries(template).filter(([key]) => key !== 'recipe'));
+        return {
+            id: template.id,
+            category: template.category,
+            source: template.source,
+            ...expand(template, value.values ?? {}),
+        };
+    }
+    if (typeof value.file !== 'string' || path.extname(value.file).toLowerCase() !== '.pdf')
+        throw Error('Supply a PDF file.');
+    const file = path.resolve(value.file);
+    const page = value.page ?? 1;
+    if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1) throw Error('Invalid PDF page.');
+    if (restricted) await assertWithinRoots([process.cwd()], [file]);
+    const signal = new AbortController().signal;
+    if (action === 'inspect-pdf') return { file, result: await inspectPdf(extensionRoot, file, page, signal) };
+    if (
+        typeof value.output !== 'string' ||
+        path.extname(value.output).toLowerCase() !== '.dxf' ||
+        typeof value.scale !== 'number' ||
+        !Number.isFinite(value.scale) ||
+        value.scale <= 0
+    )
+        throw Error('Supply a new DXF output and a positive scale.');
+    const output = path.resolve(value.output);
+    if (restricted) await assertWithinRoots([process.cwd()], [output]);
+    await requireNew({ path: output, kind: 'file' });
+    return convertPdfToDxf(extensionRoot, file, output, page, value.scale, signal);
+}
+
 async function main() {
     const argv = process.argv.slice(2);
     const restricted = argv[0] === '--restrict-workspace';
     const [action, ...args] = restricted ? argv.slice(1) : argv;
     if (!action || action === '--help' || action === '-h') {
         process.stdout.write(
-            'Usage: cadcam [--restrict-workspace] list [request.json|-] | cadcam [--restrict-workspace] run <command> [request.json|-]\n',
+            'Usage: cadcam [--restrict-workspace] list [request.json|-] | cadcam [--restrict-workspace] run <command> [request.json|-] | list-templates|get-template|expand-template|inspect-pdf|convert-pdf [request.json|-]\n',
+        );
+        return;
+    }
+    if (
+        ['list-templates', 'get-template', 'expand-template', 'inspect-pdf', 'convert-pdf'].includes(action) &&
+        args.length <= 1
+    ) {
+        process.stdout.write(
+            JSON.stringify(
+                await auxiliary(action, JSON.parse((await requestText(args[0])).replace(/^\uFEFF/, '')), restricted),
+            ) + '\n',
         );
         return;
     }

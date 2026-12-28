@@ -366,7 +366,18 @@ export const Snapping = (() => {
             }
         return out;
     }
-    const SNAP_KINDS = ['Grid', 'Points', 'Centers', 'Midpoints', 'Ends', 'Intersections', 'Nearest'];
+    const SNAP_KINDS = [
+        'Grid',
+        'Points',
+        'Centers',
+        'Midpoints',
+        'Ends',
+        'Intersections',
+        'Nearest',
+        'Quadrants',
+        'Tangents',
+        'Perpendicular',
+    ];
     /**
      * @param {SnapShape[]} shapes
      * @param {Coordinates} point

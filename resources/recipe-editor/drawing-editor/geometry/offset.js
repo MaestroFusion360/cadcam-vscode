@@ -288,6 +288,11 @@ export function createOffsetOperations(core) {
         return result;
     }
 
+    // Retain exact support parameters through topology repair. In particular,
+    // a tiny arc slice is a poor source from which to reconstruct its circle.
+    /** @type {WeakMap<Segment, {candidate: Segment, lo: number, hi: number}>} */
+    const sliceOrigins = new WeakMap();
+
     /** @param {Segment[]} candidates @param {Segment[]} guards @param {IndexedSegments} source @param {number} signed @param {boolean} closed */
     function offset_slices(candidates, guards, source, signed, closed) {
         const distance = abs(signed);
@@ -309,6 +314,7 @@ export function createOffsetOperations(core) {
             for (const hi of values) {
                 if ((hi - lo) * length <= TOL || dist(segment_point(s, lo), segment_point(s, hi)) <= TOL) continue;
                 const part = segment_slice(s, lo, hi);
+                sliceOrigins.set(part, { candidate: s, lo, hi });
                 lo = hi;
                 if (!hasClearance(part, source, distance)) continue;
                 if (closed && offset_inside(source, segment_point(part, 0.5)) !== signed > 0) continue;
@@ -320,11 +326,33 @@ export function createOffsetOperations(core) {
 
     /** @typedef {{start: number, end: number, segment: Segment}} OffsetEdge */
     /** @param {Segment} a @param {Segment} b */
-    function merge_offset_lines(a, b) {
+    function merge_offset_segments(a, b) {
+        const first = sliceOrigins.get(a),
+            second = sliceOrigins.get(b);
+        if (first && second && first.candidate === second.candidate) {
+            const candidate = first.candidate;
+            // Parameter tolerance is expressed in drawing units, not an
+            // angular constant on the tangents of potentially tiny slices.
+            if (abs(first.hi - second.lo) * segment_length(candidate) > TOL * 4 || !near(a.end, b.start, TOL * 4))
+                return null;
+            const merged = segment_slice(candidate, first.lo, second.hi);
+            sliceOrigins.set(merged, { candidate, lo: first.lo, hi: second.hi });
+            return merged;
+        }
+        // Distinct supports may form one straight edge after a channel
+        // collapses. Retain the original strict collinearity test for
+        // those; untracked cut_round_joins get a roundoff allowance.
+        // Compare tangents with a roundoff allowance scaled by the
+        // coordinate magnitude and the shorter segment, capped so genuine
+        // corners are not lost.
         if (abs(a.bulge) > E || abs(b.bulge) > E) return null;
         const u = segment_tangent(a),
             v = segment_tangent(b);
-        if (abs(cross(u, v)) > E || dot(u, v) <= 0 || !near(a.end, b.start, TOL)) return null;
+        const scale = Math.max(1, ...a.start.map(abs), ...a.end.map(abs), ...b.end.map(abs));
+        const length = Math.min(segment_length(a), segment_length(b));
+        const angularTolerance =
+            first || second ? E : Math.min(1e-9, Math.max(E, (8 * Number.EPSILON * scale) / length));
+        if (abs(cross(u, v)) > angularTolerance || dot(u, v) <= 0 || !near(a.end, b.start, TOL)) return null;
         if (dist(a.start, b.end) <= TOL) return null;
         return new Segment(a.start, b.end);
     }
@@ -334,12 +362,12 @@ export function createOffsetOperations(core) {
         const result = [];
         for (const s of chain) {
             const last = result.at(-1);
-            const merged = last && merge_offset_lines(last, s);
+            const merged = last && merge_offset_segments(last, s);
             if (merged) result[result.length - 1] = merged;
             else result.push(s);
         }
         if (closed && result.length > 2) {
-            const merged = merge_offset_lines(required(result.at(-1)), required(result[0]));
+            const merged = merge_offset_segments(required(result.at(-1)), required(result[0]));
             if (merged) {
                 result.pop();
                 result[0] = merged;

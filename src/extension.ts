@@ -5,7 +5,15 @@ import { activeUri, fileKind } from './activeFile';
 import { commandText } from './commandText';
 import { promptsFor } from './commandPrompts';
 import { forAgent } from './agentResult';
-import { cancelled, commandApplication, commandIds, createCommands, Invocation, parseInvocation } from './commands';
+import {
+    cancelled,
+    commandApplication,
+    commandIds,
+    createCommands,
+    engineeringResourceProviders,
+    Invocation,
+    parseInvocation,
+} from './commands';
 import { configureApplications, settingsFor, settingsForCommand } from './configuration';
 import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
 import { registerPdfTools } from './preview/pdfTool';
@@ -265,7 +273,9 @@ async function run(
                   : '';
         const simulation = result.steps.some((step) => step.simulation?.status === 'submitted')
             ? t('Simulation request submitted to EGP. Check playback in EGP.')
-            : '';
+            : result.steps.some((step) => step.simulation?.status === 'completed')
+              ? t('EGP stock verification completed.')
+              : '';
         const summary = [saved, simulation].filter(Boolean).join(' ') || t('CAD/CAM finished.');
         const open = commandText('openResult').title;
         const show = t('Show Output');
@@ -359,8 +369,8 @@ export function activate(context: vscode.ExtensionContext) {
     output = vscode.window.createOutputChannel('CAD/CAM');
     registerPdfTools(context, requireTrust, output);
     registerNcEditor(context, requireTrust, output);
-    engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output);
     const workers = new SceneWorkers();
+    engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output, workers);
     sceneWorkers = workers;
     context.subscriptions.push(workers);
     // Resolve the same launcher and cwd as a normal editor request. Do not
@@ -532,6 +542,29 @@ export function activate(context: vscode.ExtensionContext) {
         );
     }
     context.subscriptions.push(
+        vscode.commands.registerCommand('cadcam.engineeringResources', async (value?: unknown) => {
+            const supplied =
+                record(value) && record(value.parameters) && typeof value.parameters.provider === 'string'
+                    ? value.parameters.provider
+                    : undefined;
+            const provider =
+                supplied ??
+                (await vscode.window.showQuickPick(Object.keys(engineeringResourceProviders), {
+                    title: t('Engineering Resources'),
+                }));
+            if (!provider) return;
+            const result = await invoke('engineeringResources', { parameters: { provider } });
+            if (result.status !== 'ok') return result;
+            const report = result.steps.at(-1)?.report;
+            if (report !== undefined)
+                await vscode.window.showTextDocument(
+                    await vscode.workspace.openTextDocument({
+                        language: 'json',
+                        content: JSON.stringify(report, null, 2),
+                    }),
+                );
+            return result;
+        }),
         vscode.commands.registerCommand('cadcam.configureApplications', async (value) => {
             try {
                 requireTrust();

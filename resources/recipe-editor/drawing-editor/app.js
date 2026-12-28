@@ -54,6 +54,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
 
     let render = () => {};
     let refresh = () => {};
+    /** @type {(entry?: import('./types.js').DrawingHistoryEntry) => void} */
     let invalidateSnap = () => {};
     /** @type {ReturnType<typeof createCommandController>} */
     let commands;
@@ -78,7 +79,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             refresh();
             onChange();
         },
-        onInvalidate: () => invalidateSnap(),
+        onInvalidate: (entry) => invalidateSnap(entry),
         onRestore: () => commands.cancel(),
     });
     const propertyTransfer = createPropertyTransfer({ store });
@@ -224,15 +225,18 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         onSync: () => selectionProperties.sync(true),
     });
     /** @param {Parameters<typeof entities.hit>[0]} point */
-    const hit = (point, onlySegments = false) =>
-        entities.hit(point, {
-            entities: store.entities(),
+    const hit = (point, onlySegments = false) => {
+        const [x, y] = point;
+        const margin = 9 / viewport.zoom;
+        return entities.hit(point, {
+            entities: renderer.queryEntities([x - margin, y - margin, x + margin, y + margin]),
             visible: (entity) =>
                 store.visible(entity) &&
                 (!onlySegments || entity.kind !== 'xline' || editing.referenceCommands.has(session.mode)),
             zoom: viewport.zoom,
             onlySegments,
         });
+    };
     snapController = createSnapController({
         store,
         session,
@@ -323,6 +327,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         pointer,
         snap: snapController,
         commands,
+        editing,
         hit,
         entities,
         measurements,
@@ -390,7 +395,15 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         openText: annotations.openText,
         openTolerance: annotations.openTolerance,
     });
-    bindKeyboard({ session, store, commands, setSnap: (kind) => snapController.setSnap(kind), tell });
+    bindKeyboard({
+        session,
+        store,
+        commands,
+        setSnap: (kind) => snapController.setSnap(kind),
+        tell,
+        pointer,
+        render: () => render(),
+    });
     toolbar.render({
         Annotations: [
             {
@@ -417,7 +430,8 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             },
         ],
     });
-    snapController.setSnap('All');
+    snapController.setSnapKinds(['Grid', 'Points', 'Centers', 'Midpoints', 'Ends', 'Intersections', 'Nearest']);
+    element('grid').checked = true;
     new ResizeObserver(viewport.resize).observe(canvas);
     bindSplitters();
     refresh();
@@ -454,12 +468,10 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             if (!value || typeof value !== 'object') return;
             const state = /** @type {Record<string, unknown>} */ (value);
             if (Array.isArray(state.selection)) {
-                const selection = state.selection.filter(
-                    (id) =>
-                        typeof id === 'number' &&
-                        Number.isSafeInteger(id) &&
-                        store.entities().some((entity) => entity.id === id && store.visible(entity)),
-                );
+                const selection = state.selection.filter((id) => {
+                    const entity = typeof id === 'number' && Number.isSafeInteger(id) ? store.find(id) : undefined;
+                    return entity && store.visible(entity);
+                });
                 store.setSelection(selection);
             }
             if (typeof state.displayUnit === 'string' && isDisplayUnit(state.displayUnit)) {

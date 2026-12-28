@@ -1,7 +1,8 @@
 // @ts-check
-/** @import { CommandSession, DrawingCommands, DrawingStore } from '../types.js' */
+/** @import { CommandSession, DrawingCommands, DrawingStore, Pointer } from '../types.js' */
 import { element, shortcutKey } from '../../js/core/dom.js';
 import { errorMessage, runSafely } from '../../js/core/errors.js';
+import { L } from '../i18n.js';
 
 const SHORTCUTS = new Map(
     Object.entries({
@@ -24,8 +25,10 @@ const SHORTCUTS = new Map(
  * @param {DrawingCommands} deps.commands
  * @param {(kind: string) => void} deps.setSnap
  * @param {(text: string, error?: boolean) => void} deps.tell
+ * @param {Pointer} deps.pointer
+ * @param {() => void} deps.render
  */
-export function bindKeyboard({ session, store, commands, setSnap, tell }) {
+export function bindKeyboard({ session, store, commands, setSnap, tell, pointer, render }) {
     window.addEventListener('keydown', (event) => {
         if (
             event.defaultPrevented ||
@@ -46,6 +49,12 @@ export function bindKeyboard({ session, store, commands, setSnap, tell }) {
             return;
         }
         if (event.key === 'Escape') {
+            if (pointer.drag?.type === 'stretch') {
+                pointer.setDrag(null);
+                tell(L('Stretch cancelled'));
+                render();
+                return;
+            }
             commands.cancel();
             return;
         }

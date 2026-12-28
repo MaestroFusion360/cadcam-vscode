@@ -13,13 +13,14 @@ import { RecipeCancelled, RecipePrompts } from './minicad/recipePrompts';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { assertWithinRoots, repeatCliOutputs } from './destinations';
-import { App, Preset, RunOptions, RunResult, Settings, record, strings } from './model';
+import { App, Preset, RunOptions, RunResult, Settings, record, strings, reportFromStdout } from './model';
 import { NativeValue, listNativeCommands, nativeArgv, nativeCommand, englishNativeDescription } from './nativeCommands';
 import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
 import { Job, Prompts, execute, preparePreset, rawJob } from './workflow';
 import { CAM_OPERATION_KINDS, publicCatalog } from './opCatalog';
+import { readAgentReport } from './agentResult';
 
 export interface Invocation extends RunOptions {
     preset?: string;
@@ -61,6 +62,16 @@ const rawApps = new Map<string, App>([
     ['runMiniCadCommand', 'minicad'],
     ['runEgpCommand', 'egp'],
 ]);
+export const engineeringResourceProviders = {
+    'minicad-milling': { app: 'minicad', args: ['cam', 'library', 'list', '--kind', 'milling', '--json'] },
+    'minicad-turning': { app: 'minicad', args: ['cam', 'library', 'list', '--kind', 'turning', '--json'] },
+    'egp-milling': { app: 'egp', args: ['catalog', '--resource', 'milling', '--action', 'list'] },
+    'egp-turning': { app: 'egp', args: ['catalog', '--resource', 'turning', '--action', 'list'] },
+    'egp-kinematics': { app: 'egp', args: ['catalog', '--resource', 'kinematics', '--action', 'list'] },
+    'egp-templates': { app: 'egp', args: ['catalog', '--resource', 'templates', '--action', 'list'] },
+    'egp-generators': { app: 'egp', args: ['catalog', '--resource', 'generators', '--action', 'list'] },
+} satisfies Record<string, { app: App; args: string[] }>;
+
 export const commandIds = [...byId.keys(), ...rawApps.keys(), 'runPreset'];
 
 export function commandApplication(id: string): App | undefined {
@@ -353,6 +364,18 @@ export function createCommands(builtinPath: string, text: CommandText) {
         });
         if (filtered) {
             const exact = (id: string) => {
+                if (id === 'engineeringResources')
+                    return {
+                        id,
+                        parameters: { provider: { choices: Object.keys(engineeringResourceProviders) } },
+                        description: 'Read an engineering resource catalog from its native provider.',
+                    };
+                if (id === 'readReport')
+                    return {
+                        id,
+                        description:
+                            'Read a saved agent report by reportId and JSON Pointer; parameters: reportId, path, offset, limit, layer, type, handle, properties.',
+                    };
                 const command = commands.find((item) => item.id === id) ?? nativeCommand(id);
                 if (!command) throw new Error(t('Unknown CAD/CAM command: {0}', id));
                 return command;
@@ -360,6 +383,19 @@ export function createCommands(builtinPath: string, text: CommandText) {
             if (request.workflow === 'drawing-cam') {
                 return {
                     workflow: request.workflow,
+                    reportPaging: {
+                        command: 'readReport',
+                        parameters: {
+                            reportId: '<reportId>',
+                            path: '/contour_details',
+                            offset: '0',
+                            limit: '100',
+                            layer: '<optional layer>',
+                            type: '<optional type>',
+                            handle: '<optional handle>',
+                            properties: '<optional comma-separated property names>',
+                        },
+                    },
                     guidance: [
                         t(
                             'For an existing drawing, inspect its actual geometry before selecting machining operations. Use the inspection report, not a similarly named template or guessed layers.',
@@ -389,6 +425,18 @@ export function createCommands(builtinPath: string, text: CommandText) {
                             outputs: { result: 'part.nc' },
                         },
                     ],
+                    // Verification includes postprocessing and creates a matching manifest and report.
+                    verification: {
+                        guidance: t(
+                            'When requested to verify FANUC machining, use this preset instead of the standalone postprocess step. Check simulation.completion and simulation.verdict; a GUI submission is not a completed verification.',
+                        ),
+                        request: {
+                            command: 'runPreset',
+                            preset: 'minicad-to-simulation',
+                            inputs: { project: 'part.cnc' },
+                            outputDirectory: 'verification',
+                        },
+                    },
                     commands: ['minicad.inspect', 'generateCamOperations', 'postprocess'].map(exact),
                     formats: { camRecipe: formats.camRecipe },
                     camAuthoring: {
@@ -450,7 +498,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     'runMiniCadCommand and runEgpCommand are part of CAD/CAM: pass the native argument array there when a catalog command does not cover an operation. Reading MiniCAD or EGP sources or project files is not required.',
                 ),
                 t(
-                    'The result is JSON with status, steps, files, runDirectory and error. On success, a report parsed from stdout replaces its duplicate stdout. Diagnostic stdout, stderr and serialized report text are limited to 64 KiB each. Oversized reports become text with a truncation marker. Saved report paths are in files.',
+                    'The result is JSON with status, steps, files, runDirectory and error. On success, a report parsed from stdout replaces its duplicate stdout. Diagnostic stdout and stderr are limited to 64 KiB each. Oversized structured reports are saved in full and returned with a reportId and collection paths. Use readReport with parameters.reportId and parameters.path to page or filter records.',
                 ),
             ],
             examples: [
@@ -491,6 +539,10 @@ export function createCommands(builtinPath: string, text: CommandText) {
             formats,
             limits,
             commands,
+            engineeringResources: {
+                command: 'engineeringResources',
+                parameters: { provider: Object.keys(engineeringResourceProviders) },
+            },
             nativeCommands: [listNativeCommands('minicad'), listNativeCommands('egp')],
             presets: [...(await presets(settings)).values()].map(describe),
         };
@@ -532,6 +584,32 @@ export function createCommands(builtinPath: string, text: CommandText) {
             return next && (next === args ? job : { ...job, args: next, overwrite: false });
         }
         const id = command.replace(/^cadcam\./, '');
+        if (id === 'engineeringResources') {
+            const provider = request.parameters?.provider;
+            if (!provider || !Object.hasOwn(engineeringResourceProviders, provider))
+                throw Error('Select an engineering resource provider.');
+            const resource = engineeringResourceProviders[provider as keyof typeof engineeringResourceProviders];
+            const result = await run(t('Engineering Resources'), [
+                rawJob(resource.app, resource.args, settings, request.cwd),
+            ]);
+            const step = result.steps.at(-1);
+            if (result.status === 'ok' && step && step.report === undefined) {
+                try {
+                    step.report = JSON.parse(step.stdout);
+                    step[reportFromStdout] = true;
+                } catch {
+                    return {
+                        ...result,
+                        status: 'error' as const,
+                        error: 'Native resource catalog did not return JSON.',
+                    };
+                }
+            }
+            return result;
+        }
+        if (id === 'readReport') {
+            return { status: 'ok' as const, steps: [], files: [], report: readAgentReport(request.parameters) };
+        }
         const native = nativeCommand(id);
         if (native) {
             if (request.args || request.subcommand) {

@@ -634,7 +634,7 @@ export function createAnnotationDialogs({
                 updated.diameter = updated.tolerance_prefix === '\u2300';
             }
             validateSymbol(updated);
-            store.change(() => Object.assign(target, updated));
+            store.change(() => Object.assign(target, updated), [target.id]);
             closeSymbol();
         } catch (error) {
             element('symbol-error').textContent = errorMessage(error);
@@ -683,7 +683,7 @@ export function createAnnotationDialogs({
                     if (moved && point && entity.annotation?.shelf_direction)
                         entity.annotation.shelf_elbow = [point[0], point[1]];
                     dimensionParts(entity);
-                });
+                }, [entity.id]);
             } else {
                 const previous = session.dimensionOptions,
                     priorStyle = inputs.dimensionStyle();
@@ -753,52 +753,55 @@ export function createAnnotationDialogs({
                 if (!Number.isFinite(height) || height <= 0) throw Error(L('Use a positive text height'));
                 leaderParts(draft.points, arrow.arrowLength, arrow.arrowWidth);
             }
-            store.change(() => {
-                if (id) {
-                    const entity = store.find(id);
-                    if (!entity || !store.editable(entity)) throw Error(L('Layer is locked'));
-                    if (leader) Object.assign(entity, { height, text, ...arrow });
-                    else {
-                        if (file !== initialFont) {
-                            Object.assign(entity, fontStyle(file));
-                            if (entity.bold || entity.italic || entity.underline) entity.rawText = undefined;
-                            else if (entity.rawText !== undefined)
-                                entity.rawText = entity.rawText.replace(/\\[fF][^;]*;/g, '');
+            store.change(
+                () => {
+                    if (id) {
+                        const entity = store.find(id);
+                        if (!entity || !store.editable(entity)) throw Error(L('Layer is locked'));
+                        if (leader) Object.assign(entity, { height, text, ...arrow });
+                        else {
+                            if (file !== initialFont) {
+                                Object.assign(entity, fontStyle(file));
+                                if (entity.bold || entity.italic || entity.underline) entity.rawText = undefined;
+                                else if (entity.rawText !== undefined)
+                                    entity.rawText = entity.rawText.replace(/\\[fF][^;]*;/g, '');
+                            }
+                            if (entity.attachment !== undefined || (file && entity.top))
+                                entity.attachment = 3 * Math.floor(((entity.attachment ?? 1) - 1) / 3) + attachment;
+                            if (styles.some((key) => !!entity[key] !== session.textAppearance[key]))
+                                entity.rawText = undefined;
+                            Object.assign(entity, { height, angle, align, ...session.textAppearance });
+                            if (entity.text !== text) Object.assign(entity, { text, rawText: undefined });
                         }
-                        if (entity.attachment !== undefined || (file && entity.top))
-                            entity.attachment = 3 * Math.floor(((entity.attachment ?? 1) - 1) / 3) + attachment;
-                        if (styles.some((key) => !!entity[key] !== session.textAppearance[key]))
-                            entity.rawText = undefined;
-                        Object.assign(entity, { height, angle, align, ...session.textAppearance });
-                        if (entity.text !== text) Object.assign(entity, { text, rawText: undefined });
+                    } else if (leader) {
+                        if (draft.kind !== 'leader') throw Error(L('Leader points are unavailable'));
+                        const [start, elbow, end, ...rest] = draft.points;
+                        if (!start || !elbow || !end) throw Error(L('Leader points are unavailable'));
+                        store.put(
+                            { kind: 'leader', points: [start, elbow, end, ...rest], height, text, ...arrow },
+                            getActiveLayer(),
+                        );
+                    } else {
+                        if (!p) throw Error(L('Pick two opposite corners of the text area'));
+                        store.put(
+                            {
+                                kind: 'text',
+                                p,
+                                width,
+                                text,
+                                height,
+                                angle,
+                                align,
+                                top: true,
+                                ...session.textAppearance,
+                                ...(file ? { ...fontStyle(file), attachment } : {}),
+                            },
+                            getActiveLayer(),
+                        );
                     }
-                } else if (leader) {
-                    if (draft.kind !== 'leader') throw Error(L('Leader points are unavailable'));
-                    const [start, elbow, end, ...rest] = draft.points;
-                    if (!start || !elbow || !end) throw Error(L('Leader points are unavailable'));
-                    store.put(
-                        { kind: 'leader', points: [start, elbow, end, ...rest], height, text, ...arrow },
-                        getActiveLayer(),
-                    );
-                } else {
-                    if (!p) throw Error(L('Pick two opposite corners of the text area'));
-                    store.put(
-                        {
-                            kind: 'text',
-                            p,
-                            width,
-                            text,
-                            height,
-                            angle,
-                            align,
-                            top: true,
-                            ...session.textAppearance,
-                            ...(file ? { ...fontStyle(file), attachment } : {}),
-                        },
-                        getActiveLayer(),
-                    );
-                }
-            });
+                },
+                id ? [id] : [],
+            );
             if (!leader && !id && drawingFontFiles().length) {
                 remembered = file;
                 try {

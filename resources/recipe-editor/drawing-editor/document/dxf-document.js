@@ -370,7 +370,15 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             !appidTable?.entries.some(({ tags }) => tagValue(tags, 2)?.trim() === annotationApp)
         )
             addedAppId ??= generated.appidTable;
-        if (generated.blockTable) {
+        if (generated.blockTable && entity.kind === 'block' && blockNames.has(entity.name.toUpperCase())) {
+            // A generated instance references the previously written native
+            // definition. Only user-block names may take this path.
+            if (
+                source.blocks.has(entity.name.toUpperCase()) &&
+                !initial.entities.some((e) => e.kind === 'block' && e.name.toUpperCase() === entity.name.toUpperCase())
+            )
+                throw Error(L('Conflicting block definitions'));
+        } else if (generated.blockTable) {
             const original = record && before.get(record.id);
             const sameDimension = dimensionLabelOnly(original, entity);
             const candidate = required(generated.entities[0]);
@@ -383,9 +391,12 @@ export function mergeDxfDrawing(source, initial, current, encode) {
                       ? 'MC_MACRO_' + entity.parameters.tool.toUpperCase() + '_'
                       : 'MC_MACRO_LEADER_';
             let name;
-            do name = prefix + ++blockIndex;
-            while (blockNames.has(name));
-            blockNames.add(name);
+            if (entity.kind === 'block') name = entity.name;
+            else {
+                do name = prefix + ++blockIndex;
+                while (blockNames.has(name));
+            }
+            blockNames.add(name.toUpperCase());
             const blockRecord = required(generated.blockTable.entries[0]);
             const owner = nextHandle();
             setTag(blockRecord.tags, 5, owner, 0);

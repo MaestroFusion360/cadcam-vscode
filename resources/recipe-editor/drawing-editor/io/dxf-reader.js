@@ -276,6 +276,57 @@ export function createDxfReader({ entities }) {
         }
     }
 
+    /** @param {ReturnType<typeof import('../document/dxf-document.js').readDxfDocument>} source @param {DxfRecord} record
+     * @returns {import('../types.js').BlockShape | undefined}
+     */
+    function readUserBlock(source, record) {
+        if (record.type !== 'INSERT' || annotationData(record.tags)?.kind !== 'user_block') return;
+        const name = tagValue(record.tags, 2)?.trim();
+        if (!name) return;
+        const block = source.blocks.get(name.toUpperCase());
+        if (!block || !block.entities.length) return;
+        const num = (/** @type {number} */ code, fallback = 0) => Number(tagValue(record.tags, code) ?? fallback);
+        const scale = num(41, 1);
+        /** @type {import('../../types.js').Point2} */
+        const p = [num(10), num(20)];
+        if (
+            ![...p, scale, num(50)].every(Number.isFinite) ||
+            scale <= G.TOL ||
+            num(42, 1) !== scale ||
+            num(43, 1) !== scale ||
+            num(70, 1) !== 1 ||
+            num(71, 1) !== 1 ||
+            num(30) ||
+            num(210) ||
+            num(220) ||
+            num(230, 1) !== 1
+        )
+            return;
+        /** @type {import('../types.js').BlockMember[]} */
+        const members = [];
+        for (const child of block.entities) {
+            const shape = readShape(child, source.textStyles);
+            if (
+                !shape ||
+                !(
+                    shape.vertices ||
+                    shape.kind === 'point' ||
+                    shape.kind === 'ellipse' ||
+                    shape.kind === 'spline' ||
+                    shape.kind === 'text'
+                )
+            )
+                return;
+            members.push(
+                /** @type {import('../types.js').BlockMember} */ ({
+                    ...transform(shape, (point) => sub(point, block.base)),
+                    layer: tagValue(child.tags, 8)?.trim() || '0',
+                }),
+            );
+        }
+        return { kind: 'block', name, p, scale, angle: radians(num(50)), members };
+    }
+
     /**
      * @param {ReturnType<typeof import("../document/dxf-document.js").readDxfDocument>} source
      * @param {DxfRecord} record
@@ -421,5 +472,5 @@ export function createDxfReader({ entities }) {
         return { kind: 'reference', layer, paths, texts, snapShapes };
     }
 
-    return { readShape, referenceDrawing };
+    return { readShape, referenceDrawing, readUserBlock };
 }

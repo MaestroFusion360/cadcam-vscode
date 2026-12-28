@@ -20,7 +20,38 @@ export function encodeMText(text) {
  * @param {string} text
  */
 export function decodeMText(text) {
-    return text.replace(/\\([P\\{}])/g, (_, value) => (value === 'P' ? '\n' : value));
+    let plain = '';
+    for (let i = 0; i < text.length; i++) {
+        const char = text.charAt(i);
+        if (char === '{' || char === '}') continue;
+        if (char !== '\\') {
+            plain += char;
+            continue;
+        }
+        const code = text.charAt(i + 1);
+        if (['\\', '{', '}', 'P', '~'].includes(code)) {
+            plain += code === 'P' ? '\n' : code === '~' ? '\u00a0' : code;
+            i++;
+        } else if (['L', 'l', 'O', 'o', 'K', 'k'].includes(code)) {
+            i++;
+        } else if ('fFHCcWQTApS'.includes(code) && code) {
+            // A semicolon terminates a formatting command unless escaped.
+            let end = i + 2;
+            for (; end < text.length && text.charAt(end) !== ';'; end++) {
+                if (text.charAt(end) === '\\') end++;
+            }
+            if (end >= text.length) {
+                plain += char; // keep malformed/unknown codes visible
+                continue;
+            }
+            if (code === 'S') {
+                const value = text.slice(i + 2, end);
+                plain += decodeMText(value.replace(/([#^/])\s*/, '/'));
+            }
+            i = end;
+        } else plain += char;
+    }
+    return plain;
 }
 
 /**

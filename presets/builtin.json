@@ -184,7 +184,7 @@
     {
       "id": "minicad-to-simulation",
       "name": "MiniCAD CAM → NC and stock → EGP simulation",
-      "description": "Use saved FANUC milling operations and Setup to start stock-removal simulation in EGP.",
+      "description": "Verify saved FANUC milling or turning operations with Setup, stock and tooling in EGP.",
       "inputs": {
         "project": {
           "label": "MiniCAD project with saved operations",
@@ -196,7 +196,8 @@
         "manifest": {
           "label": "Simulation manifest",
           "path": "simulation.json"
-        }
+        },
+        "report": { "label": "EGP simulation verification report", "path": "simulation-report.json", "extensions": ["json"] }
       },
       "steps": [
         {
@@ -223,10 +224,11 @@
           "inputs": ["${program}", "${manifest}"],
           "args": [
             "${program}",
-            "--lang",
-            "fanuc_mill",
             "--bundle",
-            "${manifest}"
+            "${manifest}",
+            "--verify",
+            "-o",
+            "${report}"
           ]
         }
       ]

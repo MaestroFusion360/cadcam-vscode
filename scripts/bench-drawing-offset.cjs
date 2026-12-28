@@ -30,6 +30,7 @@ async function main() {
                         mode,
                         ms: Number((performance.now() - start).toFixed(2)),
                         contours: result.length,
+                        outputSegments: result.reduce((sum, item) => sum + [...item.segments()].length, 0),
                         area: Number(result.reduce((sum, item) => sum + item.signed_area(), 0).toFixed(6)),
                     }),
                 );

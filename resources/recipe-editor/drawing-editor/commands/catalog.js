@@ -34,6 +34,7 @@ export const TOOL_GROUPS = [
             ['Mirror', 'mirror'],
             ['Offset', 'offset'],
             ['Trim', 'trim'],
+            ['Extend', 'extend'],
             ['Trim segment', 'break_out_trim'],
             ['Break element', 'split'],
             ['Join', 'merge'],

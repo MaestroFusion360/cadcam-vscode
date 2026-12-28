@@ -206,6 +206,14 @@ id="toolbox"
 <div id="properties"></div>
 </div>
 <section id="drawing-settings">
+    <div id="polar-settings" class="settings-group">
+        <label class="check-field"><input id="ortho" type="checkbox" /><span data-i18n="Ortho">Ortho</span></label>
+        <label class="check-field"><input id="polar" type="checkbox" /><span data-i18n="Polar">Polar</span></label>
+        <div class="field">
+            <label for="polar-step" data-i18n="Polar angle step">Polar angle step</label>
+            <input id="polar-step" type="number" min="1" max="180" step="1" value="45" />
+        </div>
+    </div>
     <label id="grid-toggle"><input id="grid" type="checkbox" checked /> <span data-i18n="Grid">Grid</span></label>
     <div id="grid-step-field" class="field">
         <label for="gridStep" data-length-label="Grid step">Grid step (mm)</label>

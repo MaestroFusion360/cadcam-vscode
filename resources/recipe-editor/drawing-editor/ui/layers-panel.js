@@ -78,7 +78,7 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
                         const entities = store.selectedEntities();
                         if (!entities.length) throw Error(L('Select entities'));
                         for (const entity of entities) entity.layer = name;
-                    }),
+                    }, store.selection),
                 (error) => tell(errorMessage(error), true),
             );
             refresh();
@@ -108,21 +108,21 @@ export function createLayersPanel({ store, refresh, inspecting, tell = () => {} 
         visibility.checked = layer.visible;
         visibility.title = L('Visibility');
         visibility.setAttribute('aria-label', `${visibility.title}: ${name}`);
-        visibility.onchange = () => store.change(() => (layer.visible = visibility.checked));
+        visibility.onchange = () => store.change(() => (layer.visible = visibility.checked), []);
         const lock = document.createElement('input');
         lock.type = 'checkbox';
         lock.disabled = inspecting;
         lock.checked = layer.locked;
         lock.title = L('Lock');
         lock.setAttribute('aria-label', `${lock.title}: ${name}`);
-        lock.onchange = () => store.change(() => (layer.locked = lock.checked));
+        lock.onchange = () => store.change(() => (layer.locked = lock.checked), []);
         const color = document.createElement('input');
         color.type = 'color';
         color.disabled = inspecting;
         color.value = layer.color;
         color.title = L('Color');
         color.setAttribute('aria-label', `${color.title}: ${name}`);
-        color.onchange = () => store.change(() => (layer.color = color.value));
+        color.onchange = () => store.change(() => (layer.color = color.value), []);
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = name;

@@ -39,17 +39,29 @@ async function workspace(t) {
             'if (output !== -1) { fs.writeFileSync(args[output + 1], JSON.stringify(args)); }',
             'if (action === "trace") { console.log("{trace summary} Output saved."); process.exit(0); }',
             'if (action === "cam" && args[0] === "postprocess") {',
-            '    if (args.includes("--json")) console.log(JSON.stringify({ source: args.at(-1), files: [args[output + 1]] }));',
+            '    if (args.includes("--json")) console.log(JSON.stringify({ source: args.includes("--") ? args.at(-1) : args[1], files: [args[output + 1]] }));',
             '    process.exit(0);',
             '}',
             'if (action === "cam" && args[0] === "list") {',
             '    const project = fs.readFileSync(args.at(-1), "utf8");',
+            '    if (project === "turning") {',
+            '        const insert = {number: 1, shape: "diamond_80", application: "od", orientation: 3, nose_radius: 0.4, insert_length: 12, groove_width: 3, drill_diameter: 10};',
+            '        console.log(JSON.stringify({ setup: {machine: "turning", lcs: "wcs", wcs: "G54", stock: [-25,25,-25,25,-70,0], turning_stock: [50,6,70,0]}, operations: [{kind:"turn_rough",lcs:"wcs",parameters:{insert}}], tools: [], turning_tool_table: [{number:1,name:"OD insert",insert}] })); process.exit(0);',
+            '    }',
             '    const postprocessor = ["sin840d", "itnc530"].includes(project) ? project : "fanuc";',
             '    const milling_cylinder = project === "cylinder" ? [0.5, 0.5, 1, -1, 0] : null;',
             '    console.log(JSON.stringify({ setup: { machine: "milling", lcs: "wcs", wcs: "G54", stock: [0, 1, 0, 1, -1, 0],',
             '        postprocessor, milling_cylinder },',
             '        operations: [{ lcs: "wcs", parameters: { tool: 1 } }], tools: [{ number: 1, type: "mill_flat" }] }));',
             '    process.exit(0);',
+            '}',
+            'if (action === "simulate" && args.includes("--verify")) {',
+            '    const hash = (name) => require("node:crypto").createHash("sha256").update(fs.readFileSync(name)).digest("hex");',
+            '    const manifest = args[args.indexOf("--bundle") + 1];',
+            '    const dialect = JSON.parse(fs.readFileSync(manifest)).dialect;',
+            '    const detected = args[0].includes("collision.nc"); const incomplete = args[0].includes("incomplete.nc");',
+            '    const report = {kind:"egp.simulation.verification",version:1,dialect,programSha256:args[0].includes("stale.nc")?"0".repeat(64):hash(args[0]),manifestSha256:hash(manifest),completion:incomplete?"incomplete":"complete",verdict:detected?"failed":incomplete?"inconclusive":"passed",analysis:{ok:true,complete:true,programEnd:"M30",motionCount:2,diagnostics:[],review:[]},collisions:{scope:"rapid_tool_stock",status:incomplete?"not_checked":detected?"detected":"clear"},stock:incomplete?{status:"not_checked"}:{status:"computed",model:dialect==="fanuc_turn"?"axisymmetric_turning":"gpu_milling_heightfield",motionsProcessed:2,initialVolumeMm3:20,remainingVolumeMm3:10},issues:incomplete?["GPU unavailable"]:[],limitations:["Modeled stock only"]};',
+            '    if (output !== -1) fs.writeFileSync(args[output+1], JSON.stringify(report)); console.log(JSON.stringify(report)); process.exit(detected||incomplete?2:0);',
             '}',
             'if (action === "simulate" && args[0] === "reject") { process.stderr.write("bad manifest"); process.exit(2); }',
             'if (action === "simulate" && args[0] === "wait") { console.log("ready"); setInterval(() => {}, 1000); }',
@@ -538,9 +550,15 @@ test('uses the reported postprocess source and rejects a different bundle projec
     assert.ok(accepted.files.includes(path.join(right.directory, 'simulation.json')));
     assert.equal(accepted.warnings, undefined);
     assert.deepEqual(accepted.steps[2].simulation, {
-        status: 'submitted',
-        completion: 'unreported',
+        status: 'completed',
+        completion: 'complete',
+        verdict: 'passed',
+        diagnosticCount: 0,
+        collisions: 'clear',
+        stock: 'computed',
+        remainingVolumeMm3: 10,
     });
+    assert.ok(accepted.files.includes(path.join(right.directory, 'simulation-report.json')));
 
     await writeFile(source, 'cylinder');
     const round = await preparePreset(preset, settings, { inputs: { project: source }, outputDirectory: 'round' });
@@ -553,6 +571,49 @@ test('uses the reported postprocess source and rejects a different bundle projec
     const manifest = JSON.parse(await readFile(path.join(round.directory, 'simulation.json'), 'utf8'));
     assert.deepEqual(manifest.millingCylinder, [0.5, 0.5, 1, -1, 0]);
     assert.deepEqual(manifest.stock, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, zmin: -1, zmax: 0 });
+});
+
+test('turning setup selects Fanuc Turn and transfers full NC tool identifiers', async (t) => {
+    const { root, settings } = await workspace(t);
+    const source = path.join(root, 'lathe.cnc');
+    await writeFile(source, 'turning');
+    const preset = (await loadPresets(builtinPath)).find((item) => item.id === 'minicad-to-simulation');
+    const plan = await preparePreset(preset, settings, { inputs: { project: source } });
+    const result = await execute(plan.jobs, settings, context());
+    assert.equal(result.status, 'ok', result.error);
+    const bundle = JSON.parse(await readFile(path.join(plan.directory, 'simulation.json'), 'utf8'));
+    assert.equal(bundle.dialect, 'fanuc_turn');
+    assert.deepEqual(bundle.turningStock, { outerDiameter: 50, innerDiameter: 6, length: 70, frontZ: 0 });
+    assert.equal(bundle.tools[0].number, 101);
+    assert.equal(bundle.tools[0].noseRadius, 0.4);
+    assert.deepEqual(bundle.tools[0].applications, ['od']);
+    assert.deepEqual(result.steps[2].args.slice(-2), ['--lang', 'fanuc_turn']);
+    assert.equal(result.steps[2].simulation.verdict, 'passed');
+});
+
+test('verification never reports a collision, incomplete calculation or stale result as a success', async (t) => {
+    const { root, settings } = await workspace(t);
+    const manifest = path.join(root, 'simulation.json');
+    await writeFile(manifest, JSON.stringify({ version: 2, dialect: 'fanuc_mill' }));
+    for (const [file, verdict, collision] of [
+        ['collision.nc', 'failed', 'detected'],
+        ['incomplete.nc', 'inconclusive', 'not_checked'],
+        ['stale.nc', undefined, undefined],
+    ]) {
+        const program = path.join(root, file);
+        const report = program + '.json';
+        await writeFile(program, 'G21 G17 G54 M30');
+        const result = await execute(
+            [rawJob('egp', ['simulate', program, '--bundle', manifest, '--verify', '-o', report], settings)],
+            settings,
+            context(),
+        );
+        assert.equal(result.status, 'error');
+        assert.equal(result.steps[0].simulation?.verdict, verdict);
+        assert.equal(result.steps[0].simulation?.collisions, collision);
+        assert.deepEqual(result.files, [report]);
+        if (file === 'stale.nc') assert.match(result.error, /does not match/);
+    }
 });
 
 test('reports EGP handoff as submission and preserves diagnostics on failure', async (t) => {
@@ -752,7 +813,7 @@ test('external result limits retain UTF-8 head and tail without altering interna
     };
     const result = { status: 'error', steps: [step], files: ['large.json'], error: 'failed' };
     const compact = forAgent(result);
-    for (const field of ['stdout', 'stderr', 'report']) {
+    for (const field of ['stdout', 'stderr']) {
         const value = compact.steps[0][field];
         assert.ok(Buffer.byteLength(value) <= 64 * 1024);
         assert.match(value, /BEGIN.*\[truncated \d+ bytes\].*END/s);
@@ -761,6 +822,8 @@ test('external result limits retain UTF-8 head and tail without altering interna
     assert.deepEqual(compact.files, result.files);
     assert.equal(compact.error, result.error);
     assert.equal(step.report.text, big);
+    assert.deepEqual(JSON.parse(require('node:fs').readFileSync(compact.steps[0].report.file, 'utf8')), step.report);
+    require('node:fs').unlinkSync(compact.steps[0].report.file);
 });
 
 test('relative request paths use the configured working directory or explicit cwd for both interfaces', async (t) => {
@@ -1593,6 +1656,10 @@ test('drawing-cam discovery examples run through the existing restricted command
     assert.equal(posted.status, 'ok', posted.error);
     assert.deepEqual(posted.files, [path.join(root, postprocess.outputs.result)]);
     assert.ok(posted.steps[0].args.includes('fanuc'));
+    const verified = await run(catalog.verification.request);
+    assert.equal(verified.status, 'ok', verified.error);
+    assert.equal(verified.steps.at(-1).simulation.verdict, 'passed');
+    assert.ok(verified.files.some((file) => path.basename(file) === 'simulation-report.json'));
     assert.deepEqual(JSON.parse(await readFile(path.join(root, generate.inputs.recipe), 'utf8')), recipe);
 });
 
@@ -1748,6 +1815,37 @@ test(
         egp('trace', 'part.nc', '--bundle', 'simulation.json', '-o', 'trace.json');
         const trace = previewTrace(JSON.parse(await readFile(path.join(dir, 'trace.json'), 'utf8')));
         assert.ok(trace.complete && trace.cutting.byteLength && new Uint32Array(trace.lines).some(Boolean));
+    },
+);
+
+test(
+    'native MiniCAD turning project reaches a completed EGP stock verification',
+    {
+        skip:
+            !process.env.CADCAM_MINICAD_SOURCE ||
+            !process.env.CADCAM_MINICAD_LAUNCHER ||
+            !process.env.CADCAM_EGP_LAUNCHER,
+    },
+    async (t) => {
+        const { root, settings } = await workspace(t);
+        const source = path.join(root, 'lathe.cnc');
+        await writeFile(source, await readFile(path.join(process.env.CADCAM_MINICAD_SOURCE, 'examples', 'lathe.cnc')));
+        settings.launchers.minicad = JSON.parse(process.env.CADCAM_MINICAD_LAUNCHER);
+        settings.launchers.egp = JSON.parse(process.env.CADCAM_EGP_LAUNCHER);
+        const preset = (await loadPresets(builtinPath)).find((item) => item.id === 'minicad-to-simulation');
+        const plan = await preparePreset(preset, settings, { inputs: { project: source } });
+        const result = await execute(plan.jobs, settings, context());
+        assert.equal(result.steps.length, 3, result.error);
+        const step = result.steps[2];
+        const report = JSON.parse(await readFile(path.join(plan.directory, 'simulation-report.json'), 'utf8'));
+        assert.equal(report.dialect, 'fanuc_turn');
+        assert.deepEqual(step.report, report);
+        assert.equal(step.simulation.completion, 'complete');
+        assert.equal(report.analysis.ok, true);
+        assert.equal(report.stock.model, 'axisymmetric_turning');
+        assert.equal(report.stock.motionsProcessed, report.analysis.motionCount);
+        assert.ok(report.stock.remainingVolumeMm3 > 0);
+        assert.equal(result.status, report.verdict === 'passed' ? 'ok' : 'error');
     },
 );
 
@@ -1943,4 +2041,44 @@ test('existing SQLite scenarios remain writable after a failed import', async (t
     await writeFile(settings.presetsPath, '{');
     await saveUserPreset(settings, { ...preset, name: 'Second' }, true);
     assert.equal((await loadUserPresets(settings))[0].name, 'Second');
+});
+
+test('oversize geometry remains structured and can be paged by layer, type and handle', () => {
+    const { forAgent, readAgentReport } = require('../out/agentResult');
+    const contour_details = Array.from({ length: 3000 }, (_, i) => ({
+        handles: [i.toString(16)],
+        layer: i % 2 ? 'A' : 'B',
+        type: 'LINE',
+        bbox: [i, 0, i + 1, 1],
+        label: 'geometry',
+    }));
+    const report = { contour_details };
+    const result = forAgent({
+        status: 'ok',
+        files: [],
+        steps: [{ app: 'minicad', args: [], exitCode: 0, signal: null, stdout: '', stderr: '', report }],
+    });
+    const reference = result.steps[0].report;
+    try {
+        assert.equal(reference.collections[0].count, 3000);
+        const page = readAgentReport({
+            reportId: reference.reportId,
+            path: '/contour_details',
+            layer: 'A',
+            type: 'LINE',
+            offset: '100',
+            limit: '10',
+            properties: 'handles,bbox',
+        });
+        assert.equal(page.total, 1500);
+        assert.equal(page.items.length, 10);
+        assert.equal(page.nextOffset, 110);
+        assert.deepEqual(page.items[0].handles, ['c9']);
+        assert.deepEqual(
+            readAgentReport({ reportId: reference.reportId, path: '/contour_details', handle: 'c9' }).items[0],
+            contour_details[201],
+        );
+    } finally {
+        require('node:fs').unlinkSync(reference.file);
+    }
 });

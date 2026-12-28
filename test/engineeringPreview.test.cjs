@@ -260,3 +260,174 @@ test('drawing PDF page dimensions are independent of raster resolution', () => {
         assert.match(Buffer.from(pdf).toString('latin1'), /MediaBox \[0 0 595\.276 841\.890\]/);
     }
 });
+
+test(
+    'cancelling a CAM Excel request aborts its worker request and reports cancellation',
+    { timeout: 15000 },
+    async (t) => {
+        const fs = require('node:fs/promises');
+        const os = require('node:os');
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cam-host-'));
+        t.after(() => fs.rm(root, { recursive: true, force: true }));
+        const source = path.join(root, 'part.cnc');
+        await fs.writeFile(source, 'v0');
+        const started = Promise.withResolvers();
+        let query;
+        let workerSignal;
+        const workers = {
+            get: () => ({
+                request(request, signal) {
+                    query = request;
+                    workerSignal = signal;
+                    started.resolve();
+                    return new Promise((_, reject) => {
+                        const fail = () => reject(new Error('Operation cancelled.'));
+                        if (signal.aborted) fail();
+                        else signal.addEventListener('abort', fail, { once: true });
+                    });
+                },
+            }),
+        };
+        const provider = new EngineeringPreview(uri('/extension'), () => {}, { append() {}, appendLine() {} }, workers);
+        const messages = [];
+        let listener;
+        const disposers = [];
+        const panel = {
+            webview: {
+                options: {},
+                onDidReceiveMessage(callback) {
+                    listener = callback;
+                    return { dispose() {} };
+                },
+                postMessage(message) {
+                    messages.push(message);
+                    return Promise.resolve(true);
+                },
+                asWebviewUri: (value) => value,
+                cspSource: 'vscode-resource:',
+            },
+            onDidChangeViewState() {},
+            onDidDispose(callback) {
+                disposers.push(callback);
+            },
+            dispose() {
+                for (const callback of disposers) callback();
+            },
+        };
+        const previous = vscode.window.showSaveDialog;
+        vscode.window.showSaveDialog = async () => {
+            const destination = path.join(root, 'out.xlsx');
+            return { scheme: 'file', fsPath: destination, path: destination, toString: () => destination };
+        };
+        t.after(() => {
+            vscode.window.showSaveDialog = previous;
+        });
+        const document = { uri: uri(source), dispose() {}, format: 'drawing', settings: {} };
+        await provider.resolveCustomEditor(document, panel, { isCancellationRequested: false });
+        const pending = listener({ type: 'camExcel', id: 1, draft: { operations: [] } });
+        await started.promise;
+        assert.equal(query.method, 'cam-excel');
+        assert.equal(workerSignal.aborted, false);
+        await listener({ type: 'camCancel', id: 1 });
+        await pending;
+        assert.equal(workerSignal.aborted, true);
+        const result = messages.find((message) => message.type === 'camResult');
+        assert.equal(result?.status, 'cancelled');
+        assert.equal(result?.message, 'Operation cancelled.');
+        assert.deepEqual(result?.camState, { operations: [], unsaved: false });
+        assert.deepEqual(await fs.readdir(root), ['part.cnc']);
+        panel.dispose();
+    },
+);
+
+test('saved STL is the displayed stock and does not call the worker again', { timeout: 15000 }, async (t) => {
+    const fs = require('node:fs/promises');
+    const os = require('node:os');
+    const JSZip = require('jszip');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cam-stock-host-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const zip = new JSZip();
+    zip.file('manifest.json', JSON.stringify({ schema: 'minicad.cnc', version: 1, units: 'mm' }));
+    zip.file('drawing.dxf', '0\nEOF\n');
+    zip.file('cam.json', JSON.stringify({ setup: { machine: 'milling' }, operations: [] }));
+    const source = path.join(root, 'part.cnc');
+    await fs.writeFile(source, await zip.generateAsync({ type: 'nodebuffer' }));
+    const calls = [];
+    const workers = {
+        get: () => ({
+            async request(request) {
+                calls.push(request.method);
+                assert.equal(request.method, 'cam-stock');
+                await fs.writeFile(request.output, 'stock-bytes');
+                return {
+                    remaining_volume_mm3: 1,
+                    removed_volume_mm3: 2,
+                    verification: { material_removal_verified: true },
+                };
+            },
+        }),
+    };
+    const provider = new EngineeringPreview(uri('/extension'), () => {}, { append() {}, appendLine() {} }, workers);
+    const messages = [];
+    let listener;
+    const disposers = [];
+    const panel = {
+        webview: {
+            options: {},
+            onDidReceiveMessage(callback) {
+                listener = callback;
+                return { dispose() {} };
+            },
+            postMessage(message) {
+                messages.push(message);
+                return Promise.resolve(true);
+            },
+            asWebviewUri: (value) => value,
+            cspSource: 'vscode-resource:',
+        },
+        onDidChangeViewState() {},
+        onDidDispose(callback) {
+            disposers.push(callback);
+        },
+        dispose() {
+            for (const callback of disposers) callback();
+        },
+    };
+    const document = { uri: uri(source), dispose() {}, format: 'drawing', settings: {} };
+    await provider.resolveCustomEditor(document, panel, { isCancellationRequested: false });
+    await listener({ type: 'camStock', id: 1, ids: [], draft: { operations: [] } });
+    assert.deepEqual(calls, ['cam-stock']);
+    const stockResult = messages.find((message) => message.type === 'camResult');
+    assert.equal(stockResult?.status, 'ok');
+    const target = path.join(root, 'saved.stl');
+    const previousDialog = vscode.window.showSaveDialog;
+    const previousWorkspace = vscode.workspace;
+    vscode.workspace ??= {};
+    const previousFs = vscode.workspace.fs;
+    const written = [];
+    vscode.window.showSaveDialog = async (options) => {
+        assert.deepEqual(options.filters, { STL: ['stl'] });
+        return { scheme: 'file', fsPath: target, path: target, toString: () => target };
+    };
+    vscode.workspace.fs = {
+        async writeFile(destination, bytes) {
+            written.push([destination.path, Buffer.from(bytes).toString()]);
+            await fs.writeFile(target, bytes);
+        },
+    };
+    t.after(() => {
+        vscode.window.showSaveDialog = previousDialog;
+        if (previousWorkspace) {
+            vscode.workspace = previousWorkspace;
+            if (previousFs === undefined) delete previousWorkspace.fs;
+            else previousWorkspace.fs = previousFs;
+        } else vscode.workspace = previousWorkspace;
+    });
+    await listener({ type: 'camSaveStock', id: 2 });
+    const saved = messages.find((message) => message.type === 'camSaveStockDone' && message.id === 2);
+    assert.equal(saved?.status, 'ok');
+    assert.deepEqual(written, [[target, 'stock-bytes']]);
+    assert.equal(await fs.readFile(target, 'utf8'), 'stock-bytes');
+    assert.deepEqual(calls, ['cam-stock']);
+    panel.dispose();
+});

@@ -35,6 +35,8 @@ import { drawInscription, strokeRun } from './fonts.js';
 
 import { gostText } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
+import { BoundsIndex, expandedBounds } from '../geometry/spatial-index.js';
+import { required } from '../document/required.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
 import { symbolDrawing } from '../geometry/symbols.js';
@@ -234,7 +236,12 @@ export function createRenderer({
             if (!highlight && !ghost) context.strokeStyle = '#ff8000';
             if (entity.centerline === 'DASHDOT') context.setLineDash([15, 1.5, 1.5, 1.5].map((v) => v * viewport.zoom));
         }
-        if (entity.kind === 'xline') {
+        if (entity.kind === 'block') {
+            for (const member of entities.blockMembers(entity)) {
+                const layer = member.layer === '0' ? entity.layer : member.layer;
+                if (!layer || store.visible({ layer })) draw({ ...member, layer }, highlight, ghost);
+            }
+        } else if (entity.kind === 'xline') {
             if (!highlight && !ghost) context.strokeStyle = '#ff80c0';
             const center = viewport.world([viewport.width / 2, viewport.height / 2]);
             const along = G.dot(G.sub(center, entity.p), entity.direction);
@@ -519,18 +526,110 @@ export function createRenderer({
         context.stroke();
     }
 
+    /** @type {BoundsIndex | undefined} */
+    let viewportIndex;
+    /** @type {number[]} */
+    let indexedIds = [];
+    /** @type {Set<number>} */
+    let alwaysDraw = new Set();
+    /** @type {Map<number, import('../../types.js').Bounds2 | undefined>} */
+    const updates = new Map();
+
+    /** @param {import('../types.js').DrawingEntity} entity @returns {import('../../types.js').Bounds2 | undefined} */
+    function renderBounds(entity) {
+        // Infinite lines and font-dependent annotations must remain visible.
+        if (entity.vertices || entity.kind === 'ellipse' || entity.kind === 'point') return entities.bounds(entity);
+        if (entity.kind === 'spline') {
+            const x = entity.points.map((p) => p[0]),
+                y = entity.points.map((p) => p[1]);
+            return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+        }
+        if (entity.kind === 'hatch') {
+            const bounds = entity.loops.map((loop) => entities.bounds(loop));
+            return [
+                Math.min(...bounds.map((b) => b[0])),
+                Math.min(...bounds.map((b) => b[1])),
+                Math.max(...bounds.map((b) => b[2])),
+                Math.max(...bounds.map((b) => b[3])),
+            ];
+        }
+    }
+
+    function rebuildViewportIndex() {
+        indexedIds = [];
+        alwaysDraw = new Set();
+        /** @type {import('../../types.js').Bounds2[]} */
+        const boxes = [];
+        for (const entity of store.entities()) {
+            const box = renderBounds(entity);
+            if (box) {
+                indexedIds.push(entity.id);
+                boxes.push(box);
+            } else alwaysDraw.add(entity.id);
+        }
+        viewportIndex = new BoundsIndex(boxes);
+        updates.clear();
+    }
+
+    store.subscribe((entry) => {
+        if (!entry) {
+            viewportIndex = undefined;
+            updates.clear();
+            return;
+        }
+        if (!viewportIndex) return;
+        for (const { id } of entry.changes) {
+            const entity = store.find(id);
+            updates.set(id, entity ? renderBounds(entity) : undefined);
+            if (entity && !updates.get(id)) alwaysDraw.add(id);
+            else alwaysDraw.delete(id);
+        }
+        // Coalesce many small edits and rebuild only when the overlay grows.
+        if (updates.size > Math.max(128, indexedIds.length / 16)) viewportIndex = undefined;
+    });
+
+    /** @param {Readonly<import('../../types.js').Bounds2>} box */
+    function queryEntities(box) {
+        if (!viewportIndex) rebuildViewportIndex();
+        const visible = required(viewportIndex)
+            .query(box)
+            .map((i) => indexedIds[i])
+            .filter((id) => !updates.has(id));
+        for (const [id, bounds] of updates) {
+            if (bounds && bounds[0] <= box[2] && bounds[2] >= box[0] && bounds[1] <= box[3] && bounds[3] >= box[1])
+                visible.push(id);
+        }
+        return [...visible, ...alwaysDraw]
+            .sort((a, b) => store.position(a) - store.position(b))
+            .flatMap((id) => {
+                const entity = store.find(id);
+                return entity ? [entity] : [];
+            });
+    }
+
+    function visibleCandidates() {
+        const [left, top] = viewport.world([0, 0]);
+        const [right, bottom] = viewport.world([viewport.width, viewport.height]);
+        return queryEntities(expandedBounds([left, bottom, right, top], 4 / viewport.zoom));
+    }
+
     /**
      * @param {RenderInput} [options]
      */
     function render({ drag, mouse, snapPoint } = {}) {
         if (!viewport.width) return;
-        const drawn = nativeView.sync(store.document, store.selection, {
-            width: viewport.width,
-            height: viewport.height,
-            ox: viewport.ox,
-            oy: viewport.oy,
-            zoom: viewport.zoom,
-        });
+        const drawn = nativeView.sync(
+            store.document,
+            store.selection,
+            {
+                width: viewport.width,
+                height: viewport.height,
+                ox: viewport.ox,
+                oy: viewport.oy,
+                zoom: viewport.zoom,
+            },
+            store.entitySnapshot,
+        );
         context.clearRect(0, 0, viewport.width, viewport.height);
         if (!drawn) {
             context.fillStyle = '#181a1d';
@@ -546,7 +645,7 @@ export function createRenderer({
         const textDrag = drag?.type === 'text' && drag.active ? drag : undefined;
         const dragged = textDrag ? new Set(textDrag.ids) : undefined;
         const draftId = getDraftTarget?.();
-        for (const entity of store.entities())
+        for (const entity of visibleCandidates())
             if (draftId !== entity.id && !dragged?.has(entity.id) && store.visible(entity) && !drawn?.has(entity.id))
                 draw(entity, store.selection.has(entity.id));
         if (textDrag) {
@@ -583,6 +682,7 @@ export function createRenderer({
         draw,
         fillTriangle,
         path,
+        queryEntities,
         render,
         screen,
         setPreviewPainter,

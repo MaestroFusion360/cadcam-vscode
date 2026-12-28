@@ -22,7 +22,7 @@ import {
 import { expand } from './presets';
 import { RunContext, checkCancelled, launchProgram, runProcess } from './processRunner';
 import { resolveWorkingDirectory } from './settings';
-import { writeSimulationBundle } from './simulation';
+import { verificationResult, writeSimulationBundle } from './simulation';
 
 export interface Prompts {
     input(field: PathField): Promise<string | undefined>;
@@ -213,7 +213,14 @@ export async function preparePreset(
 
 async function simulationDesktop(job: Job, settings: Settings): Promise<Job | undefined> {
     const gui = settings.gui.egp;
-    if (!job.prepared || job.app !== 'egp' || job.args[0] !== 'simulate' || !gui || job.report) {
+    if (
+        !job.prepared ||
+        job.app !== 'egp' ||
+        job.args[0] !== 'simulate' ||
+        !gui ||
+        job.report ||
+        simulationVerification(job)
+    ) {
         return;
     }
     // Keep Auto on the CLI so EGP can validate the bundle before starting its desktop app.
@@ -270,6 +277,11 @@ function simulationRequest(job: Job) {
         job.args[0] === 'simulate' &&
         !options.some((arg) => arg === '-h' || (arg.startsWith('--') && '--help'.startsWith(arg)))
     );
+}
+
+function simulationVerification(job: Job) {
+    const options = job.args.slice(1, job.args.includes('--') ? job.args.indexOf('--') : undefined);
+    return simulationRequest(job) && options.some((arg) => arg.startsWith('--') && '--verify'.startsWith(arg));
 }
 
 function postprocessOptions(args: string[]) {
@@ -399,7 +411,7 @@ export async function execute(
                 collected.set(output, pending);
                 return pending;
             };
-            const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation') => {
+            const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation' | 'verification') => {
                 const details =
                     mode === 'desktop'
                         ? await launchProgram(job.launcher, args, job.cwd, context)
@@ -411,13 +423,37 @@ export async function execute(
                     context.log('[simulation] Request submitted to EGP. Playback completion is unreported.\n');
                 }
                 checkCancelled(context.signal);
+                if (mode === 'verification') {
+                    const json = outputs.find((output) => output.jsonReport);
+                    if (json && (await collect(json)).length) {
+                        step.report = JSON.parse((await readFile(json.path, 'utf8')).replace(/^\uFEFF/, ''));
+                    }
+                    if (step.report === undefined && step.exitCode !== 0) throw new Error(failure(step));
+                    const simulation = await verificationResult(step.report, args, job.launcher.cwd ?? job.cwd);
+                    if ('verdict' in simulation && simulation.verdict === 'passed' && step.exitCode !== 0) {
+                        throw new Error(t('EGP did not return a valid simulation verification report.'));
+                    }
+                    step.simulation = simulation;
+                    if ('verdict' in simulation) {
+                        context.log(
+                            `[simulation] EGP verification ${simulation.verdict}; completion: ${simulation.completion}.\n`,
+                        );
+                    }
+                    return step;
+                }
                 if (mode !== 'desktop' && step.exitCode !== 0) {
                     throw new Error(failure(step));
                 }
                 return step;
             };
             try {
-                const mode = desktop ? 'desktop' : simulationRequest(job) ? 'simulation' : undefined;
+                const mode = desktop
+                    ? 'desktop'
+                    : simulationVerification(job)
+                      ? 'verification'
+                      : simulationRequest(job)
+                        ? 'simulation'
+                        : undefined;
                 const args =
                     !desktop && job.prepared && job.app === 'egp'
                         ? await resolveEgpLanguage(job.args, job.launcher.cwd ?? job.cwd)
@@ -456,6 +492,22 @@ export async function execute(
                     if (json) {
                         step.report = JSON.parse((await readFile(json.path, 'utf8')).replace(/^\uFEFF/, ''));
                     }
+                }
+                if (mode === 'verification' && step.simulation && 'verdict' in step.simulation) {
+                    const simulation = step.simulation;
+                    if (simulation.verdict !== 'passed') {
+                        const issues =
+                            record(step.report) && strings(step.report.issues) ? step.report.issues.join(' ') : '';
+                        const collision =
+                            simulation.collisions === 'detected'
+                                ? t('EGP detected rapid tool contact with the modeled stock.')
+                                : '';
+                        const details = [issues, collision].filter(Boolean).join(' ');
+                        throw new Error(
+                            t('EGP verification {0}.', simulation.verdict) + (details ? ' ' + details : ''),
+                        );
+                    }
+                    if (step.exitCode !== 0) throw new Error(failure(step));
                 }
                 for (const output of outputs) {
                     if (output.sidecar) {

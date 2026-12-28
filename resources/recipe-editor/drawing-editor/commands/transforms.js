@@ -63,28 +63,31 @@ export function createTransformCommands({ store, session, inputs, entities, prop
         sources.forEach(propertyTransfer.validate);
         const copies = transformed(points);
         if (!copies.length) throw Error(L('Select entities first'));
-        store.change(() => {
-            if (inputs.copyOriginal()) {
-                store.clearSelection();
-                const ids = new Map();
-                /** @type {import('../types.js').DrawingEntity[]} */
-                const added = [];
-                copies.forEach((entity, index) => {
-                    const source = sources[index];
-                    if (source) propertyTransfer.inherit(entity, source);
-                    const created = store.put(entity, entity.layer);
-                    added.push(created);
-                    ids.set(entity.id, created.id);
-                    store.selection.add(created.id);
-                });
-                relinkCopies(added, ids);
-            } else
-                copies.forEach((entity) => {
-                    const target = store.find(entity.id);
-                    if (!target) throw Error(L('Invalid document'));
-                    Object.assign(target, entity);
-                });
-        });
+        store.change(
+            () => {
+                if (inputs.copyOriginal()) {
+                    store.clearSelection();
+                    const ids = new Map();
+                    /** @type {import('../types.js').DrawingEntity[]} */
+                    const added = [];
+                    copies.forEach((entity, index) => {
+                        const source = sources[index];
+                        if (source) propertyTransfer.inherit(entity, source);
+                        const created = store.put(entity, entity.layer);
+                        added.push(created);
+                        ids.set(entity.id, created.id);
+                        store.selection.add(created.id);
+                    });
+                    relinkCopies(added, ids);
+                } else
+                    copies.forEach((entity) => {
+                        const target = store.find(entity.id);
+                        if (!target) throw Error(L('Invalid document'));
+                        Object.assign(target, entity);
+                    });
+            },
+            sources.map((entity) => entity.id),
+        );
         finish(L('Transformation complete'));
     }
 

@@ -21,10 +21,12 @@ import { cncToolpath } from './cnc-toolpath.js';
  *     progress: ArrayBuffer,
  *     complete: boolean,
  *     diagnostics: string[],
+ *     operations: ReturnType<typeof cncToolpath>['operations'],
  * }} CncTrace
  * @typedef {{ trace: CncTrace, drawing?: never, traceError?: never }} CncTraceResult
- * @typedef {{ drawing: Uint8Array, traceError: string | undefined, trace?: never }} CncDrawingResult
- * @typedef {CncTraceResult | CncDrawingResult} CncResult
+ * @typedef {{ drawing: Uint8Array, traceError: string | undefined, trace?: never, operations?: ReturnType<typeof cncToolpath>['operations'] }} CncDrawingResult
+ * @typedef {{setup?: import('../../../types/protocol/preview.js').CamSetup, tools?: import('../../../types/protocol/preview.js').CamTool[]}} CncMetadata
+ * @typedef {(CncTraceResult | CncDrawingResult) & CncMetadata} CncResult
  * @typedef {{ drawing: ArrayBuffer, cam: ArrayBuffer }} CncTaskData
  * @typedef {{ position: Float32Array, index?: Uint32Array | null }} EdgeInput
  * @typedef {PreviewMesh[] | CncResult | PreviewArray[]} PreviewTaskResult
@@ -170,12 +172,19 @@ function cnc(data, transfer) {
     if (!drawing.length) throw new Error('Missing drawing.dxf');
     /** @type {string | undefined} */
     let traceError;
+    /** @type {ReturnType<typeof cncToolpath>['operations'] | undefined} */
+    let operations;
+    /** @type {CncMetadata} */
+    let metadata = {};
     if (data.cam.byteLength) {
         try {
-            const trace = cncToolpath(JSON.parse(new TextDecoder().decode(data.cam)));
+            const project = JSON.parse(new TextDecoder().decode(data.cam));
+            metadata = { setup: project.setup ?? undefined, tools: project.tools ?? undefined };
+            const trace = cncToolpath(project);
+            operations = trace.operations;
             if (trace.rapid.byteLength || trace.cutting.byteLength) {
                 transfer.push(trace.rapid, trace.cutting, trace.progress);
-                return { trace };
+                return { trace, ...metadata };
             }
             if (trace.diagnostics?.length) traceError = trace.diagnostics.join('\n');
         } catch (error) {
@@ -183,7 +192,7 @@ function cnc(data, transfer) {
         }
     }
     transfer.push(drawing.buffer);
-    return { drawing, traceError };
+    return { drawing, traceError, operations, ...metadata };
 }
 
 /**

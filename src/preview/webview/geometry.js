@@ -75,6 +75,7 @@ import { readPreviewResource, runPreviewTask } from './worker-task.js';
 /**
  * @typedef {object} TraceViewMethods
  * @property {number} motionCount
+ * @property {(start: number, end: number) => void} range
  * @property {(enabled: boolean) => void} dashed
  * @property {(feed: string, rapidColor: string, diagnostics: boolean) => void} style
  * @property {(lineNumber: number) => number | undefined} focusLine
@@ -735,6 +736,15 @@ export function traceViewer(viewport, trace, initialView, showRapid, fixedPlanes
     return {
         ...view,
         motionCount,
+        range(/** @type {number} */ start, /** @type {number} */ end) {
+            for (const [channel, line] of paths.entries()) {
+                const first = progress[start * 2 + channel] ?? 0;
+                const last = progress[end * 2 + channel] ?? first;
+                line?.geometry.setDrawRange(first, Math.max(0, last - first));
+            }
+            if (marker) marker.visible = false;
+            view.draw();
+        },
         dashed(/** @type {boolean} */ enabled) {
             if (!rapidLine) return;
             const old = rapidLine.material;

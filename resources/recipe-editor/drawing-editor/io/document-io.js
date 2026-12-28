@@ -25,6 +25,7 @@ const SUPPORTED_KINDS = new Set([
     'hatch',
     'leader',
     'symbol',
+    'block',
 ]);
 const CONTOUR_KINDS = new Set(['line', 'arc', 'circle', 'polyline', 'rectangle']);
 
@@ -176,6 +177,27 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 if (entity.spacing !== undefined && (!Number.isFinite(entity.spacing) || entity.spacing <= 0))
                     throw Error(L('Invalid document'));
             }
+            if (entity.kind === 'block') {
+                if (
+                    !point(entity.p) ||
+                    typeof entity.name !== 'string' ||
+                    !entity.name.trim() ||
+                    !Number.isFinite(entity.scale) ||
+                    entity.scale <= G.TOL ||
+                    !Array.isArray(entity.members) ||
+                    !entity.members.length
+                )
+                    throw Error(L('Invalid document'));
+                for (const member of entity.members) {
+                    if (!Object.hasOwn(value.layers, member.layer)) throw Error(L('Invalid layer'));
+                    if ('vertices' in member) contour(member);
+                    else if (
+                        !['point', 'ellipse', 'spline', 'text'].includes(member.kind) ||
+                        !entities.bounds(member).every(Number.isFinite)
+                    )
+                        throw Error(L('Invalid document'));
+                }
+            }
             if (entity.kind === 'symbol') {
                 if (!point(entity.p)) throw Error(L('Invalid document'));
                 validateSymbol(entity);
@@ -253,7 +275,7 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         for (const record of source.entities.filter(isModelEntity)) {
             const layer = tagValue(record.tags, 8)?.trim() || '0';
             layers[layer] ??= { ...defaultLayer };
-            const shape = reader.readShape(record, source.textStyles);
+            const shape = reader.readUserBlock(source, record) ?? reader.readShape(record, source.textStyles);
             if (shape) {
                 documentEntities.push({ ...shape, id: record.id, layer });
             } else {

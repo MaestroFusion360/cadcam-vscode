@@ -19,6 +19,82 @@ function optionalBoolean(value: unknown) {
     return value === undefined || typeof value === 'boolean';
 }
 
+function camParameters(value: unknown) {
+    return (
+        record(value) &&
+        Object.keys(value).length > 0 &&
+        Object.entries(value).every(([key, item]) => /^[a-zA-Z][\w]*$/.test(key) && camValue(item))
+    );
+}
+
+function camOperation(value: unknown) {
+    return (
+        record(value) && typeof value.id === 'string' && /^[\w-]+$/.test(value.id) && camParameters(value.parameters)
+    );
+}
+
+// Bound recursion and reject values JSON cannot transport. MiniCAD owns domain validation.
+function camValue(value: unknown, depth = 0): boolean {
+    if (depth > 8) return false;
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (Array.isArray(value)) return value.length <= 10000 && value.every((item) => camValue(item, depth + 1));
+    return (
+        record(value) &&
+        Object.entries(value).every(
+            ([key, item]) =>
+                /^[a-zA-Z][\w]*$/.test(key) &&
+                key !== 'constructor' &&
+                key !== 'prototype' &&
+                camValue(item, depth + 1),
+        )
+    );
+}
+
+function camTools(value: unknown) {
+    return (
+        Array.isArray(value) &&
+        value.every(
+            (tool) =>
+                record(tool) &&
+                camValue(tool) &&
+                Number.isSafeInteger(tool.number) &&
+                typeof tool.name === 'string' &&
+                (tool.insert === undefined ||
+                    (record(tool.insert) &&
+                        Object.entries(tool.insert).every(([key, item]) =>
+                            ['shape', 'application'].includes(key)
+                                ? typeof item === 'string'
+                                : typeof item === 'number',
+                        ))) &&
+                Object.entries(tool).every(
+                    ([key, item]) =>
+                        key === 'insert' ||
+                        (['name', 'type', 'spindle_direction'].includes(key)
+                            ? typeof item === 'string'
+                            : item === null || typeof item === 'number'),
+                ),
+        ) &&
+        new Set(value.map((tool) => tool.number)).size === value.length
+    );
+}
+
+function camSetup(value: unknown) {
+    if (!record(value) || !camValue(value)) return false;
+    return Object.entries(value).every(([key, item]) => {
+        if (['stock', 'milling_cylinder', 'turning_stock'].includes(key))
+            return (
+                (key !== 'stock' && item === null) ||
+                (Array.isArray(item) &&
+                    item.length === (key === 'stock' ? 6 : key === 'milling_cylinder' ? 5 : 4) &&
+                    item.every((number) => typeof number === 'number' && Number.isFinite(number)))
+            );
+        if (key === 'post_formats') return Array.isArray(item);
+        if (key === 'laser_wcs_x' || key === 'laser_wcs_y') return typeof item === 'number';
+        return typeof item === 'string' || (key === 'postprocessor' && item === null);
+    });
+}
+
 function selectionPoint(value: unknown): value is PreviewSelectionPoint {
     return (
         record(value) &&
@@ -75,6 +151,21 @@ function exportData(value: unknown, format: 'svg' | 'pdf' | 'txt'): value is Pre
     );
 }
 
+const camIds = (value: unknown): value is string[] =>
+    Array.isArray(value) &&
+    value.every((id) => typeof id === 'string' && /^[\w-]+$/.test(id)) &&
+    new Set(value).size === value.length;
+
+const camDraft = (value: unknown) =>
+    record(value) &&
+    Array.isArray(value.operations) &&
+    value.operations.every(camOperation) &&
+    new Set(value.operations.map((operation) => operation.id)).size === value.operations.length &&
+    (value.order === undefined || (camIds(value.order) && value.order.length > 0)) &&
+    (value.setup === undefined || camSetup(value.setup)) &&
+    (value.tools === undefined || camTools(value.tools)) &&
+    (value.turning_tools === undefined || camTools(value.turning_tools));
+
 /**
  * Runtime boundary for messages arriving from a preview webview.
  * Unknown or malformed messages are ignored instead of being destructured.
@@ -106,6 +197,25 @@ export function previewWebviewRequest(value: unknown): value is PreviewWebviewRe
         case 'kinematicsProfiles':
         case 'source':
             return true;
+        case 'camDraft':
+            return camDraft(value.draft);
+        case 'camExcel':
+            return positiveInteger(value.id) && camDraft(value.draft);
+        case 'camTools':
+            return positiveInteger(value.id);
+        case 'camStock':
+            return positiveInteger(value.id) && camIds(value.ids) && camDraft(value.draft);
+        case 'camCancel':
+            return positiveInteger(value.id);
+        case 'camSaveStock':
+            return positiveInteger(value.id);
+        case 'camAction':
+            return (
+                ['regenerate', 'save', 'discard'].includes(String(value.action)) &&
+                camIds(value.ids) &&
+                (value.action !== 'regenerate' || value.ids.length > 0) &&
+                camDraft(value.draft)
+            );
         case 'nativeState':
         case 'openNative':
             return positiveInteger(value.id) && optionalString(value.language);
