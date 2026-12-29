@@ -357,7 +357,7 @@ export function createAnnotationDialogs({
                 if (ctx) {
                     ctx.clearRect(0, 0, preview.width, preview.height);
                     ctx.save();
-                    ctx.strokeStyle = ctx.fillStyle = '#f4f6fb';
+                    ctx.strokeStyle = ctx.fillStyle = getComputedStyle(preview).color;
                     const lines = label.text.split('\n').length;
                     const height = Math.min(62, preview.height / (lines * 1.7));
                     ctx.translate(24, preview.height / 2 - (lines - 1) * height * 0.8);
@@ -420,11 +420,13 @@ export function createAnnotationDialogs({
             const a = radial?.center ?? session.points[0] ?? session.picks[0]?.point ?? [0, 0];
             const b = session.points[1] ?? a;
             const offset = radial ? radial.radius + 10 : 10;
-            originalLocation = pointer.mouse ?? [
-                (a[0] + b[0]) / 2 +
-                    (angular || radial || session.mode === 'Vertical dimension' || a[0] === b[0] ? offset : 0),
-                (a[1] + b[1]) / 2 + (radial || session.mode === 'Vertical dimension' ? 0 : offset),
-            ];
+            originalLocation = inputs.dimensionLocation(
+                pointer.mouse ?? [
+                    (a[0] + b[0]) / 2 +
+                        (angular || radial || session.mode === 'Vertical dimension' || a[0] === b[0] ? offset : 0),
+                    (a[1] + b[1]) / 2 + (radial || session.mode === 'Vertical dimension' ? 0 : offset),
+                ],
+            );
         }
         element('dim-location').hidden = !originalLocation;
         element('dim-x').value = originalLocation ? String(originalLocation[0] * measurements.factor()) : '';
@@ -496,8 +498,8 @@ export function createAnnotationDialogs({
         element('tolerance-upper').value = String(fieldValue(entity ? upper : upper * scale));
         element('tolerance-lower').value = String(fieldValue(entity ? lower : lower * scale));
         updateToleranceFields();
-        previewDimension();
         element('tolerance-dialog').showModal();
+        previewDimension();
         element('dim-before').focus();
         const font = source?.gostFont || defaultDrawingFont();
         if (font)
@@ -761,12 +763,20 @@ export function createAnnotationDialogs({
                         if (leader) Object.assign(entity, { height, text, ...arrow });
                         else {
                             if (file !== initialFont) {
-                                Object.assign(entity, fontStyle(file));
+                                Object.assign(entity, fontStyle(file), { textFont: undefined });
                                 if (entity.bold || entity.italic || entity.underline) entity.rawText = undefined;
                                 else if (entity.rawText !== undefined)
                                     entity.rawText = entity.rawText.replace(/\\[fF][^;]*;/g, '');
                             }
-                            if (entity.attachment !== undefined || (file && entity.top))
+                            if (entity.kind === 'text' && entity.nativeText && entity.align !== align) {
+                                entity.nativeText.horizontal = align === 'center' ? 1 : align === 'right' ? 2 : 0;
+                                entity.nativeText.insertion = [0, 0];
+                                entity.nativeText.alignment = [0, 0];
+                            }
+                            if (
+                                entity.attachment !== undefined ||
+                                (file && entity.top && !(entity.kind === 'text' && entity.nativeText))
+                            )
                                 entity.attachment = 3 * Math.floor(((entity.attachment ?? 1) - 1) / 3) + attachment;
                             if (styles.some((key) => !!entity[key] !== session.textAppearance[key]))
                                 entity.rawText = undefined;

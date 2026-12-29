@@ -1,8 +1,9 @@
+import { type Invocation, formats, limits, nativeArguments } from './commandContracts';
+export { type Invocation, parseInvocation } from './commandContracts';
 import { applyOperationVariant, operations } from './adapters';
 import { t } from './localization';
 import {
     directModelPreset,
-    GeneratedRecipe,
     prepareMiniCad,
     profileArguments,
     validationArguments,
@@ -13,31 +14,13 @@ import { RecipeCancelled, RecipePrompts } from './minicad/recipePrompts';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { assertWithinRoots, repeatCliOutputs } from './destinations';
-import { App, Preset, RunOptions, RunResult, Settings, record, strings, reportFromStdout } from './model';
-import { NativeValue, listNativeCommands, nativeArgv, nativeCommand, englishNativeDescription } from './nativeCommands';
+import { App, Preset, RunResult, Settings, record, strings, reportFromStdout } from './model';
+import { listNativeCommands, nativeArgv, nativeCommand, englishNativeDescription } from './nativeCommands';
 import { loadPresets } from './presets';
 import { loadUserPresets } from './recipeStore';
 import { resolveWorkingDirectory } from './settings';
 import { Job, Prompts, execute, preparePreset, rawJob } from './workflow';
-import { CAM_OPERATION_KINDS, publicCatalog } from './opCatalog';
 import { readAgentReport } from './agentResult';
-
-export interface Invocation extends RunOptions {
-    preset?: string;
-    openPreview?: boolean;
-    previewSteps?: boolean;
-    args?: string[];
-    app?: App;
-    subcommand?: string[];
-    positionals?: string[];
-    options?: Record<string, NativeValue>;
-    generatedRecipe?: GeneratedRecipe;
-    generatedDrawing?: string;
-    query?: string;
-    commandIds?: string[];
-    recipeFormat?: keyof typeof formats;
-    workflow?: 'drawing-cam';
-}
 
 export interface CommandPrompts extends Prompts {
     miniCad?: RecipePrompts;
@@ -61,6 +44,26 @@ type Run = (
 type CommandText = (id: string) => { title: string; description: string };
 
 const byId = new Map(operations.map((operation) => [operation.id, operation]));
+// Text-only search terms derived from the real operation steps. They do not
+// change the returned schemas; they let natural requests such as "CAM commands"
+// find operations whose localized title does not repeat the category word.
+const commandKeywords = new Map(
+    operations.flatMap((operation) => {
+        const words = new Set<string>();
+        for (const step of operation.steps) {
+            if (step.app === 'minicad' && (step.command[0] === 'cam' || step.command.includes('to-cam')))
+                words.add('cam machining toolpath cnc');
+            if (step.app === 'minicad' && step.command[0] === '3d') words.add('3d model step stl');
+            if (step.app === 'minicad' && ['cad', 'dimension'].includes(step.command[0]))
+                words.add('cad drawing dxf geometry');
+            if (step.app === 'egp') words.add('nc gcode');
+        }
+        const inputExtensions = Object.values(operation.inputs ?? {}).flatMap((field) => field.extensions ?? []);
+        if (inputExtensions.some((extension) => ['nc', 'gcode', 'mpf', 'h', 'ptp', 'tap'].includes(extension)))
+            words.add('nc gcode');
+        return words.size ? [[operation.id, [...words].join(' ')]] : [];
+    }),
+);
 const rawApps = new Map<string, App>([
     ['runMiniCadCommand', 'minicad'],
     ['runEgpCommand', 'egp'],
@@ -142,148 +145,7 @@ async function postprocessFilename(
     return `program.${extension}`;
 }
 
-// Recipe formats accepted by the catalog commands. They live in the catalog so an
-// agent can author inputs without reading the MiniCAD or EGP sources.
-const recipeContracts = publicCatalog();
-const formats = {
-    cadRecipe: {
-        description: 'Version 1 CAD recipe for createDrawing and applyCadRecipe.',
-        root: '{"version": 1, "actions": [...]}',
-        selection: {
-            handles: ['Use DXF entity handles as the sole filter'],
-            layers: ['Layer names'],
-            types: ['DXF types'],
-            contourFilters: recipeContracts.contourFields,
-        },
-        actions: Object.fromEntries(recipeContracts.operations.map(({ op, fields }) => [op, fields])),
-        rules: 'Lengths are in millimetres and angles are in degrees. Trim segment mode requires one pick and cutters. The other trim modes require two picks. Fillet and chamfer take picks or corners. Requirements take items or template. Native CAD validation evaluates operations in order.',
-        example: {
-            version: 1,
-            actions: [
-                { op: 'layer', name: 'OUTLINE', color: 7 },
-                { op: 'rectangle', start: [0, 0], end: [70, 50], layer: 'OUTLINE' },
-            ],
-        },
-    },
-    camRecipe: {
-        description: 'Version 1 CAM recipe for generateCamOperations and for editing a saved project.',
-        root: '{"version": 1, "setup": {...}, "tools": {...}, "operations": [...]}',
-        operationKinds: [...CAM_OPERATION_KINDS],
-        example: {
-            version: 1,
-            setup: { name: 'O1001', wcs: 'G54', lcs: 'wcs', stock: [-5, 75, -5, 55, -8, 0] },
-            tools: { endMill: { tool: 1, diameter: 4, speed: 6000, feed: 400, plunge: 100 } },
-            operations: [
-                {
-                    kind: 'contour',
-                    name: 'Outside',
-                    tool: 'endMill',
-                    select: { layers: ['OUTLINE'] },
-                    parameters: { bottom: -2, side: 'outside', lead_enabled: false },
-                },
-            ],
-        },
-    },
-    sceneRecipe: {
-        description:
-            'Version 1 3D scene recipe for create3DModel, inspect3DModel, export3DModel and transfer3DToCam. A scene is built from primitives or STEP/STL sources. To build a solid from closed DXF profiles use minicad.3d.extrude (thickness), minicad.3d.revolve (axis and angle) or the dxf-to-step preset.',
-        root: '{"version": 1, "objects": [...], "actions": [...]}',
-        primitives: Object.fromEntries(recipeContracts.primitives.map(({ id, fields }) => [id, fields])),
-        object: 'Each object has a unique name and one of primitive, source or boolean. Source is a STEP/STP/STL path relative to the recipe and can use assembly for STEP. A boolean specifies base and tool names of earlier objects.',
-        transform: recipeContracts.transform,
-        units: 'Millimetres and degrees. Primitives use the support plane. Transform rotations run in array order.',
-        actions: Object.fromEntries(recipeContracts.sceneActions.map(({ op, fields }) => [op, fields])),
-        topologySelectors: recipeContracts.topologySelectors,
-        rules: 'Topology IDs start at one. Feature and history indices start at zero. Inspect topology with minicad 3d topology. Choose indices or a selector. Plain holes require diameter. Threaded holes use thread.diameter and thread.pitch. Blind holes require depth. Evaluate the ordered actions with minicad 3d stats.',
-        exactness:
-            'Primitive and STEP sources are exact B-Rep and export as exact STEP. STL sources and STL output are triangle meshes.',
-        example: { version: 1, objects: [{ name: 'block', primitive: 'box', size: [70, 50, 10] }] },
-    },
-};
-
-// Hard limits of the CAD/CAM surface. Stated explicitly so an agent stops
-// searching the MiniCAD or EGP sources for an operation that does not exist.
-const limits = [
-    'A 3D scene recipe does not accept DXF. Closed DXF/CNC profiles are converted with minicad.3d.extrude (--thickness) or minicad.3d.revolve (--axis, --angle), or with the dxf-to-step preset; the same operation is the 3d extrude and 3d revolve command in the MiniCAD CLI.',
-    'inspectDrawing returns a summary report (bounds, entity type counts, contour counts), not per-entity coordinates.',
-    'The json-to-step preset takes a 3D scene recipe, not a DXF drawing.',
-    'export3DModel exports one body when parameters.object is set and the whole scene when parameters.object is empty.',
-    'Existing output files can be replaced. The extension enables native overwrite when supported. A STEP output needs a .step or .stp path.',
-];
-
 export const cancelled = (): RunResult => ({ status: 'cancelled', steps: [], files: [] });
-
-export function parseInvocation(value: unknown): Invocation {
-    if (!record(value)) {
-        throw new Error(t('Supply a command request as a JSON object.'));
-    }
-    for (const key of ['openPreview', 'previewSteps']) {
-        if (value[key] !== undefined && typeof value[key] !== 'boolean') {
-            throw new Error(t('Supply {0} as a boolean.', key));
-        }
-    }
-    for (const key of ['inputs', 'outputs', 'parameters']) {
-        const fields = value[key];
-        if (
-            fields !== undefined &&
-            (!record(fields) || Object.values(fields).some((item) => typeof item !== 'string'))
-        ) {
-            throw new Error(t('Supply {0} as an object with string values.', key));
-        }
-    }
-    for (const key of ['preset', 'cwd', 'outputDirectory', 'workspaceFolder']) {
-        if (value[key] !== undefined && typeof value[key] !== 'string') {
-            throw new Error(t('Supply {0} as a string.', key));
-        }
-    }
-    if (value.args !== undefined && !strings(value.args)) {
-        throw new Error(t('Supply args as a JSON array of strings.'));
-    }
-    if (value.app !== undefined && value.app !== 'minicad' && value.app !== 'egp') {
-        throw new Error(t('Select MiniCAD or EGP as the native application.'));
-    }
-    if (
-        value.subcommand !== undefined &&
-        (!strings(value.subcommand) || value.subcommand.some((part) => !/^[\w][\w-]*$/.test(part)))
-    ) {
-        throw new Error(t('Supply the native subcommand as an array of command names.'));
-    }
-    if (value.positionals !== undefined && !strings(value.positionals)) {
-        throw new Error(t('Supply positionals as an array of strings.'));
-    }
-    if (
-        value.options !== undefined &&
-        (!record(value.options) ||
-            Object.entries(value.options).some(
-                ([name, option]) =>
-                    !/^(?:--?)?[a-zA-Z][\w-]*$/.test(name) ||
-                    !(Array.isArray(option)
-                        ? option.every((item) => typeof item === 'string' || Number.isFinite(item))
-                        : typeof option === 'string' || typeof option === 'boolean' || Number.isFinite(option)),
-            ))
-    ) {
-        throw new Error(t('Supply named native arguments with string, number, boolean, or array values.'));
-    }
-    return value;
-}
-
-function nativeArguments(app: App, request: Invocation) {
-    if (request.args !== undefined) {
-        if (request.subcommand || request.positionals || request.options) {
-            throw new Error(t('Choose either args or subcommand, positionals, and options.'));
-        }
-        return request.args;
-    }
-    if (!request.subcommand?.length) {
-        return undefined;
-    }
-    const id = `${app}.${request.subcommand.join('.')}`;
-    const command = nativeCommand(id);
-    if (!command) {
-        throw new Error(t('Unknown native command: {0}', id));
-    }
-    return nativeArgv(command, request.options, request.positionals);
-}
 
 function localizePreset(preset: Preset): Preset {
     function fields<T extends { label: string }>(items?: Record<string, T>) {
@@ -474,7 +336,12 @@ export function createCommands(builtinPath: string, text: CommandText) {
             if (request.query !== undefined) {
                 const words = request.query.trim().toLowerCase().split(/\s+/);
                 const index = [
-                    ...commands.map(({ id, name, description }) => ({ id, name, description })),
+                    ...commands.map(({ id, name, description }) => ({
+                        id,
+                        name,
+                        description,
+                        keywords: commandKeywords.get(id) ?? '',
+                    })),
                     ...(['minicad', 'egp'] as const).flatMap((app) => listNativeCommands(app).commands),
                 ];
                 return {
@@ -495,7 +362,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                     'Call cadcam_run_command with an id from commands, a preset id from presets, or a native id from nativeCommands. Call cadcam_list_commands with app and subcommand to expand one native command.',
                 ),
                 t(
-                    'Catalog commands take inputs, outputs, parameters, cwd and outputDirectory. Native commands take options keyed by argument name (positionals included), positionals in catalog order, or subcommand plus options.',
+                    'Catalog commands take inputs, outputs, parameters, cwd and outputDirectory. For createDrawing/applyCadRecipe, recipe accepts an inline version 1 CAD recipe instead of inputs.recipe. Native commands take options keyed by argument name (positionals included), positionals in catalog order, or subcommand plus options.',
                 ),
                 t(
                     'Relative request paths resolve against cwd (relative to workspaceFolder), or the configured workingDirectory when cwd is omitted. Existing outputs can be replaced.',
@@ -596,6 +463,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
             return next && (next === args ? job : { ...job, args: next, overwrite: false });
         }
         const id = command.replace(/^cadcam\./, '');
+        if (request.recipe && !['createDrawing', 'applyCadRecipe'].includes(id))
+            throw new Error(t('Inline CAD recipes are supported by createDrawing and applyCadRecipe.'));
         if (id === 'engineeringResources') {
             const provider = request.parameters?.provider;
             if (!provider || !Object.hasOwn(engineeringResourceProviders, provider))
@@ -775,7 +644,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 miniCad?.recipeEditor &&
                 (id === 'createDrawing' || id === 'applyCadRecipe') &&
                 request.inputs?.recipe === undefined &&
-                request.generatedRecipe === undefined
+                request.generatedRecipe === undefined &&
+                request.recipe === undefined
             ) {
                 const mode = id === 'createDrawing' ? 'create' : 'edit';
                 const applyPreset = byId.get('applyCadRecipe')!;
@@ -824,7 +694,11 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 }
                 return (await miniCad.recipeEditor({ mode, source, apply: submitDrawing })) ?? cancelled();
             }
+            const inline = request.recipe
+                ? { kind: 'cad' as const, field: 'recipe' as const, value: request.recipe }
+                : undefined;
             const prepared =
+                !inline &&
                 prompts?.miniCad &&
                 (await prepareMiniCad(
                     preset,
@@ -837,7 +711,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 ));
             const selected = prepared ? prepared.preset : preset;
             const invocation = prepared ? prepared.request : request;
-            const draft = prepared ? prepared.draft : undefined;
+            const draft = inline ?? (prepared ? prepared.draft : undefined);
             const submit = async (file?: string) => {
                 const plan = await preparePreset(
                     selected,
@@ -857,7 +731,8 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 if (file && draft) {
                     await writeRecipe(draft, file);
                     delete resolved.inputs?.[draft.field];
-                    resolved.generatedRecipe = draft;
+                    if (inline) resolved.recipe = inline.value;
+                    else resolved.generatedRecipe = draft;
                     const source = resolved.inputs?.source || resolved.inputs?.drawing;
                     const args = validationArguments(draft, file, source);
                     if (args) {
@@ -882,7 +757,7 @@ export function createCommands(builtinPath: string, text: CommandText) {
                 }
                 return result;
             };
-            return draft ? await withRecipeFile(submit) : await submit();
+            return draft ? await withRecipeFile(submit, inline ? settings.workspaceFolder : undefined) : await submit();
         } catch (error) {
             if (error instanceof RecipeCancelled) return cancelled();
             throw error;

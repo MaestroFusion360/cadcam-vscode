@@ -17,7 +17,7 @@ export function fontAliases(filename, available) {
 /** @returns {[string, string][]} */
 export function drawingFontFiles() {
     /** @type {unknown} */
-    const files = JSON.parse(decodeURIComponent(document.body?.dataset?.drawingFonts || '[]'));
+    const files = JSON.parse(decodeURIComponent(globalThis.document?.body?.dataset?.drawingFonts || '[]'));
     if (!Array.isArray(files)) return [];
     return files.filter(
         (/** @type {unknown} */ file) =>

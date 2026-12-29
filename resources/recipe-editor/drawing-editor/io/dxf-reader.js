@@ -9,7 +9,7 @@ import { annotationData } from '../document/annotation-data.js';
 import { leaderDefaults, leaderParts } from '../geometry/leader.js';
 import { symbolFromDxf } from '../geometry/symbols.js';
 import { readStyledText } from '../geometry/text.js';
-import { tagValue } from '../document/dxf-document.js';
+import { ATTRIBUTE_CODES, tagValue } from '../document/dxf-document.js';
 import { linearDimensionFromDxf } from '../geometry/dimension.js';
 import { magnitude, rotate, vectorAngle } from '../../js/core/math.js';
 
@@ -171,10 +171,27 @@ export function createDxfReader({ entities }) {
                 .filter(([code]) => code === 3 || code === 1)
                 .map(([, value]) => value)
                 .join('');
-            const attachment = type === 'MTEXT' ? num(71, 1) : 7;
-            const alignment = mod(attachment - 1, 3);
-            const width = attachment <= 3 ? num(41) : 0;
-            const rotation = radians(num(50));
+            const mtext = type === 'MTEXT';
+            const attachment = mtext ? num(71, 1) : undefined;
+            const horizontal = mtext ? 0 : num(72);
+            const vertical = mtext ? 0 : num(73);
+            const alignment = mtext
+                ? mod((attachment ?? 1) - 1, 3)
+                : horizontal === 1 || horizontal === 4
+                  ? 1
+                  : horizontal === 2
+                    ? 2
+                    : 0;
+            const width = mtext ? num(41) : 0;
+            const vector = mtext && (get(11) !== undefined || get(21) !== undefined) ? point(11) : undefined;
+            const rotation = vector && magnitude(vector) > G.TOL ? Math.atan2(vector[1], vector[0]) : radians(num(50));
+            const insertion = point(10);
+            const alignmentPoint = !mtext && (get(11) !== undefined || get(21) !== undefined) ? point(11) : undefined;
+            const anchor = mtext
+                ? sub(insertion, rotate([(width * alignment) / 2, 0], rotation))
+                : alignmentPoint && (horizontal || vertical) && horizontal !== 3 && horizontal !== 5
+                  ? alignmentPoint
+                  : insertion;
             const textStyle = String(get(7, '')).trim();
             const style = textStyle.toUpperCase();
             const definition = textStyles.get(style);
@@ -184,25 +201,51 @@ export function createDxfReader({ entities }) {
                 .replace(/\.SHX$/, '');
             const gost = /^GOST_[AB]U$/.test(font) || /\.LFF$/.test(font) || hasStrokeFont(font);
             entity = {
-                ...(gost
-                    ? {
-                          gostFont: /^GOST_[AB]U$/.test(font) ? font : definition?.font || textStyle,
-                          ...(type === 'MTEXT' ? { attachment } : {}),
-                          textStyle,
-                          widthFactor: type === 'TEXT' ? num(41, 1) : (definition?.width ?? 1),
-                          oblique: radians(num(51, definition?.oblique ?? 0)),
-                      }
-                    : {}),
+                ...(gost ? { gostFont: /^GOST_[AB]U$/.test(font) ? font : definition?.font || textStyle } : {}),
+                ...(textStyle ? { textStyle } : {}),
+                ...(definition?.font ? { textFont: definition.font } : {}),
+                widthFactor: mtext ? (definition?.width ?? 1) : num(41, 1),
+                oblique: radians(mtext ? (definition?.oblique ?? 0) : num(51, definition?.oblique ?? 0)),
+                ...(mtext
+                    ? { attachment }
+                    : {
+                          nativeText: {
+                              horizontal,
+                              vertical,
+                              insertion: rotate(sub(insertion, anchor), -rotation),
+                              ...(alignmentPoint ? { alignment: rotate(sub(alignmentPoint, anchor), -rotation) } : {}),
+                              ...(get(71) !== undefined ? { generation: num(71) } : {}),
+                          },
+                      }),
                 kind: 'text',
-                p: sub(point(10), rotate([(width * alignment) / 2, 0], rotation)),
+                p: anchor,
                 width,
                 height: num(40, 3),
                 angle: rotation,
-                ...(type === 'MTEXT' ? readStyledText(rawText) : { text: rawText }),
-                ...(type === 'MTEXT' ? { rawText } : {}),
+                ...(mtext ? readStyledText(rawText) : { text: rawText }),
+                ...(mtext ? { rawText } : {}),
                 align: ['left', 'center', 'right'][alignment],
-                top: attachment <= 3,
+                top: mtext ? (attachment ?? 1) <= 3 : vertical === 3,
             };
+        } else if (type === 'SOLID') {
+            const corners = [point(10), point(11), point(13), point(12)].filter(
+                (p, i, list) => i === 0 || dist(p, required(list[i - 1])) > G.TOL,
+            );
+            if (corners.length > 2 && dist(required(corners[0]), required(corners.at(-1))) <= G.TOL) corners.pop();
+            if (corners.length >= 3)
+                entity = {
+                    kind: 'hatch',
+                    nativeSolid: true,
+                    solid: true,
+                    loops: closedLoops([
+                        contourEntity(
+                            new G.Contour(
+                                corners.map(([x, y]) => [x, y, 0]),
+                                true,
+                            ),
+                        ),
+                    ]),
+                };
         } else if (type === 'HATCH') {
             /** @type {ContourShape[]} */
             const loops = [];
@@ -233,13 +276,38 @@ export function createDxfReader({ entities }) {
                 }
                 loops.push(contourEntity(new G.Contour(vertices, true)));
             }
+            const families = [];
+            const patternStart = tags.findIndex(([code]) => code === 78);
+            if (patternStart >= 0) {
+                for (let i = patternStart + 1; i < tags.length; i++)
+                    if (required(tags[i])[0] === 53) {
+                        const direction = Number(required(tags[i])[1]);
+                        const fields = tags.slice(i + 1);
+                        const end = fields.findIndex(([code]) => [53, 47, 98, 1001].includes(code));
+                        const line = end < 0 ? fields : fields.slice(0, end);
+                        const n = (/** @type {number} */ code) => Number(tagValue(line, code) ?? 0);
+                        families.push({
+                            angle: radians(direction),
+                            base: /** @type {Point2} */ ([n(43), n(44)]),
+                            offset: /** @type {Point2} */ ([n(45), n(46)]),
+                            dashes: line.filter(([code]) => code === 49).map(([, value]) => Number(value)),
+                        });
+                    }
+            }
+            const hatchData = annotationData(tags);
             if (valid && loops.length)
                 entity = {
                     kind: 'hatch',
                     loops: closedLoops(loops),
                     spacing: Math.hypot(num(45), num(46)) || 3,
-                    angle: radians(num(53, num(52, 45))),
+                    angle: radians(num(52, num(53, 45))),
                     solid: !!num(70),
+                    ...(hatchData?.kind === 'hatch'
+                        ? { pattern: hatchData.parameters.pattern, patternScale: Number(hatchData.parameters.scale) }
+                        : !num(70)
+                          ? { pattern: tagValue(tags, 2)?.trim(), patternScale: num(41, 1) }
+                          : {}),
+                    ...(families.length ? { patternLines: families } : {}),
                 };
         }
         if (entity?.kind === 'point' && !entity.p.every(Number.isFinite)) return;
@@ -276,15 +344,59 @@ export function createDxfReader({ entities }) {
         }
     }
 
+    /** @param {ReturnType<typeof import('../document/dxf-document.js').readDxfDocument>} source @param {DxfRecord} record @returns {import('../types.js').HatchShape | undefined} */
+    function readWood(source, record) {
+        const data = annotationData(record.tags);
+        const name = tagValue(record.tags, 2)?.trim();
+        if (record.type !== 'INSERT' || data?.kind !== 'hatch' || data.parameters.pattern !== 'gost_wood' || !name)
+            return;
+        const block = source.blocks.get(name.toUpperCase());
+        const boundary = block?.entities.find((e) => e.type === 'HATCH');
+        if (!block || !boundary) return;
+        const shape = readShape(boundary, source.textStyles);
+        if (shape?.kind !== 'hatch') return;
+        const n = (/** @type {number} */ c, fallback = 0) => Number(tagValue(record.tags, c) ?? fallback);
+        const scale = n(41, 1),
+            theta = radians(n(50)),
+            p = /** @type {Point2} */ ([n(10), n(20)]);
+        if (
+            !(scale > G.TOL) ||
+            scale !== n(42, 1) ||
+            scale !== n(43, 1) ||
+            n(30) ||
+            n(210) ||
+            n(220) ||
+            n(230, 1) !== 1
+        )
+            return;
+        const base = block.base;
+        const result = transform(shape, (q) => add(p, rotate(mul(sub(q, base), scale), theta)), scale, false, theta);
+        return {
+            ...result,
+            solid: false,
+            pattern: 'gost_wood',
+            patternLines: undefined,
+            patternScale: Number(data.parameters.scale) * scale,
+            woodScale: Number(data.parameters.scale) * scale,
+            woodName: name,
+            angle: radians(Number(data.parameters.angle)) + theta,
+        };
+    }
+
     /** @param {ReturnType<typeof import('../document/dxf-document.js').readDxfDocument>} source @param {DxfRecord} record
      * @returns {import('../types.js').BlockShape | undefined}
      */
-    function readUserBlock(source, record) {
-        if (record.type !== 'INSERT' || annotationData(record.tags)?.kind !== 'user_block') return;
+    function readUserBlock(source, record, ancestors = /** @type {Set<string>} */ (new Set())) {
+        const annotation = annotationData(record.tags);
+        const macro = annotation?.kind === 'macro' && !annotation.parameters.tool;
+        if (record.type !== 'INSERT' || (!macro && annotation?.kind !== 'user_block' && annotation)) return;
         const name = tagValue(record.tags, 2)?.trim();
         if (!name) return;
-        const block = source.blocks.get(name.toUpperCase());
+        const key = name.toUpperCase();
+        if (ancestors.has(key) || ancestors.size >= 24) return;
+        const block = source.blocks.get(key);
         if (!block || !block.entities.length) return;
+        const children = new Set([...ancestors, key]);
         const num = (/** @type {number} */ code, fallback = 0) => Number(tagValue(record.tags, code) ?? fallback);
         const scale = num(41, 1);
         /** @type {import('../../types.js').Point2} */
@@ -296,6 +408,7 @@ export function createDxfReader({ entities }) {
             num(43, 1) !== scale ||
             num(70, 1) !== 1 ||
             num(71, 1) !== 1 ||
+            num(66) !== 0 ||
             num(30) ||
             num(210) ||
             num(220) ||
@@ -305,15 +418,20 @@ export function createDxfReader({ entities }) {
         /** @type {import('../types.js').BlockMember[]} */
         const members = [];
         for (const child of block.entities) {
-            const shape = readShape(child, source.textStyles);
+            const shape =
+                readWood(source, child) ??
+                readUserBlock(source, child, children) ??
+                readShape(child, source.textStyles);
             if (
                 !shape ||
                 !(
-                    shape.vertices ||
+                    ('vertices' in shape && shape.vertices) ||
                     shape.kind === 'point' ||
                     shape.kind === 'ellipse' ||
                     shape.kind === 'spline' ||
-                    shape.kind === 'text'
+                    shape.kind === 'text' ||
+                    shape.kind === 'hatch' ||
+                    shape.kind === 'block'
                 )
             )
                 return;
@@ -321,10 +439,22 @@ export function createDxfReader({ entities }) {
                 /** @type {import('../types.js').BlockMember} */ ({
                     ...transform(shape, (point) => sub(point, block.base)),
                     layer: tagValue(child.tags, 8)?.trim() || '0',
+                    ...(macro || ancestors.size || !annotation
+                        ? {
+                              attributeSnapshot: {
+                                  type: child.type,
+                                  tags: child.tags.filter(
+                                      ([code]) =>
+                                          ATTRIBUTE_CODES.includes(code) ||
+                                          (child.type === 'LWPOLYLINE' && code === 43),
+                                  ),
+                              },
+                          }
+                        : {}),
                 }),
             );
         }
-        return { kind: 'block', name, p, scale, angle: radians(num(50)), members };
+        return { kind: 'block', name, ...(macro ? { macro: true } : {}), p, scale, angle: radians(num(50)), members };
     }
 
     /**
@@ -346,6 +476,7 @@ export function createDxfReader({ entities }) {
         const noTransform = (point) => [required(point[0]), required(point[1])];
         const limit = 100000;
         let remaining = limit;
+        let incomplete = false;
         const exhausted = Symbol('Reference expansion limit');
         /**
          * @param {number} [count]
@@ -375,9 +506,15 @@ export function createDxfReader({ entities }) {
             const point = (code) => [num(code), num(code + 10)];
             if (type === 'INSERT' || type === 'DIMENSION') {
                 const name = tagValue(tags, 2)?.trim().toUpperCase();
-                if (!name) return;
+                if (!name) {
+                    incomplete = true;
+                    return;
+                }
                 const block = source.blocks.get(name);
-                if (!block || ancestors.has(name) || ancestors.size >= 24) return;
+                if (!block || ancestors.has(name) || ancestors.size >= 24) {
+                    incomplete = true;
+                    return;
+                }
                 const visited = new Set([...ancestors, name]);
                 const insertion = type === 'INSERT' ? point(10) : [0, 0];
                 const sx = type === 'INSERT' ? num(41, 1) : 1;
@@ -410,12 +547,17 @@ export function createDxfReader({ entities }) {
                 return;
             }
             if (['SOLID', 'TRACE', '3DFACE'].includes(type)) {
+                incomplete = true;
                 paths.push([10, 11, 13, 12, 10].map((code) => project(point(code))));
                 return;
             }
             if (type === 'ATTDEF' || (type === 'ATTRIB' && num(70) & 1)) return;
             const shape = readShape(type === 'ATTRIB' ? { ...item, type: 'TEXT' } : item, source.textStyles);
-            if (!shape) return;
+            if (!shape) {
+                incomplete = true;
+                return;
+            }
+            if (shape.kind === 'hatch' || shape.kind === 'symbol' || shape.kind === 'dimension') incomplete = true;
             if (shape.kind === 'text') {
                 if ((type === 'ATTRIB' || type === 'TEXT') && num(72) === 1 && tagValue(tags, 11) !== undefined) {
                     shape.p = point(11);
@@ -469,8 +611,8 @@ export function createDxfReader({ entities }) {
             throw error;
         }
         if (!paths.length && !texts.length) return undefined;
-        return { kind: 'reference', layer, paths, texts, snapShapes };
+        return { kind: 'reference', layer, paths, texts, snapShapes, ...(incomplete ? { orderIncomplete: true } : {}) };
     }
 
-    return { readShape, referenceDrawing, readUserBlock };
+    return { readShape, referenceDrawing, readUserBlock, readWood };
 }

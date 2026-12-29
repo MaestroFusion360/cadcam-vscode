@@ -4,6 +4,9 @@ import { required } from '../document/required.js';
 /** @import { DimensionKind, DrawingEntity, DrawingStore, EntityGeometry, Shape } from '../types.js' */
 /** @import { Point2 } from '../../types.js' */
 import { Geometry as G } from '../geometry/geometry.js';
+import { woodArcs } from '../geometry/hatch-wood.js';
+import { hatchFamilies } from '../geometry/hatch-patterns.js';
+import { ATTRIBUTE_CODES } from '../document/dxf-document.js';
 import { annotationApp, annotationTags } from '../document/annotation-data.js';
 import { dimensionParts, dimensionStyleValues, dimensionTolerance } from '../geometry/dimension.js';
 import { leaderDefaults } from '../geometry/leader.js';
@@ -23,7 +26,8 @@ const { add, mod, degrees, sub, dist, TAU } = G;
 /** @typedef {{ owner: string | undefined, name: string, kind: 'leader', parts: LeaderParts }} LeaderBlock */
 /** @typedef {{ owner: string | undefined, name: string, kind: 'symbol', style?:import('../types.js').DraftParameters, primitives: import('../types.js').SymbolPrimitive[] }} SymbolBlock */
 /** @typedef {{owner:string|undefined,name:string,kind:'user',members:import('../types.js').BlockMember[]}} UserBlock */
-/** @typedef {DimensionBlock | LeaderBlock | SymbolBlock | UserBlock} Block */
+/** @typedef {{owner:string|undefined,name:string,kind:'wood',shape:import('../types.js').HatchShape}} WoodBlock */
+/** @typedef {DimensionBlock | LeaderBlock | SymbolBlock | UserBlock | WoodBlock} Block */
 /** @typedef {Shape & { layer?: string }} DrawableShape */
 
 /** @type {Record<string, string>} */
@@ -73,15 +77,30 @@ export function createDxfWriter({ store, entities }) {
     function writeDxf(list = store.entities(), layers = store.document.layers, handles = new Map()) {
         /** @type {Map<DrawableShape, Block>} */
         const blocks = new Map();
+        /** @type {DrawableShape[]} */
         const blockEntities = list.filter(
             (entity) =>
                 entity.kind === 'dimension' ||
                 entity.kind === 'leader' ||
                 entity.kind === 'symbol' ||
-                entity.kind === 'block',
+                entity.kind === 'block' ||
+                (entity.kind === 'hatch' && entity.pattern === 'gost_wood' && !entity.solid),
         );
         /** @type {Map<string, UserBlock>} */
         const userBlocks = new Map();
+        /** @param {DrawableShape} entity */
+        function collectChildren(entity) {
+            if (entity.kind !== 'block') return;
+            for (const member of entity.members) {
+                if (
+                    member.kind === 'block' ||
+                    (member.kind === 'hatch' && member.pattern === 'gost_wood' && !member.solid)
+                ) {
+                    blockEntities.push(/** @type {DrawableShape} */ (member));
+                }
+            }
+        }
+        for (const entity of blockEntities) collectChildren(entity);
         blockEntities.forEach((entity, index) => {
             if (entity.kind === 'block') {
                 const key = entity.name.toUpperCase();
@@ -93,7 +112,14 @@ export function createDxfWriter({ store, entities }) {
                     userBlocks.set(key, block);
                 }
                 blocks.set(entity, block);
-            } else if (entity.kind === 'dimension')
+            } else if (entity.kind === 'hatch' && entity.pattern === 'gost_wood' && !entity.solid)
+                blocks.set(entity, {
+                    owner: undefined,
+                    name: entity.woodName ?? 'MC_HATCH_' + (index + 1),
+                    kind: 'wood',
+                    shape: entity,
+                });
+            else if (entity.kind === 'dimension')
                 blocks.set(entity, {
                     owner: undefined,
                     name: '*D' + (index + 1),
@@ -172,6 +198,7 @@ export function createDxfWriter({ store, entities }) {
          * @param {string | undefined} [owner]
          */
         function emit(entity, layer = entity.layer || '0', owner) {
+            const startIndex = out.length;
             const kind = entity.kind;
             if (entity.kind === 'block') {
                 const block = blocks.get(entity);
@@ -180,7 +207,11 @@ export function createDxfWriter({ store, entities }) {
                 pair(2, block.name);
                 xy(10, entity.p);
                 pairs([41, entity.scale], [42, entity.scale], [43, entity.scale], [50, degrees(entity.angle || 0)]);
-                pairs(...annotationTags('user_block', { name: entity.name }));
+                pairs(
+                    ...(entity.macro
+                        ? annotationTags('macro', {})
+                        : annotationTags('user_block', { name: entity.name })),
+                );
             } else if (entity.kind === 'xline') {
                 start('XLINE', layer, owner);
                 xy(10, entity.p);
@@ -232,42 +263,59 @@ export function createDxfWriter({ store, entities }) {
                     !entity.bold &&
                     !entity.italic &&
                     !entity.underline &&
-                    entity.gostFont &&
-                    entity.attachment === undefined &&
+                    (entity.nativeText || (entity.gostFont && entity.attachment === undefined)) &&
                     !/[\r\n]/.test(entity.text)
                 ) {
+                    const native = entity.nativeText;
+                    const angle = entity.angle ?? 0;
                     start('TEXT', layer, owner);
-                    xy(10, entity.p);
+                    xy(10, native ? add(entity.p, rotate(native.insertion, angle)) : entity.p);
                     pairs(
                         [40, entity.height],
                         [1, entity.text],
-                        [7, entity.textStyle || entity.gostFont],
                         [41, entity.widthFactor ?? 1],
-                        [50, degrees(entity.angle || 0)],
-                        [51, degrees(entity.oblique || 0)],
-                        [100, 'AcDbText'],
+                        [50, degrees(angle)],
+                        [51, degrees(entity.oblique ?? 0)],
                     );
-                    return;
+                    if (entity.textStyle || entity.gostFont) pair(7, entity.textStyle || entity.gostFont || 'STANDARD');
+                    if (native?.generation !== undefined) pair(71, native.generation);
+                    if (native) {
+                        pair(72, native.horizontal);
+                        if (native.alignment || native.horizontal || native.vertical)
+                            xy(11, add(entity.p, rotate(native.alignment ?? [0, 0], angle)));
+                    }
+                    pair(100, 'AcDbText');
+                    if (native) pair(73, native.vertical);
+                } else {
+                    start('MTEXT', layer, owner);
+                    if (entity.textStyle || entity.gostFont) pair(7, entity.textStyle || entity.gostFont || 'STANDARD');
+                    const alignment = entity.align === 'center' ? 2 : entity.align === 'right' ? 3 : 1;
+                    const native = entity.nativeText;
+                    const attachment =
+                        entity.attachment ??
+                        (native
+                            ? (native.vertical === 3 ? 0 : native.vertical === 2 || native.horizontal === 4 ? 3 : 6) +
+                              alignment
+                            : entity.top
+                              ? alignment
+                              : alignment + 6);
+                    const offset = ((entity.width || 0) * (alignment - 1)) / 2;
+                    xy(10, add(entity.p, rotate([offset, 0], entity.angle || 0)));
+                    pairs(
+                        [40, entity.height],
+                        [41, entity.width || 0],
+                        [71, attachment],
+                        [50, degrees(entity.angle || 0)],
+                    );
+                    const raw = entity.rawText;
+                    const characters = [
+                        ...(raw !== undefined && readStyledText(raw).text === entity.text ? raw : styledText(entity)),
+                    ];
+                    let index = 0;
+                    for (; index + 250 < characters.length; index += 250)
+                        pair(3, characters.slice(index, index + 250).join(''));
+                    pair(1, characters.slice(index).join(''));
                 }
-                start('MTEXT', layer, owner);
-                if (entity.gostFont) pair(7, entity.textStyle || entity.gostFont);
-                const alignment = entity.align === 'center' ? 2 : entity.align === 'right' ? 3 : 1;
-                const offset = ((entity.width || 0) * (alignment - 1)) / 2;
-                xy(10, add(entity.p, rotate([offset, 0], entity.angle || 0)));
-                pairs(
-                    [40, entity.height],
-                    [41, entity.width || 0],
-                    [71, entity.attachment ?? (entity.top ? alignment : alignment + 6)],
-                    [50, degrees(entity.angle || 0)],
-                );
-                const raw = entity.rawText;
-                const characters = [
-                    ...(raw !== undefined && readStyledText(raw).text === entity.text ? raw : styledText(entity)),
-                ];
-                let index = 0;
-                for (; index + 250 < characters.length; index += 250)
-                    pair(3, characters.slice(index, index + 250).join(''));
-                pair(1, characters.slice(index).join(''));
             } else if (entity.kind === 'dimension') {
                 const block = blocks.get(entity);
                 if (!block || block.kind !== 'dimension') throw Error(L('Invalid document'));
@@ -290,10 +338,11 @@ export function createDxfWriter({ store, entities }) {
                 start('DIMENSION', layer);
                 pairs([280, 0], [2, name], [3, 'Standard']);
                 xy(10, parts.position);
-                xy(11, entity.annotation?.shelf_direction ? parts.text.p : (entity.textPosition ?? parts.midpoint));
+                xy(11, parts.text.p);
+                pair(53, degrees(parts.text.angle));
                 pairs(
                     [70, flag],
-                    [71, 5],
+                    [71, parts.text.attachment ?? 8],
                     [42, parts.measured],
                     [
                         1,
@@ -343,6 +392,7 @@ export function createDxfWriter({ store, entities }) {
                         shelf_elbow: parts.shelfElbow,
                         source_binding: nativeBinding(entity, handles),
                         source_signature: undefined,
+                        layout_version: 2,
                         extension_lines: source.extension_lines ?? true,
                         dimension_lines: source.dimension_lines ?? true,
                         arrow: source.arrow ?? '',
@@ -401,14 +451,36 @@ export function createDxfWriter({ store, entities }) {
                     [50, degrees(Number.isFinite(entity.angle) ? Number(entity.angle) : 0)],
                     ...annotationTags(entity.family, symbolNativeParameters(entity)),
                 );
+            } else if (entity.kind === 'hatch' && entity.pattern === 'gost_wood' && !entity.solid) {
+                const block = blocks.get(entity);
+                if (!block || block.kind !== 'wood') throw Error(L('Invalid document'));
+                start('INSERT', layer, owner);
+                pair(2, block.name);
+                xy(10, [0, 0]);
+                pairs(
+                    ...annotationTags('hatch', {
+                        pattern: 'gost_wood',
+                        scale: entity.patternScale ?? 1,
+                        angle: degrees(entity.angle ?? 0),
+                        solid: false,
+                    }),
+                );
+            } else if (entity.kind === 'hatch' && entity.nativeSolid) {
+                const vertices = entity.loops[0].vertices;
+                if (vertices.length !== 3 && vertices.length !== 4) throw Error(L('Invalid document'));
+                start('SOLID', layer, owner);
+                xy(10, vertices[0]);
+                xy(11, vertices[1]);
+                xy(12, required(vertices.at(-1)));
+                xy(13, required(vertices[2]));
             } else if (entity.kind === 'hatch') {
-                start('HATCH', layer);
+                start('HATCH', layer, owner);
                 xy(10, [0, 0]);
                 pairs(
                     [210, 0],
                     [220, 0],
                     [230, 1],
-                    [2, entity.solid ? 'SOLID' : 'ANSI31'],
+                    [2, entity.solid ? 'SOLID' : (entity.pattern ?? 'ANSI31')],
                     [70, entity.solid ? 1 : 0],
                     [71, 0],
                     [91, entity.loops.length],
@@ -418,25 +490,65 @@ export function createDxfWriter({ store, entities }) {
                     for (const vertex of loop.vertices) pairs([10, vertex[0]], [20, vertex[1]], [42, vertex[2]]);
                     pair(97, 0);
                 });
-                pairs([75, 0], [76, 1]);
+                pairs([75, 0], [76, entity.pattern ? 2 : 1]);
                 if (!entity.solid) {
-                    const angle = entity.angle ?? Number.NaN;
-                    const spacing = entity.spacing ?? Number.NaN;
+                    const families = hatchFamilies(entity);
                     pairs(
-                        [52, degrees(angle)],
-                        [41, 1],
+                        [52, degrees(entity.angle ?? 0)],
+                        [41, entity.patternScale ?? 1],
                         [77, 0],
-                        [78, 1],
-                        [53, degrees(angle)],
-                        [43, 0],
-                        [44, 0],
-                        [45, -Math.sin(angle) * spacing],
-                        [46, Math.cos(angle) * spacing],
-                        [79, 0],
+                        [78, families.length],
                     );
+                    for (const family of families) {
+                        pairs(
+                            [53, degrees(family.angle)],
+                            [43, family.base[0]],
+                            [44, family.base[1]],
+                            [45, family.offset[0]],
+                            [46, family.offset[1]],
+                            [79, family.dashes.length],
+                        );
+                        family.dashes.forEach((value) => pair(49, value));
+                    }
                 }
                 pair(98, 0);
+                if (entity.pattern)
+                    pairs(
+                        ...annotationTags('hatch', {
+                            pattern: entity.pattern,
+                            scale: entity.patternScale ?? 1,
+                            angle: degrees(entity.angle ?? 0),
+                            solid: !!entity.solid,
+                        }),
+                    );
             } else throw Error(template('Unsupported entity {0}', kind));
+            // Apply detached graphic attributes to standalone DXF exports as well.
+            if ('attributeSnapshot' in entity && entity.attributeSnapshot) {
+                const attrs = entity.attributeSnapshot.tags.filter(
+                    ([code]) =>
+                        ATTRIBUTE_CODES.includes(code) ||
+                        (entity.vertices &&
+                            entity.closed !== undefined &&
+                            code === 43 &&
+                            !['line', 'arc', 'circle'].includes(kind)),
+                );
+                for (const [code, value] of attrs) {
+                    const end = out.length;
+                    let index = startIndex;
+                    while (index < end && out[index] !== '1001' && out[index] !== String(code)) index += 2;
+                    if (index < end && out[index] === String(code)) out[index + 1] = value;
+                    else {
+                        let subclass = startIndex;
+                        while (subclass < end && !(out[subclass] === '100' && out[subclass + 1] !== 'AcDbEntity'))
+                            subclass += 2;
+                        if (code === 43) {
+                            let count = subclass;
+                            while (count < end && out[count] !== '70') count += 2;
+                            if (count < end) out.splice(count + 2, 0, String(code), value);
+                        } else out.splice(subclass, 0, String(code), value);
+                    }
+                }
+            }
         }
 
         /**
@@ -543,6 +655,7 @@ export function createDxfWriter({ store, entities }) {
                         kind: 'text',
                         p: primitive.p,
                         text: primitive.text,
+                        gostFont: primitive.gostFont,
                         height: primitive.height,
                         angle: primitive.angle,
                         align: primitive.align,
@@ -556,6 +669,7 @@ export function createDxfWriter({ store, entities }) {
                 start('TEXT', '0', owner, '', 0, '', style);
                 xy(10, primitive.p);
                 pairs([40, primitive.height], [1, primitive.text], [50, degrees(primitive.angle)]);
+                if (primitive.gostFont) pair(7, primitive.gostFont);
                 if (primitive.align === 'center') {
                     pair(72, 1);
                     xy(11, primitive.p);
@@ -598,15 +712,27 @@ export function createDxfWriter({ store, entities }) {
         pairs([0, 'ENDTAB']);
         /** @type {Map<string, string>} */
         const fonts = new Map();
-        for (const entity of list) {
+        for (const entity of new Set([...list, ...blockEntities])) {
             if (entity.kind === 'dimension' && entity.annotation?.gostFont)
                 fonts.set(entity.annotation.gostFont, entity.annotation.gostFont);
             else if (entity.kind === 'block') {
                 for (const member of entity.members)
-                    if (member.kind === 'text' && member.gostFont)
-                        fonts.set(member.textStyle || member.gostFont, member.gostFont);
-            } else if (entity.kind === 'text' && entity.gostFont)
-                fonts.set(entity.textStyle || entity.gostFont, entity.gostFont);
+                    if (member.kind === 'text' && (member.gostFont || member.textFont)) {
+                        const font = member.gostFont || member.textFont || '';
+                        fonts.set(member.textStyle || font, font);
+                    }
+            } else if (entity.kind === 'text' && (entity.gostFont || entity.textFont)) {
+                const font = entity.gostFont || entity.textFont || '';
+                fonts.set(entity.textStyle || font, font);
+            }
+        }
+        for (const block of blocks.values()) {
+            if (block.kind === 'symbol')
+                for (const primitive of block.primitives)
+                    if (primitive.type === 'text' && primitive.gostFont)
+                        fonts.set(primitive.gostFont, primitive.gostFont);
+            if (block.kind === 'leader' && block.parts.text.gostFont)
+                fonts.set(block.parts.text.gostFont, block.parts.text.gostFont);
         }
         if (fonts.size) {
             pairs([0, 'TABLE'], [2, 'STYLE'], [5, '84'], [330, '0'], [100, 'AcDbSymbolTable'], [70, fonts.size]);
@@ -631,7 +757,7 @@ export function createDxfWriter({ store, entities }) {
             pairs([0, 'ENDTAB']);
         }
         const definitions = new Set(blocks.values());
-        if (definitions.size) {
+        if (definitions.size || list.some((e) => e.kind === 'hatch' && e.pattern)) {
             pairs(
                 [0, 'TABLE'],
                 [2, 'APPID'],
@@ -648,6 +774,8 @@ export function createDxfWriter({ store, entities }) {
                 [70, 0],
                 [0, 'ENDTAB'],
             );
+        }
+        if (definitions.size) {
             pairs(
                 [0, 'TABLE'],
                 [2, 'BLOCK_RECORD'],
@@ -692,6 +820,36 @@ export function createDxfWriter({ store, entities }) {
                 pairs([3, name], [1, '']);
                 if (block.kind === 'user') {
                     block.members.forEach((member) => emit(member, member.layer, owner));
+                } else if (block.kind === 'wood') {
+                    const shape = block.shape;
+                    emit(
+                        {
+                            ...shape,
+                            solid: true,
+                            pattern: undefined,
+                            nativeSolid: false,
+                            attributeSnapshot: { type: 'HATCH', tags: [[60, '1']] },
+                        },
+                        '0',
+                        owner,
+                    );
+                    for (const arc of woodArcs({ ...shape, patternScale: shape.woodScale ?? shape.patternScale })) {
+                        emit(
+                            {
+                                ...entities.makeArc(arc.center, arc.radius, arc.start, arc.sweep),
+                                attributeSnapshot: {
+                                    type: 'ARC',
+                                    tags: [
+                                        [62, '0'],
+                                        [370, '-2'],
+                                        [6, 'BYBLOCK'],
+                                    ],
+                                },
+                            },
+                            '0',
+                            owner,
+                        );
+                    }
                 } else if (block.kind === 'symbol') {
                     block.primitives.forEach((primitive) => emitSymbolPrimitive(primitive, owner, block.style));
                 } else if (block.kind === 'dimension') {

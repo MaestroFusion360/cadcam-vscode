@@ -18,6 +18,7 @@ type Pending = {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
     cleanup: () => void;
+    timer?: NodeJS.Timeout;
 };
 
 const MAX_REPLY = 256 * 1024 * 1024;
@@ -88,17 +89,13 @@ export class SceneWorker {
             const id = ++this.nextId;
             const line = JSON.stringify({ ...query, id }) + '\n';
             const abort = () => this.cancel(item, cancelled());
-            const timer = setTimeout(
-                () => this.cancel(item, new Error(t('MiniCAD operation timed out.'))),
-                this.timeoutMs,
-            );
             const item: Pending = {
                 id,
                 line,
                 resolve,
                 reject,
                 cleanup: () => {
-                    clearTimeout(timer);
+                    clearTimeout(item.timer);
                     signal.removeEventListener('abort', abort);
                 },
             };
@@ -146,8 +143,10 @@ export class SceneWorker {
 
     private write() {
         const child = this.child;
-        if (!child || !this.active) return;
-        child.stdin.write(this.active.line, 'utf8', (error) => {
+        const item = this.active;
+        if (!child || !item || item.timer) return;
+        item.timer = setTimeout(() => this.cancel(item, new Error(t('MiniCAD operation timed out.'))), this.timeoutMs);
+        child.stdin.write(item.line, 'utf8', (error) => {
             if (error && this.child === child) this.fail(error);
         });
     }

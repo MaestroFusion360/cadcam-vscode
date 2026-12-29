@@ -87,6 +87,7 @@ const fields = {
     solid: { id: 'solid-field', flags: { solid: false } },
     height: { id: 'value-field', label: 'Text height', unit: 'length' },
     projection: { id: 'dimension-projection-field' },
+    dimensionKind: { id: 'dimension-kind-field' },
     style: { id: 'dimension-style-fields' },
     options: { id: 'tolerance-setup' },
     measure: { id: 'measure-kind-field', defaults: { 'measure-kind': 'distance' } },
@@ -94,7 +95,7 @@ const fields = {
 /** @typedef {(keyof typeof fields)[]} FieldList */
 export const commandFieldElements = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.id]));
 /** @type {FieldList} */
-const dimension = ['point', 'height', 'style', 'options'];
+const dimension = ['dimensionKind', 'point', 'options'];
 /** @type {FieldList} */
 const axisLine = ['point', 'infinite'];
 /** @type {FieldList} */
@@ -141,7 +142,7 @@ export const commandFields = {
     Datum: ['point'],
     'Geometric Tolerance': ['point'],
     Text: ['point'],
-    Hatch: ['spacing', 'hatchAngle', 'solid', 'point'],
+    Hatch: ['point'],
     Detail: [
         'headStyle',
         'elbowX',
@@ -230,7 +231,9 @@ export const commandFields = {
     [CLIPBOARD_MODES.cut]: ['point'],
     [CLIPBOARD_MODES.paste]: ['point'],
     'Reposition dimension': ['point'],
-    Dimension: ['projection', ...dimension],
+    Dimension: dimension,
+    'Linear dimension': dimension,
+    'Aligned dimension': dimension,
     'Horizontal dimension': dimension,
     'Vertical dimension': dimension,
     'Diameter dimension': dimension,
@@ -382,6 +385,10 @@ export function createToolPanel({ toolbar, measurements, onSync = () => {} }) {
             active = mode;
             element('infinite').checked = false;
             order = commandFields[mode] ?? [];
+            if (order.includes('dimensionKind')) {
+                /** @type {HTMLSelectElement} */ (element('dimension-kind')).value = mode;
+                if (mode !== 'Dimension') element('dimension-projection').value = 'auto';
+            }
             element('coordinate').value = '';
             element('coordinate-y').value = '';
             for (const id of ids) element(id).hidden = true;

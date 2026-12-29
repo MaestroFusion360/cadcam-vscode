@@ -1,0 +1,38 @@
+{
+    "version": 1,
+    "actions": [
+        {
+            "op": "rectangle",
+            "start": [0, 0],
+            "end": [100, 100]
+        },
+        {
+            "op": "circle",
+            "center": [50, 50],
+            "radius": 25
+        },
+        {
+            "op": "dimension",
+            "kind": "horizontal",
+            "points": [
+                [0, 0],
+                [100, 0]
+            ],
+            "location": [50, -15],
+            "symbol": "□",
+            "tolerance": {
+                "format": "symmetric",
+                "upper": 0.1
+            }
+        },
+        {
+            "op": "dimension",
+            "kind": "diameter",
+            "select": {
+                "types": ["CIRCLE"]
+            },
+            "location": [85, 75],
+            "fit": "H7"
+        }
+    ]
+}

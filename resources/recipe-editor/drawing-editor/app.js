@@ -1,5 +1,6 @@
 // @ts-check
 import { initDraft } from './commands/drafting.js';
+import { applyAgentAction } from './commands/agent-recipe.js';
 import { element, setStatus } from '../js/core/dom.js';
 import { clone } from '../js/core/math.js';
 import { errorMessage, runSafely } from '../js/core/errors.js';
@@ -21,11 +22,14 @@ import { createCommandController } from './commands/controller.js';
 import { createPreviewPainter } from './commands/preview.js';
 import { createClipboard } from './commands/clipboard.js';
 import { TOOL_GROUPS } from './commands/catalog.js';
+import { createMacroCommands } from './document/macro.js';
+import { setDrawOrder } from './document/order.js';
 import { createPropertyTransfer } from './document/property-transfer.js';
 import { createDxfWriter } from './io/dxf-writer.js';
 import { createDxfReader } from './io/dxf-reader.js';
 import { createSheetPanel } from './sheets/panel.js';
 import { createDocumentIo } from './io/document-io.js';
+import { createHatchDialog } from './ui/hatch-dialog.js';
 import { createToolbar } from './ui/toolbar.js';
 import { createToolPanel } from './ui/tool-panel.js';
 import { createLayersPanel } from './ui/layers-panel.js';
@@ -37,14 +41,21 @@ import { bindSplitters } from '../js/ui/splitters.js';
 import { bindCanvas } from './input/canvas.js';
 import { bindKeyboard } from './input/keyboard.js';
 import { bindEditorControls } from './input/controls.js';
+import { addControlIcon } from '../js/ui/control-icons.js';
 import { renderDrawingHeaderTools } from '../js/ui/header-toolbar.js';
 import { L } from './i18n.js';
 import { isDisplayUnit } from './document/units.js';
 
 // Composition root: builds the drawing editor services, wires their callbacks
 // and exposes the small API used by the VS Code adapter and the tests.
-/** @param {{ inspecting?: boolean, onNew?: () => void, onChange?: () => void }} options */
-export function initializeDrawing({ inspecting = false, onNew, onChange = () => {} } = {}) {
+/** @param {{ inspecting?: boolean, onNew?: () => void, onChange?: () => void, copyProperties?: (value:import('./types.js').GraphicProperties)=>void, requestProperties?: (id:number)=>void }} options */
+export function initializeDrawing({
+    inspecting = false,
+    onNew,
+    onChange = () => {},
+    copyProperties,
+    requestProperties,
+} = {}) {
     const canvas = element('canvas');
     const context = canvas.getContext('2d');
     if (!context) throw new Error(L('Drawing canvas is unavailable.'));
@@ -83,6 +94,81 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         onRestore: () => commands.cancel(),
     });
     const propertyTransfer = createPropertyTransfer({ store });
+    /** @type {{id:number, ids:number[], revision:object} | undefined} */
+    let pendingProperties;
+    let propertyRequest = 0;
+    /** @type {import('./types.js').GraphicProperties | undefined} */
+    let localProperties;
+    function copyGraphicProperties() {
+        const selected = store.entities().filter((e) => store.selection.has(e.id) && store.visible(e));
+        if (selected.length !== 1) throw Error(L('Select one object to copy properties'));
+        localProperties = propertyTransfer.copyProperties(selected[0]);
+        copyProperties?.(localProperties);
+        tell(L('Properties copied'));
+    }
+    /** @param {number} id @param {import('./types.js').GraphicProperties | undefined} value */
+    function receiveProperties(id, value) {
+        const pending = pendingProperties;
+        if (!pending || pending.id !== id) return;
+        pendingProperties = undefined;
+        if (
+            pending.revision !== store.revision ||
+            pending.ids.some((id) => !store.selection.has(id)) ||
+            pending.ids.length !== store.selectionCount()
+        ) {
+            tell(L('Geometry changed; repeat the command'), true);
+            return;
+        }
+        if (!value) {
+            tell(L('Clipboard is empty'), true);
+            return;
+        }
+        runSafely(
+            () => {
+                propertyTransfer.pasteProperties(store.selectedEntities(), value);
+                tell(L('Properties applied'));
+            },
+            (error) => tell(errorMessage(error), true),
+        );
+    }
+    function pasteGraphicProperties() {
+        if (inspecting) return;
+        const selected = store.selectedEntities();
+        if (!selected.length || selected.length !== store.selectionCount())
+            throw Error(L('Select editable objects first'));
+        pendingProperties = { id: ++propertyRequest, ids: selected.map((e) => e.id), revision: store.revision };
+        if (requestProperties) requestProperties(propertyRequest);
+        else receiveProperties(propertyRequest, localProperties);
+    }
+    const macro = createMacroCommands({ store, entities, propertyTransfer });
+    /** @param {boolean} above */
+    const order = (above) => {
+        if (inspecting) return;
+        commands.cancel();
+        if (setDrawOrder(store, above)) tell(L('Draw order changed'));
+    };
+    const macroActions = {
+        editing: macro.editing,
+        canCreate: macro.canCreate,
+        canDestroy: macro.canDestroy,
+        create: () => {
+            commands.cancel();
+            macro.create();
+        },
+        edit: () => {
+            commands.cancel();
+            macro.edit();
+            tell(L('Editing a macro element; press Esc to finish'));
+        },
+        destroy: () => {
+            commands.cancel();
+            macro.destroy();
+        },
+        finish: () => {
+            commands.cancel();
+            if (macro.finish()) tell(L('Macro element edited'));
+        },
+    };
     const viewport = createViewport({
         canvas,
         context,
@@ -146,7 +232,15 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         propertyTransfer,
         cancel: () => commands.cancel(),
     });
+    const hatchDialog = createHatchDialog({
+        store,
+        measurements,
+        getActiveLayer: layersPanel.getActiveLayer,
+        finish,
+        cancel: () => commands.cancel(),
+    });
     const editing = createEditingCommands({
+        openHatch: hatchDialog.open,
         store,
         session,
         inputs,
@@ -190,6 +284,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         openSymbol: annotations.openSymbol,
         openText: annotations.openText,
         openTolerance: annotations.openTolerance,
+        openHatch: (entity) => hatchDialog.open(entity, entity.id),
         tell,
         render: () => render(),
     });
@@ -208,6 +303,14 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     const baseRefresh = editorView.refresh;
     refresh = () => {
         baseRefresh();
+        for (const id of ['raise', 'lower']) {
+            const button = /** @type {HTMLButtonElement | null} */ (document.getElementById(id));
+            if (button)
+                button.disabled =
+                    inspecting ||
+                    !store.selectedEntities().length ||
+                    store.selectionCount() !== store.selectedEntities().length;
+        }
         selectionProperties.sync();
     };
     const toolbar = createToolbar({
@@ -256,6 +359,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         transforms,
         arrays,
         annotations,
+        closeHatch: hatchDialog.close,
         clipboard,
         pointer,
         hit,
@@ -318,6 +422,23 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
 
     annotations.bindDialogs();
     renderDrawingHeaderTools(L);
+    addControlIcon(/** @type {HTMLButtonElement} */ (element('tolerance-setup')), 'dim_horizontal');
+    for (const [id, above] of /** @type {const} */ ([
+        ['raise', true],
+        ['lower', false],
+    ])) {
+        const button = /** @type {HTMLButtonElement} */ (element(id));
+        button.hidden = inspecting;
+        button.onclick = () =>
+            runSafely(
+                () => order(above),
+                (error) => tell(errorMessage(error), true),
+            );
+    }
+    element('dimension-kind').addEventListener('change', () => {
+        const mode = /** @type {HTMLSelectElement} */ (element('dimension-kind')).value;
+        commands.activate(mode);
+    });
     const sheets = createSheetPanel({ io, store, onChange, inspecting, tell });
     bindCanvas({
         canvas,
@@ -337,8 +458,9 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         onContextMenu: (clientX, clientY, worldPoint, additive) =>
             contextMenu?.open(clientX, clientY, worldPoint, additive),
         onDoubleClick: (point) => {
-            if (session.mode !== 'Select') return;
+            if (session.mode !== 'Select' && session.mode !== 'Hatch') return;
             const found = hit(point);
+            if (session.mode === 'Hatch' && found?.entity.kind !== 'hatch') return;
             if (found && store.editable(found.entity)) {
                 const entity = found.entity;
                 if (entity.kind === 'line' && entity.centerline) {
@@ -348,13 +470,17 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
                     return;
                 }
                 const action =
-                    entity.kind === 'symbol'
-                        ? () => annotations.openSymbol(entity)
-                        : entity.kind === 'text' || entity.kind === 'leader'
-                          ? () => annotations.openText(entity)
-                          : entity.kind === 'dimension'
-                            ? () => annotations.openTolerance(entity)
-                            : undefined;
+                    entity.kind === 'hatch' && !inspecting
+                        ? () => hatchDialog.open(entity, entity.id)
+                        : entity.kind === 'block' && entity.macro && !inspecting && !macro.editing()
+                          ? () => macroActions.edit()
+                          : entity.kind === 'symbol'
+                            ? () => annotations.openSymbol(entity)
+                            : entity.kind === 'text' || entity.kind === 'leader'
+                              ? () => annotations.openText(entity)
+                              : entity.kind === 'dimension'
+                                ? () => annotations.openTolerance(entity)
+                                : undefined;
                 if (action) {
                     store.setSelection([entity.id]);
                     refresh();
@@ -377,6 +503,9 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         refresh: () => refresh(),
         render: () => render(),
         tell,
+        finishMacro: () => {
+            if (macro.editing()) macroActions.finish();
+        },
         requestNew: () => {
             if (onNew) onNew();
             else if (!store.dirty || confirm(L('Discard unsaved changes?'))) newDrawing();
@@ -387,6 +516,12 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         session,
         commands,
         hit,
+        inspectOnly: inspecting,
+        macro: macroActions,
+        openHatch: (entity) => hatchDialog.open(entity, entity.id),
+        copyProperties: copyGraphicProperties,
+        pasteProperties: pasteGraphicProperties,
+        order,
         hasClipboard: clipboard.hasClipboard,
         toggleGrid: controls.toggleGrid,
         refresh: () => refresh(),
@@ -400,6 +535,12 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
         store,
         commands,
         setSnap: (kind) => snapController.setSnap(kind),
+        order,
+        finishMacro: () => {
+            if (!macro.editing()) return false;
+            macroActions.finish();
+            return true;
+        },
         tell,
         pointer,
         render: () => render(),
@@ -430,7 +571,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             },
         ],
     });
-    snapController.setSnapKinds(['Grid', 'Points', 'Centers', 'Midpoints', 'Ends', 'Intersections', 'Nearest']);
+    snapController.setSnap('All');
     element('grid').checked = true;
     new ResizeObserver(viewport.resize).observe(canvas);
     bindSplitters();
@@ -440,6 +581,17 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
     const getViewport = () => ({ zoom: viewport.zoom, ox: viewport.ox, oy: viewport.oy });
     const drawing = {
         getViewport,
+        /** @param {Record<string, unknown>} action */
+        applyAgentAction: (action) => {
+            const result = applyAgentAction(action, store, entities);
+            viewport.fit(store.entities());
+            refresh();
+            return result;
+        },
+        receiveProperties,
+        finishMacro: () => {
+            if (macro.editing()) macroActions.finish();
+        },
         getDocument: () => clone(store.document),
         getEditableFile: io.editableFile,
         setNativeDrawing: (/** @type {Parameters<typeof nativeView.configure>[0]} */ resources) =>
@@ -460,6 +612,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
             gridStep: element('gridStep').value,
             displayUnit: measurements.displayUnit,
             snap: snapController.getSnapKinds(),
+            snapVersion: 2,
             layer: layersPanel.getActiveLayer(),
             ...(includeHistory && { history: store.getHistoryState() }),
         }),
@@ -486,7 +639,7 @@ export function initializeDrawing({ inspecting = false, onNew, onChange = () => 
                 element('gridStep').value = state.gridStep;
             if (typeof state.grid === 'boolean') element('grid').checked = state.grid;
             if (Array.isArray(state.snap) && state.snap.every((kind) => typeof kind === 'string'))
-                snapController.setSnapKinds(state.snap);
+                snapController.setSnapKinds(state.snap, state.snapVersion !== 2);
             if (typeof state.layer === 'string' && Object.hasOwn(store.document.layers, state.layer))
                 layersPanel.setActiveLayer(state.layer);
             if (state.view && typeof state.view === 'object') {

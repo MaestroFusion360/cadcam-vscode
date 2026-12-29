@@ -410,7 +410,16 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         redo.onclick();
         assert.equal(projectField('number').value, '3');
     }
+    // Closing a preview mid-drag must release the global pointer handlers.
+    const handle = viewport.children.find((child) => child.classes.has('cam-panel-resize'));
+    handle.events.pointerdown[0]({ button: 0, clientX: 100, preventDefault() {} });
+    listeners.get('pointermove')[0]({ clientX: 320 });
+    assert.equal(panel.style.width, '320px');
     dispose();
+    for (const type of ['pointermove', 'pointerup', 'pointercancel', 'pointerdown', 'resize', 'message', 'keydown']) {
+        assert.equal(listeners.get(type)?.length, 0, type);
+    }
+    assert.equal(viewport.children.includes(handle), false);
     assert.equal(viewport.children.includes(panel), false);
     assert.equal(walk(body).includes(menu), false);
 });

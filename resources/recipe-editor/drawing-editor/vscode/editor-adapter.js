@@ -48,7 +48,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     let mode;
     let live = false;
     let loaded = false;
-    /** @type {'open'|'apply'|'save'|'save-dxf'|'cancel'|undefined} */
+    /** @type {'open'|'apply'|'save'|'save-dxf'|'cancel'|'agent'|undefined} */
     let operation;
     const busy = () => operation !== undefined;
     /** @type {HTMLButtonElement | undefined} */
@@ -81,7 +81,7 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
                 return;
             }
             const file =
-                revision === current && cachedFile ? cachedFile : editableDrawingFile(drawing.getEditableFile());
+                revision === current && cachedFile ? cachedFile : editableDrawingFile(drawing.getEditableFile(true));
             const saved = setState({
                 version: 1,
                 mode: 'drawing',
@@ -129,9 +129,16 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     );
 
     function save() {
-        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (
+            element('sheet-dialog').open ||
+            element('hatch-dialog').open ||
+            element('text-dialog').open ||
+            element('tolerance-dialog').open
+        )
+            return;
         if (live || !drawing || !loaded || busy()) return;
         try {
+            if (mode !== 'inspect') drawing.finishMacro();
             const payload = mode === 'inspect' ? drawing.inspect() : editableDrawingFile(drawing.getEditableFile());
             operation = 'save';
             updateButtons();
@@ -144,9 +151,16 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     }
 
     function apply() {
-        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (
+            element('sheet-dialog').open ||
+            element('hatch-dialog').open ||
+            element('text-dialog').open ||
+            element('tolerance-dialog').open
+        )
+            return;
         if (!drawing || !loaded || busy()) return;
         try {
+            drawing.finishMacro();
             const dxf = drawing.exportDXF();
             operation = 'apply';
             updateButtons();
@@ -159,9 +173,16 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
     }
 
     function saveDxf() {
-        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (
+            element('sheet-dialog').open ||
+            element('hatch-dialog').open ||
+            element('text-dialog').open ||
+            element('tolerance-dialog').open
+        )
+            return;
         if (live || !drawing || !loaded || busy()) return;
         try {
+            drawing.finishMacro();
             const dxf = drawing.exportDXF();
             operation = 'save-dxf';
             updateButtons();
@@ -177,7 +198,13 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
      * @param {"open" | "new" | "cancel"} type
      */
     function requestDocument(type) {
-        if (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) return;
+        if (
+            element('sheet-dialog').open ||
+            element('hatch-dialog').open ||
+            element('text-dialog').open ||
+            element('tolerance-dialog').open
+        )
+            return;
         if (!drawing || busy()) return;
         operation = type === 'cancel' ? 'cancel' : 'open';
         updateButtons();
@@ -271,6 +298,8 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             inspecting: mode === 'inspect',
             onNew: () => requestDocument('new'),
             onChange: scheduleDraft,
+            copyProperties: (properties) => send({ type: 'copy-properties', properties }),
+            requestProperties: (id) => send({ type: 'paste-properties', id }),
         });
         drawing.setNativeDrawing(data.native);
         document.title = data.title;
@@ -398,7 +427,10 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             const key = shortcutKey(event);
             const modified = event.ctrlKey || event.metaKey;
             if (
-                (element('sheet-dialog').open || element('text-dialog').open || element('tolerance-dialog').open) &&
+                (element('sheet-dialog').open ||
+                    element('hatch-dialog').open ||
+                    element('text-dialog').open ||
+                    element('tolerance-dialog').open) &&
                 modified &&
                 key === 's'
             ) {
@@ -437,6 +469,52 @@ export function startDrawingEditor({ post: send, onMessage, getState = () => und
             return;
         }
         switch (data.type) {
+            case 'agent-build': {
+                if (mode === 'inspect' || busy()) {
+                    send({ type: 'agent-built', error: L('Drawing is unavailable') });
+                    break;
+                }
+                const editor = drawing;
+                operation = 'agent';
+                updateButtons();
+                void (async () => {
+                    try {
+                        const actions = [];
+                        for (const [index, action] of data.actions.entries()) {
+                            actions.push(editor.applyAgentAction(action));
+                            status(index + 1 + '/' + data.actions.length + ' ' + action.op);
+                            if (data.previewSteps)
+                                await new Promise((resolve) =>
+                                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                                );
+                        }
+                        send({
+                            type: 'agent-built',
+                            dxf: editor.exportDXF(),
+                            report: { actions, entity_count: editor.getDocument().entities.length },
+                        });
+                    } catch (error) {
+                        send({ type: 'agent-built', error: errorMessage(error) });
+                    }
+                })();
+                break;
+            }
+            case 'agent-saved':
+                operation = undefined;
+                drawing.markSaved();
+                documentSource = data.path;
+                scheduleDraft();
+                updateButtons();
+                status(template('DXF saved to {0}', data.path));
+                break;
+            case 'agent-error':
+                operation = undefined;
+                updateButtons();
+                status(data.message, true);
+                break;
+            case 'graphic-properties':
+                drawing.receiveProperties(data.id, data.properties);
+                break;
             case 'live-error':
                 status(data.message, true);
                 break;

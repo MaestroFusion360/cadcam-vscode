@@ -102,6 +102,7 @@ export function placedDimension(session, inputs, p) {
 
 /** @param {string} mode @param {Point2} a @param {Point2} b @param {Point2} p */
 export function projection(mode, a, b, p) {
+    if (mode === 'Aligned dimension') return 'aligned';
     if (mode === 'Horizontal dimension') return 'horizontal';
     if (mode === 'Vertical dimension') return 'vertical';
     if (element('dimension-projection').value === 'aligned') return 'aligned';

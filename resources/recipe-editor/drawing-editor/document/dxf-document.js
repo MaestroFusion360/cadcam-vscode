@@ -10,6 +10,7 @@ import { required } from '../document/required.js';
 /** @typedef {import('../types.js').Layer} Layer */
 
 import { L } from '../i18n.js';
+import { layout, get, kind } from '../sheets/dxf-layout.js';
 import { annotationApp } from './annotation-data.js';
 
 /**
@@ -140,6 +141,8 @@ export function readDxfDocument(text) {
             ]),
         ),
         blockTable: table('BLOCK_RECORD'),
+        linetypeTable: table('LTYPE'),
+        objects: section(tags, 'OBJECTS') ? records(tags, required(section(tags, 'OBJECTS'))) : [],
         appidTable: table('APPID'),
         blocksSection,
         blocks,
@@ -151,6 +154,39 @@ export function readDxfDocument(text) {
  */
 export const isModelEntity = ({ tags }) =>
     Number(tagValue(tags, 67) ?? 0) === 0 && (tagValue(tags, 410)?.trim().toUpperCase() ?? 'MODEL') === 'MODEL';
+
+/** @param {ReturnType<typeof readDxfDocument>} source */
+export function orderedModelEntities(source) {
+    const model = source.entities.filter(isModelEntity);
+    const owner = tagValue(
+        source.blockTable?.entries.find((r) => tagValue(r.tags, 2)?.trim().toUpperCase() === '*MODEL_SPACE')?.tags ??
+            [],
+        5,
+    );
+    const table =
+        owner &&
+        source.objects.find(
+            (r) =>
+                r.type === 'SORTENTSTABLE' &&
+                r.tags
+                    .filter(([code]) => code === 330)
+                    .at(-1)?.[1]
+                    .trim() === owner.trim(),
+        );
+    if (!table) return model;
+    const rank = new Map();
+    for (let i = 0; i < table.tags.length - 1; i++) {
+        const member = required(table.tags[i]);
+        const value = required(table.tags[i + 1]);
+        if (member[0] === 331 && value[0] === 5) rank.set(member[1].trim(), value[1].trim());
+    }
+    const key = (/** @type {DxfRecord} */ r) => {
+        const value = tagValue(r.tags, 5)?.trim() ?? '0';
+        const sort = rank.get(value) ?? value;
+        return /^[a-f0-9]+$/i.test(sort) ? (sort === '0' ? 0x10000000000000000n : BigInt('0x' + sort)) : 0n;
+    };
+    return model.slice().sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+}
 
 /**
  * @param {OutputDxfTag[]} tags
@@ -370,14 +406,41 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             !appidTable?.entries.some(({ tags }) => tagValue(tags, 2)?.trim() === annotationApp)
         )
             addedAppId ??= generated.appidTable;
-        if (generated.blockTable && entity.kind === 'block' && blockNames.has(entity.name.toUpperCase())) {
-            // A generated instance references the previously written native
-            // definition. Only user-block names may take this path.
-            if (
-                source.blocks.has(entity.name.toUpperCase()) &&
-                !initial.entities.some((e) => e.kind === 'block' && e.name.toUpperCase() === entity.name.toUpperCase())
-            )
-                throw Error(L('Conflicting block definitions'));
+        if (generated.blockTable && entity.kind === 'block') {
+            if (!generated.blocksSection) throw Error(L('Invalid document'));
+            const definitions = records(generated.tags, generated.blocksSection);
+            for (const blockRecord of generated.blockTable.entries) {
+                const name = required(tagValue(blockRecord.tags, 2));
+                const key = name.toUpperCase();
+                if (blockNames.has(key)) {
+                    if (
+                        key === entity.name.toUpperCase() &&
+                        source.blocks.has(key) &&
+                        !initial.entities.some((e) => e.kind === 'block' && e.name.toUpperCase() === key) &&
+                        !initial.entities.some(
+                            (e) =>
+                                e.kind === 'block' &&
+                                e.members.some((m) => m.kind === 'block' && m.name.toUpperCase() === key),
+                        )
+                    )
+                        throw Error(L('Conflicting block definitions'));
+                    continue;
+                }
+                const first = definitions.findIndex(
+                    (r) => r.type === 'BLOCK' && tagValue(r.tags, 2)?.toUpperCase() === key,
+                );
+                const last = definitions.findIndex((r, i) => i > first && r.type === 'ENDBLK');
+                if (first < 0 || last < 0) throw Error(L('Invalid document'));
+                blockNames.add(key);
+                const owner = nextHandle();
+                setTag(blockRecord.tags, 5, owner, 0);
+                newBlockRecords.push(blockRecord.tags);
+                for (const member of definitions.slice(first, last + 1)) {
+                    setTag(member.tags, 5, nextHandle(), 0);
+                    setTag(member.tags, 330, owner, 5);
+                    newBlocks.push(...member.tags);
+                }
+            }
         } else if (generated.blockTable) {
             const original = record && before.get(record.id);
             const sameDimension = dimensionLabelOnly(original, entity);
@@ -387,9 +450,11 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             const prefix =
                 candidate.type === 'DIMENSION'
                     ? '*D'
-                    : entity.kind === 'symbol' && entity.family === 'macro'
-                      ? 'MC_MACRO_' + entity.parameters.tool.toUpperCase() + '_'
-                      : 'MC_MACRO_LEADER_';
+                    : entity.kind === 'hatch' && entity.pattern === 'gost_wood'
+                      ? 'MC_HATCH_'
+                      : entity.kind === 'symbol' && entity.family === 'macro'
+                        ? 'MC_MACRO_' + entity.parameters.tool.toUpperCase() + '_'
+                        : 'MC_MACRO_LEADER_';
             let name;
             if (entity.kind === 'block') name = entity.name;
             else {
@@ -472,6 +537,33 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             if (old.layer === edited.layer) continue;
             const tags = [...record.tags];
             setTag(tags, 8, edited.layer, 100);
+            replacements.set(record.start, { end: record.end, tags });
+        } else if (
+            old.kind === 'text' &&
+            edited.kind === 'text' &&
+            sameGeometry({ ...old, p: edited.p }, edited) &&
+            (record.type === 'TEXT' || record.type === 'MTEXT')
+        ) {
+            const dx = edited.p[0] - old.p[0],
+                dy = edited.p[1] - old.p[1];
+            const tags = record.tags.map(([code, value]) => /** @type {DxfTag} */ ([code, value]));
+            for (const [code, delta] of /** @type {[number,number][]} */ (
+                record.type === 'TEXT'
+                    ? [
+                          [10, dx],
+                          [20, dy],
+                          [11, dx],
+                          [21, dy],
+                      ]
+                    : [
+                          [10, dx],
+                          [20, dy],
+                      ]
+            )) {
+                const value = tagValue(tags, code);
+                if (value !== undefined && delta !== 0) setTag(tags, code, Number(value) + delta, 100);
+            }
+            if (old.layer !== edited.layer) setTag(tags, 8, edited.layer, 100);
             replacements.set(record.start, { end: record.end, tags });
         } else replacements.set(record.start, { end: record.end, tags: entityTags(edited, record) });
     }
@@ -625,9 +717,38 @@ export function mergeDxfDrawing(source, initial, current, encode) {
         }
         output.push(required(tags[index]));
     }
+    const finishExport = () => {
+        let text = serialize(output);
+        const orphanCandidates = new Set(
+            initial.entities.flatMap((e) => {
+                const replacement = after.get(e.id);
+                if (e.kind === 'block' && e.macro && (replacement?.kind !== 'block' || replacement.name !== e.name))
+                    return [e.name];
+                if (
+                    e.kind === 'hatch' &&
+                    e.pattern === 'gost_wood' &&
+                    e.woodName &&
+                    (!replacement || JSON.stringify(e) !== JSON.stringify(replacement))
+                )
+                    return [e.woodName];
+                return [];
+            }),
+        );
+        if (blockTable && orphanCandidates.size) {
+            const db = layout(text);
+            for (const name of orphanCandidates) if (db.block(name)) db.deleteBlock(name);
+            text = db.serialize();
+        }
+        if (!current.drawOrder) return text;
+        const order = current.drawOrder.flatMap((id) => {
+            const h = handles.get(id) ?? tagValue(originals.get(id)?.tags ?? [], 5);
+            return h ? [h] : [];
+        });
+        return writeModelOrder(text, order);
+    };
     if (modern) {
         const version = output.findIndex((tag) => isTag(tag, 9, '$ACADVER'));
-        if (version >= 0 && String(required(output[version + 1])[1]).trim() >= 'AC1018') return serialize(output);
+        if (version >= 0 && String(required(output[version + 1])[1]).trim() >= 'AC1018') return finishExport();
         // Legacy TABLE headers have no handles. Modern DXF readers require them on rewrite.
         for (let i = output.length - 1; i >= 0; i--) {
             if (!isTag(required(output[i]), 0, 'TABLE')) continue;
@@ -648,5 +769,76 @@ export function mergeDxfDrawing(source, initial, current, encode) {
             else output.unshift([0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1018'], [0, 'ENDSEC']);
         }
     }
-    return serialize(output);
+    return finishExport();
+}
+
+/** @param {string} text @param {string[]} handles */
+function writeModelOrder(text, handles) {
+    const db = layout(text);
+    const entities = db.section('ENTITIES');
+    const model = entities.body.filter((r) => isModelEntity({ tags: r }));
+    const rank = new Map(handles.map((h, i) => [h.toUpperCase(), i]));
+    const ordered = model
+        .slice()
+        .sort(
+            (a, b) => (rank.get(get(a, 5).toUpperCase()) ?? Infinity) - (rank.get(get(b, 5).toUpperCase()) ?? Infinity),
+        );
+    const header = required(db.section('HEADER').head);
+    const versionIndex = header.findIndex(([c, v]) => c === 9 && v.trim() === '$ACADVER');
+    const record = db
+        .section('TABLES')
+        .body.find((r) => kind(r) === 'BLOCK_RECORD' && get(r, 2).toUpperCase() === '*MODEL_SPACE');
+    if (!record || versionIndex < 0 || required(header[versionIndex + 1])[1] < 'AC1015') {
+        // R12 and minimal standalone files use physical entity sequence.
+        db.remove(model);
+        db.insert(required(entities.tail), ordered);
+        return db.serialize();
+    }
+    const objects = db.section('OBJECTS');
+    const owner = get(record, 5);
+    let sortTable = objects.body.find(
+        (r) =>
+            kind(r) === 'SORTENTSTABLE' &&
+            r
+                .filter(([c]) => c === 330)
+                .at(-1)?.[1]
+                .trim() === owner,
+    );
+    if (!sortTable) {
+        const marker = record.findIndex(([c, v]) => c === 102 && v.trim() === '{ACAD_XDICTIONARY');
+        let dictionary =
+            marker >= 0
+                ? objects.body.find((r) => kind(r) === 'DICTIONARY' && get(r, 5) === record[marker + 1]?.[1])
+                : undefined;
+        if (!dictionary) {
+            const id = db.handle();
+            record.splice(2, 0, [102, '{ACAD_XDICTIONARY'], [360, id], [102, '}']);
+            dictionary = [
+                [0, 'DICTIONARY'],
+                [5, id],
+                [330, owner],
+                [100, 'AcDbDictionary'],
+                [280, '1'],
+                [281, '1'],
+            ];
+            db.insert(required(objects.tail), [dictionary]);
+        }
+        const id = db.handle();
+        dictionary.push([3, 'ACAD_SORTENTS'], [350, id]);
+        sortTable = [
+            [0, 'SORTENTSTABLE'],
+            [5, id],
+            [330, get(dictionary, 5)],
+            [100, 'AcDbSortentsTable'],
+            [330, owner],
+        ];
+        db.insert(required(objects.tail), [sortTable]);
+    }
+    const start = sortTable.findIndex(([c]) => c === 331);
+    if (start >= 0) sortTable.splice(start);
+    for (const [index, row] of ordered.entries())
+        if (get(row, 5)) sortTable.push([331, get(row, 5)], [5, (index + 1).toString(16).toUpperCase()]);
+    const seed = header.findIndex(([c, v]) => c === 9 && v.trim() === '$HANDSEED');
+    if (seed >= 0) header[seed + 1] = [5, db.handle()];
+    return db.serialize();
 }

@@ -196,8 +196,18 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
     const visible = (entity) => document.layers[entity.layer]?.visible !== false;
     /**
      * @param {{ layer: string }} entity
+     * @returns {boolean}
      */
-    const editable = (entity) => visible(entity) && !document.layers[entity.layer]?.locked;
+    const editable = (entity) =>
+        visible(entity) &&
+        !document.layers[entity.layer]?.locked &&
+        (!('members' in entity) ||
+            !Array.isArray(entity.members) ||
+            entity.members.every((member) => membersUnlocked(member)));
+    /** @param {{layer:string,members?:import('../types.js').BlockMember[]}} member @returns {boolean} */
+    function membersUnlocked(member) {
+        return !document.layers[member.layer]?.locked && (!member.members || member.members.every(membersUnlocked));
+    }
     const selectedEntities = () =>
         [...selection]
             .sort((a, b) => position(a) - position(b))
@@ -236,6 +246,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
         nextId += 1;
         positions.set(created.id, entities().length);
         entities().push(created);
+        document.drawOrder?.push(created.id);
         touched?.add(created.id);
         return created;
     }
@@ -251,6 +262,7 @@ export function createDrawingStore({ onChange = () => {}, onInvalidate = () => {
             touched?.add(id);
         }
         document.entities = entities().filter((entity) => !removed.has(entity.id));
+        if (document.drawOrder) document.drawOrder = document.drawOrder.filter((id) => !removed.has(id));
         rebuildPositions();
         for (const id of ids) selection.delete(id);
     }

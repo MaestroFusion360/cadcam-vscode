@@ -51,11 +51,9 @@
 #text-dialog,
 #tolerance-dialog,
 #symbol-dialog {
-    --cad-edge: #383d44;
-    --cad-input: #191b1e;
-    color: #edf1f8;
-    background: #25272b;
-    border: 1px solid #444a54;
+    color: var(--recipe-foreground);
+    background: var(--recipe-panel);
+    border: 1px solid var(--recipe-border-strong);
     border-radius: 8px;
     padding: 0;
     width: min(500px, 96vw);
@@ -64,7 +62,7 @@
     font:
         12px 'Segoe UI',
         sans-serif;
-    color-scheme: dark;
+    color-scheme: inherit;
 }
 #tolerance-dialog {
     width: min(860px, 96vw);
@@ -81,7 +79,7 @@
     padding: 0 11px 9px;
 }
 .cad-title {
-    background: #1b222d;
+    background: var(--recipe-header);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -92,7 +90,7 @@
 .cad-title h2 {
     font: inherit;
     margin: 0;
-    color: white;
+    color: inherit;
 }
 .cad-title button {
     font: 20px/1 'Segoe UI';
@@ -101,15 +99,15 @@
     width: 32px;
 }
 .cad-title button:hover {
-    background: #b63a3a;
+    background: var(--recipe-hover);
 }
 :is(#text-form, #tolerance-form, #symbol-form) [hidden] {
     display: none;
 }
 :is(#text-form, #tolerance-form, #symbol-form) :is(input:not([type='checkbox'], [type='radio']), textarea) {
-    background: var(--cad-input);
-    border: 1px solid #22262b;
-    color: inherit;
+    background: var(--recipe-input);
+    border: 1px solid var(--recipe-input-border);
+    color: var(--vscode-input-foreground, var(--recipe-foreground));
     border-radius: 3px;
     padding: 4px;
     min-width: 0;
@@ -118,18 +116,18 @@
 :is(#text-form, #tolerance-form, #symbol-form) select,
 .text-actions button,
 #dim-chamfer {
-    background: linear-gradient(#484b51, #36393e);
-    border: 1px solid #595c62;
+    background: var(--recipe-button);
+    border: 1px solid var(--recipe-border-strong);
     padding: 2px 6px;
     min-height: 22px;
-    color: inherit;
+    color: var(--vscode-button-secondaryForeground, var(--recipe-foreground));
 }
 :is(#text-form, #tolerance-form, #symbol-form) input:disabled,
 :is(#text-form, #tolerance-form, #symbol-form) select:disabled {
-    color: #87919f;
+    color: var(--recipe-muted);
 }
 :is(#text-form, #tolerance-form, #symbol-form) :focus-visible {
-    outline: 1px solid #699ddd;
+    outline: 1px solid var(--recipe-accent);
 }
 .cad-tools,
 .cad-tools label,
@@ -165,7 +163,7 @@
 }
 .cad-tools button[aria-pressed] {
     font: 17px Arial;
-    color: #65a2fa;
+    color: var(--recipe-accent);
     width: 26px;
     padding: 2px;
 }
@@ -179,8 +177,9 @@
     text-decoration: underline;
 }
 .cad-tools button[aria-pressed='true'] {
-    background: #254876;
-    border-color: #6a9cdb;
+    background: var(--recipe-active);
+    color: var(--vscode-button-foreground, white);
+    border-color: var(--recipe-accent);
 }
 #text-form #text-content {
     display: block;
@@ -192,8 +191,7 @@
         16px/1.35 'Segoe UI',
         sans-serif;
     resize: vertical;
-    border: 1px solid #444951;
-    box-shadow: inset 0 0 0 4px #24272b;
+    border: 1px solid var(--recipe-input-border);
 }
 .symbol-menu {
     position: relative;
@@ -207,7 +205,7 @@
 }
 .symbol-menu summary::after {
     content: ' \25BE';
-    color: #aaa;
+    color: var(--recipe-muted);
 }
 .symbol-bar {
     position: absolute;
@@ -217,8 +215,8 @@
     display: grid;
     grid-template-columns: repeat(3, 34px);
     padding: 4px;
-    background: #25272b;
-    border: 1px solid #505764;
+    background: var(--recipe-panel);
+    border: 1px solid var(--recipe-border-strong);
 }
 .symbol-bar button {
     font-size: 16px;
@@ -233,18 +231,19 @@
 }
 .text-actions button:hover,
 #dim-chamfer:hover {
-    border-color: #84b3f1;
+    border-color: var(--recipe-accent);
 }
 .text-actions button[type='submit'] {
-    border-color: #6b9bdb;
-    background: #384659;
+    border-color: var(--recipe-accent);
+    background: var(--recipe-active);
+    color: var(--vscode-button-foreground, white);
 }
 #text-form .text-actions button {
     min-height: 30px;
     min-width: 110px;
 }
 .dialog-error {
-    color: #ffaba2;
+    color: var(--recipe-error);
     margin: 6px 0;
 }
 .dialog-error:empty {
@@ -259,7 +258,7 @@
     scrollbar-gutter: stable;
 }
 #tolerance-form fieldset {
-    border: 1px solid var(--cad-edge);
+    border: 1px solid var(--recipe-border);
     min-width: 0;
     padding: 7px 10px 10px;
     margin: 0;
@@ -311,11 +310,12 @@
     width: 100%;
     height: clamp(80px, 23vh, 150px);
     display: block;
-    background: #222830;
-    border: 1px solid #191d22;
+    background: var(--recipe-input);
+    color: var(--vscode-input-foreground, var(--recipe-foreground));
+    border: 1px solid var(--recipe-input-border);
 }
 #dimension-example {
-    color: #aeb8c6;
+    color: var(--recipe-muted);
 }
 .text-actions .dim-check {
     margin-right: auto;
@@ -360,11 +360,13 @@
 #tolerance-form select,
 #text-form select {
     appearance: auto;
-    color-scheme: dark;
 }
 #tolerance-form select option,
-#text-form select option {
-    background: #25272b;
+#text-form select option,
+:is(#text-form, #tolerance-form, #symbol-form) select {
+    color: var(--vscode-dropdown-foreground, var(--recipe-foreground));
+    background: var(--vscode-dropdown-background, var(--recipe-input));
+    border-color: var(--vscode-dropdown-border, var(--recipe-input-border));
 }
 #tolerance-form .cad-row > label:first-child {
     flex-basis: 108px;
@@ -381,10 +383,10 @@
 }
 #tolerance-form .cad-title button:hover,
 #text-form .cad-title button:hover {
-    background: #b63a3a;
+    background: var(--recipe-hover);
 }
 #tolerance-form .dimension-columns {
-    scrollbar-color: #50545a #1e2022;
+    scrollbar-color: var(--vscode-scrollbarSlider-background, var(--recipe-border-strong)) transparent;
 }
 #tolerance-form #dim-unit {
     min-width: 90px;
@@ -396,3 +398,39 @@
 #tolerance-form #dim-fit {
     min-width: 62px;
 }
+
+/* HatchDialog uses MiniCAD's Fusion palette and two-column form. */
+#hatch-dialog {
+    width: min(480px, 96vw);
+    max-height: 96vh;
+    padding: 0;
+    margin: auto;
+    border: 1px solid #444a54;
+    border-radius: 6px;
+    background: var(--recipe-panel);
+    color: var(--recipe-foreground);
+    box-shadow: var(--recipe-menu-shadow);
+    font: 12px 'Segoe UI', sans-serif;
+    overflow: auto;
+}
+#hatch-dialog::backdrop { background: rgb(8 10 14 / 48%); }
+#hatch-form { padding: 0 11px 11px; }
+#hatch-form .cad-title { margin-bottom: 10px; }
+.hatch-dialog-layout { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(220px, 1.94fr); gap: 6px; }
+.hatch-dialog-layout fieldset { min-width: 0; margin: 0; padding: 11px; border: 1px solid #34363b; border-radius: 2px; min-height: 263px; }
+.hatch-dialog-layout legend { padding: 0; }
+.hatch-pattern-group { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.hatch-pattern-group > .check-field { display: flex; align-items: center; gap: 5px; }
+#hatch-form #hatch-pattern { width: 100%; min-width: 0; height: 22px; padding: 1px 5px; background: linear-gradient(#484b51,#36393e); border: 1px solid #595c62; border-radius: 2px; }
+.hatch-parameter { display: grid; grid-template-columns: 30px minmax(0,1fr); align-items: center; gap: 6px; }
+.hatch-angle-field { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px; }
+#hatch-form input[type='number'] { width: 100%; min-width: 0; height: 28px; padding: 2px 6px; border: 1px solid #282a2d; border-radius: 3px; background: var(--recipe-input); color: inherit; }
+#hatch-form input[type='number']::-webkit-inner-spin-button { opacity: 1; }
+.hatch-preview-group { display: flex; flex-direction: column; }
+#hatch-preview { display: block; width: 100%; height: 220px; background: #000; border: 1px solid #33353a; cursor: grab; touch-action: none; }
+#hatch-preview:active { cursor: grabbing; }
+#hatch-error { min-height: 12px; margin: 5px 0 0; }
+#hatch-form .text-actions { gap: 7px; margin-top: 9px; }
+#hatch-form .text-actions button { min-width: 29px; height: 22px; min-height: 22px; padding: 1px 6px; border-radius: 2px; }
+#hatch-form .text-actions button[type='submit'] { background: linear-gradient(#484b51,#36393e); border-color: #3b82f6; }
+@media (max-width: 440px) { .hatch-dialog-layout { grid-template-columns: minmax(0,1fr); } .hatch-pattern-group { min-height: 0; } }

@@ -10,6 +10,7 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { Construction } from '../geometry/construction.js';
 import { element, numberField } from '../../js/core/dom.js';
 import { dimensionDefaults, dimensionTolerance } from '../geometry/dimension.js';
+import { parseCoordinate } from '../document/coordinate.js';
 import { isDimensionless } from '../document/units.js';
 import { L } from '../i18n.js';
 
@@ -261,7 +262,23 @@ export function createCommandInputs({ measurements, session, entities }) {
         return fields;
     }
 
+    /** @param {import('../../types.js').Point2} point @returns {import('../../types.js').Point2} */
+    function dimensionLocation(point) {
+        const x = element('coordinate').value.trim(),
+            y = element('coordinate-y').value.trim();
+        if (!x && !y) return point;
+        const pair = parseCoordinate(y ? x + ',' + y : x);
+        if (pair) {
+            const p = G.mul(pair.point, 1 / measurements.factor());
+            return pair.relative ? G.add(session.points.at(-1) ?? [0, 0], p) : p;
+        }
+        const px = x ? Number(x) / measurements.factor() : point[0],
+            py = y ? Number(y) / measurements.factor() : point[1];
+        if (!Number.isFinite(px + py)) throw Error(L('Use X,Y or @dX,dY'));
+        return [px, py];
+    }
     return {
+        dimensionLocation,
         infinite,
         parallelOptions,
         line,

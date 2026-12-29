@@ -82,7 +82,12 @@ export function createNativeDrawingView(host, onReady) {
      * @param {(id:number) => string | undefined} [snapshot]
      */
     function sync(document, selected, viewport, snapshot) {
+        if (document.drawOrder) {
+            host.classList.remove('ready');
+            return undefined;
+        }
         if (!loaded || !current || !renderer || !viewport.width || !viewport.height) return undefined;
+        host.classList.add('ready');
         const { handles, rendered, originals, units } = loaded;
         const hiddenLayers = new Set(
             Object.entries(document.layers)

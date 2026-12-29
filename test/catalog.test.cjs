@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const { operations } = require('../out/adapters');
 const { nativeCommand, listNativeCommands } = require('../out/nativeCommands');
-const { createCommands } = require('../out/commands');
+const { createCommands, parseInvocation } = require('../out/commands');
 const { commandText } = require('../out/commandText');
 const { resolveSettings } = require('../out/settings');
 const { mkdtemp, rm } = require('node:fs/promises');
@@ -14,8 +14,49 @@ const { presets } = require('../presets/builtin.json');
 const russianManifest = require('../package.nls.ru.json');
 const bundle = require('../l10n/bundle.l10n.ru.json');
 
-test('README indexes all published commands and native IDs', () => {
-    const readme = readFileSync(path.join(__dirname, '../README.md'), 'utf8');
+test('bearing housing recipe leaves only the finished solid visible', () => {
+    const { validateEditorScene } = require('../out/recipeEditor/sceneTransform');
+    const scene = require('../examples/bearing-housing.json');
+    assert.deepEqual(validateEditorScene(scene), []);
+    const visible = new Set(scene.objects.map((body) => body.name));
+    for (const action of scene.actions) {
+        if (action.op === 'visible' && !action.value) visible.delete(action.object);
+    }
+    assert.deepEqual([...visible], ['Housing']);
+});
+
+test('the start page CAM sample has six calculated operations with saved motions', () => {
+    const { readCncProject } = require('../out/minicad/zip');
+    const archive = readFileSync(path.join(__dirname, '../examples/fusion_sample.cnc'));
+    const { operations } = JSON.parse(readCncProject(archive).cam.toString());
+    assert.equal(operations.length, 6);
+    for (const operation of operations) {
+        assert.equal(operation.calculation_current, true);
+        assert.ok(operation.result_cache.toolpath.motions.length > 0);
+    }
+});
+
+test('offline plate examples pair the DXF with its sidecar and include calculated CAM paths', () => {
+    const { readCncProject } = require('../out/minicad/zip');
+    const example = (name) => readFileSync(path.join(__dirname, '../examples', name));
+    const drawing = example('plate.dxf').toString();
+    const sidecar = require('../examples/plate.cam.json');
+    assert.equal(sidecar.units, 'mm');
+    for (const id of [sidecar.drawing_id, sidecar.save_id]) {
+        assert.ok(id && drawing.includes(id));
+    }
+    const recipe = require('../examples/cam-plate.json');
+    const project = JSON.parse(readCncProject(example('plate.cnc')).cam.toString());
+    assert.equal(project.operations.length, recipe.operations.length);
+    for (const [index, operation] of project.operations.entries()) {
+        assert.equal(operation.calculation_current, true);
+        const motions = operation.result_cache.toolpath.motions;
+        assert.ok(motions.some((motion) => motion.end?.[2] === recipe.operations[index].parameters.bottom));
+    }
+});
+
+test('Command reference indexes all published commands and native IDs', () => {
+    const readme = readFileSync(path.join(__dirname, '../docs/commands.md'), 'utf8');
     const manifest = require('../package.json');
     const labels = require('../package.nls.json');
     for (const { title } of manifest.contributes.commands) {
@@ -205,11 +246,15 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
     assert.deepEqual(
         tools.map(({ name }) => name),
         [
+            'cadcam_create_drawing',
+            'cadcam_create_3d_model',
             'cadcam_inspect_pdf',
             'cadcam_convert_pdf_to_dxf',
             'cadcam_list_commands',
             'cadcam_analyze_editor',
             'cadcam_run_command',
+            'cadcam_generate_cam',
+            'cadcam_postprocess',
             'cadcam_list_templates',
             'cadcam_get_template',
             'cadcam_expand_template',
@@ -239,6 +284,57 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
     }
 });
 
+test('LM tools are contributed individually without the proposed tool set API', () => {
+    const manifest = require('../package.json');
+    const tools = manifest.contributes.languageModelTools;
+    // languageModelToolSets requires the contribLanguageModelToolSets proposed API,
+    // which normal VS Code does not enable for third-party extensions. Contributing
+    // it hides the extension tools from the Tools picker in regular installations.
+    assert.equal(manifest.contributes.languageModelToolSets, undefined);
+    const references = new Set(tools.map(({ toolReferenceName }) => toolReferenceName));
+    assert.equal(references.size, tools.length);
+    assert.ok(tools.every(({ toolReferenceName }) => /^cadcam[A-Z]/.test(toolReferenceName)));
+});
+
+test('drawing schema exposes every field accepted by the live Drawing Editor', () => {
+    const manifest = require('../package.json');
+    const actions = manifest.contributes.languageModelTools.find(({ name }) => name === 'cadcam_create_drawing')
+        .inputSchema.properties.actions.items.properties;
+    for (const field of [
+        'start',
+        'end',
+        'center',
+        'radius',
+        'start_angle',
+        'sweep',
+        'vertices',
+        'closed',
+        'points',
+        'kind',
+        'location',
+        'select',
+        'point',
+        'pattern',
+        'scale',
+        'angle',
+        'solid',
+        'symbol',
+        'fit',
+        'tolerance',
+        'height',
+        'arrow_size',
+        'placement',
+        'layer',
+        'name',
+        'visible',
+        'locked',
+        'show_fit',
+        'source_index',
+        'color',
+    ])
+        assert.ok(actions[field], field);
+});
+
 test('LM preview flags are boolean and exposed in both locales', () => {
     const { parseInvocation } = require('../out/commands');
     const tool = require('../package.json').contributes.languageModelTools.find(
@@ -252,6 +348,30 @@ test('LM preview flags are boolean and exposed in both locales', () => {
         assert.throws(() => parseInvocation({ [key]: 'true' }), /boolean/);
         assert.equal(parseInvocation({ [key]: false })[key], false);
     }
+});
+
+test('inline CAD recipes normalize 2D polyline vertices before validation', () => {
+    const request = parseInvocation({
+        recipe: {
+            version: 1,
+            actions: [
+                {
+                    op: 'lwpolyline',
+                    vertices: [
+                        [0, 0],
+                        [10, 0],
+                        [10, 10],
+                    ],
+                    closed: false,
+                },
+            ],
+        },
+    });
+    assert.deepEqual(request.recipe.actions[0].vertices, [
+        [0, 0, 0],
+        [10, 0, 0],
+        [10, 10, 0],
+    ]);
 });
 
 test('recipe playback preserves order and does not mutate the source recipe', () => {

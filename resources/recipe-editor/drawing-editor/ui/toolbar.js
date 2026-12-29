@@ -26,6 +26,10 @@ export function createToolbar({ groups, onActivate, onSnap }) {
             for (const [command, icon] of commands) {
                 const button = createToolButton(command === 'Section' ? L('Section designation') : L(command), icon);
                 button.dataset.mode = command;
+                if (command !== 'Dimension' && command.endsWith(' dimension')) {
+                    button.hidden = true;
+                    if (button.style) button.style.display = 'none';
+                }
                 button.onclick = () => onActivate(command);
                 grid.append(button);
             }
@@ -53,7 +57,11 @@ export function createToolbar({ groups, onActivate, onSnap }) {
      */
     function setActiveMode(mode) {
         for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-mode]'))) {
-            const active = button.dataset.mode === mode;
+            const active =
+                button.dataset.mode === mode ||
+                (button.dataset.mode === 'Dimension' &&
+                    mode?.endsWith(' dimension') &&
+                    mode !== 'Reposition dimension');
             button.classList.toggle('active', active);
             button.setAttribute('aria-pressed', String(active));
         }

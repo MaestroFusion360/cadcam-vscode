@@ -9,12 +9,19 @@ import { required } from '../document/required.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { clone } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
-import { isModelEntity, mergeDxfDrawing, readDxfDocument, tagValue } from '../document/dxf-document.js';
+import {
+    isModelEntity,
+    originalDxfText,
+    orderedModelEntities,
+    mergeDxfDrawing,
+    readDxfDocument,
+    tagValue,
+} from '../document/dxf-document.js';
 import { formats, frameKey } from '../sheets/sheets.js';
 import { DEFAULT_LAYER } from '../document/document-store.js';
+import { aciColor } from '../geometry/aci-colors.js';
 import { validateSymbol } from '../geometry/symbols.js';
 
-const LAYER_COLORS = ['#e4e6eb', '#e65353', '#e6cc53', '#57d676', '#5ad5d5', '#557de6', '#cc64d5'];
 const SUPPORTED_KINDS = new Set([
     'xline',
     'point',
@@ -188,11 +195,16 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                     !entity.members.length
                 )
                     throw Error(L('Invalid document'));
-                for (const member of entity.members) {
+                const pending = [...entity.members];
+                let processed = 0;
+                for (let cursor = 0; cursor < pending.length; cursor++) {
+                    if (++processed > 100000) throw Error(L('Invalid document'));
+                    const member = required(pending[cursor]);
+                    if (member.kind === 'block') pending.push(...member.members);
                     if (!Object.hasOwn(value.layers, member.layer)) throw Error(L('Invalid layer'));
                     if ('vertices' in member) contour(member);
                     else if (
-                        !['point', 'ellipse', 'spline', 'text'].includes(member.kind) ||
+                        !['point', 'ellipse', 'spline', 'text', 'hatch', 'block'].includes(member.kind) ||
                         !entities.bounds(member).every(Number.isFinite)
                     )
                         throw Error(L('Invalid document'));
@@ -261,7 +273,9 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             layers[name] = {
                 color: trueColor
                     ? '#' + Number(trueColor).toString(16).padStart(6, '0')
-                    : (LAYER_COLORS[Math.abs(color)] ?? defaultLayer.color),
+                    : Math.abs(color) === 7
+                      ? defaultLayer.color
+                      : (aciColor(Math.abs(color)) ?? defaultLayer.color),
                 visible: color >= 0 && !(flags & 1),
                 locked: Boolean(flags & 4),
             };
@@ -272,16 +286,20 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         const references = [];
         /** @type {RetainedEntity[]} */
         const retained = [];
-        for (const record of source.entities.filter(isModelEntity)) {
+        for (const record of orderedModelEntities(source)) {
             const layer = tagValue(record.tags, 8)?.trim() || '0';
             layers[layer] ??= { ...defaultLayer };
-            const shape = reader.readUserBlock(source, record) ?? reader.readShape(record, source.textStyles);
+            const frame = record.type === 'INSERT' ? frameKey(record.tags) : '';
+            const shape = frame
+                ? undefined
+                : (reader.readWood(source, record) ??
+                  reader.readUserBlock(source, record) ??
+                  reader.readShape(record, source.textStyles));
             if (shape) {
                 documentEntities.push({ ...shape, id: record.id, layer });
             } else {
                 retained.push({ layer, type: record.type });
                 const reference = reader.referenceDrawing(source, record);
-                const frame = record.type === 'INSERT' ? frameKey(record.tags) : '';
                 if (reference && frame && !reference.incomplete) {
                     const format = /** @type {keyof typeof formats} */ (frame.replace(/2$/, ''));
                     const [w, h] = formats[format];
@@ -296,7 +314,9 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                         reference.frame = { id: record.id, size: [w * sx, h * sy] };
                 }
                 if (reference?.incomplete) required(retained[retained.length - 1]).incomplete = true;
-                if (reference && (reference.paths.length || reference.texts.length)) references.push(reference);
+                if (reference?.orderIncomplete) required(retained[retained.length - 1]).orderIncomplete = true;
+                if (reference && (reference.paths.length || reference.texts.length))
+                    references.push({ ...reference, id: record.id });
             }
         }
         const ids = new Map(source.entities.map((record) => [tagValue(record.tags, 5), record.id]));
@@ -310,7 +330,15 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 }));
             }
         }
-        const document = { entities: documentEntities, layers, units: source.units };
+        const modelOrder = orderedModelEntities(source).map((record) => record.id);
+        const physical = source.entities.filter(isModelEntity).map((record) => record.id);
+        const drawOrder =
+            retained.length === references.length &&
+            !retained.some((r) => r.incomplete || r.orderIncomplete) &&
+            modelOrder.some((id, i) => id !== physical[i])
+                ? modelOrder
+                : undefined;
+        const document = { entities: documentEntities, layers, units: source.units, ...(drawOrder && { drawOrder }) };
         return { source, initial: document, references, retained };
     }
 
@@ -336,11 +364,16 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
                 .entities()
                 .some(
                     (e) =>
-                        e.centerline || (e.kind === 'symbol' && e.family === 'macro' && e.parameters.tool === 'thread'),
-                )
+                        e.centerline ||
+                        (e.kind === 'hatch' && e.pattern) ||
+                        (e.kind === 'symbol' && e.family === 'macro' && e.parameters.tool === 'thread'),
+                ) &&
+            !Object.keys(store.document.linetypes ?? {}).length
         )
             return text;
         const db = layout(text);
+        for (const [name, tags] of Object.entries(store.document.linetypes ?? {}))
+            db.symbol('LTYPE', name, [[100, 'AcDbLinetypeTableRecord'], ...tags]);
         db.symbol('APPID', annotationApp, [
             [100, 'AcDbRegAppTableRecord'],
             [2, annotationApp],
@@ -366,11 +399,15 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
         return db.serialize();
     }
 
-    function editableFile() {
+    function editableFile(draft = false) {
         return {
             format: 'MiniCAD-JS',
             version: 1,
-            ...(store.imported ? { dxf: exportDxf() } : clone(store.document)),
+            ...(store.imported
+                ? draft
+                    ? { dxf: originalDxfText(store.imported.source), editing: clone(store.document) }
+                    : { dxf: exportDxf() }
+                : clone(store.document)),
         };
     }
 
@@ -387,9 +424,10 @@ export function createDocumentIo({ store, entities, reader, writer, nativeView, 
             value.version === 1 &&
             'dxf' in value &&
             typeof value.dxf === 'string'
-        )
-            openDxf(value.dxf);
-        else load(value);
+        ) {
+            if ('editing' in value && value.editing) load(value.editing, parseDxf(value.dxf));
+            else openDxf(value.dxf);
+        } else load(value);
     }
 
     return { editableFile, exportDxf, fit, load, openDxf, openJson, replaceFrame };

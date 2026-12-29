@@ -12,6 +12,9 @@ import { drawInscription, strokeRun } from './fonts.js';
  *   align?: string;
  *   angle?: number;
  *   attachment?: number;
+ *   nativeText?: import('../types.js').TextShape['nativeText'];
+ *   widthFactor?: number;
+ *   oblique?: number;
  *   top?: boolean;
  *   bold?: boolean;
  *   italic?: boolean;
@@ -36,11 +39,14 @@ import { drawInscription, strokeRun } from './fonts.js';
 import { gostText } from '../geometry/gost.js';
 import { Geometry as G } from '../geometry/geometry.js';
 import { BoundsIndex, expandedBounds } from '../geometry/spatial-index.js';
+import { woodArcs } from '../geometry/hatch-wood.js';
+import { drawHatchFamilies, hatchFamilies } from '../geometry/hatch-patterns.js';
+import { aciColor } from '../geometry/aci-colors.js';
+import { tagValue } from '../document/dxf-document.js';
 import { required } from '../document/required.js';
 import { dimensionParts } from '../geometry/dimension.js';
 import { leaderDrawing } from '../document/leader-shape.js';
 import { symbolDrawing } from '../geometry/symbols.js';
-import { rotate } from '../../js/core/math.js';
 
 const { add, mul, mod, TAU } = G;
 const PREVIEW_COLOR = '#3b82f6';
@@ -88,6 +94,14 @@ export function createRenderer({
 }) {
     /** @type {((renderer: RendererSurface) => void) | undefined} */
     let previewPainter;
+    /** @type {WeakMap<import('../types.js').HatchShape,ReturnType<typeof woodArcs>>} */
+    let woodCache = new WeakMap();
+    /** @type {Map<number,import('../types.js').DxfRecord>} */
+    let records = new Map();
+    store.subscribe((entry) => {
+        woodCache = new WeakMap();
+        if (!entry) records = new Map(store.imported?.source.entities.map((record) => [record.id, record]));
+    });
 
     /**
      * @param {readonly number[]} point
@@ -141,8 +155,24 @@ export function createRenderer({
 
     /** @param {DrawableText} entity */
     function textDraw(entity) {
-        const lines = entities.textLines(entity).map((line) => line.replace(/%%c|[\u2300\u2205]/gi, '\u00d8'));
+        const lines = entities.textLines(entity);
         const offset = (entity.width || 0) * (entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0);
+        const row = entity.attachment === undefined ? undefined : Math.floor((entity.attachment - 1) / 3);
+        const native = entity.nativeText;
+        const height = entity.height;
+        const top = row !== undefined ? (-(height + (lines.length - 1) * height * 1.25) * row) / 2 : undefined;
+        const baseline =
+            top !== undefined
+                ? top + height
+                : native
+                  ? native.horizontal === 4 || native.vertical === 2
+                      ? height / 2
+                      : native.vertical === 3
+                        ? height
+                        : 0
+                  : entity.top
+                    ? height
+                    : 0;
         context.save();
         context.translate(...screen(entity.p));
         context.rotate(-(entity.angle || 0));
@@ -165,7 +195,7 @@ export function createRenderer({
                     (gostText({ ...entity, text: line })?.width ?? 0) * viewport.zoom ||
                     context.measureText(line).width;
                 const x = offset * viewport.zoom - align * width;
-                const y = size * ((entity.top ? 1 : 0) + 0.15 + index * 1.25);
+                const y = (baseline + height * (0.15 + index * 1.25)) * viewport.zoom;
                 context.moveTo(x, y);
                 context.lineTo(x + width, y);
             });
@@ -174,8 +204,7 @@ export function createRenderer({
         const runs = entity.gostFont ? lines.map((text) => gostText({ ...entity, text })) : undefined;
         if (runs && runs.every(Boolean)) {
             const align = entity.align === 'center' ? 0.5 : entity.align === 'right' ? 1 : 0;
-            const row = Math.floor(((entity.attachment ?? 7) - 1) / 3);
-            const first = (1 - row / 2) * entity.height - (row / 2) * (runs.length - 1) * entity.height * 1.25;
+            const first = baseline;
             context.beginPath();
             for (const [line, run] of runs.entries()) {
                 if (!run) continue;
@@ -188,7 +217,34 @@ export function createRenderer({
         context.font = `${entity.bold ? 'bold ' : ''}${Math.max(0.5, entity.height * viewport.zoom)}px Arial`;
         context.fillStyle = context.strokeStyle;
         context.textAlign = canvasTextAlign(entity.align);
-        context.textBaseline = entity.top ? 'top' : entity.attachment === 5 ? 'middle' : 'alphabetic';
+        context.textBaseline =
+            top !== undefined
+                ? 'top'
+                : native
+                  ? native.horizontal === 4 || native.vertical === 2
+                      ? 'middle'
+                      : native.vertical === 3
+                        ? 'top'
+                        : native.vertical === 1
+                          ? 'bottom'
+                          : 'alphabetic'
+                  : entity.top
+                    ? 'top'
+                    : 'alphabetic';
+        if (native && !entity.gostFont && (entity.widthFactor !== undefined || entity.oblique !== undefined)) {
+            const fit = native.horizontal === 3 || native.horizontal === 5;
+            const alignment = native.alignment;
+            const target = alignment
+                ? Math.hypot(alignment[0] - native.insertion[0], alignment[1] - native.insertion[1]) * viewport.zoom
+                : 0;
+            const actual = context.measureText(lines[0] ?? '').width;
+            const sx = fit && target && actual ? target / actual : (entity.widthFactor ?? 1);
+            const flags = native.generation ?? 0;
+            const xScale = sx * (flags & 2 ? -1 : 1),
+                yScale = (native.horizontal === 3 ? sx : 1) * (flags & 4 ? -1 : 1),
+                shear = -Math.tan(entity.oblique ?? 0);
+            if (xScale !== 1 || yScale !== 1 || shear !== 0) context.transform(xScale, 0, shear, yScale, 0, 0);
+        }
         const stack = entity.stack;
         if (stack) {
             const base = context.font;
@@ -214,7 +270,11 @@ export function createRenderer({
                 );
         } else
             lines.forEach((line, index) =>
-                context.fillText(line, offset * viewport.zoom, index * entity.height * 1.25 * viewport.zoom),
+                context.fillText(
+                    line,
+                    offset * viewport.zoom,
+                    ((top ?? 0) + index * entity.height * 1.25) * viewport.zoom,
+                ),
             );
         context.restore();
     }
@@ -227,11 +287,27 @@ export function createRenderer({
     function draw(entity, highlight = false, ghost = false) {
         context.save();
         const layerColor = entity.layer ? store.document.layers[entity.layer]?.color : undefined;
-        const normal = !layerColor || layerColor === '#e4e6eb' ? '#ffffff' : layerColor;
+        const attributes =
+            entity.attributeSnapshot?.tags ??
+            records.get(entity.attributeSourceId ?? ('id' in entity && typeof entity.id === 'number' ? entity.id : -1))
+                ?.tags ??
+            [];
+        const trueColor = Number(tagValue(attributes, 420) ?? -1);
+        const aci = Number(tagValue(attributes, 62) ?? 256);
+        const normal =
+            Number.isInteger(trueColor) && trueColor >= 0 && trueColor <= 0xffffff
+                ? '#' + trueColor.toString(16).padStart(6, '0')
+                : (aciColor(aci) ?? (!layerColor || layerColor === '#e4e6eb' ? '#ffffff' : layerColor));
         const selected = entity.kind === 'text' ? textSelection : selection;
         context.strokeStyle = ghost ? PREVIEW_COLOR : highlight ? selected : normal;
         context.fillStyle = context.strokeStyle;
         context.lineWidth = ghost ? 1 : highlight && entity.kind !== 'text' ? 2.65 : 1.15;
+        const linetype = tagValue(attributes, 6)?.trim().toUpperCase();
+        if (linetype === 'DASHED' || linetype === 'DASHDOT') {
+            const scale = Number(tagValue(attributes, 48) || 1) * viewport.zoom;
+            if (Number.isFinite(scale) && scale > 0)
+                context.setLineDash((linetype === 'DASHED' ? [12, 3] : [15, 1.5, 1.5, 1.5]).map((v) => v * scale));
+        }
         if (entity.centerline) {
             if (!highlight && !ghost) context.strokeStyle = '#ff8000';
             if (entity.centerline === 'DASHDOT') context.setLineDash([15, 1.5, 1.5, 1.5].map((v) => v * viewport.zoom));
@@ -357,6 +433,7 @@ export function createRenderer({
                     textDraw({
                         p: primitive.p,
                         text: primitive.text,
+                        gostFont: primitive.gostFont,
                         height: primitive.height,
                         angle: primitive.angle,
                         align: primitive.align,
@@ -369,22 +446,29 @@ export function createRenderer({
             context.beginPath();
             entity.loops.forEach(path);
             if (entity.solid) {
-                context.globalAlpha = 0.35;
                 context.fill('evenodd');
-                context.globalAlpha = 1;
             } else {
                 context.save();
                 context.clip('evenodd');
-                const [x0, y0, x1, y1] = entities.bounds(entity);
-                const center = [(x0 + x1) / 2, (y0 + y1) / 2];
-                const radius = Math.hypot(x1 - x0, y1 - y0) / 2;
-                const step = Math.max(entity.spacing ?? Number.NaN, 3 / viewport.zoom);
-                const direction = rotate([1, 0], entity.angle || 0);
-                const normal = rotate(direction, Math.PI / 2);
-                for (let offset = -radius; offset <= radius; offset += step) {
-                    const point = add(center, mul(normal, offset));
-                    strokeLine(add(point, mul(direction, -radius)), add(point, mul(direction, radius)));
-                }
+                if (entity.pattern === 'gost_wood') {
+                    let arcs = woodCache.get(entity);
+                    if (!arcs) {
+                        arcs = woodArcs(entity);
+                        woodCache.set(entity, arcs);
+                    }
+                    for (const arc of arcs) {
+                        context.beginPath();
+                        context.arc(
+                            ...screen(arc.center),
+                            arc.radius * viewport.zoom,
+                            -arc.start,
+                            -arc.start - arc.sweep,
+                            true,
+                        );
+                        context.stroke();
+                    }
+                } else
+                    drawHatchFamilies(context, hatchFamilies(entity), entities.bounds(entity), screen, viewport.zoom);
                 context.restore();
             }
             if (highlight) {
@@ -472,8 +556,8 @@ export function createRenderer({
         context.restore();
     }
 
-    function drawReferences(framesOnly = false) {
-        for (const reference of store.references()) {
+    function drawReferences(framesOnly = false, references = store.references()) {
+        for (const reference of references) {
             if ((framesOnly && !reference.frame) || !store.visible(reference)) continue;
             context.strokeStyle = context.fillStyle = store.document.layers[reference.layer]?.color ?? '#e4e6eb';
             context.lineWidth = 1;
@@ -641,13 +725,34 @@ export function createRenderer({
             grid();
             context.restore();
         }
-        drawReferences(Boolean(drawn));
+        if (!store.document.drawOrder) drawReferences(Boolean(drawn));
         const textDrag = drag?.type === 'text' && drag.active ? drag : undefined;
         const dragged = textDrag ? new Set(textDrag.ids) : undefined;
         const draftId = getDraftTarget?.();
-        for (const entity of visibleCandidates())
-            if (draftId !== entity.id && !dragged?.has(entity.id) && store.visible(entity) && !drawn?.has(entity.id))
-                draw(entity, store.selection.has(entity.id));
+        const candidates = visibleCandidates();
+        if (store.document.drawOrder) {
+            const byId = new Map(candidates.map((entity) => [entity.id, entity]));
+            const refs = new Map(store.references().map((reference) => [reference.id, reference]));
+            drawReferences(
+                false,
+                store.references().filter((reference) => reference.id === undefined),
+            );
+            for (const id of store.document.drawOrder) {
+                const entity = byId.get(id);
+                const reference = refs.get(id);
+                if (entity && draftId !== id && !dragged?.has(id) && store.visible(entity))
+                    draw(entity, store.selection.has(id));
+                else if (reference) drawReferences(false, [reference]);
+            }
+        } else
+            for (const entity of candidates)
+                if (
+                    draftId !== entity.id &&
+                    !dragged?.has(entity.id) &&
+                    store.visible(entity) &&
+                    !drawn?.has(entity.id)
+                )
+                    draw(entity, store.selection.has(entity.id));
         if (textDrag) {
             for (const id of textDrag.ids) {
                 const entity = store.find(id);

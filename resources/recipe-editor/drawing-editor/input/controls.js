@@ -25,6 +25,7 @@ const { add, mul } = G;
  * @param {() => void} deps.render
  * @param {(text: string, error?: boolean) => void} deps.tell
  * @param {() => void} deps.requestNew
+ * @param {()=>void} [deps.finishMacro]
  */
 export function bindEditorControls({
     store,
@@ -39,6 +40,7 @@ export function bindEditorControls({
     render,
     tell,
     requestNew,
+    finishMacro,
 }) {
     /** @param {() => void | Promise<void>} action */
     const safely = (action) => runSafely(action, (error) => tell(errorMessage(error), true));
@@ -58,6 +60,7 @@ export function bindEditorControls({
 
     element('export').onclick = () =>
         safely(() => {
+            finishMacro?.();
             download('drawing.dxf', io.exportDxf());
             tell(L('DXF exported'));
         });
@@ -153,7 +156,7 @@ export function bindEditorControls({
     }
     for (const control of [element('coordinate'), element('coordinate-y')])
         control.addEventListener('input', () => {
-            if (session.draftTarget) render();
+            if (session.draftTarget || session.mode === 'Dimension' || session.mode.endsWith(' dimension')) render();
         });
     element('dimension-projection').addEventListener('change', render);
     element('apply').onclick = submit;

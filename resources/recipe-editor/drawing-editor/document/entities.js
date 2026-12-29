@@ -19,7 +19,7 @@ import { dimensionParts } from '../geometry/dimension.js';
 import { inscriptionWidth } from '../geometry/text-metrics.js';
 import { gostText } from '../geometry/gost.js';
 import { primitivePath, symbolDrawing } from '../geometry/symbols.js';
-import { wrapText } from '../geometry/text.js';
+import { displayText, wrapText } from '../geometry/text.js';
 import { clone, clamp, rotate, to3d, vectorAngle } from '../../js/core/math.js';
 import { L, template } from '../i18n.js';
 import { leaderDrawing } from './leader-shape.js';
@@ -203,26 +203,49 @@ export function createEntityGeometry({ measureLine }) {
     function textLines(entity) {
         const height = entity.height || 3;
         return wrapText(
-            entity.text ?? '',
+            displayText(entity.text ?? ''),
             entity.width,
             (line) => gostText({ ...entity, text: line, height })?.width ?? measureLine(line, height),
         );
     }
 
     /**
-     * @param {{ p: Point2, text: string, width?: number, height: number, align?: string, angle?: number, attachment?: number, top?: boolean }} entity
+     * @param {{ p: Point2, text: string, width?: number, height: number, gostFont?: string, align?: string, angle?: number, attachment?: number, top?: boolean, nativeText?:import('../types.js').TextShape['nativeText'], widthFactor?:number }} entity
      */
     function textBox(entity, dimension = false) {
         const height = entity.height || 3;
         const lines = textLines(entity);
         const gost = gostText(entity);
+        const fitted =
+            entity.nativeText &&
+            (entity.nativeText.horizontal === 3 || entity.nativeText.horizontal === 5) &&
+            entity.nativeText.alignment
+                ? dist(entity.nativeText.insertion, entity.nativeText.alignment)
+                : undefined;
         const width =
             entity.width ||
+            fitted ||
             (dimension ? inscriptionWidth(entity) : gost?.width) ||
-            Math.max(height * 0.4, ...lines.map((line) => line.length * height * 0.65));
-        const boxHeight = lines.length * height * 1.25;
+            Math.max(height * 0.4, ...lines.map((line) => measureLine(line, height) * (entity.widthFactor ?? 1)));
+        const boxHeight =
+            entity.attachment !== undefined || entity.nativeText
+                ? height + (lines.length - 1) * height * 1.25
+                : lines.length * height * 1.25;
         const dx = entity.width ? 0 : entity.align === 'center' ? -width / 2 : entity.align === 'right' ? -width : 0;
-        const top = entity.top ? 0 : height;
+        const attachment = entity.attachment;
+        const native = entity.nativeText;
+        const top =
+            attachment !== undefined
+                ? ((height + (lines.length - 1) * height * 1.25) * Math.floor((attachment - 1) / 3)) / 2
+                : native
+                  ? native.horizontal === 4 || native.vertical === 2
+                      ? height / 2
+                      : native.vertical === 3
+                        ? 0
+                        : height
+                  : entity.top
+                    ? 0
+                    : height;
         return [
             [dx + (gost?.shear ?? 0) * top, top],
             [dx + width + (gost?.shear ?? 0) * top, top],
@@ -281,6 +304,7 @@ export function createEntityGeometry({ measureLine }) {
                         textBox({
                             p: primitive.p,
                             text: primitive.text,
+                            gostFont: primitive.gostFont,
                             height: primitive.height,
                             align: primitive.align,
                             angle: primitive.angle,
@@ -396,6 +420,7 @@ export function createEntityGeometry({ measureLine }) {
                     best === null
                 ) {
                     best = { entity, point, index: 0 };
+                    if (entity.solid) return best;
                     distance = 9 / zoom;
                 }
                 if (entity.kind === 'text' && pointIn(textBox(entity), point) && best === null) {
@@ -538,6 +563,19 @@ export function createEntityGeometry({ measureLine }) {
             result.centerline = axisType(G.dist(result.vertices[0], result.vertices[1]));
         if (result.height && result.kind !== 'symbol') result.height *= scale;
         if (result.spacing) result.spacing *= scale;
+        if (result.kind === 'hatch') {
+            if (result.patternScale !== undefined) result.patternScale *= scale;
+            if (result.woodScale !== undefined) result.woodScale *= scale;
+            if (result.woodName && (scale !== 1 || mirrored || theta !== 0 || dist(map([0, 0]), [0, 0]) > G.TOL))
+                delete result.woodName;
+            if (result.patternLines)
+                result.patternLines = result.patternLines.map((family) => ({
+                    angle: vectorAngle(sub(map(add(family.base, rotate([1, 0], family.angle))), map(family.base))),
+                    base: map(family.base),
+                    offset: sub(map(add(family.base, family.offset)), map(family.base)),
+                    dashes: family.dashes.map((v) => v * scale),
+                }));
+        }
         if (result.arrowLength) result.arrowLength *= scale;
         if (result.arrowSize) result.arrowSize *= scale;
         if (result.arrowWidth) result.arrowWidth *= scale;
@@ -547,7 +585,15 @@ export function createEntityGeometry({ measureLine }) {
         if (result.width) result.width *= scale;
         if (result.kind === 'text' || result.kind === 'hatch' || result.kind === 'leader') {
             const direction = rotate([1, 0], entity.angle || 0);
-            result.angle = vectorAngle(sub(map(add([0, 0], direction)), map([0, 0])));
+            const mapped = sub(map(add([0, 0], direction)), map([0, 0]));
+            if (dist(G.unit(mapped), direction) > 1e-10) result.angle = vectorAngle(mapped);
+            else result.angle = entity.angle ?? 0;
+        }
+        if (result.kind === 'text' && entity.kind === 'text' && result.nativeText && entity.nativeText) {
+            const offset = (/** @type {Point2} */ value) =>
+                /** @type {Point2} */ ([value[0] * scale, value[1] * scale * (mirrored ? -1 : 1)]);
+            result.nativeText.insertion = offset(entity.nativeText.insertion);
+            if (entity.nativeText.alignment) result.nativeText.alignment = offset(entity.nativeText.alignment);
         }
         if (result.kind === 'dimension') {
             if (result.annotation?.shelf_elbow) result.annotation.shelf_elbow = map(result.annotation.shelf_elbow);

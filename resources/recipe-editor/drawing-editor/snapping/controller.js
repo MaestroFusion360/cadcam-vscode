@@ -24,7 +24,7 @@ const DISABLED_MODES = new Set(['Select', 'Hatch', 'Trim', 'Trim segment', 'Fill
  * @param {() => void} deps.render
  */
 export function createSnapController({ store, session, measurements, viewport, pointer, entities, render }) {
-    const enabled = new Set(S.SNAP_KINDS.slice(0, 7));
+    const enabled = new Set(S.SNAP_KINDS);
     /** @typedef {ReturnType<typeof createSnapIndex>} SnapIndex */
     /** @typedef {{ids: Set<number>, index?: SnapIndex}} Chunk */
     /** @type {Chunk[] | undefined} */
@@ -250,10 +250,15 @@ export function createSnapController({ store, session, measurements, viewport, p
         return [...enabled];
     }
 
-    /** @param {readonly string[]} kinds */
-    function setSnapKinds(kinds) {
+    /** @param {readonly string[]} kinds @param {boolean} [legacy] */
+    function setSnapKinds(kinds, legacy = false) {
+        const previousDefaults = S.SNAP_KINDS.slice(0, 7);
+        const useDefaults =
+            legacy &&
+            kinds.length === previousDefaults.length &&
+            previousDefaults.every((kind) => kinds.includes(kind));
         enabled.clear();
-        for (const kind of S.SNAP_KINDS) if (kinds.includes(kind)) enabled.add(kind);
+        for (const kind of S.SNAP_KINDS) if (useDefaults || kinds.includes(kind)) enabled.add(kind);
         refreshButtons();
         if (pointer.rawMouse) pointer.setMouse(snap(pointer.rawMouse));
         render();

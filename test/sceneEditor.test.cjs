@@ -1278,3 +1278,20 @@ test('scene list rows are transparent until selected, then use the blue selected
     );
     assert.match(tokens, /--recipe-selected:\s*#245ba8;/i);
 });
+
+// A request sitting behind another one must receive the full operation deadline.
+test('scene worker starts an operation timeout only when the queued request is sent', async (t) => {
+    const script = String.raw`
+        const write=value=>process.stdout.write(JSON.stringify(value)+'\n');
+        write({ready:1});
+        require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {id,scene}=JSON.parse(line);
+            setTimeout(()=>write({id,result:{pid:process.pid,scene}}),600);
+        });
+    `;
+    const { worker, query } = workerFixture(t, 1000, script);
+    await worker.warmUp();
+    const [a, b] = await Promise.all([query('one'), query('two')]);
+    assert.equal(a.pid, b.pid);
+    assert.deepEqual([a.scene, b.scene], ['one', 'two']);
+});

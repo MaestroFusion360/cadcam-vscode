@@ -33,8 +33,8 @@ async function workerPreview(inspect: SceneInspect, file: string, object?: strin
     return { report: value.report, meshes: value.meshes, meshNames: value.meshNames };
 }
 
-export async function withRecipeFile<T>(use: (file: string) => Promise<T>) {
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'cadcam-recipe-'));
+export async function withRecipeFile<T>(use: (file: string) => Promise<T>, root = os.tmpdir()) {
+    const directory = await mkdtemp(path.join(root, 'cadcam-recipe-'));
     try {
         return await use(path.join(directory, 'recipe.json'));
     } finally {

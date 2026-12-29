@@ -97,7 +97,7 @@ test('command controls follow activation, Enter, Apply and cancellation', async 
     assert.ok(visible('center-x-field') && visible('apply') && !visible('offset-right-field'));
     assert.equal(Number(ui.element('sweep').value), 360);
     ui.tool('Horizontal dimension');
-    assert.ok(visible('dimension-style-fields') && visible('tolerance-setup'));
+    assert.ok(visible('dimension-kind-field') && !visible('dimension-style-fields') && visible('tolerance-setup'));
     ui.tool('Polyline');
     assert.ok(!visible('dimension-style-fields') && visible('closePoly'));
     ui.points([
@@ -467,7 +467,7 @@ test('line properties convert LINE and XLINE in place and preserve selection, la
     assert.equal(field('property-infinite'), undefined);
 });
 
-test('all 54 drawing toolbar tools execute through their normal controls', async (t) => {
+test('all drawing commands execute through their normal controls', async (t) => {
     const ui = await browserPort();
     const passed = new Set();
     const scenario = async (command, run) => {
@@ -762,6 +762,7 @@ test('all 54 drawing toolbar tools execute through their normal controls', async
         ui.load([square(0, 20), square(5, 8), line([10, 0], [10, 20])]);
         ui.tool('Hatch');
         ui.points([[2, 10]]);
+        ui.click('hatch-apply');
         const hatch = entities().at(-1);
         assert.equal(hatch.kind, 'hatch', status());
         assert.equal(hatch.loops.length, 2);
@@ -769,6 +770,8 @@ test('all 54 drawing toolbar tools execute through their normal controls', async
     });
     for (const [command, kind] of [
         ['Dimension', 'horizontal'],
+        ['Linear dimension', 'horizontal'],
+        ['Aligned dimension', 'aligned'],
         ['Horizontal dimension', 'horizontal'],
         ['Vertical dimension', 'vertical'],
     ]) {
@@ -1051,6 +1054,6 @@ test('all 54 drawing toolbar tools execute through their normal controls', async
         ]);
     });
     const commands = ui.tools.map((item) => item.dataset.mode).sort();
-    assert.equal(commands.length, 54);
+    assert.equal(commands.length, 56);
     assert.deepEqual([...passed].sort(), commands);
 });

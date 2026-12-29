@@ -773,3 +773,34 @@ test(
         );
     },
 );
+
+test('inline native CAD recipe goes through the restricted command runner and is replayable', async () => {
+    const { parseInvocation } = require('../out/commands');
+    const workspace = await mkdtemp(path.join(os.tmpdir(), 'cadcam-inline-'));
+    const recipe = require('./fixtures/dimensioned-square.json');
+    let recipePath;
+    try {
+        const settings = { ...resolveSettings(workspace, () => undefined, {}), allowedRoots: [workspace] };
+        const request = parseInvocation({ recipe, outputs: { result: 'square.dxf' }, previewSteps: true });
+        const result = await catalog.invoke('createDrawing', request, settings, async (_name, jobs, _dir, resolved) => {
+            assert.equal(jobs.length, 2);
+            assert.deepEqual(jobs[0].args.slice(0, 2), ['cad', 'validate']);
+            assert.deepEqual(jobs[1].args.slice(0, 2), ['cad', 'apply']);
+            recipePath = jobs[1].inputs[0];
+            assert.ok(path.relative(workspace, recipePath).startsWith('cadcam-recipe-'));
+            assert.deepEqual(JSON.parse(await readFile(recipePath, 'utf8')), recipe);
+            assert.deepEqual(resolved.recipe, recipe);
+            assert.equal(resolved.inputs.recipe, undefined);
+            return { status: 'ok', steps: [], files: [] };
+        });
+        assert.equal(result.status, 'ok');
+        await assert.rejects(stat(recipePath), { code: 'ENOENT' });
+        assert.throws(() => parseInvocation({ recipe, inputs: { recipe: 'file.json' } }), /either inline recipe/);
+        await assert.rejects(
+            catalog.invoke('inspectDrawing', request, settings, () => {}),
+            /Inline CAD recipes/,
+        );
+    } finally {
+        await rm(workspace, { recursive: true, force: true });
+    }
+});

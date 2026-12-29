@@ -154,6 +154,56 @@ async function fastener(ui: RecipePrompts) {
 
 async function actionFields(ui: RecipePrompts, op: string, drawing?: DrawingInfo): Promise<Record<string, unknown>> {
     switch (op) {
+        case 'dimension': {
+            const kind = await pick(
+                ui,
+                'Dimension type',
+                choices({
+                    horizontal: 'Horizontal',
+                    vertical: 'Vertical',
+                    aligned: 'Aligned',
+                    angular: 'Angular',
+                    ...(drawing ? { radius: 'Radius', diameter: 'Diameter' } : {}),
+                }),
+            );
+            const geometry =
+                kind === 'radius' || kind === 'diameter'
+                    ? { select: await selectGeometry(ui, drawing!, { types: ['CIRCLE', 'ARC'] }) }
+                    : { points: await points(ui, 'Measured points', kind === 'angular' ? 3 : 2) };
+            const location = await point(ui, 'Dimension line location');
+            const symbol = await enter(ui, 'Dimension symbol (empty for default)', () => undefined);
+            const fit = await enter(ui, 'ISO tolerance grade (empty if unused)', () => undefined);
+            const tolerance = fit
+                ? undefined
+                : await pick(
+                      ui,
+                      'Tolerance format',
+                      choices({
+                          none: 'None',
+                          symmetric: 'Symmetric',
+                          deviations: 'Deviations',
+                          limits: 'Limits',
+                      }),
+                  );
+            const deviations =
+                tolerance && tolerance !== 'none'
+                    ? await numbers(
+                          ui,
+                          'Upper and lower deviations',
+                          2,
+                          ([upper, lower]) =>
+                              upper >= lower && (tolerance !== 'symmetric' || (upper >= 0 && upper === -lower)),
+                      )
+                    : undefined;
+            return {
+                kind,
+                ...geometry,
+                location,
+                ...(symbol ? { symbol } : {}),
+                ...(fit ? { fit } : {}),
+                ...(deviations ? { tolerance: { format: tolerance, upper: deviations[0], lower: deviations[1] } } : {}),
+            };
+        }
         case 'line':
         case 'rectangle': {
             const [start, end] = await points(ui, op === 'line' ? 'Line start and end' : 'Rectangle corners', 2);
@@ -324,7 +374,10 @@ export async function buildCadRecipe(ui: RecipePrompts, source?: string): Promis
     const actions: CadRecipe['actions'] = [];
     do {
         const available = CAD_OPERATIONS.filter(
-            ({ fields }) => drawing || !fields.some(({ kind }) => ['selection', 'picks', 'corners'].includes(kind)),
+            ({ fields, op }) =>
+                drawing ||
+                op === 'dimension' ||
+                !fields.some(({ kind }) => ['selection', 'picks', 'corners'].includes(kind)),
         );
         const op = await pick(
             ui,

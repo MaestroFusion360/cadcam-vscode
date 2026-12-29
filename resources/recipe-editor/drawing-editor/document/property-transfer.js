@@ -1,6 +1,7 @@
 // @ts-check
 /** @import { DrawingEntity, DrawingStore, DxfAttributeSnapshot, DxfRecord, DxfTag } from '../types.js' */
 import { ATTRIBUTE_CODES, uniformWidth, tagValue } from './dxf-document.js';
+import { required } from './required.js';
 import { L } from '../i18n.js';
 
 /**
@@ -186,5 +187,88 @@ export function createPropertyTransfer({ store }) {
         return JSON.stringify(attributes);
     }
 
-    return { sourceRecord, width, validate, inherit, inheritMany, detach, requireCompatible };
+    /** @param {DrawingEntity} source @returns {import('../types.js').GraphicProperties} */
+    function copyProperties(source) {
+        const tags = (sourceSnapshot(source)?.tags ?? []).filter(([code]) => ATTRIBUTE_CODES.includes(code));
+        const name = tagValue(tags, 6)?.trim().toUpperCase();
+        const definition =
+            name &&
+            (store.document.linetypes?.[name] ??
+                store.imported?.source.linetypeTable?.entries.find(
+                    (r) => tagValue(r.tags, 2)?.trim().toUpperCase() === name,
+                )?.tags);
+        return {
+            layer: source.layer,
+            layerStyle: { ...required(store.document.layers[source.layer]) },
+            tags,
+            ...(definition
+                ? {
+                      linetype: definition
+                          .filter(([code]) => ![0, 5, 330, 100].includes(code))
+                          .map(([code, value]) => /** @type {DxfTag} */ ([code, value])),
+                  }
+                : {}),
+        };
+    }
+    /** @param {DrawingEntity[]} selected @param {import('../types.js').GraphicProperties} properties */
+    function pasteProperties(selected, properties) {
+        if (!selected.length || selected.some((e) => !store.editable(e)))
+            throw Error(L('Select editable objects first'));
+        const existing = Object.hasOwn(store.document.layers, properties.layer)
+            ? store.document.layers[properties.layer]
+            : undefined;
+        if (existing && (!existing.visible || existing.locked)) throw Error(L('Layer is locked'));
+        store.change(
+            () => {
+                const name = tagValue(properties.tags, 6)?.trim().toUpperCase();
+                if (name && properties.linetype) {
+                    store.document.linetypes ??= {};
+                    const prior = Object.hasOwn(store.document.linetypes, name)
+                        ? store.document.linetypes[name]
+                        : store.imported?.source.linetypeTable?.entries
+                              .find((r) => tagValue(r.tags, 2)?.trim().toUpperCase() === name)
+                              ?.tags.filter(([code]) => ![0, 5, 330, 100].includes(code));
+                    if (prior && JSON.stringify(prior) !== JSON.stringify(properties.linetype))
+                        throw Error(L('Conflicting line type definitions'));
+                    Object.defineProperty(store.document.linetypes, name, {
+                        value: properties.linetype,
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    });
+                }
+                if (!existing)
+                    Object.defineProperty(store.document.layers, properties.layer, {
+                        value: { ...properties.layerStyle, visible: true, locked: false },
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    });
+                for (const entity of selected) {
+                    const prior = sourceSnapshot(entity);
+                    entity.attributeSnapshot = {
+                        type: prior?.type ?? entity.kind,
+                        tags: [
+                            ...(prior?.tags ?? []).filter(([code]) => !ATTRIBUTE_CODES.includes(code)),
+                            ...properties.tags.map(([code, value]) => /** @type {DxfTag} */ ([code, value])),
+                        ],
+                    };
+                    delete entity.attributeSourceId;
+                    entity.layer = properties.layer;
+                }
+            },
+            selected.map((e) => e.id),
+        );
+    }
+    return {
+        sourceRecord,
+        width,
+        validate,
+        inherit,
+        inheritMany,
+        detach,
+        requireCompatible,
+        copyProperties,
+        pasteProperties,
+    };
 }

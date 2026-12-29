@@ -1,9 +1,9 @@
-// @ts-check
+﻿// @ts-check
 /** @import {Shape,ContourShape,DrawingStore,DrawingEntity} from '../types.js' */
 import { Geometry as G } from './geometry.js';
 import { L } from '../i18n.js';
 // One full DASHDOT period, as in MiniCAD. Shorter axes use a continuous stroke.
-/** @param {number} length */
+/** @param {number} length @returns {"DASHDOT" | "CONTINUOUS"} */
 export function axisType(length) {
     return length >= 19.5 ? 'DASHDOT' : 'CONTINUOUS';
 }

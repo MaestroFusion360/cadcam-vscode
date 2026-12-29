@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -34,6 +34,10 @@
     "onLanguageModelTool:cadcam_convert_pdf_to_dxf",
     "onLanguageModelTool:cadcam_list_commands",
     "onLanguageModelTool:cadcam_run_command",
+    "onLanguageModelTool:cadcam_create_drawing",
+    "onLanguageModelTool:cadcam_create_3d_model",
+    "onLanguageModelTool:cadcam_generate_cam",
+    "onLanguageModelTool:cadcam_postprocess",
     "onLanguageModelTool:cadcam_list_templates",
     "onLanguageModelTool:cadcam_get_template",
     "onLanguageModelTool:cadcam_expand_template"
@@ -57,6 +61,7 @@
     "test": "npm run compile && node scripts/run-tests.cjs",
     "test:native": "npm run compile && node scripts/run-tests.cjs --native",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
+    "test:lm-real": "node test/run-lm-real.cjs",
     "package": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && vsce package --no-dependencies --githubBranch main --out dist",
     "vscode:prepublish": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true })\" && npm run compile"
   },
@@ -307,6 +312,12 @@
         "category": "CAD/CAM"
       },
       {
+        "command": "cadcam.start",
+        "category": "%command.category%",
+        "title": "%command.start.title%",
+        "icon": "$(home)"
+      },
+      {
         "command": "cadcam.configureApplications",
         "category": "%command.category%",
         "title": "%command.configureApplications.title%"
@@ -482,6 +493,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "cadcam.start",
+          "when": "view == cadcam-sidebar-commands",
+          "group": "navigation@0"
+        },
         {
           "command": "cadcam.openSettings",
           "when": "view == cadcam-sidebar-commands",
@@ -676,8 +692,371 @@
     },
     "languageModelTools": [
       {
+        "name": "cadcam_create_drawing",
+        "tags": [
+          "cadcam",
+          "drawing",
+          "dxf",
+          "cad",
+          "dimension"
+        ],
+        "toolReferenceName": "cadcamCreateDrawing",
+        "displayName": "%tool.drawing.name%",
+        "userDescription": "%tool.drawing.user%",
+        "modelDescription": "%tool.drawing.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "actions",
+            "output"
+          ],
+          "properties": {
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "description": "%tool.drawing.op%"
+                  },
+                  "start": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "end": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "center": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "radius": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "horizontal",
+                      "vertical",
+                      "aligned",
+                      "radius",
+                      "diameter",
+                      "angular"
+                    ]
+                  },
+                  "location": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "minItems": 2,
+                    "maxItems": 3
+                  },
+                  "vertices": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 2,
+                      "maxItems": 3
+                    },
+                    "minItems": 2,
+                    "description": "%tool.drawing.vertices%"
+                  },
+                  "closed": {
+                    "type": "boolean",
+                    "description": "%tool.drawing.closed%"
+                  },
+                  "start_angle": {
+                    "type": "number",
+                    "description": "%tool.drawing.startAngle%"
+                  },
+                  "sweep": {
+                    "type": "number",
+                    "description": "%tool.drawing.sweep%"
+                  },
+                  "select": {
+                    "type": "object",
+                    "description": "%tool.drawing.select%",
+                    "properties": {
+                      "types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "layers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "handles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": {}
+                  },
+                  "point": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Point inside the closed region to hatch."
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "description": "Hatch pattern, e.g. gost_metal."
+                  },
+                  "scale": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "angle": {
+                    "type": "number"
+                  },
+                  "solid": {
+                    "type": "boolean"
+                  },
+                  "symbol": {
+                    "type": "string",
+                    "description": "Use □ for square; %%c for diameter; R for radius."
+                  },
+                  "fit": {
+                    "type": "string",
+                    "description": "ISO 25346 fit grade, e.g. H7 or h12. The Drawing Editor calculates deviations for sizes up to 500 mm (H/h/JS/js grades 5-14, plus g6/f7/p6)."
+                  },
+                  "tolerance": {
+                    "type": "object",
+                    "required": [
+                      "format",
+                      "upper"
+                    ],
+                    "properties": {
+                      "format": {
+                        "type": "string",
+                        "enum": [
+                          "symmetric",
+                          "deviations",
+                          "limits"
+                        ]
+                      },
+                      "upper": {
+                        "type": "number"
+                      },
+                      "lower": {
+                        "type": "number"
+                      }
+                    },
+                    "additionalProperties": {
+                      "not": {}
+                    }
+                  },
+                  "height": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "arrow_size": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "placement": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "inside",
+                      "outside"
+                    ]
+                  },
+                  "layer": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "visible": {
+                    "type": "boolean",
+                    "description": "%tool.drawing.visible%"
+                  },
+                  "locked": {
+                    "type": "boolean",
+                    "description": "%tool.drawing.locked%"
+                  },
+                  "show_fit": {
+                    "type": "boolean",
+                    "description": "%tool.drawing.showFit%"
+                  },
+                  "source_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "%tool.drawing.sourceIndex%"
+                  },
+                  "color": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 255
+                  }
+                },
+                "additionalProperties": {}
+              },
+              "description": "%tool.drawing.actions%"
+            },
+            "output": {
+              "type": "string",
+              "description": "%tool.drawing.output%"
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "%tool.workspaceFolder%"
+            },
+            "previewSteps": {
+              "type": "boolean",
+              "description": "%tool.drawing.preview%"
+            }
+          },
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_create_3d_model",
+        "tags": [
+          "cadcam",
+          "3d",
+          "step",
+          "stl",
+          "model",
+          "minicad"
+        ],
+        "toolReferenceName": "cadcamCreate3DModel",
+        "displayName": "%tool.model3d.name%",
+        "userDescription": "%tool.model3d.user%",
+        "modelDescription": "%tool.model3d.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "scene",
+            "output"
+          ],
+          "properties": {
+            "scene": {
+              "type": "object",
+              "description": "%tool.model3d.scene%",
+              "required": [
+                "version",
+                "objects"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                },
+                "objects": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": {}
+                  }
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "op"
+                    ],
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "additionalProperties": {
+                "not": {}
+              }
+            },
+            "output": {
+              "type": "string",
+              "description": "%tool.model3d.output%"
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "%tool.workspaceFolder%"
+            },
+            "previewSteps": {
+              "type": "boolean",
+              "description": "%tool.previewSteps%"
+            },
+            "openPreview": {
+              "type": "boolean",
+              "description": "%tool.openPreview%"
+            }
+          },
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
         "name": "cadcam_inspect_pdf",
-        "tags": ["cadcam", "pdf", "drawing"],
+        "tags": [
+          "cadcam",
+          "pdf",
+          "drawing"
+        ],
         "toolReferenceName": "cadcamInspectPdf",
         "displayName": "%tool.pdf.name%",
         "userDescription": "%tool.pdf.user%",
@@ -687,15 +1066,29 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "file": { "type": "string", "description": "%tool.pdf.file%" },
-            "page": { "type": "integer", "minimum": 1, "description": "%tool.pdf.page%" }
+            "file": {
+              "type": "string",
+              "description": "%tool.pdf.file%"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "%tool.pdf.page%"
+            }
           },
-          "additionalProperties": false
+          "additionalProperties": {
+            "not": {}
+          }
         }
       },
       {
         "name": "cadcam_convert_pdf_to_dxf",
-        "tags": ["cadcam", "pdf", "dxf", "minicad"],
+        "tags": [
+          "cadcam",
+          "pdf",
+          "dxf",
+          "minicad"
+        ],
         "toolReferenceName": "cadcamConvertPdfToDxf",
         "displayName": "%tool.pdf.convert.name%",
         "userDescription": "%tool.pdf.convert.user%",
@@ -705,14 +1098,36 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "file": { "type": "string", "description": "%tool.pdf.file%" },
-            "page": { "type": "integer", "minimum": 1, "description": "%tool.pdf.page%" },
-            "output": { "type": "string", "description": "%tool.pdf.convert.output%" },
-            "scale": { "type": "number", "exclusiveMinimum": 0, "description": "%tool.pdf.convert.scale%" },
-            "inspectInMiniCAD": { "type": "boolean", "description": "%tool.pdf.convert.inspect%" }
+            "file": {
+              "type": "string",
+              "description": "%tool.pdf.file%"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "%tool.pdf.page%"
+            },
+            "output": {
+              "type": "string",
+              "description": "%tool.pdf.convert.output%"
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "%tool.pdf.convert.scale%"
+            },
+            "inspectInMiniCAD": {
+              "type": "boolean",
+              "description": "%tool.pdf.convert.inspect%"
+            }
           },
-          "required": ["output", "scale"],
-          "additionalProperties": false
+          "required": [
+            "output",
+            "scale"
+          ],
+          "additionalProperties": {
+            "not": {}
+          }
         }
       },
       {
@@ -794,13 +1209,26 @@
       },
       {
         "name": "cadcam_analyze_editor",
+        "tags": [
+          "cadcam",
+          "egp",
+          "nc",
+          "gcode",
+          "analysis"
+        ],
         "toolReferenceName": "cadcamAnalyzeEditor",
         "displayName": "%tool.editor.name%",
-        "userDescription": "%tool.editor.model%",
+        "userDescription": "%tool.editor.user%",
         "modelDescription": "%tool.editor.model%",
         "when": "isWorkspaceTrusted",
         "canBeReferencedInPrompt": true,
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "not": {}
+          }
+        }
       },
       {
         "name": "cadcam_run_command",
@@ -838,6 +1266,41 @@
             "preset": {
               "type": "string",
               "description": "%tool.preset%"
+            },
+            "recipe": {
+              "type": "object",
+              "description": "%tool.inlineRecipe%",
+              "required": [
+                "version",
+                "actions"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                },
+                "actions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "op"
+                    ],
+                    "properties": {
+                      "op": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "additionalProperties": {
+                "not": {}
+              }
             },
             "inputs": {
               "type": "object",
@@ -923,6 +1386,147 @@
           "required": [
             "command"
           ],
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_generate_cam",
+        "tags": [
+          "cadcam",
+          "cam",
+          "minicad",
+          "toolpath",
+          "cnc"
+        ],
+        "toolReferenceName": "cadcamGenerateCam",
+        "displayName": "%tool.cam.name%",
+        "userDescription": "%tool.cam.user%",
+        "modelDescription": "%tool.cam.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "source",
+            "recipe",
+            "output"
+          ],
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "%tool.cam.source%"
+            },
+            "recipe": {
+              "type": "object",
+              "description": "%tool.cam.recipe%",
+              "required": [
+                "version",
+                "operations"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                },
+                "setup": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "tools": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "operations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "additionalProperties": {
+                "not": {}
+              }
+            },
+            "output": {
+              "type": "string",
+              "description": "%tool.cam.output%"
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "%tool.workspaceFolder%"
+            },
+            "openPreview": {
+              "type": "boolean",
+              "description": "%tool.openPreview%"
+            }
+          },
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_postprocess",
+        "tags": [
+          "cadcam",
+          "cam",
+          "postprocess",
+          "nc",
+          "fanuc",
+          "minicad"
+        ],
+        "toolReferenceName": "cadcamPostprocess",
+        "displayName": "%tool.post.name%",
+        "userDescription": "%tool.post.user%",
+        "modelDescription": "%tool.post.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "source",
+            "output"
+          ],
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "%tool.post.source%"
+            },
+            "postprocessor": {
+              "type": "string",
+              "enum": [
+                "Saved Setup",
+                "fanuc",
+                "itnc530",
+                "sin840d",
+                "amada_laser"
+              ],
+              "default": "Saved Setup",
+              "description": "%tool.post.postprocessor%"
+            },
+            "output": {
+              "type": "string",
+              "description": "%tool.post.output%"
+            },
+            "programName": {
+              "type": "string",
+              "description": "%tool.post.programName%"
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "%tool.workspaceFolder%"
+            },
+            "openPreview": {
+              "type": "boolean",
+              "description": "%tool.openPreview%"
+            }
+          },
           "additionalProperties": {
             "not": {}
           }

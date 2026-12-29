@@ -148,6 +148,7 @@ export function addDimensionStyle(panel, entity, disabled, measurements, commit,
  * @param {AnnotationDialogs["openSymbol"]} deps.openSymbol
  * @param {AnnotationDialogs["openText"]} deps.openText
  * @param {AnnotationDialogs["openTolerance"]} deps.openTolerance
+ * @param {(entity:import('../types.js').DrawingEntity & import('../types.js').HatchShape)=>void} [deps.openHatch]
  * @param {(text: string, error?: boolean) => void} deps.tell
  * @param {() => void} deps.render
  */
@@ -160,6 +161,7 @@ export function createEditorView({
     openSymbol,
     openText,
     openTolerance,
+    openHatch,
     tell,
     render,
 }) {
@@ -431,19 +433,12 @@ export function createEditorView({
             button.onclick = () => openSymbol(entity);
             panel.append(button);
         }
-        if (entity.kind === 'hatch') {
-            const input = document.createElement('input');
-            input.type = 'number';
-            input.disabled = disabled;
-            input.min = String(fieldValue(0.01 / DISPLAY_MILLIMETERS[measurements.displayUnit]));
-            input.step = 'any';
-            input.value = String(fieldValue(Number(entity.spacing) * measurements.factor()));
-            input.title = L('Hatch spacing');
-            input.onchange = () => {
-                if (Number(input.value) > 0)
-                    store.change(() => (entity.spacing = Number(input.value) / measurements.factor()), [entity.id]);
-            };
-            panel.append(input);
+        if (entity.kind === 'hatch' && openHatch) {
+            const button = document.createElement('button');
+            button.disabled = disabled;
+            button.textContent = L('Choose hatch attributes');
+            button.onclick = () => openHatch(entity);
+            panel.append(button);
         }
         if (entity.kind === 'dimension') {
             const override = document.createElement('div');

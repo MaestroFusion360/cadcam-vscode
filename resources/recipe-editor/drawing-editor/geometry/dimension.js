@@ -164,6 +164,7 @@ export function linearDimensionFromDxf(tags, value) {
     const label = native ? native.override : value(1);
     const textPosition = point(11);
     const nativeAngle = Number(value(53) ?? rotation);
+    const movedText = native?.move_text === true || Boolean(Number(value(70)) & 128);
     return {
         kind: 'dimension',
         a,
@@ -204,7 +205,10 @@ export function linearDimensionFromDxf(tags, value) {
                       Number(native.upper ?? 0),
                       Number(native.lower ?? 0),
                   ),
-                  ...(textPosition.every(Number.isFinite) ? { textPosition, textAngle: G.radians(nativeAngle) } : {}),
+                  ...(textPosition.every(Number.isFinite) &&
+                  (movedText || (!radial && !angular && native.layout_version !== 2))
+                      ? { textPosition, textAngle: G.radians(nativeAngle) }
+                      : {}),
               }
             : {}),
     };
@@ -286,11 +290,15 @@ export function dimensionLabel(entity, measured) {
     };
 }
 
+/** @param {number} rotation */
+function readableAngle(rotation) {
+    return rotation > Math.PI / 2 ? rotation - Math.PI : rotation <= -Math.PI / 2 ? rotation + Math.PI : rotation;
+}
+
 /** @param {DimensionShape} entity */
 function curvedParts(entity) {
     const { add, sub, mul, dist, unit } = G;
     const { a, b, p, dim } = entity;
-    const shelf = Boolean(entity.annotation?.shelf_direction);
     const { height, arrowSize, arrowWidth, extensionOffset, extensionOvershoot, textGap } =
         dimensionStyleValues(entity);
     /** @param {Point2} tip @param {Point2} direction */
@@ -331,20 +339,16 @@ function curvedParts(entity) {
         measured = dist(a, b) * (diameter ? 2 : 1);
         position = diameter ? sub(a, sub(b, a)) : a;
         lines.push([position, b]);
-        if (outside && !shelf) lines.push([b, p]);
         arrows.push(arrow(b, mul(direction, outside && !diameter ? 1 : -1)));
         if (diameter) arrows.push(arrow(position, direction));
     }
     const label = dimensionLabel(entity, measured);
-    const direction = unit(sub(p, arc?.center ?? a));
-    const offset = arc ? direction : [-direction[1], direction[0]];
-    const clearance =
-        height / 2 +
-        textGap +
-        (Math.abs(required(offset[0])) *
-            inscriptionWidth({ ...label, height, gostFont: entity.annotation?.gostFont })) /
-            2;
-    const midpoint = entity.textPosition ?? add(p, mul(offset, clearance));
+    const direction = arc ? unit(sub(p, arc.center)) : unit(sub(b, a));
+    const axis = arc ? /** @type {Point2} */ ([-direction[1], direction[0]]) : direction;
+    const angle = readableAngle(Math.atan2(axis[1], axis[0]));
+    const normal = [-Math.sin(angle), Math.cos(angle)];
+    const anchor = arc ? p : add(a, mul(direction, G.dot(sub(p, a), direction)));
+    const midpoint = entity.textPosition ?? add(anchor, mul(normal, textGap));
     return {
         position,
         midpoint,
@@ -359,9 +363,9 @@ function curvedParts(entity) {
             p: midpoint,
             ...label,
             height,
-            angle: entity.textAngle ?? 0,
+            angle,
             align: 'center',
-            attachment: 5,
+            ...(entity.textPosition ? { attachment: 5 } : label.text.includes('\n') ? {} : { attachment: 8 }),
         },
     };
 }
@@ -394,8 +398,7 @@ function baseParts(entity) {
         return [tip, add(base, halfWidth), sub(base, halfWidth)];
     };
     const rotation = Math.atan2(axis[1], axis[0]);
-    const textAngle =
-        rotation > Math.PI / 2 ? rotation - Math.PI : rotation <= -Math.PI / 2 ? rotation + Math.PI : rotation;
+    const textAngle = readableAngle(rotation);
     const textSide = rotation !== textAngle ? -1 : 1;
     return {
         rotation,
@@ -440,8 +443,8 @@ export function dimensionParts(entity) {
     if (!radial && options?.extension_lines === false) parts.lines.splice(0, 2);
     const width = inscriptionWidth(parts.text) + 2 * textGap;
     const available = angular && 'arc' in parts && parts.arc ? parts.arc.radius * parts.arc.sweep : parts.measured;
-    const outside =
-        options?.placement === 'outside' || (options?.placement !== 'inside' && available < width + 2 * arrowSize);
+    const requiredSpan = radial ? Math.hypot(width + 2 * arrowSize, 2 * (height + textGap)) : width + 2 * arrowSize;
+    const outside = options?.placement === 'outside' || (options?.placement !== 'inside' && available < requiredSpan);
     for (const arrow of parts.arrows) {
         const tip = required(arrow[0]),
             left = required(arrow[1]),
@@ -452,7 +455,68 @@ export function dimensionParts(entity) {
             arrow[1] = sub(mul(tip, 2), left);
             arrow[2] = sub(mul(tip, 2), right);
         }
-        if (outside && !shelfDirection) parts.lines.push([tip, add(tip, mul(tail, invert ? -1.5 : 1.5))]);
+        if (outside && !shelfDirection && angular) parts.lines.push([tip, add(tip, mul(tail, invert ? -1.5 : 1.5))]);
+    }
+    if (!shelfDirection && options?.dimension_lines !== false) {
+        const axis = /** @type {Point2} */ ([Math.cos(parts.text.angle), Math.sin(parts.text.angle)]);
+        if (!angular) {
+            const lineIndex = radial ? 0 : options?.extension_lines === false ? 0 : 2;
+            const line = parts.lines[lineIndex];
+            if (line) {
+                const origin = required(line[0]);
+                const last = required(line[1]);
+                if (
+                    radial &&
+                    outside &&
+                    !entity.textPosition &&
+                    G.dist(entity.p, entity.a) < G.dist(entity.b, entity.a)
+                ) {
+                    const direction = unit(sub(entity.b, entity.a));
+                    const normal = [-axis[1], axis[0]];
+                    parts.text.p = add(add(entity.b, mul(direction, width / 2 + arrowSize)), mul(normal, textGap));
+                }
+                if (!radial && outside && !entity.textPosition) {
+                    const direction = unit(sub(last, origin));
+                    parts.text.p = add(
+                        parts.text.p,
+                        sub(add(last, mul(direction, width / 2 + arrowSize)), parts.midpoint),
+                    );
+                }
+                const offset = G.dot(sub(parts.text.p, origin), axis);
+                const end = G.dot(sub(last, origin), axis);
+                const arrowEnds = outside
+                    ? parts.arrows.flatMap((arrow) => {
+                          const tip = required(arrow[0]);
+                          const tail = mul(add(required(arrow[1]), required(arrow[2])), 0.5);
+                          return [G.dot(sub(add(tip, mul(sub(tail, tip), 1.5)), origin), axis)];
+                      })
+                    : [];
+                line[0] = add(origin, mul(axis, Math.min(0, end, offset - width / 2, ...arrowEnds)));
+                line[1] = add(origin, mul(axis, Math.max(0, end, offset + width / 2, ...arrowEnds)));
+            }
+        } else if ('arc' in parts && parts.arc) {
+            const arc = parts.arc;
+            if (outside) {
+                const endAngle = arc.start + arc.sweep;
+                const end = add(arc.center, [arc.radius * Math.cos(endAngle), arc.radius * Math.sin(endAngle)]);
+                const tangent = /** @type {Point2} */ ([-Math.sin(endAngle), Math.cos(endAngle)]);
+                parts.text.angle = readableAngle(Math.atan2(tangent[1], tangent[0]));
+                const normal = /** @type {Point2} */ ([-Math.sin(parts.text.angle), Math.cos(parts.text.angle)]);
+                const start = add(end, mul(tangent, arrowSize));
+                const finish = add(start, mul(tangent, width));
+                parts.lines.push([end, finish]);
+                parts.text.p = add(mul(add(start, finish), 0.5), mul(normal, textGap));
+            } else {
+                const angle = Math.atan2(entity.p[1] - arc.center[1], entity.p[0] - arc.center[0]);
+                const middle = arc.start + arc.sweep / 2;
+                const offset = G.mod(angle - middle + Math.PI, G.TAU) - Math.PI;
+                const half = Math.atan2(width / 2, arc.radius);
+                const first = Math.min(-arc.sweep / 2, offset - half);
+                const last = Math.max(arc.sweep / 2, offset + half);
+                arc.start = middle + first;
+                arc.sweep = Math.min(G.TAU, last - first);
+            }
+        }
     }
     const direction = shelfDirection;
     if (direction) {

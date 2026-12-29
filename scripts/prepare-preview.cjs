@@ -119,6 +119,7 @@ async function prepare() {
             write: false,
         }),
     ]);
+    assets.set('editor-tokens.css', readFileSync(path.join(root, 'resources/recipe-editor/css/base/tokens.css')));
     assets.set('preview-worker.js', worker.outputFiles[0].contents);
     assets.set(path.join('cad', 'dwg-to-dxf.mjs'), dwgDecoder.outputFiles[0].contents);
     const hash = createHash('sha256');

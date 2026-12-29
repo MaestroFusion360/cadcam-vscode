@@ -625,7 +625,7 @@ test('indexed offset validates existing drawing template contours in both corner
     const { Geometry: G } = await import(port + 'geometry/geometry.js');
     const { readFileSync } = require('node:fs');
     let count = 0;
-    for (const name of ['drawing', 'slot-plate', 'plate', 'plate-with-hole-grid', 'flange-2d']) {
+    for (const name of ['plate-with-holes', 'slot-plate', 'plate', 'plate-with-hole-grid', 'flange-2d']) {
         const recipe = JSON.parse(
             readFileSync(path.join(__dirname, '../templates', name, 'golden.json'), 'utf8'),
         ).recipe;

@@ -386,7 +386,7 @@ test('uses the working directory by default and the exact destinations chosen in
     const { root, settings } = await workspace(t);
     const commands = createCommands(builtinPath, commandText);
     const [preset] = await loadPresets(builtinPath);
-    const recipe = path.join(fixtures, 'drawing.json');
+    const recipe = path.join(fixtures, 'plate.json');
     const cwd = path.join(root, 'working folder');
     await mkdir(cwd);
     settings.outputDirectory = '';
@@ -1447,18 +1447,13 @@ test('all example files match their commands and preset inputs', async (t) => {
     settings.allowedRoots = [fixtures, root];
     const commands = createCommands(builtinPath, commandText);
     const examples = [
-        ['drawing.json', 'createDrawing', 'actions'],
         ['plate.json', 'createDrawing', 'actions'],
-        ['milling.json', 'generateCamOperations', 'operations', 'drawing.json'],
-        ['drilling.json', 'generateCamOperations', 'operations', 'plate.json'],
-        ['pocket.json', 'generateCamOperations', 'operations', 'plate.json'],
         ['cam-plate.json', 'generateCamOperations', 'operations', 'plate.json'],
-        ['scene.json', 'create3DModel', 'objects'],
-        ['bracket.json', 'create3DModel', 'objects'],
+        ['bearing-housing.json', 'create3DModel', 'objects'],
         ['scene-actions.json', 'create3DModel', 'objects'],
     ];
     const filenames = (await readdir(fixtures)).filter((name) => name.endsWith('.json')).sort();
-    assert.deepEqual(filenames, [...examples.map(([name]) => name), 'presets.json'].sort());
+    assert.deepEqual(filenames, [...examples.map(([name]) => name), 'presets.json', 'plate.cam.json'].sort());
 
     const drawings = new Map();
     for (const [filename, command, field, drawing] of examples) {
@@ -1915,7 +1910,8 @@ test(
         };
         const mini = (...args) => JSON.parse(cli(process.env.CADCAM_MINICAD_PYTHON, 'cad_cli.py', ...args, '--json'));
         const egp = (...args) => cli(process.env.CADCAM_EGP_PYTHON, 'cli_main.py', ...args);
-        const recipe = JSON.parse(await readFile(path.join(fixtures, 'pocket.json'), 'utf8'));
+        const recipe = JSON.parse(await readFile(path.join(fixtures, 'cam-plate.json'), 'utf8'));
+        recipe.operations = recipe.operations.filter(({ kind }) => kind === 'pocket');
         delete recipe.setup.stock;
         recipe.setup.milling_cylinder = [100, 50, 120, -10, 0];
         await writeFile(path.join(dir, 'recipe.json'), JSON.stringify(recipe));
@@ -2209,4 +2205,19 @@ test('oversize geometry remains structured and can be paged by layer, type and h
     } finally {
         require('node:fs').unlinkSync(reference.file);
     }
+});
+
+test('offline PDF example preserves text and six holes at scale 1:1', async (t) => {
+    const { root } = await workspace(t);
+    const file = path.join(fixtures, 'plate.pdf');
+    const signal = new AbortController().signal;
+    const page = await inspectPdf(project, file, 1, signal);
+    assert.deepEqual(page.paperSizeMm, [297, 210]);
+    assert.match(page.text, /MOUNTING PLATE/);
+    const result = await convertPdfToDxf(project, file, path.join(root, 'plate-from-pdf.dxf'), 1, 1, signal);
+    assert.equal(result.geometry.circle, 6);
+    assert.equal(result.textEntities, 23);
+    assert.match(page.text, /4 x Ø10/);
+    assert.match(page.text, /2 x Ø6/);
+    assert.ok(result.layerCounts.PDF_DIMENSIONS > 0);
 });

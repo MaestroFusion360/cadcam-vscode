@@ -63,6 +63,7 @@ const isDimensionMode = (mode) =>
  * @param {TransformCommands} deps.transforms
  * @param {ArrayCommands} deps.arrays
  * @param {AnnotationDialogs} deps.annotations
+ * @param {()=>void} [deps.closeHatch]
  * @param {ReturnType<typeof import('./clipboard.js').createClipboard>} deps.clipboard
  * @param {Pointer} deps.pointer
  * @param {(point: Point2, onlySegments?: boolean) => DrawingHit | null} deps.hit
@@ -82,6 +83,7 @@ export function createCommandController({
     transforms,
     arrays,
     annotations,
+    closeHatch,
     clipboard,
     pointer,
     hit,
@@ -124,10 +126,12 @@ export function createCommandController({
         finish();
     }
     /** @param {Point2} p */
-    function commitDimension(p) {
-        const dimension = placedDimension(session, inputs, p);
+    function commitDimension(p, fixed = false) {
+        const dimension = placedDimension(session, inputs, fixed ? inputs.dimensionLocation(p) : p);
         store.change(() => store.put(dimension, getActiveLayer()), []);
         session.dimensionOptions = session.dimensionDefaults;
+        element('coordinate').value = '';
+        element('coordinate-y').value = '';
         finish(L('Dimension created'));
     }
     /** @param {DrawingHit} found */
@@ -184,7 +188,15 @@ export function createCommandController({
             return L('Select entities, then press Enter or click the command again.');
         if (radialMode(session.mode) || (session.mode === 'Dimension' && session.picks.length))
             return L(session.picks.length ? 'Place the dimension' : 'Pick a circle or arc');
-        if (['Dimension', 'Horizontal dimension', 'Vertical dimension'].includes(session.mode)) {
+        if (
+            [
+                'Dimension',
+                'Linear dimension',
+                'Aligned dimension',
+                'Horizontal dimension',
+                'Vertical dimension',
+            ].includes(session.mode)
+        ) {
             if (session.points.length) return L('Pick the second extension point');
             return session.mode === 'Dimension'
                 ? L('Pick an edge, circle, arc or first point')
@@ -301,6 +313,7 @@ export function createCommandController({
     }
 
     function cancel() {
+        closeHatch?.();
         if (element('text-dialog').open) element('text-dialog').close();
         if (element('tolerance-dialog').open) element('tolerance-dialog').close();
         if (element('symbol-dialog').open) element('symbol-dialog').close();
@@ -337,9 +350,9 @@ export function createCommandController({
         focusCanvas();
     }
 
-    /**
-     * @param {string} nextMode
-     */
+    /** @type {number[]} */
+    let dimensionPreselected = [];
+    /** @param {string} nextMode */
     function activate(nextMode) {
         session.measurement = undefined;
         session.propertyPreview = undefined;
@@ -363,6 +376,9 @@ export function createCommandController({
         if (session.mode !== nextMode) {
             const wasDimension = isDimensionMode(session.mode);
             const nextDimension = isDimensionMode(nextMode);
+            const previousCurve = wasDimension ? session.picks.find((p) => p.segment?.bulge) : undefined;
+            if (nextDimension && !wasDimension) dimensionPreselected = store.selectedEntities().map((e) => e.id);
+            if (!nextDimension) dimensionPreselected = [];
             if (wasDimension && !nextDimension) {
                 try {
                     session.dimensionStyle = inputs.dimensionStyle();
@@ -380,8 +396,19 @@ export function createCommandController({
             if (nextDimension) {
                 if (!wasDimension) inputs.setDimensionStyle(session.dimensionStyle);
                 session.dimensionOptions = session.dimensionDefaults;
-                const selected = store.selectedEntities();
+                const selected = dimensionPreselected.flatMap((id) => {
+                    const e = store.find(id);
+                    return e ? [e] : [];
+                });
+                if (previousCurve && (nextMode === 'Dimension' || radialMode(nextMode))) {
+                    const e = store.find(previousCurve.entity.id);
+                    if (e?.vertices) {
+                        const segment = [...new G.Contour(e.vertices, e.closed).segments()][previousCurve.index];
+                        if (segment?.bulge) acceptEdge({ ...previousCurve, entity: e, segment });
+                    }
+                }
                 if (
+                    !session.picks.length &&
                     nextMode !== 'Three-point dimension' &&
                     (selected.length === 1 || (nextMode === 'Angular dimension' && selected.length === 2))
                 ) {
@@ -408,6 +435,7 @@ export function createCommandController({
         }
         updateTool();
         if (CREATION_GEOMETRY_MODES.has(session.mode)) session.creation = defaultCreationDraft();
+        if (nextMode === 'Hatch') editing.hatchSelection();
         render();
         focusCanvas();
     }
@@ -523,7 +551,8 @@ export function createCommandController({
                 return;
             }
             if (session.mode === 'Hatch') {
-                editing.hatchAt(raw);
+                const selected = hit(raw)?.entity;
+                if (selected?.kind !== 'hatch') editing.hatchAt(raw);
                 return;
             }
             if (session.mode === 'Measure' && element('measure-kind').value !== 'distance') {
@@ -557,7 +586,7 @@ export function createCommandController({
             }
             if (isDimensionMode(session.mode)) {
                 if (dimensionReady(session)) {
-                    commitDimension(point);
+                    commitDimension(point, true);
                     return;
                 }
                 if (!angularMode(session.mode) && !session.points.length) {
@@ -703,7 +732,7 @@ export function createCommandController({
                 return;
             }
             if (isDimensionMode(session.mode) && dimensionReady(session)) {
-                if (pointer.mouse) commitDimension(pointer.mouse);
+                if (pointer.mouse) commitDimension(pointer.mouse, true);
                 else annotations.openTolerance();
                 return;
             }

@@ -20,7 +20,10 @@ export interface EditDrawingOptions {
     mode: 'create' | 'edit';
     source?: string;
     apply(dxf: string, signal?: AbortSignal): Promise<RunResult>;
+    agent?: { actions: Record<string, unknown>[]; previewSteps: boolean; signal: AbortSignal; output: string };
 }
+
+let graphicProperties: import('../../types/protocol/requests').GraphicProperties | undefined;
 
 const debugProbe = process.env.CADCAM_RECIPE_TEST === '1';
 
@@ -48,6 +51,7 @@ async function nativeDrawingResources(extension: vscode.Uri) {
 export async function openDrawingEditor(extension: vscode.Uri, options: InspectDrawingOptions | EditDrawingOptions) {
     const controller = new AbortController();
     let activeSource = options.source;
+    const agent = options.mode === 'inspect' ? undefined : options.agent;
     const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
     const directory = () => (activeSource ? path.dirname(activeSource) : workspace);
     const read = async (source: string) => {
@@ -89,6 +93,35 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
         let sent = false;
         let pendingSource: string | undefined;
         let reloadPending = false;
+        let agentStarted = false;
+        let agentFinished = false;
+        const finishAgent = (result: RunResult) => {
+            if (!agent || agentFinished) return;
+            agentFinished = true;
+            clearTimeout(agentTimer);
+            agent.signal.removeEventListener('abort', cancelAgent);
+            resolve(result);
+        };
+        const cancelAgent = () => {
+            finishAgent({ status: 'cancelled', steps: [], files: [] });
+            panel.dispose();
+        };
+        const agentTimer =
+            agent &&
+            setTimeout(() => {
+                finishAgent({
+                    status: 'error',
+                    steps: [],
+                    files: [],
+                    error: 'Drawing editor did not finish the requested construction.',
+                });
+                if (!disposed) panel.dispose();
+            }, 120000);
+        if (agent?.signal.aborted) {
+            cancelAgent();
+            return;
+        }
+        agent?.signal.addEventListener('abort', cancelAgent, { once: true });
         async function handle(request: unknown): Promise<void> {
             if (!drawingRequest(request) || disposed) return;
             try {
@@ -115,6 +148,12 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                         labels: Object.fromEntries(drawingLabelKeys.map((key) => [key, t(key)])),
                         ...(debugProbe ? { debug: true } : {}),
                     });
+                    if (agent && !agentStarted) {
+                        agentStarted = true;
+                        busy = true;
+                        post({ type: 'agent-build', actions: agent.actions, previewSteps: agent.previewSteps });
+                        return;
+                    }
                     if (activeSource) {
                         busy = true;
                         let error: string | undefined;
@@ -130,6 +169,41 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
                     return;
                 }
                 if (!sent) return;
+                if (request.type === 'agent-built') {
+                    if (!agent || agentFinished || options.mode === 'inspect') return;
+                    busy = false;
+                    if (request.error || !request.dxf) {
+                        const error = request.error ?? 'Drawing editor did not return DXF.';
+                        post({ type: 'agent-error', message: error });
+                        finishAgent({ status: 'error', steps: [], files: [], error });
+                        return;
+                    }
+                    try {
+                        agent.signal.throwIfAborted();
+                        const result = await options.apply(request.dxf, agent.signal);
+                        if (result.status === 'ok') {
+                            activeSource = agent.output;
+                            post({ type: 'agent-saved', path: agent.output });
+                            finishAgent({ ...result, drawing: request.report });
+                        } else {
+                            post({ type: 'agent-error', message: result.error ?? 'Drawing creation cancelled.' });
+                            finishAgent(result);
+                        }
+                    } catch (error) {
+                        post({ type: 'agent-error', message: message(error) });
+                        finishAgent({ status: 'error', steps: [], files: [], error: message(error) });
+                    }
+                    return;
+                }
+                if (request.type === 'copy-properties') {
+                    graphicProperties = request.properties;
+                    return;
+                }
+                if (request.type === 'paste-properties') {
+                    if (options.mode !== 'inspect')
+                        post({ type: 'graphic-properties', id: request.id, properties: graphicProperties });
+                    return;
+                }
                 if (busy) {
                     if (request.type === 'cancel') post({ type: 'cancel-finished' });
                     if (request.type === 'open' || request.type === 'new') post({ type: 'open-finished' });
@@ -237,7 +311,8 @@ export async function openDrawingEditor(extension: vscode.Uri, options: InspectD
             disposed = true;
             controller.abort();
             subscription.dispose();
-            resolve(applied);
+            if (agent && !agentFinished) finishAgent({ status: 'cancelled', steps: [], files: [] });
+            else resolve(applied);
         });
         panel.webview.html = html;
         if (options.mode === 'inspect') resolve(undefined);

@@ -4,6 +4,7 @@ import { Geometry as G } from '../geometry/geometry.js';
 import { leaderParts } from '../geometry/leader.js';
 import { toUnit } from '../../js/core/math.js';
 import { L } from '../i18n.js';
+import { defaultDrawingFont } from '../geometry/font-programs.js';
 
 const { add, sub } = G;
 
@@ -18,7 +19,13 @@ export function leaderDrawing(entity) {
         return {
             lines: entity.points.slice(1).map((end, index) => [required(entity.points[index]), end]),
             head: [],
-            text: { p: end, height: entity.height, text: entity.text, angle: entity.angle || 0 },
+            text: {
+                p: end,
+                gostFont: entity.gostFont ?? defaultDrawingFont(),
+                height: entity.height,
+                text: entity.text,
+                angle: entity.angle || 0,
+            },
         };
     }
     const { lines, head, shelfEnd } = leaderParts(entity.points, entity.arrowLength, entity.arrowWidth);
@@ -32,6 +39,7 @@ export function leaderDrawing(entity) {
         text: {
             p: add(G.mul(add(elbow, shelfEnd), 0.5), G.mul(normal, entity.height * 0.2)),
             height: entity.height,
+            gostFont: entity.gostFont ?? defaultDrawingFont(),
             text: entity.text,
             angle: entity.angle || 0,
             align: 'center',

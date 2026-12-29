@@ -70,6 +70,7 @@ id="toolbox"
         <div class="field" id="value-field">
             <label id="valueLabel" for="value">Value</label><input id="value" type="number" step="any" /><span id="value-unit"></span>
         </div>
+        <label id="dimension-kind-field" hidden><span data-i18n="Dimension type">Dimension type</span><select id="dimension-kind"><option value="Dimension" data-i18n="Auto">Auto</option><option value="Linear dimension" data-i18n="Linear">Linear</option><option value="Horizontal dimension" data-i18n="Horizontal">Horizontal</option><option value="Aligned dimension" data-i18n="Aligned">Aligned</option><option value="Angular dimension" data-i18n="Angular">Angular</option><option value="Diameter dimension" data-i18n="Diameter">Diameter</option><option value="Radius dimension" data-i18n="Radius">Radius</option><option value="Vertical dimension" data-i18n="Vertical">Vertical</option><option value="Three-point dimension" data-i18n="Three-point dimension">Three-point dimension</option></select></label>
         <label id="dimension-projection-field" hidden><span data-i18n="Projection">Projection</span><select id="dimension-projection"><option value="auto" data-i18n="Auto">Auto</option><option value="aligned" data-i18n="Aligned">Aligned</option></select></label>
         <div id="dimension-style-fields" hidden>
             <div class="field">
@@ -102,10 +103,10 @@ id="toolbox"
             </label>
         </div>
         <div class="field" id="angle-field">
-            <label for="value2" id="angle-label">Angle</label><input id="value2" type="number" step="any" value="0" /><span>°</span>
+            <label for="value2" id="angle-label">Angle</label><input id="value2" type="number" step="any" value="0" /><span>В°</span>
         </div>
         <div class="field" id="sweep-field">
-            <label for="sweep" data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" /><span>°</span>
+            <label for="sweep" data-i18n="Sweep">Sweep</label><input id="sweep" type="number" step="any" value="90" /><span>В°</span>
         </div>
         <div class="field" id="count-field">
             <label id="count-label" for="count">Items</label
@@ -168,13 +169,13 @@ id="toolbox"
             </select>
         </div>
         <label id="copy-field"><input id="copy" type="checkbox" /> <span data-i18n="Keep original">Keep original</span></label>
-        <label id="solid-field"><input id="solid" type="checkbox" /> <span data-i18n="Solid hatch">Solid hatch</span></label>
+        <label id="solid-field"><input id="solid" type="checkbox" /> <span data-i18n="Fill with color">Fill with color</span></label>
         <label id="trim-both-field"><input id="trim-both" type="checkbox" /> <span data-i18n="Trim both segments">Trim both segments</span></label>
         <label id="rotate-items-field"
             ><input id="rotate-items" type="checkbox" checked /> <span data-i18n="Rotate items">Rotate items</span></label
         >
         <button id="closePoly" data-i18n="Close polyline">Close polyline</button>
-        <button id="tolerance-setup" type="button" data-i18n="Dimension" hidden>Dimension</button>
+        <button id="tolerance-setup" type="button" data-i18n="Dimension options" hidden>Dimension options</button>
         <button id="apply" class="command-action" type="button" data-i18n-title="Apply" data-i18n-aria="Apply"></button>
         <button id="command-cancel" class="command-action" type="button" data-i18n-title="Cancel" data-i18n-aria="Cancel"></button>
     </div>
@@ -278,6 +279,23 @@ id="toolbox"
         </div>
     </form>
 </dialog>
+<dialog id="hatch-dialog" class="annotation-dialog" aria-labelledby="hatch-title">
+    <form id="hatch-form">
+        <header class="cad-title"><h2 id="hatch-title" data-i18n="Choose hatch attributes">Choose hatch attributes</h2><button id="hatch-close" type="button" title="Close" data-i18n-title="Close" aria-label="Close" data-i18n-aria="Close">&#215;</button></header>
+        <div class="hatch-dialog-layout">
+            <fieldset class="hatch-pattern-group"><legend data-i18n="Pattern">Pattern</legend>
+                <label class="check-field" for="hatch-solid"><input id="hatch-solid" type="checkbox"/><span data-i18n="Fill with color">Fill with color</span></label>
+                <select id="hatch-pattern" aria-label="Pattern" data-i18n-aria="Pattern"></select>
+                <div class="hatch-parameter"><label for="hatch-scale" data-i18n="Scale">Scale</label><input id="hatch-scale" type="number" min="0.0001" max="1000000" step="any" required/></div>
+                <div class="hatch-parameter"><label for="hatch-angle" data-i18n="Angle">Angle</label><div class="hatch-angle-field"><input id="hatch-angle" type="number" min="-360" max="360" step="any" required/><span>&#176;</span></div></div>
+            </fieldset>
+            <fieldset class="hatch-preview-group"><legend data-i18n="Preview">Preview</legend><canvas id="hatch-preview" width="274" height="220"></canvas></fieldset>
+        </div>
+        <div id="hatch-error" class="dialog-error" role="alert"></div>
+        <div class="text-actions"><button id="hatch-apply" type="submit" data-i18n="OK">OK</button><button id="hatch-cancel" type="button" data-i18n="Cancel">Cancel</button></div>
+    </form>
+</dialog>
+
 <dialog id="tolerance-dialog" class="annotation-dialog" aria-labelledby="tolerance-title">
     <form id="tolerance-form">
         <header class="cad-title"><h2 id="tolerance-title" data-i18n="Dimension text">Dimension text</h2><button type="button" id="tolerance-close" data-i18n-title="Close" title="Close">&#215;</button></header>

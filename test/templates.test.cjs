@@ -8,6 +8,7 @@ const { expandCadArrays } = require('../out/templates/cadArrays');
 const { getTemplate, listTemplates, loadLibrary, readTemplate } = require('../out/templates/library');
 
 const root = path.resolve(__dirname, '..');
+const rectangleTemplate = () => readTemplate(structuredClone(require('./fixtures/rectangle-template.json')), 'drawing');
 const load = () => loadLibrary(path.join(root, 'templates'));
 const read = async (file) => JSON.parse(await readFile(path.join(root, file), 'utf8'));
 
@@ -50,7 +51,7 @@ test('expression grammar rejects code injection and inherited properties', () =>
 
 test('template library expands every golden and preserves all original examples', async () => {
     const library = await load();
-    assert.equal(library.size, 18);
+    assert.equal(library.size, 12);
     let originals = 0;
     for (const [id, template] of library) {
         const golden = await read(`templates/${id}/golden.json`);
@@ -69,12 +70,12 @@ test('template library expands every golden and preserves all original examples'
         const reversed = Object.fromEntries(Object.entries(golden.parameters).reverse());
         assert.equal(JSON.stringify(result.recipe), JSON.stringify(expand(template, reversed).recipe), id);
     }
-    assert.equal(originals, 9);
+    assert.equal(originals, 3);
 });
 
 test('template values are deterministic, bounded and typed', async () => {
     const library = await load();
-    const template = getTemplate(library, 'drawing');
+    const template = rectangleTemplate();
     const result = expand(template, { width: 10.1234567894 });
     assert.deepEqual(result.recipe.actions[1].end, [10.123456789, 50]);
     assert.equal(result.parameters[0].source, 'supplied');
@@ -119,7 +120,7 @@ test('boolean and choice substitutions preserve JSON types; rounding removes neg
 });
 
 test('library rejects malformed schemas, unknown operations and template key injection', async () => {
-    const original = getTemplate(await load(), 'drawing');
+    const original = rectangleTemplate();
     for (const mutate of [
         (template) => {
             template.requires.push('execute_shell');
@@ -151,7 +152,7 @@ test('library rejects malformed schemas, unknown operations and template key inj
 
 test('template search is localized and filters by category and tags', async () => {
     const library = await load();
-    assert.equal(listTemplates(library, {}).length, 18);
+    assert.equal(listTemplates(library, {}).length, 12);
     assert(listTemplates(library, { query: 'фланец' }).some(({ id }) => id === 'flange-3d'));
     assert.deepEqual(
         listTemplates(library, { query: 'flange', category: 'cad' }).map(({ id }) => id),
@@ -161,7 +162,7 @@ test('template search is localized and filters by category and tags', async () =
         listTemplates(library, { tags: ['grid'], category: 'cad' }).map(({ id }) => id),
         ['plate-with-hole-grid'],
     );
-    assert.throws(() => getTemplate(library, '../drawing'));
+    assert.throws(() => getTemplate(library, '../plate'));
     assert.throws(() => listTemplates(library, { tags: 'cad' }));
 });
 
@@ -225,7 +226,7 @@ test('array limits apply to final coordinates and to repeated axes', async () =>
     const scene = getTemplate(library, 'plate-with-holes');
     assert.deepEqual(expand(scene, { nx: 1, pitch_x: 1 }).errors, []);
     assert.throws(() => expand(scene, { nx: 2, pitch_x: 6 }), /Holes must not overlap/);
-    const drawing = structuredClone(getTemplate(await load(), 'drawing'));
+    const drawing = structuredClone(rectangleTemplate());
     drawing.recipe.actions[1].end[0] = '${' + ' '.repeat(256) + 'width}';
     assert.throws(() => expand(drawing), /Invalid template expression/);
 });

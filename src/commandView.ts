@@ -55,8 +55,10 @@ function commandsHtml() {
 <style nonce="${nonce}">
     body { margin: 0; color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); font-family: var(--vscode-font-family); }
     [hidden] { display: none; }
-    header { position: sticky; top: 0; display: flex; gap: 4px; align-items: center; padding: 6px 8px; background: var(--vscode-sideBar-background); }
-    input { box-sizing: border-box; width: 100%; padding: 4px 6px; font: inherit;
+    header { position: sticky; top: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: var(--vscode-sideBar-background); }
+    label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+    input[type=checkbox] { accent-color: var(--vscode-focusBorder); }
+    input[type=search] { box-sizing: border-box; width: 100%; padding: 4px 6px; font: inherit;
         color: var(--vscode-input-foreground); background: var(--vscode-input-background);
         border: 1px solid var(--vscode-input-border, transparent); }
     input::placeholder { color: var(--vscode-input-placeholderForeground); }
@@ -70,7 +72,10 @@ function commandsHtml() {
 </style>
 </head>
 <body>
-<header><input id="filter" type="search" placeholder="${filter}" aria-label="${filter}"></header>
+<header>
+<input id="filter" type="search" placeholder="${filter}" aria-label="${filter}">
+<label hidden><input id="scope" type="checkbox" checked>${escapeHtml(t('Filter by active file'))} <span></span></label>
+</header>
 <main id="commands">
 ${section(t('CAD and 3D'), cad)}
 ${section('CAM', cam)}
@@ -84,11 +89,16 @@ ${other.join('\n')}
     const commands = document.querySelector('#commands');
     const buttons = [...commands.querySelectorAll('button')];
     const groups = [...commands.querySelectorAll('details')];
-    filter.value = vscode.getState()?.query ?? '';
+    const scope = document.querySelector('#scope');
+    const state = vscode.getState() ?? {};
+    filter.value = state.query ?? '';
+    scope.checked = state.scoped ?? true;
+    const expanded = new Set(state.expanded ?? []);
+    let searching = false;
     let activeKind = '';
     let activeExtension = '';
     function matchesKind(button) {
-        if (!activeKind) return true;
+        if (!scope.checked || !activeKind) return true;
         const app = button.dataset.app;
         if (activeKind === 'minicad' && button.dataset.formats) {
             return button.dataset.formats.split(' ').includes(activeExtension);
@@ -101,22 +111,36 @@ ${other.join('\n')}
             const text = [button.textContent, button.title, button.dataset.command].join(' ').toLocaleLowerCase();
             button.hidden = !matchesKind(button) || !text.includes(query);
         }
-        for (const group of groups) {
+        for (const [index, group] of groups.entries()) {
             group.hidden = !group.querySelector('button:not([hidden])');
-            if (query && !group.hidden) group.open = true;
+            group.open = query ? !group.hidden : expanded.has(index);
         }
+        searching = Boolean(query);
         document.querySelector('#empty').hidden = buttons.some(button => !button.hidden);
     }
     window.addEventListener('message', event => {
         if (event.data?.type !== 'activeKind') return;
         activeKind = event.data.kind || '';
         activeExtension = event.data.extension || '';
+        scope.parentElement.hidden = !activeKind;
+        scope.nextElementSibling.textContent = activeExtension ? '(.' + activeExtension + ')' : '';
         applyFilter();
     });
-    filter.addEventListener('input', () => {
-        vscode.setState({ query: filter.value });
+    function save() {
+        vscode.setState({ query: filter.value, scoped: scope.checked, expanded: [...expanded] });
+    }
+    groups.forEach((group, index) => group.addEventListener('toggle', () => {
+        if (searching) return;
+        if (group.open) expanded.add(index);
+        else expanded.delete(index);
+        save();
+    }));
+    function update() {
+        save();
         applyFilter();
-    });
+    }
+    filter.addEventListener('input', update);
+    scope.addEventListener('change', update);
     commands.addEventListener('click', event => {
         const button = event.target.closest('button[data-command]');
         if (button) vscode.postMessage({ command: button.dataset.command });

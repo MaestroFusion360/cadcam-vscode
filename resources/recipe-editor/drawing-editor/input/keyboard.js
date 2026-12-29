@@ -11,6 +11,7 @@ const SHORTCUTS = new Map(
         p: 'Polyline',
         m: 'Move',
         f: 'Fillet',
+        d: 'Dimension',
         o: 'Offset',
         t: 'Trim',
         s: 'Select',
@@ -27,12 +28,15 @@ const SHORTCUTS = new Map(
  * @param {(text: string, error?: boolean) => void} deps.tell
  * @param {Pointer} deps.pointer
  * @param {() => void} deps.render
+ * @param {(above:boolean) => void} [deps.order]
+ * @param {() => boolean} [deps.finishMacro]
  */
-export function bindKeyboard({ session, store, commands, setSnap, tell, pointer, render }) {
+export function bindKeyboard({ session, store, commands, setSnap, tell, pointer, render, order, finishMacro }) {
     window.addEventListener('keydown', (event) => {
         if (
             event.defaultPrevented ||
             element('sheet-dialog').open ||
+            element('hatch-dialog').open ||
             element('symbol-dialog').open ||
             element('text-dialog').open ||
             element('tolerance-dialog').open
@@ -55,10 +59,36 @@ export function bindKeyboard({ session, store, commands, setSnap, tell, pointer,
                 render();
                 return;
             }
+            if (session.mode === 'Select' && finishMacro) {
+                let finished = false;
+                runSafely(
+                    () => {
+                        finished = finishMacro();
+                    },
+                    (error) => {
+                        finished = true;
+                        tell(errorMessage(error), true);
+                    },
+                );
+                if (finished) return;
+            }
             commands.cancel();
             return;
         }
         if (typing) return;
+        if (
+            order &&
+            (event.key === 'PageUp' || event.key === 'PageDown') &&
+            session.mode === 'Select' &&
+            store.selectionCount()
+        ) {
+            event.preventDefault();
+            runSafely(
+                () => order(event.key === 'PageUp'),
+                (error) => tell(errorMessage(error), true),
+            );
+            return;
+        }
         if (
             ['BUTTON', 'A'].includes(document.activeElement?.tagName ?? '') &&
             ['Enter', 'Delete', 'Backspace'].includes(event.key)

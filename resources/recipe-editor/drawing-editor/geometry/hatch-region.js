@@ -139,7 +139,7 @@ function boundedFaces(segments) {
  * @param {Contour} contour
  * @param {readonly number[]} point
  */
-function containsPoint(contour, point) {
+export function containsPoint(contour, point) {
     const x = required(point[0]),
         y = required(point[1]);
     let winding = 0;

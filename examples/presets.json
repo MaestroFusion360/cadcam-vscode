@@ -9,12 +9,12 @@
             "inputs": {
                 "cadRecipe": {
                     "label": "CAD recipe",
-                    "path": "${workspaceFolder}/examples/drawing.json",
+                    "path": "${workspaceFolder}/examples/plate.json",
                     "extensions": ["json"]
                 },
                 "camRecipe": {
                     "label": "CAM recipe",
-                    "path": "${workspaceFolder}/examples/milling.json",
+                    "path": "${workspaceFolder}/examples/cam-plate.json",
                     "extensions": ["json"]
                 }
             },
@@ -93,12 +93,12 @@
             "inputs": {
                 "scene": {
                     "label": "3D scene",
-                    "path": "${workspaceFolder}/examples/bracket.json",
+                    "path": "${workspaceFolder}/examples/bearing-housing.json",
                     "extensions": ["json"]
                 }
             },
             "parameters": {
-                "body": { "label": "Body name in scene", "default": "part" }
+                "body": { "label": "Body name in scene", "default": "Housing" }
             },
             "outputs": {
                 "model": { "label": "STEP body", "path": "body.step" },

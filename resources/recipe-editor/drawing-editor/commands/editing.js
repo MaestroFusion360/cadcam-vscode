@@ -12,7 +12,7 @@ import { Construction } from '../geometry/construction.js';
 import { formatNumber } from '../document/units.js';
 import { L, template } from '../i18n.js';
 
-const { sub, dist, degrees, radians } = G;
+const { sub, dist, degrees } = G;
 
 const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Tangent line']);
 
@@ -28,6 +28,7 @@ const REFERENCE_LINE_MODES = new Set(['Parallel line', 'Perpendicular line', 'Ta
  * @param {import('../types.js').PropertyTransfer} deps.propertyTransfer
  * @param {() => string} deps.getActiveLayer
  * @param {(text?: string) => void} deps.finish
+ * @param {(shape:import('../types.js').HatchShape,id?:number)=>void} deps.openHatch
  */
 export function createEditingCommands({
     store,
@@ -38,6 +39,7 @@ export function createEditingCommands({
     propertyTransfer,
     getActiveLayer,
     finish,
+    openHatch,
 }) {
     const { contour, contourEntity, nearestSegment, segmentEntity, segments } = entities;
 
@@ -142,23 +144,35 @@ export function createEditingCommands({
     /** @param {Point2} point */
     function hatchAt(point) {
         const loops = hatchRegion(store.entities().filter(store.visible).flatMap(segments), point);
-        const spacing = inputs.value();
-        if (!(spacing > 0)) throw Error(L('Spacing must be positive'));
-        store.change(
-            () =>
-                store.put(
-                    {
-                        kind: 'hatch',
-                        loops: closedLoops(loops.map((loop) => contourEntity(loop))),
-                        spacing,
-                        angle: radians(inputs.value2()),
-                        solid: element('solid').checked,
-                    },
-                    getActiveLayer(),
-                ),
-            [],
-        );
-        finish(L('Hatch created'));
+        openHatch({
+            kind: 'hatch',
+            loops: closedLoops(loops.map((loop) => contourEntity(loop))),
+            spacing: 5,
+            angle: 0,
+        });
+    }
+
+    function hatchSelection() {
+        const selection = store.selectedEntities();
+        if (selection.length === 1 && selection[0].kind === 'hatch') {
+            openHatch(selection[0], selection[0].id);
+            return;
+        }
+        if (!selection.length || selection.some((e) => !e.vertices)) return;
+        const closed = selection.filter((e) => e.closed).map((e) => contour(e));
+        const open = selection.filter((e) => !e.closed).flatMap(segments);
+        if (open.length) {
+            const chains = G.build_chains(open);
+            if (chains.junctions || chains.dropped || chains.contours.some((c) => !c.closed)) return;
+            closed.push(...chains.contours);
+        }
+        if (closed.length)
+            openHatch({
+                kind: 'hatch',
+                loops: closedLoops(closed.map((loop) => contourEntity(loop))),
+                spacing: 5,
+                angle: 0,
+            });
     }
 
     /** @param {DrawingEntity | undefined} entity @param {string} kind */
@@ -419,6 +433,7 @@ export function createEditingCommands({
     return {
         applyCurveCommand,
         hatchAt,
+        hatchSelection,
         join,
         measure,
         offset,

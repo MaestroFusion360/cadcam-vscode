@@ -1,7 +1,9 @@
+@import './editor-tokens.css';
+
 :root {
     color-scheme: light dark;
-    --cadcam-control-size: 24px;
-    --cadcam-control-radius: 4px;
+    --cadcam-control-size: var(--recipe-control-height);
+    --cadcam-control-radius: var(--recipe-radius);
 }
 
 .cam-model-surface {
@@ -497,7 +499,7 @@ select:focus-visible {
     padding: 4px;
     overflow: auto;
     border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
-    background: var(--vscode-editorWidget-background);
+    background: var(--vscode-editorWidget-background, var(--recipe-panel));
     box-shadow: 0 3px 8px var(--vscode-widget-shadow);
 }
 
@@ -661,7 +663,7 @@ select:focus-visible {
     padding: 8px 10px;
     border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
     border-radius: 6px;
-    background: var(--vscode-editorWidget-background);
+    background: var(--vscode-editorWidget-background, var(--recipe-panel));
     color: var(--vscode-editorWidget-foreground);
     box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 35%));
     font: var(--vscode-font-size) var(--vscode-font-family);
@@ -859,7 +861,7 @@ select:focus-visible {
 }
 
 .cam-panel-unsaved strong::after {
-    content: ' •';
+    content: ' вЂў';
 }
 
 .cam-operation-list {
@@ -1167,4 +1169,26 @@ select:focus-visible {
     border-width: 0 2px 2px 0;
     transform: rotate(45deg);
     content: '';
+}
+
+.cam-operation-panel {
+    border-color: var(--recipe-border);
+    background: var(--recipe-panel);
+    color: var(--recipe-foreground);
+    border-radius: var(--recipe-radius-large);
+}
+.cam-operation-panel :is(.cam-project-actions, .cam-view-modes) {
+    background: var(--recipe-header);
+    border-bottom: 1px solid var(--recipe-border);
+}
+.cam-operation-panel :is(input:not([type='checkbox']), select) {
+    box-sizing: border-box;
+    min-height: var(--recipe-control-height);
+    border: 1px solid var(--recipe-input-border);
+    border-radius: var(--recipe-radius);
+    background: var(--recipe-input);
+}
+.cam-operation-panel :is(button, input, select, summary):focus-visible {
+    outline: 1px solid var(--recipe-accent);
+    outline-offset: -1px;
 }

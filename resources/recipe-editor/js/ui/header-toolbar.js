@@ -18,6 +18,8 @@ const DRAWING_TOOLS = [
     { id: 'cutSel', icon: 'scissors', title: 'Cut' },
     { id: 'pasteSel', icon: 'clipboard-paste', title: 'Paste' },
     { id: 'fit', icon: 'zoom_auto', title: 'Fit drawing' },
+    { id: 'raise', icon: 'up', title: 'Raise' },
+    { id: 'lower', icon: 'down', title: 'Lower' },
 ];
 
 const SCENE_FILE_TOOLS = [

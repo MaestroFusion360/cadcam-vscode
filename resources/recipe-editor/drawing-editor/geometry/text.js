@@ -1,4 +1,13 @@
 // @ts-check
+// DXF escape codes are display characters; retain the original string for export.
+/** @param {string} text */
+export function displayText(text) {
+    return text
+        .replace(/%%c|[\u2300\u2205]/gi, '\u00d8')
+        .replace(/%%d/gi, '\u00b0')
+        .replace(/%%p/gi, '\u00b1');
+}
+
 // The box origin is its upper left corner in drawing coordinates.
 /**
  * @param {readonly [number, number]} first

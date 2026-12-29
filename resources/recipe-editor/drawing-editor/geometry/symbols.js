@@ -8,6 +8,8 @@ import { L } from '../i18n.js';
 import { required } from '../document/required.js';
 import { Geometry as G } from './geometry.js';
 import { rotate } from '../../js/core/math.js';
+import { defaultDrawingFont } from './font-programs.js';
+import { inscriptionLineWidth } from './text-metrics.js';
 
 const { add, mul, radians } = G;
 const SQRT3 = Math.sqrt(3);
@@ -310,9 +312,34 @@ function surfaceGeometry(out, entity, h) {
     const appendix = entity.parenthesized_sign ? 1.6 : 0;
     const shelfEnd = longTop[0] + width + appendix;
     line(out, longTop, [shelfEnd, longTop[1]], h);
-    middleText(out, [longTop[0] + width / 2, 0.7], parameter + ' ' + value, h);
+    const font = defaultDrawingFont();
+    const label = parameter + ' ' + value;
+    const labelHeight = Math.min(h, ((width - 0.3) * h) / Math.max(inscriptionLineWidth(label, h, font), 1e-9));
+    out.push({
+        type: 'text',
+        p: [(longTop[0] + width / 2) * h, 0.7 * h],
+        text: label,
+        height: labelHeight,
+        angle: 0,
+        align: 'center',
+        attachment: 5,
+    });
     const extra = String(entity.extra ?? '').trim();
-    if (extra) middleText(out, [(longTop[0] + shelfEnd) / 2, 1.75], extra, h * 0.3);
+    if (extra) {
+        const extraHeight = Math.min(
+            h * 0.3,
+            ((width + appendix - 0.3) * h) / Math.max(inscriptionLineWidth(extra, 1, font), 1e-9),
+        );
+        out.push({
+            type: 'text',
+            p: [((longTop[0] + shelfEnd) * h) / 2, 1.75 * h],
+            text: extra,
+            height: extraHeight,
+            angle: 0,
+            align: 'center',
+            attachment: 5,
+        });
+    }
     if (appendix) {
         const x = longTop[0] + width;
         arc(out, [x + 0.45, 0.7], 0.52, 110, 250, h);
@@ -351,6 +378,7 @@ function gdtGeometry(out, entity, h) {
             'T/2': 2.6,
             R: 0.9,
         })[prefix] ?? 0;
+    const font = defaultDrawingFont();
     const contents = [value, ...datums.map((datum) => datum.label)];
     const modifiers = [modifier, ...datums.map((datum) => datum.modifier)];
     box(out, 0, 0, 2.4, 2, h);
@@ -359,7 +387,13 @@ function gdtGeometry(out, entity, h) {
         const content = contents[index] ?? '';
         const cellModifier = modifiers[index] ?? '';
         const offset = index === 0 ? prefixWidth : 0;
-        const width = Math.max(2.4, content.length * 0.8 + 1 + offset + (cellModifier ? 1.5 : 0));
+        const width = Math.max(
+            2.4,
+            Math.max(content.length * 0.8, inscriptionLineWidth(content, 1, font)) +
+                1 +
+                offset +
+                (cellModifier ? 1.5 : 0),
+        );
         box(out, x, 0, width, 2, h);
         if (index === 0 && prefix === '\u2300') diameterSign(out, [x + 0.4, 0.5], h);
         else if (index === 0 && prefix) text(out, [x + 0.5, 0.5], prefix, h);
@@ -381,7 +415,11 @@ function gdtGeometry(out, entity, h) {
  * @returns {SymbolPrimitive[]}
  */
 export function symbolLocalPrimitives(entity) {
-    if (entity.family === 'macro') return draftGeometry(entity);
+    const gostFont = defaultDrawingFont();
+    if (entity.family === 'macro')
+        return draftGeometry(entity).map((primitive) =>
+            primitive.type === 'text' ? { ...primitive, gostFont } : primitive,
+        );
     const h = Number(entity.height);
     if (!Number.isFinite(h) || h <= 0) throw Error(L('Text height must be positive'));
     const rotation = Number.isFinite(entity.angle) ? Number(entity.angle) : 0;
@@ -391,7 +429,7 @@ export function symbolLocalPrimitives(entity) {
     else if (entity.family === 'datum') datumGeometry(out, entity, h, rotation);
     else if (entity.family === 'gdt') gdtGeometry(out, entity, h);
     else throw Error(L('Unsupported annotation family'));
-    return out;
+    return out.map((primitive) => (primitive.type === 'text' ? { ...primitive, gostFont } : primitive));
 }
 
 /**

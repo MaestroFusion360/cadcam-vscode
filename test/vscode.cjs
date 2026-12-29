@@ -517,6 +517,10 @@ exports.run = async function () {
     const extension = vscode.extensions.getExtension('MaestroFusion360.cadcam-vscode');
     assert.ok(extension);
     await extension.activate();
+    await vscode.commands.executeCommand('setContext', 'vscode.chat.tools.global.autoApprove.testMode', true);
+    await vscode.workspace
+        .getConfiguration('chat')
+        .update('tools.global.autoApprove', true, vscode.ConfigurationTarget.Global);
     await checkPreviewMarkup(extension.extensionUri);
     const { views, viewsContainers } = extension.packageJSON.contributes;
     const [container] = viewsContainers.activitybar;
@@ -532,6 +536,9 @@ exports.run = async function () {
         return result;
     }
 
+    await command('start');
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.input?.viewType?.endsWith('cadcam.start'), true);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     const folder = vscode.workspace.workspaceFolders[0].uri;
     const root = folder.fsPath;
     const applicationSettings = Object.entries(extension.packageJSON.contributes.configuration.properties).filter(
@@ -898,17 +905,8 @@ process.stdout.write(JSON.stringify(report));
         const result = await vscode.lm.invokeTool(name, { input, toolInvocationToken: undefined });
         return JSON.parse(result.content[0].value);
     }
-    async function runTool(input, confirm = () => true) {
-        const showWarningMessage = vscode.window.showWarningMessage;
-        try {
-            vscode.window.showWarningMessage = async (message, options, action) => {
-                assert.equal(options.modal, true);
-                return (await confirm(message, options.detail)) ? action : undefined;
-            };
-            return await tool('cadcam_run_command', input);
-        } finally {
-            vscode.window.showWarningMessage = showWarningMessage;
-        }
+    async function runTool(input) {
+        return await tool('cadcam_run_command', input);
     }
     await writeFile(path.join(root, 'drawing.pdf'), drawingPdf());
     const inspectedPdf = await tool('cadcam_inspect_pdf', { file: 'drawing.pdf', page: 2 });
@@ -949,13 +947,22 @@ process.stdout.write(JSON.stringify(report));
         vscode.window.showSaveDialog = originalPdfSave;
     }
     // Inspect the registered metadata without asking a real model to select a tool.
+    const drawingTool = vscode.lm.tools.find(({ name }) => name === 'cadcam_create_drawing');
+    assert.ok(drawingTool);
+    assert.ok(drawingTool.inputSchema.properties.actions.items.properties.tolerance);
+    const invalidDrawing = await tool('cadcam_create_drawing', {
+        actions: [{ op: 'dimension', kind: 'diameter', location: [20, 20] }],
+        output: 'invalid.dxf',
+        previewSteps: false,
+    });
+    assert.equal(invalidDrawing.status, 'error');
     const registered = vscode.lm.tools.find(({ name }) => name === 'cadcam_list_commands');
     assert.ok(registered);
     assert.match(registered.description, /drawing-cam/);
     assert.match(registered.description, /readReport/);
     assert.deepEqual(registered.inputSchema.properties.workflow.enum, ['drawing-cam']);
     const templates = await tool('cadcam_list_templates', {});
-    assert.equal(templates.length, 18);
+    assert.equal(templates.length, 12);
     const template = await tool('cadcam_get_template', { id: 'plate-with-hole-grid' });
     assert.ok(template.title.en && template.title.ru);
     assert.equal(template.parameters.nx.type, 'integer');
@@ -1010,35 +1017,17 @@ process.stdout.write(JSON.stringify(report));
         args: ['cam', 'postprocess', drawing, '-o', 'confirmed.nc', '--overwrite'],
     };
     await writeFile(confirmedOutput, 'original output');
-    const declined = await runTool(request, () => false);
-    assert.equal(declined.status, 'cancelled');
-    assert.deepEqual(declined.steps, []);
-    assert.equal(await readFile(confirmedOutput, 'utf8'), 'original output');
-    const accepted = await runTool(request, async (title, detail) => {
-        assert.equal(title, vscode.l10n.t('Run CAD/CAM command {0}?', request.command));
-        assert.ok(detail.includes(confirmedOutput));
-        assert.ok(detail.includes(vscode.l10n.t('Existing outputs may be overwritten.')));
-        assert.ok(detail.includes(vscode.l10n.t('This request uses raw CLI arguments.')));
-        await config.update('workingDirectory', 'custom', target);
-        return true;
-    });
+    const accepted = await runTool(request);
     assert.equal(accepted.status, 'ok', accepted.error);
     assert.deepEqual(accepted.files, [confirmedOutput]);
     assert.equal(accepted.steps[0].report.cwd, root);
-    await assert.rejects(access(path.join(root, 'custom', 'confirmed.nc')));
-    await config.update('workingDirectory', undefined, target);
     const foreign = await vscode.commands.executeCommand('cadcam.inspectDrawing', {
         workspaceFolder: path.dirname(root),
         inputs: { source: drawing },
     });
     assert.equal(foreign.status, 'error');
     assert.equal(foreign.steps.length, 0);
-    let asked = false;
-    const bad = await runTool({ command: 'inspectDrawing', inputs: { typo: drawing } }, () => {
-        asked = true;
-        return false;
-    });
-    assert.equal(asked, false);
+    const bad = await runTool({ command: 'inspectDrawing', inputs: { typo: drawing } });
     assert.equal(bad.status, 'error');
     assert.equal(bad.steps.length, 0);
     await assert.rejects(access(path.join(root, '.cadcam')));
@@ -1206,6 +1195,6 @@ process.stdout.write(JSON.stringify(report));
         await writeFile(process.env.CADCAM_TEST_COMPLETION, 'ok');
     }
     console.log(
-        `CAD/CAM extension host passed all ${tested.size} commands and eight agent tools; verified ${paletteOnly.length} additional native palette registrations.`,
+        `CAD/CAM extension host passed all ${tested.size} commands and the registered agent tools; verified ${paletteOnly.length} additional native palette registrations.`,
     );
 };

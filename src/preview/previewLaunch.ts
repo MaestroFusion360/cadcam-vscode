@@ -15,7 +15,7 @@ const minicadGui = windows ? 'MiniCAD.exe' : 'minicad';
 const egpGui = windows ? 'easy_gcode_plot.exe' : 'easy_gcode_plot';
 const egpCli = windows ? 'easy_gcode_plot_cli.exe' : 'easy_gcode_plot_cli';
 
-async function availableLauncher(launcher: Launcher, cwd: string): Promise<Launcher | undefined> {
+export async function availableLauncher(launcher: Launcher, cwd: string): Promise<Launcher | undefined> {
     const workingDirectory = launcher.cwd ?? cwd;
     if (!(await stat(workingDirectory).catch(() => undefined))?.isDirectory()) return;
     const configured = launcher.path;

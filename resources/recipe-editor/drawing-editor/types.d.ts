@@ -65,6 +65,7 @@ export interface DxfAttributeSnapshot {
     type: string;
     tags: DxfTag[];
 }
+export type { GraphicProperties } from '../../../types/protocol/requests.js';
 interface ShapeBase {
     attributeSourceId?: number;
     attributeSnapshot?: DxfAttributeSnapshot;
@@ -78,6 +79,7 @@ interface Lettering extends ShapeBase {
     underline?: boolean;
     gostFont?: string;
     textStyle?: string;
+    textFont?: string;
     widthFactor?: number;
     oblique?: number;
 }
@@ -97,6 +99,7 @@ export interface TextShape extends Lettering {
     attachment?: number;
     top?: boolean;
     rawText?: string;
+    nativeText?: { horizontal: number; vertical: number; insertion: Point2; alignment?: Point2; generation?: number };
     stack?: { top: string; bottom: string; scale: number; end: string };
 }
 export type LeaderShape = Lettering & { kind: 'leader'; headStyle?: string; arrowWidth?: number } & (
@@ -116,11 +119,23 @@ export type DimensionShape = ShapeBase &
         textAngle?: number;
     } & ({ dim: Exclude<DimensionKind, 'angular'> } | { dim: 'angular'; center: Point2 });
 export type ClosedContour = ContourShape & { closed: true };
+export interface HatchFamily {
+    angle: number;
+    base: Point2;
+    offset: Point2;
+    dashes: number[];
+}
 export interface HatchShape extends ShapeBase {
     kind: 'hatch';
     loops: [ClosedContour, ...ClosedContour[]];
     spacing?: number;
     solid?: boolean;
+    nativeSolid?: boolean;
+    pattern?: string;
+    patternScale?: number;
+    woodName?: string;
+    woodScale?: number;
+    patternLines?: HatchFamily[];
 }
 export type SymbolFamily = 'surface' | 'datum' | 'gdt';
 export type SurfaceFinishType = 'Basic' | 'Removal required' | 'Removal prohibited';
@@ -202,6 +217,7 @@ export interface DraftSymbol extends SymbolShapeBase {
 export type SymbolShape = DraftSymbol | SurfaceSymbolShape | DatumSymbolShape | GdtSymbolShape;
 export interface SymbolTextPrimitive {
     type: 'text';
+    gostFont?: string;
     p: Point2;
     text: string;
     height: number;
@@ -225,6 +241,8 @@ type Exclusive<T, K extends PropertyKey = Keys<T>> = T extends object
 export type BlockMember = (
     | ContourShape
     | TextShape
+    | HatchShape
+    | BlockShape
     | (ShapeBase & { kind: 'point'; p: Point2 })
     | (ShapeBase & { kind: 'ellipse'; center: Point2; major: Point2; ratio: number })
     | (ShapeBase & { kind: 'spline'; points: [Point2, Point2, Point2, Point2, ...Point2[]] })
@@ -232,6 +250,7 @@ export type BlockMember = (
 export interface BlockShape extends ShapeBase {
     kind: 'block';
     name: string;
+    macro?: boolean;
     p: Point2;
     scale: number;
     members: BlockMember[];
@@ -300,10 +319,14 @@ export interface DrawingDocument {
     units?: number;
     layers: Record<string, Layer>;
     entities: DrawingEntity[];
+    drawOrder?: number[];
+    linetypes?: Record<string, DxfTag[]>;
+    macroEdit?: { reference: BlockShape & { layer: string }; before: number[]; members: number[] };
 }
 
 export type EditableDrawingFile =
-    ({ format: 'MiniCAD-JS'; version: 1 } & DrawingDocument) | { format: 'MiniCAD-JS'; version: 1; dxf: string };
+    | ({ format: 'MiniCAD-JS'; version: 1 } & DrawingDocument)
+    | { format: 'MiniCAD-JS'; version: 1; dxf: string; editing?: DrawingDocument };
 
 export type DxfTag = [code: number, value: string];
 export type OutputDxfTag = [code: number, value: string | number];
@@ -323,8 +346,10 @@ export interface RetainedEntity {
     layer: string;
     type: string;
     incomplete?: boolean;
+    orderIncomplete?: boolean;
 }
 export interface DrawingReference {
+    id?: number;
     frame?: { id: number; size: Point2 };
     kind: 'reference';
     layer: string;
@@ -332,6 +357,7 @@ export interface DrawingReference {
     texts: TextShape[];
     snapShapes: (Shape & { layer: string })[];
     incomplete?: boolean;
+    orderIncomplete?: boolean;
 }
 export interface ImportedDrawing {
     source: ReturnType<typeof readDxfDocument>;

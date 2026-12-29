@@ -163,6 +163,7 @@ export function shortcutKey(event) {
  * @property {HTMLButtonElement} text-insert
  * @property {HTMLCanvasElement} three-canvas
  * @property {HTMLButtonElement} tolerance-cancel
+ * @property {HTMLDialogElement} hatch-dialog
  * @property {HTMLDialogElement} tolerance-dialog
  * @property {HTMLFormElement} tolerance-form
  * @property {HTMLInputElement} tolerance-format

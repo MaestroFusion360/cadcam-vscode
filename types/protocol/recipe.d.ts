@@ -64,7 +64,11 @@ export type DrawingHostMessage =
     | ({ type: 'loaded'; source?: string; documentSource?: string; liveFrame?: number } & (
           { drawing: string; document?: never } | { drawing?: never; document: DrawingDocument | EditableDrawingFile }
       ))
+    | { type: 'agent-build'; actions: Record<string, unknown>[]; previewSteps: boolean }
+    | { type: 'agent-saved'; path: string }
+    | { type: 'agent-error'; message: string }
     | { type: 'new-approved' }
+    | { type: 'graphic-properties'; id: number; properties?: import('./requests.js').GraphicProperties }
     | {
           type: 'open-finished' | 'save-finished' | 'save-dxf-finished' | 'apply-finished' | 'cancel-finished';
           error?: string;

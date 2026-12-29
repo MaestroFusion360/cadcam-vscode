@@ -18,6 +18,12 @@ const MENU_ID = 'canvas-context-menu';
  *
  * @param {object} deps
  * @param {DrawingStore} deps.store
+ * @param {boolean} [deps.inspectOnly]
+ * @param {(entity:import('../types.js').DrawingEntity & import('../types.js').HatchShape)=>void} [deps.openHatch]
+ * @param {()=>void} [deps.copyProperties]
+ * @param {()=>void} [deps.pasteProperties]
+ * @param {Omit<ReturnType<typeof import('../document/macro.js').createMacroCommands>, 'finish'> & {finish:()=>void}} [deps.macro]
+ * @param {(above:boolean) => void} [deps.order]
  * @param {CommandSession} deps.session
  * @param {DrawingCommands} deps.commands
  * @param {(point: import("../../types.js").Point2) => import("../types.js").DrawingHit | null} deps.hit
@@ -31,6 +37,12 @@ const MENU_ID = 'canvas-context-menu';
  */
 export function createCanvasContextMenu({
     store,
+    inspectOnly = false,
+    openHatch,
+    copyProperties,
+    pasteProperties,
+    macro,
+    order,
     session,
     commands,
     hit,
@@ -72,13 +84,15 @@ export function createCanvasContextMenu({
         const selection = store.selectedEntities();
         const single = selection.length === 1 ? selection[0] : undefined;
         const edit =
-            single?.kind === 'dimension'
-                ? () => openTolerance(single)
-                : single?.kind === 'symbol'
-                  ? () => openSymbol(single)
-                  : single?.kind === 'text' || single?.kind === 'leader'
-                    ? () => openText(single)
-                    : undefined;
+            single?.kind === 'hatch' && openHatch && !inspectOnly
+                ? () => openHatch(single)
+                : single?.kind === 'dimension'
+                  ? () => openTolerance(single)
+                  : single?.kind === 'symbol'
+                    ? () => openSymbol(single)
+                    : single?.kind === 'text' || single?.kind === 'leader'
+                      ? () => openText(single)
+                      : undefined;
         return [
             item('Undo', () => store.travel(true), { shortcut: 'Ctrl+Z', disabled: !store.canUndo() }),
             item('Redo', () => store.travel(false), { shortcut: 'Ctrl+Y', disabled: !store.canRedo() }),
@@ -95,7 +109,40 @@ export function createCanvasContextMenu({
                 shortcut: 'Ctrl+V',
                 disabled: !hasClipboard(),
             }),
+            ...(copyProperties ? [item('Copy properties', copyProperties, { disabled: selection.length !== 1 })] : []),
+            ...(!inspectOnly && pasteProperties
+                ? [
+                      item('Paste properties', pasteProperties, {
+                          disabled: !selection.length || selection.length !== store.selectionCount(),
+                      }),
+                  ]
+                : []),
             item('Delete', () => commands.activate('Delete'), { shortcut: 'Del', disabled: !selection.length }),
+            ...(!inspectOnly && order
+                ? [
+                      { separator: /** @type {const} */ (true) },
+                      item('Raise', () => order(true), {
+                          shortcut: 'PgUp',
+                          disabled: !selection.length || selection.length !== store.selectionCount(),
+                      }),
+                      item('Lower', () => order(false), {
+                          shortcut: 'PgDown',
+                          disabled: !selection.length || selection.length !== store.selectionCount(),
+                      }),
+                  ]
+                : []),
+            ...(!inspectOnly && macro
+                ? macro.editing()
+                    ? [item('Finish macro editing', macro.finish)]
+                    : macro.canDestroy(selection)
+                      ? [
+                            item('Edit macro element', macro.edit, { disabled: selection.length !== 1 }),
+                            item('Destroy macro element', macro.destroy),
+                        ]
+                      : macro.canCreate(selection)
+                        ? [item('Create macro element', macro.create)]
+                        : []
+                : []),
             item('Edit', edit, { disabled: !edit }),
             ...(single?.kind === 'dimension'
                 ? [

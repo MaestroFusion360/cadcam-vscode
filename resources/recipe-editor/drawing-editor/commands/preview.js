@@ -348,7 +348,7 @@ export function createPreviewPainter({
                 for (const { segment } of session.picks)
                     if (segment) renderer.draw(entities.segmentEntity(segment), true, true);
                 if (session.points.length === 3 || session.picks.length === (angularMode(session.mode) ? 2 : 1))
-                    renderer.draw(placedDimension(session, inputs, mouse), false, true);
+                    renderer.draw(placedDimension(session, inputs, inputs.dimensionLocation(mouse)), false, true);
                 else if (session.points.length) {
                     if (session.points[1]) renderer.strokeLine(session.points[0], session.points[1]);
                     renderer.strokeLine(session.points[0], mouse);
@@ -356,7 +356,8 @@ export function createPreviewPainter({
                 return;
             }
             if (session.mode === 'Dimension' || session.mode.includes('dimension')) {
-                if (session.points.length === 2) renderer.draw(placedDimension(session, inputs, mouse), false, true);
+                if (session.points.length === 2)
+                    renderer.draw(placedDimension(session, inputs, inputs.dimensionLocation(mouse)), false, true);
                 else if (session.points.length === 1) {
                     renderer.strokeLine(session.points[0], mouse);
                 }

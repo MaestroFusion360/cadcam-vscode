@@ -249,6 +249,8 @@ export function previewTrace(report: unknown, turning?: boolean) {
         const { j } = motion;
         let { i, k } = motion;
         if (language === 'fanuc_turn' && record(motion.arc) && motion.arc.plane === 18 && point(motion.arc.center)) {
+            // Match EGP main_window_plot._lathe_arc_offsets: the readout uses
+            // diameter-scaled relative I; resolved arc geometry stays in physical radii.
             i = (motion.arc.center[0] - start[0]) / scale;
             k = motion.arc.center[2] - start[2];
         }
