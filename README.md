@@ -41,6 +41,18 @@ Open [fusion_sample.cnc](examples/fusion_sample.cnc) to review six operations fr
 
 ![Fusion sample with six saved milling operations](resources/assets/cnc.png)
 
+### Tool Library
+
+Open **CAD/CAM: Tool Library** to review saved milling and turning tools with their live geometry preview and native MiniCAD parameters.
+
+![Tool Library with a saved ball end mill and geometry preview](resources/assets/tool-library.png)
+
+### Materials and cutting data
+
+Open **CAM → Materials and cutting data** to maintain workpiece and cutting materials, cutting rates and machining rules.
+
+![Materials and cutting data with the ISO K / Carbide adaptive clearing rate](resources/assets/cutting-data.png)
+
 ## Connect MiniCAD and Easy G-Code Plot
 
 1. Open a trusted workspace. Run **CAD/CAM: Configure MiniCAD and EGP** to select the applications you use.

@@ -51,6 +51,8 @@ Existing EGP resource commands remain available.
 
 ## Materials and cutting data
 
+![Materials and cutting data with the ISO K / Carbide adaptive clearing rate](../resources/assets/cutting-data.png)
+
 The selector reads cutting rates by workpiece material, cutting material and operation.
 Open **CAM → Materials and cutting data**. Use the ISO filter to show all materials or
 only ISO P, M, K, N or S; search remains a text filter within the visible rows.

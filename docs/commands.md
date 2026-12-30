@@ -210,6 +210,8 @@ Open a `.cnc` file to edit Setup, project tools, operation parameters and machin
 
 #### MiniCAD tool library
 
+![Tool Library with a saved ball end mill and geometry preview](../resources/assets/tool-library.png)
+
 **CAD/CAM: Tool Library** opens the native tool library with searchable Milling and Turning groups, a live preview of the actual tool silhouette with the red trace-point marker and zoom controls, and geometry fields. Add, edit, duplicate and remove saved tools from the header. **Engineering Resources** retains the native catalog views. **Project tools** edits the tables in the open project. The library actions are available only inside **Tool Library**; they are not registered as separate commands. See [machining knowledge](machining-knowledge.md) for the shared database setting and agent workflow.
 
 | Command                                       | Command ID             | Task                                                                                                  |
