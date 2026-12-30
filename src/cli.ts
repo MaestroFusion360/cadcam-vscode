@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
-import { createCommands, parseInvocation } from './commands';
-import { commandText } from './commandText';
-import { forAgent } from './agentResult';
-import { assertWithinRoots } from './destinations';
-import { message, record, RunResult } from './model';
+import { createCommands, parseInvocation } from './commands/commands';
+import { commandText } from './commands/commandText';
+import { forAgent } from './workflow/agentResult';
+import { assertWithinRoots } from './workflow/destinations';
+import { message, record, RunResult } from './core/model';
 import { getTemplate, listTemplates, loadLibrary } from './templates/library';
 import { expand } from './templates/expand';
-import { inspectPdf, convertPdfToDxf } from './preview/pdfInspection';
-import { resolveSettings } from './settings';
-import { findMiniCadInstallationAsync } from './minicadInstallation';
-import { execute } from './workflow';
+import { inspectPdf, convertPdfToDxf } from './preview/pdf/pdfInspection';
+import { resolveSettings } from './config/settings';
+import { findMiniCadInstallationAsync } from './minicad/minicadInstallation';
+import { execute } from './workflow/workflow';
 
 const launcherVariables: Record<string, string> = {
     'minicad.cliPath': 'CADCAM_MINICAD_LAUNCHER',

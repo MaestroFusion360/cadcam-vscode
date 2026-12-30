@@ -1,0 +1,80 @@
+.cam-operation-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px 8px 7px;
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+    background: var(--recipe-surface);
+}
+
+.cam-parameter-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cam-parameter-group {
+    min-width: 0;
+}
+
+.cam-parameter-group + .cam-parameter-group {
+    padding-top: 6px;
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.cam-parameter-group-title {
+    margin: 0 0 3px;
+    color: var(--vscode-descriptionForeground);
+    font-size: inherit;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1.25;
+    text-transform: uppercase;
+}
+
+.cam-parameter-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(56px, 86px);
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    color: var(--vscode-foreground);
+    font-size: inherit;
+    line-height: 1.3;
+}
+
+.cam-parameter-field + .cam-parameter-field {
+    margin-top: 2px;
+}
+
+.cam-parameter-field.cam-parameter-tool,
+.cam-parameter-field.cam-parameter-wide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    margin-block: 4px;
+}
+
+.cam-parameter-boolean {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.cam-parameter-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cam-number {
+    appearance: textfield;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+.cam-number::-webkit-inner-spin-button,
+.cam-number::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    appearance: none;
+    margin: 0;
+}

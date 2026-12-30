@@ -15,7 +15,7 @@ const load = Module._load;
 Module._load = function (name, ...args) {
     return name === 'vscode' ? vscode : load.call(this, name, ...args);
 };
-const { exportCam } = require('../out/preview/camExport');
+const { exportCam } = require('../out/preview/cam/camExport');
 Module._load = load;
 const signal = new AbortController().signal;
 

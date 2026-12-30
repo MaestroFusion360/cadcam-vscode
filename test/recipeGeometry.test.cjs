@@ -5,9 +5,9 @@ const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const { publicCatalog, validateScene } = require('../out/opCatalog');
+const { publicCatalog, validateScene } = require('../out/catalog/opCatalog');
 const { migrateScene, rebaseScene } = require('../out/minicad/nativeRecipe');
-const { runProcess } = require('../out/processRunner');
+const { runProcess } = require('../out/runtime/processRunner');
 const { decodeDxf } = require('../out/recipeEditor/drawingSource');
 
 test('recipe WebViews share one entry and render mode-specific controls in their initial positions', async () => {
@@ -27,7 +27,7 @@ test('recipe WebViews share one entry and render mode-specific controls in their
     vm.compileFunction(readFileSync(compiled, 'utf8'), ['exports', 'require'])(exports, (name) =>
         name === 'vscode'
             ? vscode
-            : name === '../drawingFonts'
+            : name === '../preview/editor/drawingFonts'
               ? { drawingFontDirectories: () => [], drawingFontPaths: () => [], drawingFontUrls: async () => '' }
               : require('node:module').createRequire(compiled)(name),
     );

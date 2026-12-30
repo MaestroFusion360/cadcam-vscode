@@ -1,8 +1,8 @@
 ﻿import { randomUUID } from 'node:crypto';
-import { record } from '../model';
-import { t } from '../localization';
+import { record } from '../core/model';
+import { t } from '../core/localization';
 import { sceneStats, withRecipeFile, writeNativeRecipe } from '../minicad/nativeRecipe';
-import type { JsonRecord } from '../opCatalog';
+import type { JsonRecord } from '../catalog/opCatalog';
 
 export type ScenePoint = [number, number, number];
 type Inspect = (args: string[]) => Promise<unknown>;

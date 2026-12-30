@@ -133,7 +133,7 @@ exports.run = async function () {
         };
 
         const packageTools = extension.packageJSON.contributes.languageModelTools;
-        assert.equal(packageTools.length, 12);
+        assert.equal(packageTools.length, 15);
         assert.equal(extension.packageJSON.contributes.languageModelToolSets, undefined);
         const registered = vscode.lm.tools.filter((tool) => tool.name.startsWith('cadcam_'));
         assert.deepEqual(

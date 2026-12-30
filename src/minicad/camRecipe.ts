@@ -1,5 +1,5 @@
-import { t } from '../localization';
-import { record } from '../model';
+import { t } from '../core/localization';
+import { record } from '../core/model';
 import {
     RecipePrompts,
     choices,

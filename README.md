@@ -10,6 +10,7 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 
 **DXF, DWG, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
 
+
 ## Quick start
 
 Select the home icon in **CAD/CAM → Commands** or run **CAD/CAM: Getting Started** from the Command Palette. Choose an offline example or open your own file from Explorer.
@@ -58,6 +59,7 @@ Open [fusion_sample.cnc](examples/fusion_sample.cnc) to review six operations fr
 - [Command reference, editors and settings](docs/commands.md)
 - [Examples and recipes](examples/README.md)
 - [Chat tools](docs/chat-tools.md) and [agent discovery](docs/agent-discovery.md)
+- [Machining rules, tool library and cutting data](docs/machining-knowledge.md)
 - [Parameterized templates](docs/templates.md)
 - [Build and test](docs/commands.md#development-and-testing)
 

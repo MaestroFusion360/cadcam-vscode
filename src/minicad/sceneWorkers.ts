@@ -1,6 +1,6 @@
 import * as path from 'node:path';
-import type { Settings } from '../model';
-import { resolveWorkingDirectory } from '../settings';
+import type { Settings } from '../core/model';
+import { resolveWorkingDirectory } from '../config/settings';
 import { SceneWorker } from './sceneWorker';
 
 // The process belongs to the extension, not to an editor panel. The effective

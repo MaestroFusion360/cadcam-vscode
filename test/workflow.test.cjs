@@ -1,3 +1,4 @@
+const { importPreviewModule } = require('./previewModules.cjs');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { constants, access, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } = require('node:fs/promises');
@@ -5,15 +6,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { execute, planJob, preparePreset, rawJob } = require('../out/workflow');
-const { createCommands } = require('../out/commands');
-const { commandText } = require('../out/commandText');
-const { loadPresets, parsePresets } = require('../out/presets');
-const { previewTrace } = require('../out/preview/previewTrace');
-const { listEgpKinematics } = require('../out/egp');
-const { convertPdfToDxf, inspectPdf } = require('../out/preview/pdfInspection');
+const { execute, planJob, preparePreset, rawJob } = require('../out/workflow/workflow');
+const { createCommands } = require('../out/commands/commands');
+const { commandText } = require('../out/commands/commandText');
+const { loadPresets, parsePresets } = require('../out/recipes/presets');
+const { previewTrace } = require('../out/preview/trace/previewTrace');
+const { listEgpKinematics } = require('../out/egp/egp');
+const { convertPdfToDxf, inspectPdf } = require('../out/preview/pdf/pdfInspection');
 const { drawingPdf } = require('./pdfFixture.cjs');
-const { runProcess } = require('../out/processRunner');
+const { runProcess } = require('../out/runtime/processRunner');
 
 const project = path.resolve(__dirname, '..');
 const fixtures = path.join(project, 'examples');
@@ -161,7 +162,7 @@ test('agent PDF inspection extracts native text and recovers CAD vectors by page
 });
 
 test('PDF layering normalizes overlapping arrowhead fills and keeps dimension lines on their layer', async () => {
-    const { splitPdfLayers, isPdfSymbol } = await import('../src/preview/pdf-dxf-layers.mjs');
+    const { splitPdfLayers, isPdfSymbol } = await import('../out/preview/pdfjs/pdf-dxf-layers.mjs');
     const solid = (points) => ({ points, filled: true, stroked: true });
     const line = (from, to) => ({ points: [from, to, from], filled: undefined });
     const content = {
@@ -303,7 +304,7 @@ test('engineering preview preserves resolved EGP helices and physical lathe coor
     assert.deepEqual([...cut.slice(-3)], [10, 0, -4]);
     assert.equal(report.complete, false);
     assert.deepEqual(report.diagnostics, ['Line 7: Unsupported operation']);
-    const { traceReadout } = await import('../src/preview/webview/trace-readout.js');
+    const { traceReadout } = await importPreviewModule('ui/trace-readout.js');
     assert.deepEqual([...new Float64Array(report.motionValues).slice(4, 8)], [-20, NaN, 0, 0.2]);
     const turningReadout = traceReadout(previewTrace(source, true));
     assert.deepEqual(turningReadout(0).xyz, [0, 0, 0]);
@@ -655,7 +656,7 @@ test('Duplicate T1 cannot stand in for T2 in a milling manifest', async (t) => {
         tools: [1, 1].map((number) => ({ number, type: 'mill_flat', diameter: 10 })),
     };
     await assert.rejects(
-        require('../out/simulation').writeSimulationBundle(report, source, path.join(root, 'bundle.json')),
+        require('../out/egp/simulation').writeSimulationBundle(report, source, path.join(root, 'bundle.json')),
         /every tool/,
     );
 });
@@ -795,7 +796,7 @@ test('finishes handoff even when the EGP GUI inherits the launcher pipes', { tim
 });
 
 test('scoped paths reject outside paths, parent traversal and symlink targets', async (t) => {
-    const { assertWithinRoots } = require('../out/destinations');
+    const { assertWithinRoots } = require('../out/workflow/destinations');
     const { symlink } = require('node:fs/promises');
     const { root } = await workspace(t);
     const outside = await mkdtemp(path.join(os.tmpdir(), 'cadcam outside '));
@@ -861,7 +862,7 @@ test('restricted standalone CLI cannot select a foreign workspaceFolder', async 
 });
 
 test('external results omit duplicate successful stdout and retain text diagnostics with file reports', async (t) => {
-    const { forAgent } = require('../out/agentResult');
+    const { forAgent } = require('../out/workflow/agentResult');
     const { root, settings } = await workspace(t);
     const report = path.join(root, 'trace.json');
     const result = await execute(
@@ -889,7 +890,7 @@ test('external results omit duplicate successful stdout and retain text diagnost
 
 test('Large JSON stdout stays pageable past the diagnostic capture limit', async (t) => {
     const { root } = await workspace(t);
-    const { forAgent, readAgentReport } = require('../out/agentResult');
+    const { forAgent, readAgentReport } = require('../out/workflow/agentResult');
     const result = await runProcess(
         { path: process.execPath },
         ['-e', 'process.stdout.write(JSON.stringify({data:"X".repeat(32*1024*1024),rows:[{last:true}]}))'],
@@ -905,7 +906,7 @@ test('Large JSON stdout stays pageable past the diagnostic capture limit', async
 
 test('external result limits retain UTF-8 head and tail without altering internal data', async (t) => {
     const { root } = await workspace(t);
-    const { forAgent } = require('../out/agentResult');
+    const { forAgent } = require('../out/workflow/agentResult');
     const big = 'BEGIN' + 'Ч😀'.repeat(30000) + 'END';
     const step = {
         app: 'egp',
@@ -933,7 +934,7 @@ test('external result limits retain UTF-8 head and tail without altering interna
 
 test('relative request paths use the configured working directory or explicit cwd for both interfaces', async (t) => {
     const { root, settings } = await workspace(t);
-    const { cliDestinations } = require('../out/destinations');
+    const { cliDestinations } = require('../out/workflow/destinations');
     const commands = createCommands(builtinPath, commandText);
     settings.workingDirectory = path.join(root, 'working');
     settings.outputDirectory = '';
@@ -1087,7 +1088,7 @@ test('EGP Auto delegates to EGP unless a simulation manifest or explicit languag
 
 test('EGP Auto does not infer milling from a program name or tool change', async (t) => {
     const { root } = await workspace(t);
-    const { resolveEgpLanguage } = require('../out/egp');
+    const { resolveEgpLanguage } = require('../out/egp/egp');
     const source = path.join(root, 'program.nc');
     const args = ['analyze', source];
     for (const program of ['PROGRAM 6\nG1 X20 Z-10\n', 'T0101 M06\nG1 X20 Z-10\n', 'G17 G18\n']) {
@@ -1103,7 +1104,7 @@ test('EGP Auto does not infer milling from a program name or tool change', async
 });
 
 test('agent output bounds the number of files without changing the internal result', () => {
-    const { forAgent } = require('../out/agentResult');
+    const { forAgent } = require('../out/workflow/agentResult');
     const files = Array.from({ length: 125 }, (_, i) => `part-${i}.nc`);
     const result = { status: 'ok', files, steps: [] };
     const compact = forAgent(result);
@@ -1161,7 +1162,7 @@ test('batch NC export passes the milling profile and DXF uses its ordinary optio
 });
 
 test('short attached output options require a catalogued command with -o', async (t) => {
-    const { cliDestinations } = require('../out/destinations');
+    const { cliDestinations } = require('../out/workflow/destinations');
     const { root } = await workspace(t);
     for (const args of [
         ['inspect', 'part.dxf', '-offset'],
@@ -1241,7 +1242,7 @@ test('native history repeats prompt for unused paths and keep the original input
 });
 
 test('native history repeats handle implicit batch output and library export positionals', async (t) => {
-    const { repeatCliOutputs } = require('../out/destinations');
+    const { repeatCliOutputs } = require('../out/workflow/destinations');
     const { root } = await workspace(t);
     await mkdir(path.join(root, 'batch-report'));
     await writeFile(path.join(root, 'library.json'), 'existing library export');
@@ -1259,8 +1260,8 @@ test('native history repeats handle implicit batch output and library export pos
 });
 
 test('configured MiniCAD and EGP launchers take precedence over PATH defaults', async (t) => {
-    const { resolveSettings } = require('../out/settings');
-    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', () => ({}));
+    const { resolveSettings } = require('../out/config/settings');
+    t.mock.method(require('../out/minicad/minicadInstallation'), 'findMiniCadInstallation', () => ({}));
     const { root } = await workspace(t);
     const suffix = process.platform === 'win32' ? '.exe' : '';
     const defaults = resolveSettings(root, () => undefined);
@@ -1287,7 +1288,7 @@ test('configured MiniCAD and EGP launchers take precedence over PATH defaults', 
 });
 
 test('finds setup executables in LocalAppData without running a registry command', async (t) => {
-    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { findMiniCadInstallation } = require('../out/minicad/minicadInstallation');
     const { root } = await workspace(t);
     const directory = path.join(root, 'Programs', 'MiniCAD');
     const cli = path.join(directory, 'minicad_cli', 'minicad_cli.exe');
@@ -1302,7 +1303,7 @@ test('finds setup executables in LocalAppData without running a registry command
 });
 
 test('finds a custom setup directory from its uninstall registration', async (t) => {
-    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { findMiniCadInstallation } = require('../out/minicad/minicadInstallation');
     const { root } = await workspace(t);
     const directory = path.join(root, 'MiniCAD установка');
     const cli = path.join(directory, 'minicad_cli', 'minicad_cli.exe');
@@ -1324,7 +1325,7 @@ test('finds a custom setup directory from its uninstall registration', async (t)
 });
 
 test('ignores stale registrations, executable directories and unavailable registry access', async (t) => {
-    const { findMiniCadInstallation } = require('../out/minicadInstallation');
+    const { findMiniCadInstallation } = require('../out/minicad/minicadInstallation');
     const { root } = await workspace(t);
     const directory = path.join(root, 'Programs', 'MiniCAD');
     await mkdir(path.join(directory, 'minicad_cli', 'minicad_cli.exe'), { recursive: true });
@@ -1343,12 +1344,12 @@ test('ignores stale registrations, executable directories and unavailable regist
 });
 
 test('uses detected MiniCAD paths for empty settings while preserving explicit launcher objects', (t) => {
-    const { resolveSettings } = require('../out/settings');
+    const { resolveSettings } = require('../out/config/settings');
     const detected = {
         cli: path.join(project, 'installed', 'cli.exe'),
         gui: path.join(project, 'installed', 'gui.exe'),
     };
-    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', () => detected);
+    t.mock.method(require('../out/minicad/minicadInstallation'), 'findMiniCadInstallation', () => detected);
     const defaults = resolveSettings(project, () => undefined);
     assert.deepEqual(defaults.launchers.minicad, { path: detected.cli });
     assert.deepEqual(defaults.gui.minicad, { path: detected.gui });
@@ -1364,7 +1365,7 @@ test('uses detected MiniCAD paths for empty settings while preserving explicit l
     });
     assert.deepEqual(settings.gui.minicad, { path: detected.gui });
     config['minicad.guiPath'] = 'custom-gui';
-    t.mock.method(require('../out/minicadInstallation'), 'findMiniCadInstallation', assert.fail);
+    t.mock.method(require('../out/minicad/minicadInstallation'), 'findMiniCadInstallation', assert.fail);
     assert.equal(resolveSettings(project, (key) => config[key]).gui.minicad.path, 'custom-gui');
 });
 
@@ -1372,7 +1373,7 @@ test(
     'configured MiniCAD and EGP launchers are available',
     { skip: !(process.env.CADCAM_MINICAD_LAUNCHER || process.env.CADCAM_EGP_LAUNCHER) },
     async () => {
-        const { resolveSettings } = require('../out/settings');
+        const { resolveSettings } = require('../out/config/settings');
         const config = {
             'minicad.cliPath': process.env.CADCAM_MINICAD_LAUNCHER,
             'egp.cliPath': process.env.CADCAM_EGP_LAUNCHER,
@@ -1417,7 +1418,7 @@ test('progress counts completed jobs and reaches the full job count', async (t) 
 
 test('shipped adapter and preset plans remain usable with workspace path restrictions', async (t) => {
     const { root, settings } = await workspace(t);
-    const { operations } = require('../out/adapters');
+    const { operations } = require('../out/workflow/adapters');
     settings.allowedRoots = [root];
     for (const preset of [...operations, ...(await loadPresets(builtinPath))]) {
         const inputs = Object.fromEntries(
@@ -1441,7 +1442,7 @@ test('shipped adapter and preset plans remain usable with workspace path restric
 });
 
 test('all example files match their commands and preset inputs', async (t) => {
-    const { resolveSettings } = require('../out/settings');
+    const { resolveSettings } = require('../out/config/settings');
     const { root } = await workspace(t);
     const settings = resolveSettings(project, () => undefined);
     settings.allowedRoots = [fixtures, root];
@@ -1526,7 +1527,7 @@ test('all example files match their commands and preset inputs', async (t) => {
 });
 
 test('EGP turning trace retains a nonzero physical arc center and requires unanimous mode metadata', () => {
-    const { traceLanguage } = require('../out/preview/previewTrace');
+    const { traceLanguage } = require('../out/preview/trace/previewTrace');
     const motion = {
         move: 3,
         start_x: 30,
@@ -1553,14 +1554,14 @@ test('EGP turning trace retains a nonzero physical arc center and requires unani
 });
 
 test('Native arguments reject alias collisions and positional overrides', () => {
-    const { nativeCommand, nativeArgv } = require('../out/nativeCommands');
+    const { nativeCommand, nativeArgv } = require('../out/commands/nativeCommands');
     const trace = nativeCommand('egp.trace');
     assert.throws(() => nativeArgv(trace, { output: 'A.json', o: 'B.json' }), /more than once/);
     assert.throws(() => nativeArgv(trace, { file: 'A.nc' }, ['B.nc']), /more than once/);
 });
 
 test('empty native option arrays do not emit empty or bare flags', () => {
-    const { nativeCommand, nativeArgv } = require('../out/nativeCommands');
+    const { nativeCommand, nativeArgv } = require('../out/commands/nativeCommands');
     const command = nativeCommand('egp.trace');
     assert.deepEqual(
         nativeArgv(command, { output: [], unknown: [] }, ['file.nc']),
@@ -1737,7 +1738,7 @@ test('drawing-cam discovery examples run through the existing restricted command
     assert.equal(inspected.status, 'ok', inspected.error);
     assert.deepEqual(inspected.steps[0].args, ['inspect', '--json', '--geometry', '--', 'part.dxf']);
     assert.deepEqual(inspected.files, []);
-    const { forAgent } = require('../out/agentResult');
+    const { forAgent } = require('../out/workflow/agentResult');
     const handles = forAgent(inspected).steps[0].report.contour_details[0].handles;
     assert.deepEqual(handles, ['71']);
     // Test fixture only; real machining values must be confirmed before saving a recipe.
@@ -1874,7 +1875,7 @@ test('EGP trace maps repeats to the same one-based editor line', () => {
 });
 
 test('EGP lexical motion colors preserve dialect and ignore comments', () => {
-    const { ncTokens } = require('../out/ncSyntax');
+    const { ncTokens } = require('../out/nc/ncSyntax');
     assert.equal(ncTokens('G01X10 (G02)', 'nc', 0).motion, 1);
     assert.equal(ncTokens('G03 X1 ;G0', 'mpf', 1).motion, 2);
     assert.equal(ncTokens('12 L X+1 FMAX', 'h', 2).motion, 0);
@@ -1919,7 +1920,7 @@ test(
         mini('cam', 'generate', 'part.dxf', '--recipe', 'recipe.json', '-o', 'part.cnc');
         mini('cam', 'postprocess', 'part.cnc', '-o', 'part.nc');
         const report = mini('cam', 'list', 'part.cnc', '--summary');
-        await require('../out/simulation').writeSimulationBundle(
+        await require('../out/egp/simulation').writeSimulationBundle(
             report,
             path.join(dir, 'part.nc'),
             path.join(dir, 'simulation.json'),
@@ -1967,7 +1968,7 @@ test(
 );
 
 test('PDF export separates ESKD sheet details and dash-dot axes before model scaling', async () => {
-    const { splitPdfLayers } = await import('../src/preview/pdf-dxf-layers.mjs');
+    const { splitPdfLayers } = await import('../out/preview/pdfjs/pdf-dxf-layers.mjs');
     const line = (x, y, u, v) => ({
         points: [
             { x, y },
@@ -2057,7 +2058,7 @@ test('custom drawing font folder overrides bundled files and keeps bundled fallb
     };
     let fonts;
     try {
-        fonts = require('../out/drawingFonts');
+        fonts = require('../out/preview/editor/drawingFonts');
     } finally {
         Module._load = load;
     }
@@ -2085,7 +2086,7 @@ test('PDF GOST font loading uses a custom folder and tolerates missing folders',
         path.join(custom, 'lc_opengost-ar.lff'),
         await readFile(path.join(project, 'resources', 'fonts', 'lc_opengost-ar.lff')),
     );
-    const { loadGostFont } = await import('../src/preview/pdf-gost.mjs');
+    const { loadGostFont } = await import('../out/preview/pdfjs/pdf-gost.mjs');
     const font = await loadGostFont('GOST_AU', [custom]);
     assert.ok(font);
     try {
@@ -2098,7 +2099,7 @@ test('PDF GOST font loading uses a custom folder and tolerates missing folders',
 
 test('PDF export and preview share the packaged GOST fonts for diameter and tolerance glyphs', async () => {
     const { ShxFont } = await import('@mlightcad/shx-parser');
-    const { gostLayout } = await import('../src/preview/pdf-gost.mjs');
+    const { gostLayout } = await import('../out/preview/pdfjs/pdf-gost.mjs');
     const { libreCadFont } = await import('../resources/recipe-editor/drawing-editor/geometry/lff.js');
     const { fontAliases } = await import('../resources/recipe-editor/drawing-editor/geometry/font-programs.js');
     for (const type of ['a', 'b']) {
@@ -2151,7 +2152,7 @@ test('batch overwrite excludes untouched files and counts a nested report once',
 
 test('existing SQLite scenarios remain writable after a failed import', async (t) => {
     const { root, settings } = await workspace(t);
-    const { saveUserPreset, loadUserPresets } = require('../out/recipeStore');
+    const { saveUserPreset, loadUserPresets } = require('../out/recipes/recipeStore');
     const preset = { id: 'one', name: 'First', steps: [] };
     await saveUserPreset(settings, preset);
     settings.presetsPath = path.join(root, 'invalid.json');
@@ -2162,7 +2163,7 @@ test('existing SQLite scenarios remain writable after a failed import', async (t
 
 test('oversize geometry remains structured and can be paged by layer, type and handle', async (t) => {
     const { root } = await workspace(t);
-    const { forAgent, readAgentReport } = require('../out/agentResult');
+    const { forAgent, readAgentReport } = require('../out/workflow/agentResult');
     const contour_details = Array.from({ length: 3000 }, (_, i) => ({
         handles: [i.toString(16)],
         layer: i % 2 ? 'A' : 'B',

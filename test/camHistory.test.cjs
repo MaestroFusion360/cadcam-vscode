@@ -1,8 +1,9 @@
+const { importPreviewModule } = require('./previewModules.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 test('CAM draft history undoes and redoes one snapshot at a time', async () => {
-    const { CamHistory } = await import('../src/preview/webview/cam-history.js');
+    const { CamHistory } = await importPreviewModule('cam/cam-history.js');
     const history = new CamHistory({ operations: [] });
     assert.equal(history.canUndo, false);
     assert.equal(history.canRedo, false);

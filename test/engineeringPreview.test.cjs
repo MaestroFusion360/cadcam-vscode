@@ -1,3 +1,4 @@
+const { importPreviewModule } = require('./previewModules.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -20,7 +21,7 @@ function loadProvider() {
         if (name === 'vscode') return vscode;
         if (name === './previewAssets') return { resolvePreviewAssets: async () => '/assets' };
         if (name === './previewHtml') return { previewHtml: () => '<html></html>' };
-        if (name === '../drawingFonts')
+        if (name === './drawingFonts')
             return {
                 drawingFontDirectories: () => [],
                 drawingFontPaths: () => [],
@@ -29,7 +30,7 @@ function loadProvider() {
         return load.call(this, name, ...args);
     };
     try {
-        return require('../out/preview/engineeringPreview').EngineeringPreview;
+        return require('../out/preview/editor/engineeringPreview').EngineeringPreview;
     } finally {
         Module._load = load;
     }
@@ -136,7 +137,7 @@ test('selection reuses a panel created by the preceding ordinary open', async ()
 });
 
 function navigationFixture(t) {
-    const { TraceNavigation } = require('../out/preview/traceNavigation');
+    const { TraceNavigation } = require('../out/preview/trace/traceNavigation');
     const resource = uri('/part.nc');
     const source = {
         uri: resource,
@@ -231,7 +232,7 @@ test('NC reload during openTextDocument prevents revealing a stale editor', asyn
 });
 
 test('drawing export uses model units, orientation and safe fallback extents', async () => {
-    const { drawingSheet } = await import('../src/preview/webview/drawing-export.js');
+    const { drawingSheet } = await importPreviewModule('drawing/drawing-export.js');
     const box = { extmin: { x: 0.508, y: 0.593 }, extmax: { x: 210.481, y: 297.603 } };
     const fallback = [-5.48, -305.84, 221.94, 311.23];
     const sheet = drawingSheet(box, 1, fallback);
@@ -252,7 +253,7 @@ test('drawing export uses model units, orientation and safe fallback extents', a
 });
 
 test('drawing PDF page dimensions are independent of raster resolution', () => {
-    const { exportBytes } = require('../out/preview/previewExport');
+    const { exportBytes } = require('../out/preview/editor/previewExport');
     const bytes = new Uint8Array([0xff, 0xd8]).buffer;
     for (const scale of [1, 3]) {
         const data = { kind: 'jpeg', bytes, width: 827 * scale, height: 1169 * scale, widthMm: 210, heightMm: 297 };
@@ -344,6 +345,22 @@ test(
         assert.equal(result?.message, 'Operation cancelled.');
         assert.deepEqual(result?.camState, { operations: [], unsaved: false });
         assert.deepEqual(await fs.readdir(root), ['part.cnc']);
+        const previousCommand = vscode.commands.executeCommand;
+        const calls = [];
+        vscode.commands.executeCommand = async (...args) => calls.push(args);
+        t.after(() => {
+            vscode.commands.executeCommand = previousCommand;
+        });
+        await listener({ type: 'camPostprocess' });
+        assert.deepEqual(calls, [['cadcam.postprocess', document.uri]]);
+        assert.equal(messages.at(-1).type, 'camIdle');
+        await listener({ type: 'camDraft', draft: { operations: [{ id: 'op1', parameters: { bottom: -2 } }] } });
+        await listener({ type: 'camRefresh' });
+        assert.equal(messages.at(-1).type, 'reload');
+        await listener({ type: 'camPostprocess' });
+        assert.equal(calls.length, 1);
+        assert.deepEqual(messages.at(-1), { type: 'camIdle', message: 'Save CAM changes before postprocessing.' });
+        await listener({ type: 'camDraft', draft: { operations: [] } });
         panel.dispose();
     },
 );

@@ -1,7 +1,7 @@
-import { t } from '../localization';
-import { record, strings } from '../model';
-import type { Selection } from '../opCatalog';
-export type { Selection } from '../opCatalog';
+import { t } from '../core/localization';
+import { record, strings } from '../core/model';
+import type { Selection } from '../catalog/opCatalog';
+export type { Selection } from '../catalog/opCatalog';
 import { RecipeCancelled, RecipePrompts, choices, enter, pick, rows, select, textValue } from './recipePrompts';
 
 export interface DrawingInfo {

@@ -24,10 +24,10 @@ For standalone viewing, simply install the extension and open a supported file f
 3. Open **Extensions** (`Ctrl+Shift+X`), find **CAD/CAM Tools**, then choose **⚙ → Extension Settings**. Select **User** to reuse the paths across projects or **Workspace** for this project only.
 4. Paste the full path, including the executable name, into each relevant field. The table shows the Windows file names. Leave out surrounding quotes even if the path contains spaces.
 
-   | Application | CLI Path | GUI Path |
-   | --- | --- | --- |
-   | MiniCAD | `minicad_cli.exe` | `MiniCAD.exe` |
-   | EGP | `easy_gcode_plot_cli.exe` | `easy_gcode_plot.exe` |
+    | Application | CLI Path                  | GUI Path              |
+    | ----------- | ------------------------- | --------------------- |
+    | MiniCAD     | `minicad_cli.exe`         | `MiniCAD.exe`         |
+    | EGP         | `easy_gcode_plot_cli.exe` | `easy_gcode_plot.exe` |
 
 5. Open **CAD/CAM → Commands** in the Activity Bar or search for `CAD/CAM:` in the Command Palette. Select an operation and follow the prompts.
 
@@ -41,20 +41,20 @@ VS Code uses its display language for command names, setting descriptions, dialo
 
 ## Features and application requirements
 
-| Feature | External application required |
-| --- | --- |
-| View DXF drawings | None — built-in MLightCAD viewer |
-| View DWG drawings | None — built-in MLightCAD viewer with the LibreDWG converter (GPL-3.0) |
-| View STEP and STP models | None — built-in OCCT WASM viewer |
-| View binary and ASCII STL models | None — built-in Three.js viewer |
-| View PDF documents | None — built-in PDF.js viewer |
-| View saved MiniCAD `.cnc` projects | None — reads saved toolpaths or the embedded DXF |
-| Create and edit drawings, inspect entities and use **Save DXF** | None |
-| Apply drawing edits with **Apply**, run CAD recipes, build 3D models, generate toolpaths and postprocess | MiniCAD CLI |
-| G-code analysis, NC toolpath previews and NC/DXF exports | EGP CLI |
-| Open a CNC project in MiniCAD | MiniCAD desktop application |
-| Launch machining simulations or open an NC program in EGP | EGP desktop application; EGP CLI where required by the operation |
-| Combined MiniCAD-to-EGP workflows | Both MiniCAD and EGP |
+| Feature                                                                                                  | External application required                                          |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| View DXF drawings                                                                                        | None — built-in MLightCAD viewer                                       |
+| View DWG drawings                                                                                        | None — built-in MLightCAD viewer with the LibreDWG converter (GPL-3.0) |
+| View STEP and STP models                                                                                 | None — built-in OCCT WASM viewer                                       |
+| View binary and ASCII STL models                                                                         | None — built-in Three.js viewer                                        |
+| View PDF documents                                                                                       | None — built-in PDF.js viewer                                          |
+| View saved MiniCAD `.cnc` projects                                                                       | None — reads saved toolpaths or the embedded DXF                       |
+| Create and edit drawings, inspect entities and use **Save DXF**                                          | None                                                                   |
+| Apply drawing edits with **Apply**, run CAD recipes, build 3D models, generate toolpaths and postprocess | MiniCAD CLI                                                            |
+| G-code analysis, NC toolpath previews and NC/DXF exports                                                 | EGP CLI                                                                |
+| Open a CNC project in MiniCAD                                                                            | MiniCAD desktop application                                            |
+| Launch machining simulations or open an NC program in EGP                                                | EGP desktop application; EGP CLI where required by the operation       |
+| Combined MiniCAD-to-EGP workflows                                                                        | Both MiniCAD and EGP                                                   |
 
 [MiniCAD](https://github.com/MaestroFusion360/minicad-site) and [Easy G-Code Plot (EGP)](https://github.com/MaestroFusion360/easy_gcode_plot) are optional installations. Install only the application needed for the engineering operations you intend to use. Commands that invoke MiniCAD or EGP cannot run without the corresponding executable. Geometry calculations, toolpath generation and G-code analysis are performed by those applications, not by the extension itself. All these operations work offline.
 
@@ -64,7 +64,7 @@ In the Explorer, open DXF, DWG, STEP, STP, STL or PDF files directly in the buil
 
 - DXF and DWG drawings open directly in MLightCAD. DXF supports ASCII and binary files. Use **Layers** to hide or show geometry, drag to pan, scroll to zoom at the cursor, and double-click to fit the visible drawing. DWG support uses the GPL-3.0-licensed LibreDWG converter.
 - STEP, STP and STL models open with orbit, pan and zoom. **Wireframe** shows boundary and crease edges. STEP and STP use OCCT WASM and retain the body and face colors returned by OCCT. Binary and ASCII STL use the Three.js loader. Click a face, edge or corner of the view cube to select its direction, or drag the cube to orbit the model.
-![Vector PDF with selectable text and DXF export](../resources/assets/pdf.png)
+  ![Vector PDF with selectable text and DXF export](../resources/assets/pdf.png)
 
 - In PDF previews, **Ctrl+wheel** (or **Command+wheel** on macOS) zooms around the pointer. The wheel alone scrolls through the document.
 - PDF documentation opens locally in PDF.js with scrolling, selectable text, page navigation and zoom.
@@ -93,7 +93,7 @@ The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or anot
 
 ## CAD/CAM sidebar
 
-Select the cube in the Activity Bar to open CAD/CAM. **Commands** groups ready-made operations and the full bundled MiniCAD/EGP native command catalog under **CAD and 3D**, **CAM** and **G-code**. CAM includes project operations and tool library commands in addition to the four guided operations. Commands with an existing guided operation appear once and use its editor or prompts. Clear **Filter by active file** to see commands for other formats. Clear the search to restore previously expanded groups. Use the filter above the commands to search by title, description or command ID. Native entries have short action names; their tooltips show the full description and command ID. The gear opens the extension settings.
+Select the cube in the Activity Bar to open CAD/CAM. **Commands** groups ready-made operations and the bundled MiniCAD/EGP native command catalog under **CAD and 3D**, **CAM** and **G-code**. CAM includes project operations in addition to the four guided operations; the tool library is opened by the single **Tool Library** command. Commands with an existing guided operation appear once and use its editor or prompts. Clear **Filter by active file** to see commands for other formats. Clear the search to restore previously expanded groups. Use the filter above the commands to search by title, description or command ID. Native entries have short action names; their tooltips show the full description and command ID. The gear opens the extension settings.
 
 **Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained, and declared output destinations are requested again. Repeat Run is unavailable when the serialized replay data, including any generated recipe, exceeds 512 KiB. The run record and its results remain available. Confirm the planned run before execution.
 
@@ -118,7 +118,6 @@ The **Snap** toolbar under **Annotations** controls drawing snaps, including opt
 The 2D editor uses the MiniCAD **Dimension** command (`D`) with a common type selector, coordinate input, live placement and dimension options. Select a straight edge, two points, a circle or an arc to set the source; change the dimension type without losing a valid radial source. The hatch dialog supports solid colour fill, MiniCAD material patterns and editable wood rings.
 
 Select geometry and use **Create macro element** in the canvas context menu to group it into a MiniCAD-compatible DXF macro. Double-click a macro to edit its members, press `Esc` to finish, or use **Destroy macro element** to restore its geometry. **Raise** (`PgUp`) and **Lower** (`PgDown`) change the order of the selected objects, including solid fills. **Copy properties** and **Paste properties** transfer graphic properties between drawing editor panels. Undo/redo tracks these document changes.
-
 
 Use **Extend** to pick a line or arc near the end to extend, then its boundary. Hold **Shift** and drag a rectangular frame to stretch: geometry fully inside the frame moves as a whole, while only the vertices inside the frame move for lines, polylines and splines that cross it. Move the frame and click to apply; **Esc** cancels. Both preserve entity IDs and support undo.
 
@@ -158,128 +157,123 @@ From the Command Palette, use **Run MiniCAD Command** or **Run EGP Command** wit
 
 ### CAD and 3D — requires MiniCAD CLI
 
-| Command | Native ID | Description |
-| --- | --- | --- |
-| Inspect Drawing | `minicad.inspect` | View drawing geometry, layers and entity properties. |
-| Create Drawing | `minicad.cad.apply` | Draw geometry in the internal editor and save it as DXF or CNC. |
-| Edit Drawing Geometry | `minicad.cad.apply` | Edit geometry from a DXF drawing or CNC project and save it to a new file. |
-| Dimension Plate Drawing | `minicad.dimension` | Add coordinate dimensions, a dimension table or both, with optional hole fit and thread tolerance class. |
-| Render Drawing | `minicad.render` | Export a drawing or selected sheet as SVG. |
-| Build 3D Model | `minicad.3d.apply` | Define primitives and imported bodies, then execute ordered 3D scene actions. |
-| Inspect 3D Model | `minicad.3d.stats` | Report properties of a STEP/STL file or bodies in a scene. |
-| Export 3D Model | `minicad.3d.apply` | Export a model file, scene or selected body as STEP or STL. |
-| Insert 3D Reference into CNC Project | `minicad.3d.to-cam` | Insert a reference mesh and, for an exact body, its projected outline. |
-| Extrude Closed Profiles | `minicad.3d.extrude` | Extrude selected DXF/CNC profiles by a specified depth. |
-| Revolve Closed Profiles | `minicad.3d.revolve` | Revolve selected DXF/CNC profiles around a specified axis. |
+| Command                              | Native ID            | Description                                                                                              |
+| ------------------------------------ | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| Inspect Drawing                      | `minicad.inspect`    | View drawing geometry, layers and entity properties.                                                     |
+| Create Drawing                       | `minicad.cad.apply`  | Draw geometry in the internal editor and save it as DXF or CNC.                                          |
+| Edit Drawing Geometry                | `minicad.cad.apply`  | Edit geometry from a DXF drawing or CNC project and save it to a new file.                               |
+| Dimension Plate Drawing              | `minicad.dimension`  | Add coordinate dimensions, a dimension table or both, with optional hole fit and thread tolerance class. |
+| Render Drawing                       | `minicad.render`     | Export a drawing or selected sheet as SVG.                                                               |
+| Build 3D Model                       | `minicad.3d.apply`   | Define primitives and imported bodies, then execute ordered 3D scene actions.                            |
+| Inspect 3D Model                     | `minicad.3d.stats`   | Report properties of a STEP/STL file or bodies in a scene.                                               |
+| Export 3D Model                      | `minicad.3d.apply`   | Export a model file, scene or selected body as STEP or STL.                                              |
+| Insert 3D Reference into CNC Project | `minicad.3d.to-cam`  | Insert a reference mesh and, for an exact body, its projected outline.                                   |
+| Extrude Closed Profiles              | `minicad.3d.extrude` | Extrude selected DXF/CNC profiles by a specified depth.                                                  |
+| Revolve Closed Profiles              | `minicad.3d.revolve` | Revolve selected DXF/CNC profiles around a specified axis.                                               |
 
 #### Additional CAD and 3D commands
 
-| Command | Native command ID | Task |
-| --- | --- | --- |
-| Standard Fasteners | `minicad.cad.fasteners` | Read dimensions of standard fasteners from the built-in catalogue. |
-| Validate CAD Recipe | `minicad.cad.validate` | Validate a CAD recipe without writing an output file. |
-| 3D Topology | `minicad.3d.topology` | Get indexed vertices, edges or faces from a scene body. |
-| Select 3D Elements | `minicad.3d.select` | Resolve a JSON selection query against a 3D scene. |
-| Measure 3D Model | `minicad.3d.measure` | Measure a scene, its bodies or the distance between selected elements using a JSON query. |
-| Batch CAD Processing | `minicad.batch` | Run a JSON recipe pipeline for a folder of CAD files. |
+| Command              | Native command ID       | Task                                                                                      |
+| -------------------- | ----------------------- | ----------------------------------------------------------------------------------------- |
+| Standard Fasteners   | `minicad.cad.fasteners` | Read dimensions of standard fasteners from the built-in catalogue.                        |
+| Validate CAD Recipe  | `minicad.cad.validate`  | Validate a CAD recipe without writing an output file.                                     |
+| 3D Topology          | `minicad.3d.topology`   | Get indexed vertices, edges or faces from a scene body.                                   |
+| Select 3D Elements   | `minicad.3d.select`     | Resolve a JSON selection query against a 3D scene.                                        |
+| Measure 3D Model     | `minicad.3d.measure`    | Measure a scene, its bodies or the distance between selected elements using a JSON query. |
+| Batch CAD Processing | `minicad.batch`         | Run a JSON recipe pipeline for a folder of CAD files.                                     |
 
 The extension starts `3d worker` internally when supported.
 
 ### CAM — requires MiniCAD CLI
 
-| Command | Native ID | Description |
-| --- | --- | --- |
-| Generate CAM Toolpaths | `minicad.cam.generate` | Select geometry, tools and machining parameters, then generate toolpaths. |
-| Regenerate Toolpath | `minicad.cam.regenerate` | Recalculate saved machining operations. |
-| Analyze Remaining Milling Stock | `minicad.cam.stock-removal` | Generate a report of remaining stock from saved milling toolpaths. |
-| Postprocess | `minicad.cam.postprocess` | Generate an NC program using the saved Setup or a selected postprocessor. |
-| Run MiniCAD Command | Custom arguments | Run a MiniCAD command with custom arguments. |
+| Command                         | Native ID                   | Description                                                               |
+| ------------------------------- | --------------------------- | ------------------------------------------------------------------------- |
+| Generate CAM Toolpaths          | `minicad.cam.generate`      | Select geometry, tools and machining parameters, then generate toolpaths. |
+| Regenerate Toolpath             | `minicad.cam.regenerate`    | Recalculate saved machining operations.                                   |
+| Analyze Remaining Milling Stock | `minicad.cam.stock-removal` | Generate a report of remaining stock from saved milling toolpaths.        |
+| Postprocess                     | `minicad.cam.postprocess`   | Generate an NC program using the saved Setup or a selected postprocessor. |
+| Run MiniCAD Command             | Custom arguments            | Run a MiniCAD command with custom arguments.                              |
 
 #### Additional CAM commands and panel actions
 
 Open a `.cnc` file to edit Setup, project tools, operation parameters and machining order in the [CAM panel](#cam-project-panel-minicad-0940). Operation parameters include numeric, boolean, text and known enum fields; applying them still uses the normal native Save or Recalculate path. The panel also supports Undo/Redo, selective recalculation, Excel export, stock calculation and saving the displayed remainder as STL. Use native commands for recipe validation and copying or deleting operations.
 
-| Command | Native command ID | Task |
-| --- | --- | --- |
-| Project CAM Data | `minicad.cam.list` | Read saved Setup, tools, operations and their states from a project. Use --summary to omit toolpath moves and source geometry. |
-| Validate CAM Recipe | `minicad.cam.validate` | Validate a CAM recipe and generate it on a private copy without writing an output file. |
-| Edit CAM Operations | `minicad.cam.edit` | Apply CAM recipe changes to Setup, tools or operation parameters. |
-| Copy CAM Operations | `minicad.cam.copy` | Copy selected machining operations and related geometry to another project. |
-| Delete CAM Operations | `minicad.cam.delete` | Remove selected operations and their related CAM geometry from an exported copy. |
-| Reorder CAM Operations | `minicad.cam.reorder` | Save a project with its machining operations reordered. |
-| Export CAM to Excel | `minicad.cam.export-excel` | Export active-sheet CAM operation and tool tables to an XLSX workbook. |
+| Command                | Native command ID          | Task                                                                                                                           |
+| ---------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Project CAM Data       | `minicad.cam.list`         | Read saved Setup, tools, operations and their states from a project. Use --summary to omit toolpath moves and source geometry. |
+| Validate CAM Recipe    | `minicad.cam.validate`     | Validate a CAM recipe and generate it on a private copy without writing an output file.                                        |
+| Edit CAM Operations    | `minicad.cam.edit`         | Apply CAM recipe changes to Setup, tools or operation parameters.                                                              |
+| Copy CAM Operations    | `minicad.cam.copy`         | Copy selected machining operations and related geometry to another project.                                                    |
+| Delete CAM Operations  | `minicad.cam.delete`       | Remove selected operations and their related CAM geometry from an exported copy.                                               |
+| Reorder CAM Operations | `minicad.cam.reorder`      | Save a project with its machining operations reordered.                                                                        |
+| Export CAM to Excel    | `minicad.cam.export-excel` | Export active-sheet CAM operation and tool tables to an XLSX workbook.                                                         |
 
 #### MiniCAD tool library
 
-**Engineering Resources** lists reusable milling and turning tools. **Project tools** edits the tables in the open project. Use the native commands below to manage library records.
+**CAD/CAM: Tool Library** opens the native tool library with searchable Milling and Turning groups, a live preview of the actual tool silhouette with the red trace-point marker and zoom controls, and geometry fields. Add, edit, duplicate and remove saved tools from the header. **Engineering Resources** retains the native catalog views. **Project tools** edits the tables in the open project. The library actions are available only inside **Tool Library**; they are not registered as separate commands. See [machining knowledge](machining-knowledge.md) for the shared database setting and agent workflow.
 
-| Command | Native command ID | Task |
-| --- | --- | --- |
-| Tool Library | `minicad.cam.library.list` | List tools in a persistent tool library. |
-| Save Library Tool | `minicad.cam.library.save` | Add a tool from a JSON file or update an existing library entry. |
-| Save Project Tool to Library | `minicad.cam.library.save-project` | Copy a numbered project tool into the library. |
-| Copy Library Tool | `minicad.cam.library.copy` | Duplicate a library tool by its record key. |
-| Delete Library Tool | `minicad.cam.library.delete` | Delete a library record by its key. |
-| Import Tool Library | `minicad.cam.library.import` | Import tool records from a library JSON file. |
-| Export Tool Library | `minicad.cam.library.export` | Write tool library records to a JSON file. |
-| Use Library Tool | `minicad.cam.library.use` | Copy a library tool into a project or assign it to an existing number. |
+| Command                                       | Command ID             | Task                                                                                                  |
+| --------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| Choose or copy materials and cutting database | `cadcam.chooseCatalog` | Open, export or switch back to the profile catalog.                                                   |
+| Materials and cutting data                    | `cadcam.cuttingData`   | Manage material pairs, rates and operation priorities in [the SQLite editor](machining-knowledge.md). |
+| Tool Library                                  | `cadcam.toolLibrary`   | Open the graphical tool library. Internal actions use `minicad.cam.library.*` CLI commands.           |
 
 ### G-code — requires EGP
 
 EGP CLI handles analysis, export and verification. Playback opens the EGP desktop application.
 
-| Command | Native ID | Description |
-| --- | --- | --- |
-| Analyze active NC editor with EGP | `egp.analyze` | Check the open program, including unsaved edits, and compare the results with the previous analysis. |
-| Analyze G-Code | `egp.analyze` | Generate a JSON analysis report. |
-| Export NC | `egp.export` | Export an NC program in expanded or full mode. |
-| Export DXF | `egp.export` | Export toolpath geometry as DXF. |
-| Batch Analysis | `egp.batch` | Analyze NC programs in a directory. |
-| Batch Export | `egp.batch-export` | Export NC programs or DXF toolpaths in a directory. |
-| Simulate NC | `egp.simulate` | Choose playback in EGP or verify execution, rapid tool contact with modeled stock and remaining material via CLI. |
-| Run EGP Command | Custom arguments | Run an EGP command with custom arguments. |
+| Command                           | Native ID          | Description                                                                                                       |
+| --------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Analyze active NC editor with EGP | `egp.analyze`      | Check the open program, including unsaved edits, and compare the results with the previous analysis.              |
+| Analyze G-Code                    | `egp.analyze`      | Generate a JSON analysis report.                                                                                  |
+| Export NC                         | `egp.export`       | Export an NC program in expanded or full mode.                                                                    |
+| Export DXF                        | `egp.export`       | Export toolpath geometry as DXF.                                                                                  |
+| Batch Analysis                    | `egp.batch`        | Analyze NC programs in a directory.                                                                               |
+| Batch Export                      | `egp.batch-export` | Export NC programs or DXF toolpaths in a directory.                                                               |
+| Simulate NC                       | `egp.simulate`     | Choose playback in EGP or verify execution, rapid tool contact with modeled stock and remaining material via CLI. |
+| Run EGP Command                   | Custom arguments   | Run an EGP command with custom arguments.                                                                         |
 
 #### Additional EGP commands
 
-| Command | Native command ID | Task |
-| --- | --- | --- |
-| Parse NC Program | `egp.parse` | Summarize program structure and syntax. |
-| Trace NC Program | `egp.trace` | Calculate the motion trace used by NC Preview. |
-| EGP Resources | `egp.catalog` | Manage tools, kinematics, templates, generators and simulation manifests. |
+| Command          | Native command ID | Task                                                                      |
+| ---------------- | ----------------- | ------------------------------------------------------------------------- |
+| Parse NC Program | `egp.parse`       | Summarize program structure and syntax.                                   |
+| Trace NC Program | `egp.trace`       | Calculate the motion trace used by NC Preview.                            |
+| EGP Resources    | `egp.catalog`     | Manage tools, kinematics, templates, generators and simulation manifests. |
 
 ### Workflows and results
 
 Presets require the applications used by their steps. Opening an existing result in a standalone viewer and configuring application paths do not require both applications.
 
-| Command | Description |
-| --- | --- |
-| Getting Started | Open offline examples and check the MiniCAD and EGP installations. |
-| Engineering Resources | Browse MiniCAD tool libraries and EGP resource catalogs. |
-| Run Preset | Run a sequence of engineering operations. |
-| Open Result | Open a file generated during the current extension session. |
-| Configure MiniCAD and EGP | Select the CLI or desktop executable for either application. |
-| Open Settings | Open the extension settings. |
-| Add Scenario | Create a scenario in the workspace database. |
-| Refresh Scenarios | Reload the list of scenarios. |
-| Edit Scenario | Open the selected scenario in the JSON editor. |
-| Delete Scenario | Remove the selected scenario. |
-| Clear Custom Scenarios | Remove the workspace’s custom scenarios. |
-| Repeat Run | Repeat a recorded run using the current application settings. |
-| Clear Run History | Remove the history entries and keep generated files. |
+| Command                   | Description                                                        |
+| ------------------------- | ------------------------------------------------------------------ |
+| Getting Started           | Open offline examples and check the MiniCAD and EGP installations. |
+| Engineering Resources     | Browse MiniCAD tool libraries and EGP resource catalogs.           |
+| Run Preset                | Run a sequence of engineering operations.                          |
+| Open Result               | Open a file generated during the current extension session.        |
+| Configure MiniCAD and EGP | Select the CLI or desktop executable for either application.       |
+| Open Settings             | Open the extension settings.                                       |
+| Add Scenario              | Create a scenario in the workspace database.                       |
+| Refresh Scenarios         | Reload the list of scenarios.                                      |
+| Edit Scenario             | Open the selected scenario in the JSON editor.                     |
+| Delete Scenario           | Remove the selected scenario.                                      |
+| Clear Custom Scenarios    | Remove the workspace’s custom scenarios.                           |
+| Repeat Run                | Repeat a recorded run using the current application settings.      |
+| Clear Run History         | Remove the history entries and keep generated files.               |
 
 ## Workflows
 
 Use **CAD/CAM: Run Preset** to select a built-in workflow.
 
-| Preset | Result | Required application(s) |
-| --- | --- | --- |
-| CAD recipe → DXF → SVG | DXF drawing and SVG preview from a CAD recipe. | MiniCAD |
-| 3D recipe → model → STEP | STEP model and geometry report from a 3D scene recipe. | MiniCAD |
-| Drawing → 3D model → STEP | STEP model from closed DXF profiles, extruded to the chosen thickness. | MiniCAD |
-| 3D scene → CAM project | CNC project with reference geometry from a selected scene body. | MiniCAD |
-| Drawing → CAM → NC | CAM project and FANUC NC program from a drawing and CAM recipe. | MiniCAD |
-| NC → EGP analysis | JSON report for an NC program. | EGP |
-| MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations. | MiniCAD and EGP |
+| Preset                                      | Result                                                                 | Required application(s) |
+| ------------------------------------------- | ---------------------------------------------------------------------- | ----------------------- |
+| CAD recipe → DXF → SVG                      | DXF drawing and SVG preview from a CAD recipe.                         | MiniCAD                 |
+| 3D recipe → model → STEP                    | STEP model and geometry report from a 3D scene recipe.                 | MiniCAD                 |
+| Drawing → 3D model → STEP                   | STEP model from closed DXF profiles, extruded to the chosen thickness. | MiniCAD                 |
+| 3D scene → CAM project                      | CNC project with reference geometry from a selected scene body.        | MiniCAD                 |
+| Drawing → CAM → NC                          | CAM project and FANUC NC program from a drawing and CAM recipe.        | MiniCAD                 |
+| NC → EGP analysis                           | JSON report for an NC program.                                         | EGP                     |
+| MiniCAD CAM → NC and stock → EGP simulation | NC program and stock-removal simulation from saved CAM operations.     | MiniCAD and EGP         |
 
 For example, create a drawing with **CAD recipe → DXF → SVG**, then select its geometry and enter machining parameters in **Drawing → CAM → NC**. Open the resulting CNC project with **MiniCAD CAM → NC and stock → EGP simulation** to complete the modeled EGP verification and save its report. Use **Simulate NC** in playback mode to open the result in the desktop simulator.
 
@@ -299,17 +293,17 @@ Use **CAD/CAM: Open Result** for generated files. DXF, DWG, STEP/STP, STL, PDF a
 
 Open [Extension Settings](#quick-start) from the gear menu or search for `@ext:MaestroFusion360.cadcam-vscode` in Settings.
 
-| Setting | Description |
-| --- | --- |
-| `cadcam.minicad.cliPath` | MiniCAD CLI path. When empty, detect the Windows setup installation, then use `minicad_cli` on `PATH`. |
-| `cadcam.egp.cliPath` | EGP CLI path. The default CLI on `PATH` is `easy_gcode_plot_cli`. |
-| `cadcam.minicad.guiPath` | MiniCAD desktop executable for opening drawings and CNC projects. When empty, detect the Windows setup installation. |
-| `cadcam.egp.guiPath` | EGP desktop executable for simulations with an explicitly selected machine language. |
-| `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder. |
-| `cadcam.outputDirectory` | Default results directory. An empty setting uses the working directory. |
-| `cadcam.presetsPath` | Legacy preset file for import into the scenario database. Defaults to `.cadcam/presets.json`. |
-| `cadcam.pdf.gostStrokes` | Export GOST lettering as polylines for viewers without SHX fonts. Off by default. Enabling this prevents editing the exported lettering as text. |
-| `cadcam.fontsPath` | Folder with GOST SHX or LibreCAD LFF drawing fonts. Empty uses the extension's bundled `resources/fonts`; relative paths use the workspace folder, and `${workspaceFolder}` is supported. Custom files take precedence over the bundled OpenGost fallback. |
+| Setting                   | Description                                                                                                                                                                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cadcam.minicad.cliPath`  | MiniCAD CLI path. When empty, detect the Windows setup installation, then use `minicad_cli` on `PATH`.                                                                                                                                                     |
+| `cadcam.egp.cliPath`      | EGP CLI path. The default CLI on `PATH` is `easy_gcode_plot_cli`.                                                                                                                                                                                          |
+| `cadcam.minicad.guiPath`  | MiniCAD desktop executable for opening drawings and CNC projects. When empty, detect the Windows setup installation.                                                                                                                                       |
+| `cadcam.egp.guiPath`      | EGP desktop executable for simulations with an explicitly selected machine language.                                                                                                                                                                       |
+| `cadcam.workingDirectory` | Working directory. Defaults to the workspace folder.                                                                                                                                                                                                       |
+| `cadcam.outputDirectory`  | Default results directory. An empty setting uses the working directory.                                                                                                                                                                                    |
+| `cadcam.presetsPath`      | Legacy preset file for import into the scenario database. Defaults to `.cadcam/presets.json`.                                                                                                                                                              |
+| `cadcam.pdf.gostStrokes`  | Export GOST lettering as polylines for viewers without SHX fonts. Off by default. Enabling this prevents editing the exported lettering as text.                                                                                                           |
+| `cadcam.fontsPath`        | Folder with GOST SHX or LibreCAD LFF drawing fonts. Empty uses the extension's bundled `resources/fonts`; relative paths use the workspace folder, and `${workspaceFolder}` is supported. Custom files take precedence over the bundled OpenGost fallback. |
 
 Relative executable paths with directory separators are resolved from the workspace folder. A bare executable name uses `PATH`. Relative request inputs, outputs, native arguments and `outputDirectory` are resolved from the requested `cwd` (relative to `workspaceFolder`), or `cadcam.workingDirectory` if no `cwd` is supplied. A preset's explicit step directory or a configured launcher `cwd` controls relative native tokens within that step; explicit request paths in preset fields are resolved before that override.
 
@@ -325,24 +319,24 @@ Use `#cadcamListTemplates`, `#cadcamGetTemplate`, and `#cadcamExpandTemplate` in
 
 CAD/CAM Tools exposes 12 VS Code language model tools (no MCP). Open the **Tools** picker in Chat **Agent** mode, search for `cadcam` and enable the 12 `cadcam_*` tools, then use `#cadcam...` names or natural language. There is no separate CAD/CAM Tools group: VS Code requires a proposed API for `languageModelToolSets`, so this extension declares tools individually. If the tools are missing, install the latest VSIX and run **Developer: Reload Window**. The user guide is [Tools in Chat](chat-tools.md); the technical reference and verification notes are in [agent discovery](agent-discovery.md) and the [verification report](chat-tools-verification.md).
 
-| Prompt reference | Purpose |
-| --- | --- |
-| `#cadcamCreateDrawing` | Create an editable 2D DXF directly in the Drawing Editor (geometry, GOST dimensions, fits/tolerances, hatching) |
-| `#cadcamCreate3DModel` | Build a STEP/STP/STL model from an inline scene recipe |
-| `#cadcamGenerateCam` | Generate CAM operations and a CNC project from an existing drawing and an inline CAM recipe |
-| `#cadcamPostprocess` | Postprocess an existing CNC project with MiniCAD (FANUC, SINUMERIK 840D, HEIDENHAIN iTNC 530, AMADA) |
-| `#cadcamListCommands` | Return compact command search, exact command schemas or a recipe contract |
-| `#cadcamRunCommand` | Execute any other catalog command, preset or native MiniCAD/EGP command |
-| `#cadcamAnalyzeEditor` | Analyze the active NC editor with EGP, including unsaved edits |
-| `#cadcamInspectPdf` | Read text and vector geometry from a PDF page |
-| `#cadcamConvertPdfToDxf` | Convert a vector PDF page to DXF and inspect it with MiniCAD |
-| `#cadcamListTemplates` | Find packaged parametric CAD/CAM/3D templates |
-| `#cadcamGetTemplate` | Read a template's parameter schema and constraints |
-| `#cadcamExpandTemplate` | Expand confirmed parameters into a version 1 recipe without running MiniCAD |
+| Prompt reference         | Purpose                                                                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `#cadcamCreateDrawing`   | Create an editable 2D DXF directly in the Drawing Editor (geometry, GOST dimensions, fits/tolerances, hatching) |
+| `#cadcamCreate3DModel`   | Build a STEP/STP/STL model from an inline scene recipe                                                          |
+| `#cadcamGenerateCam`     | Generate CAM operations and a CNC project from an existing drawing and an inline CAM recipe                     |
+| `#cadcamPostprocess`     | Postprocess an existing CNC project with MiniCAD (FANUC, SINUMERIK 840D, HEIDENHAIN iTNC 530, AMADA)            |
+| `#cadcamListCommands`    | Return compact command search, exact command schemas or a recipe contract                                       |
+| `#cadcamRunCommand`      | Execute any other catalog command, preset or native MiniCAD/EGP command                                         |
+| `#cadcamAnalyzeEditor`   | Analyze the active NC editor with EGP, including unsaved edits                                                  |
+| `#cadcamInspectPdf`      | Read text and vector geometry from a PDF page                                                                   |
+| `#cadcamConvertPdfToDxf` | Convert a vector PDF page to DXF and inspect it with MiniCAD                                                    |
+| `#cadcamListTemplates`   | Find packaged parametric CAD/CAM/3D templates                                                                   |
+| `#cadcamGetTemplate`     | Read a template's parameter schema and constraints                                                              |
+| `#cadcamExpandTemplate`  | Expand confirmed parameters into a version 1 recipe without running MiniCAD                                     |
 
 Routing is deliberate: a new 2D drawing goes straight to `#cadcamCreateDrawing`; a new simple 3D primitive goes to `#cadcamCreate3DModel`; an existing drawing to CAM/NC starts with `#cadcamListCommands` and `workflow: "drawing-cam"`, then `#cadcamGenerateCam` and `#cadcamPostprocess`. Templates are for parameterized parts and ready-made recipes, not a mandatory first step for every new drawing. `#cadcamRunCommand` remains the escape hatch for the full catalog.
 
-Of the 60 Command Palette entries, 48 are runnable through `#cadcamRunCommand`, `cadcam.analyzeEditor` has the dedicated `#cadcamAnalyzeEditor` tool, and 11 UI-only management commands (settings, scenarios, run history, result opening) are not agent tools.
+The Command Palette and chat tool catalogs are separate: native commands remain available via `#cadcamRunCommand`; machining rules, tool selection and project tool copying have dedicated chat tools. The graphical library editor is a UI command.
 
 Configure `cadcam.minicad.cliPath` and `cadcam.egp.cliPath` for the routes that invoke the CLIs. All tools require a trusted workspace and keep the workspace path checks. Side-effecting tools return compact `prepareInvocation.confirmationMessages`; VS Code renders its standard confirmation (inline in Chat, or a standard dialog for direct `vscode.lm.invokeTool` calls) without recipe JSON in the message. Read-only tools do not add extension confirmation messages. Chat support requires an agent that consumes VS Code language model tools and forwards extension tools to the model; the extension cannot force a particular model to call a tool. The repo's real Extension Host verification used the actual MiniCAD/EGP CLIs and `vscode.lm.invokeTool`, but did not have a signed-in chat model, so autonomous model selection and `#` autocomplete UI remain unverified (see the [report](chat-tools-verification.md)).
 
@@ -365,27 +359,29 @@ projects without a stored tool table, opening Project tools reads MiniCAD's deri
 table through `cam list --summary --json`. A tool used by an operation must be
 reassigned before it can be removed.
 
-**Save** applies the draft and writes the source project; **Discard** drops the draft
-and working copy. **Recalculate** recalculates the checked operations. Operation
-checkboxes select paths and action targets; the arrow button opens parameters
-independently. Several operations can stay expanded without changing the checked
-set. Setup, tool tables and exports use MiniCAD for validation and calculation.
+Open the **…** menu in the CAM header for project actions. **Save** applies the draft
+and writes the source project; **Discard** drops the draft and working copy.
+**Refresh** reloads the preview.
+Operation checkboxes select paths and action targets. Expand an operation to edit
+its parameters in the CAM panel. Drag the operation grip or name to change the
+order. Setup, tool tables and exports use
+MiniCAD for validation and calculation.
 **Undo** and **Redo** (`Ctrl+Z` / `Ctrl+Y`) step through individual draft changes to
 operation parameters, order, Setup and tool tables without discarding the other
-edits; **Discard** remains the full reset. Reorder and Recalculate controls appear
-with the checked-operation row. Drag the panel's right edge to resize it; a
+edits. **Discard** remains the full reset. Drag the panel's right edge to resize it. A
 double-click restores the default width.
 
 **Export Excel** writes the active-sheet Operations/Tools workbook to the selected
-XLSX file. **Calculate stock** calculates milling stock through the last checked
+XLSX file. **Stock** calculates milling stock through the last checked
 operation in project order, including preceding operations on its sheet; with no
 checks it uses the active sheet. The scope is shown next to the controls when
-operations are checked; without checks it is available in the button tooltip. Separate
-**Toolpaths** and **Stock** view buttons display the paths or the calculated STL
-remainder and its volume report. **All toolpaths** clears the checks. New edits or
+operations are checked. The **Stock** button in the header also shows the scope on hover.
+Click **Stock** again or press **Esc** to hide the model. **Clear selection** clears
+the checks. **Postprocess** opens the standard postprocessing command for the
+saved CNC project. Save CAM changes before postprocessing. New edits or
 a different checked set invalidate the displayed remainder. Stale paths must be
-recalculated. The report's material-removal warning and limitations are retained;
-this calculation does not verify the machine, holders, fixtures or target part.
+recalculated. The stock preview does not verify material removal, the machine,
+holders, fixtures or target part.
 In **Stock** view, right-click the model surface and choose **Save As STL** to save
 the displayed remainder. This writes the already calculated STL bytes without
 starting MiniCAD again; a new calculation is not required.
@@ -431,7 +427,10 @@ Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` w
 
 ## Development and testing
 
+Run `npm run dev` to compile the extension and open a VS Code Extension Development Host window with this repository. Re-run it after code changes or reload the development window. `npm run build` packages the VSIX and removes stale technology database copies.
+
+Run `npm run dev:web` to compile and serve the real WebView interfaces at a local HTTP address in the normal browser, without an Extension Development Host. The interface language follows the VS Code `locale` from `~/.vscode/argv.json` (English is the fallback); `--lang=en` or `--lang=ru` overrides it. The chooser lists the cutting-data editor, the in-memory tool library, the drawing and scene recipe editors, and the preview viewer for DXF, PDF, STEP, NC and CNC files. Use the **Open file** control (or drag and drop) on the chooser page to load another local file into the preview; no URL editing is required. Pass `--view=cutting`, `--view=tool-library`, `--view=drawing`, `--view=scene` or `--view=preview --file=examples/plate.dxf` to open a view directly, and add `--no-open` for agent use. NC preview needs the EGP CLI: it is detected from `../easy_gcode_plot` (`CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` override the paths). The `cadcam.technology.database` source is not touched: the cutting editor uses a copy in `out/dev-web/catalog.sqlite3`; uploaded files stay in `out/dev-web/uploads`. Source changes under `src`, `resources` and `types` trigger a rebuild and reload the open pages. The server is also reachable by Playwright or Chrome DevTools MCP at the printed `http://127.0.0.1:<port>` address.
+
 Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
 
 To require native tests before packaging on pushes to `main`, set the GitHub Actions repository variables `CADCAM_MINICAD_REPOSITORY` (owner/repository) and `CADCAM_MINICAD_REVISION` (full commit SHA). For a private checkout, provide `CADCAM_MINICAD_READ_TOKEN` with read access to that repository. Pull requests run the portable suite without this token.
-

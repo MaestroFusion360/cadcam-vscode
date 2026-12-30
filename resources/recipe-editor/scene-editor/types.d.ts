@@ -1,4 +1,4 @@
-import type { FieldDef, OperationDef, ScenePrimitiveDef } from '../../../src/opCatalogTypes.js';
+import type { FieldDef, OperationDef, ScenePrimitiveDef } from '../../../src/catalog/opCatalogTypes.js';
 import type { Point3 } from '../types.js';
 
 export interface SolidTransform {

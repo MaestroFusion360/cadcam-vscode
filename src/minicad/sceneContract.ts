@@ -1,4 +1,4 @@
-import type { FieldDef, OperationDef } from '../opCatalog';
+import type { FieldDef, OperationDef } from '../catalog/opCatalog';
 
 const field = (key: string, label: string, kind: FieldDef['kind'], extras?: Partial<FieldDef>): FieldDef => ({
     key,

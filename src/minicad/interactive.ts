@@ -1,9 +1,9 @@
 import * as path from 'node:path';
-import type { Invocation } from '../commands';
-import { t } from '../localization';
-import { Preset, Settings, record } from '../model';
-import { resolveWorkingDirectory } from '../settings';
-import { Job, Prompts } from '../workflow';
+import type { Invocation } from '../commands/commands';
+import { t } from '../core/localization';
+import { Preset, Settings, record } from '../core/model';
+import { resolveWorkingDirectory } from '../config/settings';
+import { Job, Prompts } from '../workflow/workflow';
 import { nativeValidationArgs, withRecipeFile, writeNativeRecipe } from './nativeRecipe';
 import { buildCadRecipe, CadRecipe } from './cadRecipe';
 import { buildCamRecipe, CamRecipe } from './camRecipe';

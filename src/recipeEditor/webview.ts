@@ -1,8 +1,8 @@
-import { drawingFontDirectories, drawingFontUrls } from '../drawingFonts';
+import { drawingFontDirectories, drawingFontUrls } from '../preview/editor/drawingFonts';
 import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
-import { t } from '../localization';
-import { message, record } from '../model';
+import { t } from '../core/localization';
+import { message, record } from '../core/model';
 
 type EditorLayout =
     | { editor: 'scene'; mode: 'scene' | 'inspect'; fontResource?: vscode.Uri }

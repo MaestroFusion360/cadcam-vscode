@@ -1,5 +1,5 @@
 import type { DrawingRequest, RecipeLifecycleRequest, SceneRequest } from '../../types/protocol/requests';
-import { record } from '../model';
+import { record } from '../core/model';
 
 export function recipeLifecycleRequest(value: unknown): value is RecipeLifecycleRequest {
     if (!record(value)) return false;

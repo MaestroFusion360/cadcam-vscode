@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { RunHistory, repeatInvocation } = require('../out/runHistory');
+const { RunHistory, repeatInvocation } = require('../out/workflow/runHistory');
 const { contributes } = require('../package.json');
 
 test('CAD/CAM contributes three visible views to its own Activity Bar container', () => {

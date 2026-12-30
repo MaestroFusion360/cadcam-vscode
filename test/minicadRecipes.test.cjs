@@ -5,24 +5,24 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { createCommands, miniCadCommandFormats } = require('../out/commands');
-const { commandText } = require('../out/commandText');
+const { createCommands, miniCadCommandFormats } = require('../out/commands/commands');
+const { commandText } = require('../out/commands/commandText');
 const { buildCadRecipe } = require('../out/minicad/cadRecipe');
 const { buildCamRecipe } = require('../out/minicad/camRecipe');
 const { buildSceneRecipe } = require('../out/minicad/sceneRecipe');
 const { parseNumbers, RecipeCancelled } = require('../out/minicad/recipePrompts');
 const { parseDrawingInfo } = require('../out/minicad/selection');
 const { withRecipeFile, writeRecipe } = require('../out/minicad/interactive');
-const { resolveSettings } = require('../out/settings');
-const { execute } = require('../out/workflow');
+const { resolveSettings } = require('../out/config/settings');
+const { execute } = require('../out/workflow/workflow');
 const {
     nativeModelPreview,
     nativeScenePreview,
     rebaseScene,
     validateNativeRecipe,
 } = require('../out/minicad/nativeRecipe');
-const { publicCatalog, validateScene } = require('../out/opCatalog');
-const { readUserPresetDefinition, saveUserPreset, loadUserPresets } = require('../out/recipeStore');
+const { publicCatalog, validateScene } = require('../out/catalog/opCatalog');
+const { readUserPresetDefinition, saveUserPreset, loadUserPresets } = require('../out/recipes/recipeStore');
 const { resolveGroupTransforms } = require('../out/recipeEditor/sceneTransform');
 
 const catalog = createCommands(path.resolve(__dirname, '../presets/builtin.json'), commandText);
@@ -775,7 +775,7 @@ test(
 );
 
 test('inline native CAD recipe goes through the restricted command runner and is replayable', async () => {
-    const { parseInvocation } = require('../out/commands');
+    const { parseInvocation } = require('../out/commands/commands');
     const workspace = await mkdtemp(path.join(os.tmpdir(), 'cadcam-inline-'));
     const recipe = require('./fixtures/dimensioned-square.json');
     let recipePath;

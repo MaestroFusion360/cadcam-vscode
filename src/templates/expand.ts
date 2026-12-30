@@ -1,6 +1,6 @@
-import { t } from '../localization';
-import { record } from '../model';
-import { CAD_MAP, CAM_OPERATION_KINDS, SCENE_ACTION_MAP, SCENE_MAP, validateCad } from '../opCatalog';
+import { t } from '../core/localization';
+import { record } from '../core/model';
+import { CAD_MAP, CAM_OPERATION_KINDS, SCENE_ACTION_MAP, SCENE_MAP, validateCad } from '../catalog/opCatalog';
 import { SOLID_BOOLEANS } from '../minicad/sceneContract';
 import { validateEditorScene } from '../recipeEditor/sceneTransform';
 import { evaluateExpression, ParameterValue } from './expression';

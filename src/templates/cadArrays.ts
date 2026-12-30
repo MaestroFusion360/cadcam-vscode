@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { t } from '../localization';
-import { record } from '../model';
+import { t } from '../core/localization';
+import { record } from '../core/model';
 
 type Point = [number, number];
 interface DrawingGeometry {

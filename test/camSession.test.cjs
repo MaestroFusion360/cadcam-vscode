@@ -10,8 +10,8 @@ Module._load = function (name, ...args) {
     if (name === 'vscode') return { l10n: { t: (text) => text } };
     return load.call(this, name, ...args);
 };
-const { CamSession, runCamStep, runCamExcel, runCamStock } = require('../out/preview/camSession');
-const { previewWebviewRequest } = require('../out/preview/previewMessages');
+const { CamSession, runCamStep, runCamExcel, runCamStock } = require('../out/preview/cam/camSession');
+const { previewWebviewRequest } = require('../out/preview/editor/previewMessages');
 Module._load = load;
 
 const signal = new AbortController().signal;

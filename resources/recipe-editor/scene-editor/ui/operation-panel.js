@@ -437,7 +437,7 @@ export function createOperationPanel({
      * @param {string} label
      * @param {unknown} value
      * @param {(value: unknown) => void} change
-     * @param {Partial<import('../../../../src/opCatalogTypes.js').FieldDef>} [spec]
+     * @param {Partial<import('../../../../src/catalog/opCatalogTypes.js').FieldDef>} [spec]
      * @returns {HTMLDivElement}
      */
     function numericRow(label, value, change, spec = {}) {
@@ -588,7 +588,7 @@ export function createOperationPanel({
     }
 
     /**
-     * @param {import('../../../../src/opCatalogTypes.js').ScenePrimitiveDef} primitive
+     * @param {import('../../../../src/catalog/opCatalogTypes.js').ScenePrimitiveDef} primitive
      * @param {PrimitiveParameters} parameters
      */
     function createPrimitive(primitive, parameters) {

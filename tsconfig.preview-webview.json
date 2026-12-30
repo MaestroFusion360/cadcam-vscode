@@ -8,8 +8,9 @@
     },
     "include": [
         "types/preview/**/*.d.ts",
-        "src/preview/webview/**/*.js",
-        "src/preview/webview/**/*.mjs",
-        "src/preview/webview/**/*.d.ts"
+        "src/preview/webview/**/*.ts",
+        "src/preview/pdf/pdf-*.ts",
+        "src/toolLibrary/**/*.ts",
+        "src/cuttingData/**/*.ts"
     ]
 }

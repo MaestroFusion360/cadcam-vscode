@@ -74,10 +74,10 @@ function posts(files) {
     }
     return result;
 }
-function scripts(root) {
+function scripts(root, extension = '.js') {
     return fs
         .readdirSync(root, { recursive: true })
-        .filter((p) => p.endsWith('.js') && !p.includes('vendor'))
+        .filter((p) => p.endsWith(extension) && !p.includes('vendor'))
         .map((p) => parse(root + '/' + p));
 }
 const base = 'resources/recipe-editor/';
@@ -105,12 +105,12 @@ for (const editor of ['drawing', 'scene']) {
 }
 test('preview request types match host cases and webview posts', () => {
     const expected = declared('preview', ['PreviewWebviewRequest']);
-    assert.deepEqual(cases('src/preview/previewMessages.ts', ['previewWebviewRequest']), expected);
-    assert.deepEqual(posts(scripts('src/preview/webview')), expected);
+    assert.deepEqual(cases('src/preview/editor/previewMessages.ts', ['previewWebviewRequest']), expected);
+    assert.deepEqual(posts(scripts('src/preview/webview', '.ts')), expected);
 });
 test('point picker request types match host cases and inline posts', () => {
     const expected = declared('webview', ['PointPickerRequest']);
-    assert.deepEqual(cases('src/webviewMessages.ts', ['pointPickerRequest']), expected);
-    const [, script] = fs.readFileSync('src/pointPicker.ts', 'utf8').match(/<script [^>]+>([\s\S]*?)<\/script>/);
+    assert.deepEqual(cases('src/ui/webviewMessages.ts', ['pointPickerRequest']), expected);
+    const [, script] = fs.readFileSync('src/ui/pointPicker.ts', 'utf8').match(/<script [^>]+>([\s\S]*?)<\/script>/);
     assert.deepEqual(posts([parse('picker.js', script.replace(/\$\{[^}]+\}/g, '0'))]), expected);
 });

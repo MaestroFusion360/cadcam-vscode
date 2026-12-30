@@ -187,7 +187,7 @@ async function sceneEditor() {
     });
     assert.equal(typeof receive, 'function');
     function init() {
-        const { publicCatalog } = require('../out/opCatalog');
+        const { publicCatalog } = require('../out/catalog/opCatalog');
         receive({
             type: 'init',
             mode: 'scene',
@@ -489,7 +489,7 @@ test('editor validator accepts a group without pivot and rejects ambiguous histo
 
 test('native group planning obtains an implicit pivot from real reported bounds', async () => {
     const { resolveGroupTransforms } = require('../out/recipeEditor/sceneTransform');
-    const { validateScene } = require('../out/opCatalog');
+    const { validateScene } = require('../out/catalog/opCatalog');
     const { readFile } = require('node:fs/promises');
     const recipe = {
         version: 1,
@@ -705,7 +705,7 @@ test('feature Apply posts exactly one request with the picked body and points', 
 
 test('feature selection uses the native selector without an extra stats request', async () => {
     const { resolveSceneFeatureSelection } = require('../out/recipeEditor/scenePicking');
-    const { validateScene } = require('../out/opCatalog');
+    const { validateScene } = require('../out/catalog/opCatalog');
     const recipe = { version: 1, objects: [{ name: 'A', primitive: 'box', size: [10, 10, 10] }] };
     const points = [
         [0, 3, 0],
@@ -865,7 +865,7 @@ test('face tools, reference faces and mixed measurements share local picks witho
 test('Apply resolves only index fields, batches measurement probes and rejects ambiguous hits', async () => {
     const { readFile } = require('node:fs/promises');
     const { resolvePickedAction } = require('../out/recipeEditor/scenePicking');
-    const { validateScene } = require('../out/opCatalog');
+    const { validateScene } = require('../out/catalog/opCatalog');
     const recipe = { version: 1, objects: ['A', 'B'].map((name) => ({ name, primitive: 'box', size: [10, 10, 10] })) };
     const requests = [];
     const inspect = async (args) => {
@@ -1027,7 +1027,7 @@ test('measurement dialog formats the native report, including zero and single-el
 test('hole presets use explicit drill values, restore manual diameter and remove inactive dimensions', async () => {
     const { createFieldRenderer } = await import('../resources/recipe-editor/scene-editor/ui/field-renderer.js');
     const { renderHolePanel, threads } = await import('../resources/recipe-editor/scene-editor/ui/hole-panel.js');
-    const { publicCatalog, validateScene } = require('../out/opCatalog');
+    const { publicCatalog, validateScene } = require('../out/catalog/opCatalog');
     const { element } = sceneDom();
     const L = (key) => key;
     const fields = createFieldRenderer({ L, nextId: (key) => key, num: Number });
@@ -1228,7 +1228,7 @@ test('worker deadlines and extension deactivation release outstanding requests',
     await assert.rejects(query('hang'), /timed out/);
     assert.equal((await query('ok')).scene, 'ok');
     const pending = query('hang');
-    require('../out/processRunner').stopRunningProcesses();
+    require('../out/runtime/processRunner').stopRunningProcesses();
     await assert.rejects(pending, /cancelled/);
 });
 

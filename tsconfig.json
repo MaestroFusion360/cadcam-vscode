@@ -10,5 +10,6 @@
     "noUnusedParameters": true,
     "types": ["node", "vscode"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/preview/webview", "src/preview/pdf/pdf-*.ts", "src/toolLibrary", "src/cuttingData", "src/libraryUi"]
 }

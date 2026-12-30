@@ -4,7 +4,7 @@
 import { clone } from '../../js/core/math.js';
 
 /**
- * @typedef {Omit<import('../../../../src/opCatalogTypes.js').FieldDef, 'kind' | 'fields' | 'item'> & {
+ * @typedef {Omit<import('../../../../src/catalog/opCatalogTypes.js').FieldDef, 'kind' | 'fields' | 'item'> & {
  *     kind: string,
  *     fields?: readonly RenderFieldSpec[],
  *     item?: RenderFieldSpec,

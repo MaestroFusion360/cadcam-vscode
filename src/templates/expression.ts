@@ -1,4 +1,4 @@
-import { t } from '../localization';
+import { t } from '../core/localization';
 
 export type ParameterValue = number | boolean | string;
 

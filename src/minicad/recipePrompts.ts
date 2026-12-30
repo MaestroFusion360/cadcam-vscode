@@ -1,6 +1,6 @@
-import { t } from '../localization';
-import { PathField, record } from '../model';
-import type { RecipeEditor } from '../recipeEditor';
+import { t } from '../core/localization';
+import { PathField, record } from '../core/model';
+import type { RecipeEditor } from '../recipeEditor/index';
 
 export interface Choice<T extends string = string> {
     value: T;

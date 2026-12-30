@@ -16,7 +16,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const preview = path.join(root, 'out', 'preview');
 const source = path.join(root, 'src', 'preview', 'webview');
-const resources = path.join(root, 'resources', 'preview');
+const resources = path.join(root, 'src', 'preview');
+const toolLibrarySource = path.join(root, 'src', 'toolLibrary');
+const vendor = path.join(root, 'resources', 'preview', 'vendor');
 const webview = path.join(preview, 'webview');
 const dependency = (name, ...parts) => path.join(root, 'node_modules', name, ...parts);
 
@@ -25,8 +27,12 @@ async function browserAssets() {
     const { outputFiles, metafile } = await build({
         absWorkingDir: root,
         entryPoints: {
-            'cad/cad': path.join(source, 'cad-preview.mjs'),
-            'three-view': path.join(source, 'three-preview.mjs'),
+            viewer: path.join(resources, 'styles', 'viewer', 'index.css'),
+            'cam-panel': path.join(resources, 'styles', 'cam', 'index.css'),
+            'cad/cad': path.join(source, 'drawing', 'cad-preview.ts'),
+            'three-view': path.join(source, 'geometry', 'three-preview.ts'),
+            'cutting/styles': path.join(root, 'src', 'cuttingData', 'editor.css'),
+            'tool-library/library': path.join(toolLibrarySource, 'library.css'),
         },
         outdir: output,
         chunkNames: 'chunks/[name]-[hash]',
@@ -97,11 +103,36 @@ async function prepareRecipeEditor() {
     }
 }
 
+async function browserModules() {
+    const outdir = path.join(webview, 'modules');
+    const bundled = new Set([
+        'cad-preview.ts',
+        'three-preview.ts',
+        'preview-worker.ts',
+        'dwg-to-dxf.ts',
+        'cnc-toolpath.ts',
+    ]);
+    const entryPoints = readdirSync(source, { recursive: true })
+        .filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts') && !bundled.has(path.basename(name)))
+        .map((name) => path.join(source, name));
+    const { outputFiles } = await build({
+        entryPoints,
+        outbase: source,
+        outdir,
+        platform: 'browser',
+        format: 'esm',
+        target: 'chrome132',
+        write: false,
+    });
+    return new Map(outputFiles.map((file) => [path.relative(outdir, file.path), file.contents]));
+}
+
 async function prepare() {
-    const [assets, worker, dwgDecoder] = await Promise.all([
+    const [assets, modules, worker, dwgDecoder, toolLibrary, cuttingEditor] = await Promise.all([
         browserAssets(),
+        browserModules(),
         build({
-            entryPoints: [path.join(source, 'preview-worker.mjs')],
+            entryPoints: [path.join(source, 'workers', 'preview-worker.ts')],
             bundle: true,
             minify: true,
             platform: 'browser',
@@ -110,7 +141,7 @@ async function prepare() {
             write: false,
         }),
         build({
-            entryPoints: [path.join(source, 'dwg-to-dxf.mjs')],
+            entryPoints: [path.join(source, 'workers', 'dwg-to-dxf.ts')],
             bundle: true,
             minify: true,
             platform: 'node',
@@ -118,12 +149,32 @@ async function prepare() {
             target: 'node22',
             write: false,
         }),
+        build({
+            entryPoints: [path.join(toolLibrarySource, 'library.ts')],
+            bundle: true,
+            minify: true,
+            platform: 'browser',
+            format: 'esm',
+            target: 'chrome132',
+            write: false,
+        }),
+        build({
+            entryPoints: [path.join(root, 'src', 'cuttingData', 'editor.ts')],
+            bundle: true,
+            minify: true,
+            platform: 'browser',
+            format: 'esm',
+            target: 'chrome132',
+            write: false,
+        }),
     ]);
-    assets.set('editor-tokens.css', readFileSync(path.join(root, 'resources/recipe-editor/css/base/tokens.css')));
-    assets.set('preview-worker.js', worker.outputFiles[0].contents);
+    for (const [file, contents] of modules) assets.set(file, contents);
+    assets.set(path.join('workers', 'preview-worker.js'), worker.outputFiles[0].contents);
     assets.set(path.join('cad', 'dwg-to-dxf.mjs'), dwgDecoder.outputFiles[0].contents);
+    assets.set(path.join('cutting', 'editor.js'), cuttingEditor.outputFiles[0].contents);
+    assets.set(path.join('tool-library', 'library.js'), toolLibrary.outputFiles[0].contents);
     const hash = createHash('sha256');
-    for (const directory of [source, resources]) {
+    for (const directory of [source, toolLibrarySource, path.join(resources, 'styles'), vendor]) {
         for (const name of readdirSync(directory, { recursive: true }).sort()) {
             const file = path.join(directory, name);
             if (statSync(file).isFile()) {
@@ -135,11 +186,7 @@ async function prepare() {
     const revision = hash.digest('hex').slice(0, 16);
     const builtAssets = path.join(webview, revision);
     mkdirSync(webview, { recursive: true });
-    cpSync(source, builtAssets, {
-        recursive: true,
-        filter: (file) => !file.endsWith('.mjs') && !file.endsWith('cnc-toolpath.js'),
-    });
-    cpSync(resources, builtAssets, {
+    cpSync(vendor, path.join(builtAssets, 'vendor'), {
         recursive: true,
         filter: (file) =>
             !file.endsWith('.d.ts') && !['occt-import-js.js', 'unzip.min.js'].includes(path.basename(file)),
@@ -177,9 +224,16 @@ async function prepare() {
     for (const name of ['cmaps', 'iccs', 'standard_fonts', 'wasm']) {
         cpSync(path.join(pdfjs, name), path.join(target, name), { recursive: true });
     }
+    const pdfSource = path.join(root, 'src', 'preview', 'pdf');
     await build({
-        entryPoints: [path.join(root, 'src', 'preview', 'pdf-inspection.mjs')],
-        outfile: path.join(target, 'inspect.mjs'),
+        entryPoints: {
+            inspect: path.join(pdfSource, 'pdf-inspection.ts'),
+            'pdf-dxf-layers': path.join(pdfSource, 'pdf-dxf-layers.ts'),
+            'pdf-gost': path.join(pdfSource, 'pdf-gost.ts'),
+        },
+        outdir: target,
+        outExtension: { '.js': '.mjs' },
+        splitting: true,
         bundle: true,
         platform: 'node',
         format: 'esm',

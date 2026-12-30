@@ -1,6 +1,6 @@
-import { t } from '../localization';
-import { record } from '../model';
-import { CAD_MAP, CAD_OPERATIONS, HATCH_PATTERNS } from '../opCatalog';
+import { t } from '../core/localization';
+import { record } from '../core/model';
+import { CAD_MAP, CAD_OPERATIONS, HATCH_PATTERNS } from '../catalog/opCatalog';
 import {
     EntityPick,
     RecipeCancelled,

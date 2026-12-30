@@ -90,11 +90,15 @@ export type PreviewWebviewRequest =
           draft: CamDraft;
       }
     | { type: 'camDraft'; draft: CamDraft }
+    | { type: 'camRefresh' }
+    | { type: 'camPostprocess' }
     | { type: 'camExcel'; id: number; draft: CamDraft }
     | { type: 'camStock'; id: number; ids: string[]; draft: CamDraft }
     | { type: 'camSaveStock'; id: number }
     | { type: 'camCancel'; id: number }
     | { type: 'camTools'; id: number }
+    | { type: 'camLibraryTool'; id: number; kind: 'milling' | 'turning' }
+    | { type: 'camLibrarySaveTool'; id: number; kind: 'milling' | 'turning'; tool: CamTool }
     | { type: 'source' }
     | { type: 'openNative'; id: number; language?: string }
     | { type: 'exportPdfDxf'; id: number; page: number }
@@ -116,6 +120,8 @@ export type PreviewHostMessage =
     | { type: 'camIdle'; message?: string }
     | { type: 'camSaveStockDone'; id: number; status: 'ok' | 'cancelled' | 'error'; message?: string }
     | { type: 'camToolsResult'; id: number; tools?: CamTool[]; message?: string }
+    | { type: 'camLibraryToolResult'; id: number; tool?: CamLibraryTool; message?: string }
+    | { type: 'camLibrarySaveToolResult'; id: number; message?: string }
     | {
           type: 'camResult';
           id: number;
@@ -132,6 +138,7 @@ export type CamValue = string | number | boolean | null | CamValue[] | { [key: s
 export type CamFields = Record<string, CamValue>;
 export type CamSetup = CamFields & { machine?: string; stock?: number[] };
 export type CamTool = CamFields & { number: number; name: string; insert?: CamFields };
+export type CamLibraryTool = { kind: 'milling' | 'turning'; key: string; tool: CamTool };
 /** Changes that exist only in memory until Recalculate or Save. */
 export type CamDraft = {
     operations: CamEdit[];

@@ -1,6 +1,6 @@
 # Tools in Chat
 
-CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (`contributes.languageModelTools`). MCP is not used. The agent has 12 tools; the remaining extension functionality is exposed through the command catalog and `#cadcamRunCommand` (see "Why there are 12 tools and 60 commands" below).
+CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (`contributes.languageModelTools`). MCP is not used. The agent has 15 tools; the remaining extension functionality is exposed through the command catalog and `#cadcamRunCommand` (see "Command Palette and chat tools" below).
 
 ## Enabling the tools in VS Code Chat
 
@@ -11,20 +11,20 @@ CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (
    - `cadcam.egp.cliPath` — Easy G-Code Plot CLI (required for G-code analysis);
    - `cadcam.minicad.guiPath` / `cadcam.egp.guiPath` — optional desktop applications.
    Drawing Editor drawings, PDF inspection and templates do not require MiniCAD or EGP; PDF-to-DXF conversion calls `MiniCAD inspect` by default.
-4. Open **Chat**, switch to **Agent** mode and open the **Tools** picker. Search for `cadcam` and enable all 12 tools whose names start with `cadcam_` (`cadcamCreateDrawing`, `cadcamCreate3DModel`, `cadcamListCommands`, and so on). There is no **CAD/CAM Tools** group in the Tools picker: `contributes.languageModelToolSets` requires the proposed `contribLanguageModelToolSets` API, which normal VS Code does not enable for third-party extensions. This extension therefore declares tools individually.
+4. Open **Chat**, switch to **Agent** mode and open the **Tools** picker. Search for `cadcam` and enable all 15 tools whose names start with `cadcam_` (`cadcamCreateDrawing`, `cadcamCreate3DModel`, `cadcamListCommands`, and so on). There is no **CAD/CAM Tools** group in the Tools picker: `contributes.languageModelToolSets` requires the proposed `contribLanguageModelToolSets` API, which normal VS Code does not enable for third-party extensions. This extension therefore declares tools individually.
 5. Type `#cadcam` in the input to see the available tools. You can also use plain language: the model selects a tool from its `modelDescription`. Explicit `#cadcamCreateDrawing`, `#cadcamCreate3DModel`, `#cadcamGenerateCam`, `#cadcamPostprocess` and the other names remove routing ambiguity.
 
 The extension does not control the chat provider and cannot force a model to call a tool. The chat agent must use VS Code language model tools and forward the extension tools to the model. Some third-party agents that use their own protocol do not see extension tools.
 
-**If no `cadcam` tools appear:** an earlier 0.4.9 manifest build with `languageModelToolSets` produced the VS Code log message `CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled` and hid the tools through a generated hidden tool set. That contribution was removed from the current 0.4.9 manifest. Make sure the installed build contains 12 `languageModelTools` entries and no `languageModelToolSets`, reload the window after installation, open a trusted workspace, and check the **Tools** list again. The VS Code log (**View → Output → Window**, or `renderer.log`) must not contain the `CANNOT register language model tools` message.
+**If no `cadcam` tools appear:** an earlier 0.4.9 manifest build with `languageModelToolSets` produced the VS Code log message `CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled` and hid the tools through a generated hidden tool set. That contribution was removed from the current 0.4.9 manifest. Make sure the installed build contains 15 `languageModelTools` entries and no `languageModelToolSets`, reload the window after installation, open a trusted workspace, and check the **Tools** list again. The VS Code log (**View → Output → Window**, or `renderer.log`) must not contain the `CANNOT register language model tools` message.
 
 ## Confirmation dialogs and the full recipe
 
-Side-effecting tools (`cadcam_create_drawing`, `cadcam_run_command`, `cadcam_create_3d_model`, `cadcam_generate_cam`, `cadcam_postprocess`) return compact `confirmationMessages` from `prepareInvocation`. VS Code displays its own confirmation UI: inline in Chat where the host supports it, or a standard confirmation dialog for direct `vscode.lm.invokeTool` calls. The message contains a short operation summary (command, output path), **not** the JSON recipe or executable arguments. The extension no longer opens its own modal dialog with the full recipe.
+Side-effecting tools (`cadcam_create_drawing`, `cadcam_run_command`, `cadcam_create_3d_model`, `cadcam_generate_cam`, `cadcam_postprocess`, `cadcam_use_library_tool`) return compact `confirmationMessages` from `prepareInvocation`. VS Code displays its own confirmation UI: inline in Chat where the host supports it, or a standard confirmation dialog for direct `vscode.lm.invokeTool` calls. The message contains a short operation summary (command, output path), **not** the JSON recipe or executable arguments. The extension no longer opens its own modal dialog with the full recipe.
 
 The full recipe is still the tool's input and remains in the VS Code tool-call details (the parameters block rendered by VS Code). The extension cannot hide, collapse, or expand that block: the stable Language Model Tools API has no parameter-visibility field. Fields such as `presentation` exist only under the proposed `chatParticipantPrivate` API and are not used here. Likewise, the confirmation button labels (`Allow Once` / `Skip` in VS Code 1.151) and the inline/compact layout are controlled by VS Code; the extension cannot rename them to `Accept` / `Cancel`.
 
-Read-only tools (`cadcam_list_commands`, `cadcam_inspect_pdf`, template tools, `cadcam_analyze_editor`) do not return extension confirmation messages. For side-effecting tools, confirmation is the extension's safety policy and is kept. Repeated prompts can be controlled through VS Code's own tool approval and auto-approval settings; a chat agent host may also show its own permission prompt before calling the tool, which the extension cannot suppress. Direct `vscode.lm.invokeTool` calls without a chat context use VS Code's standard confirmation dialog unless the caller/host has already approved them.
+Read-only tools (`cadcam_list_commands`, `cadcam_inspect_pdf`, template tools, `cadcam_analyze_editor`, `cadcam_machining_rules`, `cadcam_select_tool`) do not return extension confirmation messages. For side-effecting tools, confirmation is the extension's safety policy and is kept. Repeated prompts can be controlled through VS Code's own tool approval and auto-approval settings; a chat agent host may also show its own permission prompt before calling the tool, which the extension cannot suppress. Direct `vscode.lm.invokeTool` calls without a chat context use VS Code's standard confirmation dialog unless the caller/host has already approved them.
 
 ## Complete tool list
 
@@ -120,26 +120,34 @@ The same requests can be written as plain language without `#`: "Draw a 100 mm s
 | New 2D drawing with geometry, dimensions, tolerances and hatching | `#cadcamCreateDrawing` | Editable Drawing Editor applies actions in order and saves the DXF to a new file. Dimensions use the GOST stroke font (default `GOST_AU.shx`). |
 | Native MiniCAD CAD recipe | `#cadcamRunCommand` with `command: "createDrawing"` or `"applyCadRecipe"` | MiniCAD CLI with an inline `recipe` v1 or a file in `inputs.recipe`. This is not Drawing Editor. |
 | New 3D model (box, solid, holes, booleans) | `#cadcamCreate3DModel` | MiniCAD `3d apply` from the inline scene recipe; output is `.step`/`.stp`/`.stl`. For a parameterized model use `#cadcamListTemplates` → `#cadcamGetTemplate` → `#cadcamExpandTemplate` and pass the scene recipe as `scene`. |
-| CAM from an existing drawing | `#cadcamListCommands` with `workflow: "drawing-cam"` → inspection → `#cadcamGenerateCam` → `#cadcamPostprocess` | Returns the compact workflow: `minicad.inspect` with geometry and handles, then `generateCamOperations` and `postprocess`. |
+| CAM from an existing drawing | `#cadcamListCommands` with `workflow: "drawing-cam"` → inspection → `#cadcamGenerateCam` → `#cadcamPostprocess` | Returns the compact workflow: inspect geometry and handles, query machining rules, select and copy library tools, then generate CAM and postprocess. |
 | Postprocess a ready `.cnc` project | `#cadcamPostprocess` | MiniCAD `cam postprocess` with the selected postprocessor (FANUC, SINUMERIK 840D, HEIDENHAIN iTNC 530, AMADA). |
 | Analyze the open NC program | `#cadcamAnalyzeEditor` | EGP `analyze` on the active editor text, including unsaved edits. |
 | Analyze a saved NC program | `#cadcamRunCommand` with `command: "analyzeGCode"` | EGP `analyze` on a file with a JSON report. |
 | PDF | `#cadcamInspectPdf`, `#cadcamConvertPdfToDxf` | Local page inspection; DXF conversion with `MiniCAD inspect` by default. |
 | Templates | `#cadcamListTemplates`, `#cadcamGetTemplate`, `#cadcamExpandTemplate` | Search, read the parameter schema and expand locally into a v1 recipe. Pass the recipe to `#cadcamGenerateCam` / `#cadcamCreate3DModel` or `#cadcamRunCommand`. |
 
-## Why there are 12 tools and 60 commands
+## Command Palette and chat tools
 
-The 60 Command Palette entries are the VS Code command contract, not 60 agent tools. Of those 60:
+The Command Palette entries are the VS Code command contract, not individual agent tools:
 
 - **48** are executable by the agent through `#cadcamRunCommand` (catalog operations, presets and native MiniCAD/EGP command IDs);
 - **`cadcam.analyzeEditor`** has the dedicated `#cadcamAnalyzeEditor` tool;
-- **11** UI-only commands are not engineering agent tools: `openResult`, `engineeringResources`, `configureApplications`, `openSettings`, `addScenario`, `refreshScenarios`, `editScenario`, `repeatHistory`, `clearHistory`, `clearScenarios`, `deleteScenario`.
+- UI-only commands (including the graphical tool library) are not engineering agent tools: `openResult`, `engineeringResources`, `configureApplications`, `openSettings`, `addScenario`, `refreshScenarios`, `editScenario`, `repeatHistory`, `clearHistory`, `clearScenarios`, `deleteScenario`.
 
 `#cadcamListCommands` only describes commands and schemas. Execution goes through `#cadcamRunCommand` or one of the dedicated tools. The new `#cadcamCreate3DModel`, `#cadcamGenerateCam` and `#cadcamPostprocess` are not separate CLI commands; they are typed wrappers over the same real MiniCAD operations with inline recipes and focused schemas.
 
+## Machining knowledge tools
+
+- `#cadcamMachiningRules` — list machining classes, feature IDs and applicable strategies.
+- `#cadcamSelectTool` — filter actual library tools and compute cutting parameters using stored material/strategy data.
+- `#cadcamUseLibraryTool` — copy selected native geometry into a new project and obtain its T.
+
+Use these before CAM generation. See [Machining knowledge](machining-knowledge.md) for the required facts, units, library UI and missing-data behavior.
+
 ## Verification and limitations
 
-An isolated VS Code 1.151.1 Extension Host ran real invocations of all 12 tools through `vscode.lm.invokeTool` with the actual MiniCAD CLI and EGP CLI. Verified results include:
+Before the technology tools were added, an isolated VS Code 1.151.1 Extension Host ran real invocations of the original 12 tools through `vscode.lm.invokeTool` with the actual MiniCAD CLI and EGP CLI. Verified results include:
 
 - a 100 mm square with a Ø50 H7 hole created in Drawing Editor: dimensions 100/100/Ø50 H7, font `GOST_AU.shx`, H7 deviations `+0.025/0`;
 - a longitudinal bushing section Ø40 h12 / Ø20 H12 / 50 mm: two `gost_metal` hatches, a `DASHDOT` centreline, h12 deviations `−0.25/0` and H12 deviations `+0.21/0`;

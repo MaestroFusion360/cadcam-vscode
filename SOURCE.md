@@ -42,9 +42,14 @@ npm run package
 `out/` directory and runs `npm run compile`. That command runs `tsc` and
 `scripts/prepare-preview.cjs`. The preview script bundles the pinned packages,
 copies the DWG worker/WASM and PDF.js assets, and writes `out/preview`.
-Preview webview sources live in `src/preview/webview`. The build copies static
-assets from `resources/preview`, including the local Codicons CSS, font and
-licenses. Engineering Preview and the Drawing and Scene editors resolve their
+The build compiles the browser TypeScript modules in `src/preview/webview` and
+the Tool Library frontend in `src/toolLibrary`, and bundles the PDF worker in
+`src/preview/pdf`. Host-side preview modules are grouped in
+`src/preview/cam`, `src/preview/editor`, `src/preview/trace` and `src/preview/pdf`.
+It bundles the styles in
+`src/preview/styles` and copies static assets from `resources/preview/vendor`,
+including the local Codicons CSS, font and licenses.
+Engineering Preview and the Drawing and Scene editors resolve their
 shared assets using the same revision marker.
 `vsce` then packages `out/` and the root notices/licenses. The generated
 `out/preview/webview-revision` ties the webview HTML to the exact assets for the

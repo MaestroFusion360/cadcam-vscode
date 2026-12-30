@@ -1,1 +1,1 @@
-export * from '../../src/preview/webview/three-preview.mjs';
+export * from '../../src/preview/webview/geometry/three-preview.js';

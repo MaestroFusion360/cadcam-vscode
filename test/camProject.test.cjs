@@ -1,3 +1,4 @@
+const { importPreviewModule } = require('./previewModules.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -11,7 +12,17 @@ class Element {
         this.error = '';
     }
     append(...children) {
+        for (const child of children) if (child instanceof Element) child.parent = this;
         this.children.push(...children);
+    }
+    remove() {
+        this.parent.children = this.parent.children.filter((child) => child !== this);
+    }
+    focus() {
+        this.focused = true;
+    }
+    querySelector(selector) {
+        return this.querySelectorAll(selector)[0];
     }
     replaceChildren(...children) {
         this.children = children;
@@ -34,7 +45,7 @@ class Element {
 class Select extends Element {}
 
 test('tool picker labels use saved type and size without repeating default Tool N names', async () => {
-    const { toolLabel, newTool } = await import('../src/preview/webview/cam-project.js');
+    const { toolLabel, newTool } = await importPreviewModule('cam/cam-project.js');
     const text = (value) => ({ 'Face mill': 'Торцевая фреза', mm: 'мм' })[value] ?? value;
     const tool = { ...newTool(false, 6), type: 'face_mill', diameter: 50, name: 'Tool 6' };
     assert.equal(toolLabel(tool, text), 'T6 — Торцевая фреза Ø50 мм');
@@ -43,7 +54,7 @@ test('tool picker labels use saved type and size without repeating default Tool 
 });
 
 test('checked nonadjacent operations display their own paths and rebased progress', async () => {
-    const { selectedCamTrace } = await import('../src/preview/webview/cam-selection.js');
+    const { selectedCamTrace } = await importPreviewModule('cam/cam-selection.js');
     const points = Float64Array.from(Array.from({ length: 18 }, (_, index) => index));
     const trace = {
         rapid: points.buffer,
@@ -97,7 +108,7 @@ test('project form preserves full Setup, normalizes stocks, and retains string l
         globalThis.document = previousDocument;
         globalThis.HTMLSelectElement = previousSelect;
     });
-    const { projectForms, defaultSetup } = await import('../src/preview/webview/cam-project.js');
+    const { projectForms, defaultSetup } = await importPreviewModule('cam/cam-project.js');
     const root = new Element('root');
     const original = { ...structuredClone(defaultSetup), post_formats: [['fanuc', 'keep', 3]], comment: 'saved' };
     let changes = 0;
@@ -139,7 +150,7 @@ test('project forms restore step snapshots and keep native-applied values as the
         globalThis.document = previousDocument;
         globalThis.HTMLSelectElement = previousSelect;
     });
-    const { projectForms, defaultSetup } = await import('../src/preview/webview/cam-project.js');
+    const { projectForms, defaultSetup } = await importPreviewModule('cam/cam-project.js');
     const root = new Element('root');
     const tool = { number: 1, name: 'T1', type: 'mill_flat', diameter: 10, h: 1, d: 1 };
     let changes = 0;
@@ -182,7 +193,7 @@ test('a turning project with no stock cylinder stays valid and keeps turning_sto
         globalThis.document = previousDocument;
         globalThis.HTMLSelectElement = previousSelect;
     });
-    const { projectForms, defaultSetup } = await import('../src/preview/webview/cam-project.js');
+    const { projectForms, defaultSetup } = await importPreviewModule('cam/cam-project.js');
     const root = new Element('root');
     const setup = {
         ...structuredClone(defaultSetup),
@@ -210,7 +221,7 @@ test('a turning project with no stock cylinder stays valid and keeps turning_sto
     assert.equal(ui.valid(), true);
 });
 
-test('tool forms add both families, keep insert numbering, and send an empty replacement on removal', async (t) => {
+test('project tool forms show only the active machine family, add from the library and save back', async (t) => {
     const previousDocument = globalThis.document;
     const previousSelect = globalThis.HTMLSelectElement;
     globalThis.document = { createElement: (tag) => (tag === 'select' ? new Select(tag) : new Element(tag)) };
@@ -219,27 +230,102 @@ test('tool forms add both families, keep insert numbering, and send an empty rep
         globalThis.document = previousDocument;
         globalThis.HTMLSelectElement = previousSelect;
     });
-    const { projectForms } = await import('../src/preview/webview/cam-project.js');
+    const { projectForms, defaultSetup } = await importPreviewModule('cam/cam-project.js');
     const root = new Element('root');
+    let addKind;
+    let saved;
     const ui = projectForms(
         root,
         {},
         undefined,
         () => {},
         (text) => text,
+        undefined,
+        async (isTurning) => {
+            addKind = isTurning;
+            return {
+                number: 5,
+                name: 'Mill',
+                type: 'mill_flat',
+                diameter: 12,
+                h: 5,
+                d: 5,
+                tool_angle: 90,
+                tip_diameter: 0,
+                length: 50,
+                flute_length: 30,
+                body_length: 20,
+                shank_diameter: 12,
+                corner_radius: 0,
+                taper_angle: 6,
+                tip_angle: 118,
+                thread_root_diameter: 8,
+                thread_angle: 60,
+                thread_tip_width: 0.1,
+                spindle_direction: 'cw',
+            };
+        },
+        async (isTurning, tool) => {
+            saved = { isTurning, number: tool.number };
+        },
     );
-    walk(root, (node) => node.tag === 'button' && node.textContent === 'Add tool')[0].onclick();
-    assert.equal(ui.draft().tools[0].number, 1);
+    assert.equal(walk(root, (node) => node.tag === 'summary' && node.textContent === 'Turning tools').length, 0);
+    const add = walk(root, (node) => node.tag === 'button' && node.textContent === 'Add from library');
+    assert.equal(add.length, 1);
+    await add[0].onclick();
+    assert.equal(addKind, false);
+    assert.equal(ui.draft().tools[0].number, 5);
+    assert.equal(ui.draft().tools[0].h, 5);
+    const entry = walk(root, (node) => node.tag === 'details' && node.open)[0];
+    assert.ok(entry.querySelector('summary').focused);
+    await walk(root, (node) => node.tag === 'button' && node.textContent === 'Save to library')[0].onclick();
+    assert.deepEqual(saved, { isTurning: false, number: 5 });
     walk(root, (node) => node.tag === 'button' && node.textContent === 'Remove tool')[0].onclick();
     assert.deepEqual(ui.draft().tools, []);
-    walk(root, (node) => node.tag === 'button' && node.textContent === 'Add tool')[1].onclick();
-    change(root, 'number', '7');
-    assert.equal(ui.draft().turning_tools[0].number, 7);
-    assert.equal(ui.draft().turning_tools[0].insert.number, 7);
-    change(root, 'stock', '1,2');
-    assert.equal(ui.valid(), false);
-    change(root, 'stock', '-1,1,-1,1,-1,0');
-    assert.equal(ui.valid(), true);
+    assert.equal(field(root, 'number'), undefined);
+
+    const turningRoot = new Element('root');
+    const turningUi = projectForms(
+        turningRoot,
+        { setup: { ...structuredClone(defaultSetup), machine: 'turning' } },
+        undefined,
+        () => {},
+        (text) => text,
+        undefined,
+        async (isTurning) => {
+            addKind = isTurning;
+            return {
+                number: 7,
+                name: 'Turn',
+                spindle_direction: 'cw',
+                insert: {
+                    number: 7,
+                    shape: 'diamond_80',
+                    application: 'od',
+                    nose_radius: 0.4,
+                    insert_length: 12,
+                    groove_width: 3,
+                    orientation: 3,
+                    drill_diameter: 10,
+                },
+            };
+        },
+        async (isTurning, tool) => {
+            saved = { isTurning, number: tool.number };
+        },
+    );
+    assert.equal(walk(turningRoot, (node) => node.tag === 'summary' && node.textContent === 'Milling tools').length, 0);
+    const turningAdd = walk(turningRoot, (node) => node.tag === 'button' && node.textContent === 'Add from library');
+    assert.equal(turningAdd.length, 1);
+    await turningAdd[0].onclick();
+    assert.equal(addKind, true);
+    assert.equal(turningUi.draft().turning_tools[0].number, 7);
+    assert.equal(turningUi.draft().turning_tools[0].insert.number, 7);
+    change(turningRoot, 'number', '9');
+    assert.equal(turningUi.draft().turning_tools[0].number, 9);
+    assert.equal(turningUi.draft().turning_tools[0].insert.number, 9);
+    await walk(turningRoot, (node) => node.tag === 'button' && node.textContent === 'Save to library')[0].onclick();
+    assert.deepEqual(saved, { isTurning: true, number: 9 });
 });
 
 test('preview worker carries mixed tools and Setup for traces and drawing fallbacks', async (t) => {
@@ -253,7 +339,7 @@ test('preview worker carries mixed tools and Setup for traces and drawing fallba
     t.after(() => {
         globalThis.self = previous;
     });
-    await import('../src/preview/webview/preview-worker.mjs');
+    await importPreviewModule('workers/preview-worker.js');
     const metadata = {
         setup: { machine: 'milling', name: '1000' },
         tools: [

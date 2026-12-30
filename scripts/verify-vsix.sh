@@ -25,9 +25,9 @@ if grep -Eiq '/gost_[ab]u\.shx$' <<< "$entries"; then
     exit 1
 fi
 require_entry extension/out/extension.js
-require_entry extension/out/preview/traceWorker.js
-require_entry extension/out/preview/camSession.js
-require_entry extension/out/preview/camExport.js
+require_entry extension/out/preview/trace/traceWorker.js
+require_entry extension/out/preview/cam/camSession.js
+require_entry extension/out/preview/cam/camExport.js
 require_entry extension/out/recipe-editor/app.js
 require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs
 require_entry extension/package.nls.ru.json
@@ -43,12 +43,16 @@ done
 for image in scene-bearing-seat drawing-editor scene-editor fusion-detail pdf dxf step cnc dxf-detail step-detail; do
     require_entry "extension/resources/assets/$image.png"
 done
-require_entry extension/out/startPage.js
+require_entry extension/out/ui/startPage.js
 require_entry extension/docs/commands.md
 
-for file in viewer.js viewer.css editor-tokens.css cnc-viewer.js cam-panel.js cam-panel-layout.js cam-stock-menu.js \
-    cam-operation-list.js cam-parameters.js cam-project.js cam-selection.js geometry.js preview-worker.js three-view.js cad/cad.js \
+for file in viewer.js viewer.css cam-panel.css cnc/cnc-viewer.js cam/cam-panel.js cam/cam-panel-layout.js cam/cam-stock-menu.js \
+    cam/cam-operation-list.js cam/cam-parameters.js cam/cam-project.js cam/cam-selection.js cam/cam-history.js \
+    geometry/geometry.js geometry/view-cube.js geometry/raster.js workers/preview-worker.js workers/worker-task.js \
+    drawing/drawing-export.js drawing/drawing-selection.js drawing/drawing-viewer.js pdf/pdf-view.js \
+    ui/diagnostics-resize.js ui/trace-readout.js three-view.js cad/cad.js \
     cad/dwg-to-dxf.mjs cad/libredwg-parser-worker.js cad/libredwg-web.wasm \
+    tool-library/library.js tool-library/library.css cutting/editor.js cutting/styles.css \
     vendor/occt/occt-import-js.wasm vendor/codicons/codicon.css \
     vendor/codicons/codicon.ttf vendor/codicons/LICENSE vendor/codicons/LICENSE-CODE; do
     require_entry "$assets/$file"
@@ -61,3 +65,6 @@ require_entry "$preview/pdfjs/LICENSE-OpenType"
 require_entry "$preview/pdfjs/LICENSE-Arimo"
 require_entry "$preview/pdfjs/arimo-latin-400-normal.woff"
 require_entry "$preview/pdfjs/arimo-cyrillic-400-normal.woff"
+
+require_entry extension/technology/catalog.sqlite3
+require_entry extension/out/technology/integration.js

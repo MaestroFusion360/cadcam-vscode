@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { record } from '../model';
-import { normalizeCad, validateCad, validateCadStep } from '../opCatalog';
-import { t } from '../localization';
+import { record } from '../core/model';
+import { normalizeCad, validateCad, validateCadStep } from '../catalog/opCatalog';
+import { t } from '../core/localization';
 
 /**
  * Evaluate the visible prefix. Keep the last valid drawing when a draft step

@@ -1,0 +1,102 @@
+.layers {
+    position: relative;
+    z-index: 1;
+}
+
+.layers summary {
+    padding: 5px 8px;
+    border-radius: 2px;
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    cursor: pointer;
+}
+
+.layer-list {
+    position: absolute;
+    inset: calc(100% + 3px) auto auto 0;
+    width: max-content;
+    max-width: min(320px, 85vw);
+    max-height: 55vh;
+    padding: 4px;
+    overflow: auto;
+    border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+    background: var(--vscode-editorWidget-background, var(--recipe-panel));
+    box-shadow: 0 3px 8px var(--vscode-widget-shadow);
+}
+
+.layer-list label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.layer-list label:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.selection-bar {
+    position: fixed;
+    z-index: 20;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100vw - 32px);
+    padding: 8px 10px;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background, var(--recipe-panel));
+    color: var(--vscode-editorWidget-foreground);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 35%));
+    font: var(--vscode-font-size) var(--vscode-font-family);
+}
+
+.selection-prompt {
+    overflow: hidden;
+    max-width: 34ch;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.selection-count {
+    min-width: 5ch;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+}
+
+.selection-feedback {
+    flex-basis: 100%;
+    color: var(--vscode-errorForeground);
+}
+
+.selection-feedback:empty {
+    display: none;
+}
+
+.selection-bar input {
+    width: 9ch;
+}
+
+.selection-bar button.primary {
+    border-color: var(--vscode-button-background);
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.cadcam-marker {
+    position: absolute;
+    z-index: 5;
+    width: 12px;
+    height: 12px;
+    transform: translate(-50%, -50%);
+    border: 2px solid var(--vscode-focusBorder);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px var(--vscode-editor-background);
+    pointer-events: none;
+}

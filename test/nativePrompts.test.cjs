@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const path = require('node:path');
-const { promptNativeCommand } = require('../out/nativePrompts');
-const { nativeCommand, nativeArgv, listNativeCommands } = require('../out/nativeCommands');
-const { operations } = require('../out/adapters');
+const { promptNativeCommand } = require('../out/commands/nativePrompts');
+const { nativeCommand, nativeArgv, listNativeCommands } = require('../out/commands/nativeCommands');
+const { operations } = require('../out/workflow/adapters');
 
 function host(events, overrides = {}) {
     return {

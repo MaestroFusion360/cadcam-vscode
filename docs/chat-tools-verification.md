@@ -107,7 +107,7 @@ The template route was also verified: `cadcam_list_templates(category:"scene")` 
 
 2. **The `cadcam_create_drawing` schema omitted fields the Drawing Editor accepts.** Added `vertices`, `closed`, `start_angle`, `sweep`, `visible`, `locked`, `show_fit` and `source_index`, with descriptions and Russian translations. Without `start_angle`/`sweep` and `vertices`/`closed` the model could not correctly call `arc` and `lwpolyline`.
 
-3. **Real `lwpolyline` failure #1: recipe validation.** `cadcam_create_drawing` with 2D vertices returned `Operation 4: Vertices: each vertex needs X, Y and bulge`. `parseInvocation` validated the recipe through `validateCad`, but the existing `normalizeCad` was never called. `src/commands.ts` now normalizes 2D vertices to `[x, y, bulge]` before validation; a unit test was added.
+3. **Real `lwpolyline` failure #1: recipe validation.** `cadcam_create_drawing` with 2D vertices returned `Operation 4: Vertices: each vertex needs X, Y and bulge`. `parseInvocation` validated the recipe through `validateCad`, but the existing `normalizeCad` was never called. `src/commands/commands.ts` now normalizes 2D vertices to `[x, y, bulge]` before validation; a unit test was added.
 
 4. **Real `lwpolyline` failure #2: webview geometry.** After the validation fix, the call returned `Invalid contour vertex`: `agent-recipe.js` passed 2D vertices to `G.Contour`, which requires three components. Fixed: the webview appends `bulge = 0` to 2D vertices. The schema accepts both `[x, y]` and `[x, y, bulge]`. The final run with `arc` and `lwpolyline` passed.
 
@@ -115,7 +115,7 @@ The template route was also verified: `cadcam_list_templates(category:"scene")` 
 
 6. **Incorrect PDF→DXF overwrite description.** The text claimed "An existing file is never overwritten", but `convertPdfToDxf` replaces the file through `rename`. The description now says "existing file is replaced" (EN/RU); the test verified replacement of an existing `pdf-drawing.dxf`.
 
-7. **The `CAM` catalog search did not find top-level `postprocess`.** Added derived keywords from the real operation steps (`src/commands.ts`, `commandKeywords`): the CAM search now returns 26 commands including `postprocess`. Command schemas did not change.
+7. **The `CAM` catalog search did not find top-level `postprocess`.** Added derived keywords from the real operation steps (`src/commands/commands.ts`, `commandKeywords`): the CAM search now returns 26 commands including `postprocess`. Command schemas did not change.
 
 8. **Nine tools forced the agent through `cadcam_run_command` and heuristic routing.** Added dedicated `cadcam_create_3d_model`, `cadcam_generate_cam` and `cadcam_postprocess` tools with inline recipe schemas and examples in `modelDescription`. Activation events, NLS (EN/RU), tests and the user guide were updated. Total tool count: 12.
 

@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
-import { t } from '../localization';
-import { record } from '../model';
+import { t } from '../core/localization';
+import { record } from '../core/model';
 import { expand, knownOperation, safeKey, Template } from './expand';
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;

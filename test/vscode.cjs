@@ -6,8 +6,8 @@ const vscode = require('vscode');
 const { drawingPdf } = require('./pdfFixture.cjs');
 
 async function checkPreviewMarkup(extensionUri) {
-    const { resolvePreviewAssets } = require('../out/preview/previewAssets');
-    const { previewHtml } = require('../out/preview/previewHtml');
+    const { resolvePreviewAssets } = require('../out/preview/editor/previewAssets');
+    const { previewHtml } = require('../out/preview/editor/previewHtml');
     const assets = vscode.Uri.file(await resolvePreviewAssets(extensionUri.fsPath));
     const pdf = vscode.Uri.joinPath(extensionUri, 'out', 'preview', 'pdfjs');
     const codicons = vscode.Uri.joinPath(assets, 'vendor', 'codicons');
@@ -15,6 +15,12 @@ async function checkPreviewMarkup(extensionUri) {
     const font = /url\("\.\/([^?"]+)/.exec(css)?.[1];
     assert.equal(font, 'codicon.ttf');
     await access(vscode.Uri.joinPath(codicons, font).fsPath);
+    const viewerCss = await readFile(vscode.Uri.joinPath(assets, 'viewer.css').fsPath, 'utf8');
+    const camCss = await readFile(vscode.Uri.joinPath(assets, 'cam-panel.css').fsPath, 'utf8');
+    assert.doesNotMatch(viewerCss, /\.cam-operation-panel|@import/);
+    assert.doesNotMatch(camCss, /@import/);
+    for (const selector of ['.cam-operation-panel', '.cam-menu', '.cam-operation-summary', '.cam-checkbox-control'])
+        assert.ok(camCss.includes(selector), selector);
 
     const source = 'https://preview.test';
     const webview = {
@@ -32,6 +38,7 @@ async function checkPreviewMarkup(extensionUri) {
         ['sample.pdf', 'pdf'],
     ]) {
         const html = previewHtml(webview, assets, pdf, { uri: vscode.Uri.joinPath(extensionUri, file), format }, app);
+        assert.equal(html.includes('/cam-panel.css'), file.endsWith('.cnc'));
         assert.match(html, /href="[^"]+\/vendor\/codicons\/codicon\.css"/);
         assert.ok(html.includes(`font-src ${source} `));
         if (format === 'pdf') assert.match(html, /id="export-dxf"[^>]+disabled>DXF</);
@@ -919,7 +926,7 @@ process.stdout.write(JSON.stringify(report));
     assert.equal(convertedPdf.geometry.circle, 1);
     assert.equal(convertedPdf.miniCadInspection.status, 'ok', convertedPdf.miniCadInspection.error);
     assert.deepEqual(convertedPdf.miniCadInspection.steps[0].args, ['inspect', pdfDxfFile, '--json']);
-    const { savePdfPageAsDxf } = require('../out/preview/engineeringPreview');
+    const { savePdfPageAsDxf } = require('../out/preview/editor/engineeringPreview');
     const previewDxf = path.join(root, 'preview-export.dxf');
     const originalPdfInput = vscode.window.showInputBox;
     const originalPdfSave = vscode.window.showSaveDialog;
@@ -1161,8 +1168,8 @@ process.stdout.write(JSON.stringify(report));
     await command('engineeringResources', { parameters: { provider: 'egp-milling' } });
     tested.add('cadcam.openSettings');
     await vscode.commands.executeCommand('cadcam.openSettings');
-    const { operations } = require('../out/adapters');
-    const { listNativeCommands } = require('../out/nativeCommands');
+    const { operations } = require('../out/workflow/adapters');
+    const { listNativeCommands } = require('../out/commands/nativeCommands');
     const guidedNativeIds = new Set(
         operations.flatMap((operation) => operation.steps.map((step) => `${step.app}.${step.command.join('.')}`)),
     );

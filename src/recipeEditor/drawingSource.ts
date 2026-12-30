@@ -1,8 +1,8 @@
 import * as path from 'node:path';
-import { oneShotWorker } from '../oneShotWorker';
-import { readBoundedFile } from '../readBoundedFile';
-import { t } from '../localization';
-import { resolvePreviewAssets } from '../preview/previewAssets';
+import { oneShotWorker } from '../runtime/oneShotWorker';
+import { readBoundedFile } from '../runtime/readBoundedFile';
+import { t } from '../core/localization';
+import { resolvePreviewAssets } from '../preview/editor/previewAssets';
 import { readCncDrawing } from '../minicad/zip';
 
 const binarySignature = Buffer.from('AutoCAD Binary DXF\r\n\x1a\0', 'ascii');

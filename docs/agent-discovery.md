@@ -2,11 +2,11 @@
 
 ## What the agent can discover
 
-The catalog includes 34 native MiniCAD commands and 8 native EGP commands. VS Code displays localized descriptions. Use the original command IDs, argument names and option values in requests. Native command searches accept English descriptions even when VS Code displays Russian text.
+The catalog includes 26 native MiniCAD commands and 8 native EGP commands. The MiniCAD tool-library CLI actions (`minicad.cam.library.*`) are internal to the **Tool Library** panel and are not listed as separate commands. VS Code displays localized descriptions. Use the original command IDs, argument names and option values in requests. Native command searches accept English descriptions even when VS Code displays Russian text.
 
 The extension uses VS Code's `contributes.languageModelTools` API; it does not implement its own chat agent or inject a system message into arbitrary chat sessions. See the [VS Code Language Model Tool API](https://code.visualstudio.com/api/extension-guides/ai/tools) and [contribution point reference](https://code.visualstudio.com/api/references/contribution-points#contributes.languageModelTools).
 
-The manifest (`package.json`, `contributes.languageModelTools`) declares 12 tool IDs, prompt-reference names, tags, `modelDescription`, `inputSchema`, `canBeReferencedInPrompt: true` and `when: isWorkspaceTrusted`. The corresponding model descriptions resolve from `package.nls.json` / `package.nls.ru.json`. These descriptions and schemas are the information VS Code exposes to an agent for tool discovery; tool results are available only after invocation. Whether an individual chat provider forwards every tool or selects a subset is not controlled by this extension.
+The manifest (`package.json`, `contributes.languageModelTools`) declares 15 tool IDs, prompt-reference names, tags, `modelDescription`, `inputSchema`, `canBeReferencedInPrompt: true` and `when: isWorkspaceTrusted`. The corresponding model descriptions resolve from `package.nls.json` / `package.nls.ru.json`. These descriptions and schemas are the information VS Code exposes to an agent for tool discovery; tool results are available only after invocation. Whether an individual chat provider forwards every tool or selects a subset is not controlled by this extension.
 
 `languageModelToolSets` is deliberately **not** contributed. That contribution point requires the proposed `contribLanguageModelToolSets` API. VS Code 1.151 logs `Extension 'MaestroFusion360.cadcam-vscode' CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled` and the language-model tool handler wraps tools of an extension that declares tool sets in a hidden tool set, so they disappear from the Tools picker. Tools are therefore enabled individually in the Chat Tools picker (`cadcam*`). JSON Schema keyword values in `inputSchema` also use object schemas (`{}` and `{"not": {}}`) instead of booleans because VS Code's `vscode://schemas/toolsParameters` meta-schema types `additionalProperties` as an object.
 
@@ -25,6 +25,8 @@ The manifest (`package.json`, `contributes.languageModelTools`) declares 12 tool
 | `cadcam_get_template` | `#cadcamGetTemplate` | Required `id` |
 | `cadcam_expand_template` | `#cadcamExpandTemplate` | Required `id`, optional `values` |
 
+The three machining knowledge tools are documented in [machining knowledge](machining-knowledge.md): `cadcam_machining_rules`, `cadcam_select_tool`, `cadcam_use_library_tool`.
+
 All tool IDs match `onLanguageModelTool` activation events. Activation registers the drawing, 3D, CAM, postprocess, catalog, NC editor analyzer, PDF and template tools. The localized `modelDescription` values provide runtime guidance.
 
 The user guide is [chat-tools.md](chat-tools.md). The verification report is [chat-tools-verification.md](chat-tools-verification.md).
@@ -36,7 +38,7 @@ Use the dedicated tool when it matches; use the generic catalog tool for everyth
 - **New 2D drawing** → `cadcam_create_drawing`. It accepts ordered actions inline and creates the drawing directly in the editable Drawing Editor. No template, file, terminal or MCP server is needed. The action schema covers `rectangle`, `circle`, `line`, `centerline`, `arc` (`center`, `radius`, `start_angle`, `sweep`), `lwpolyline` (`vertices`, `closed`), `layer`, `hatch` and `dimension`, including ISO fits and explicit tolerances.
 - **Native MiniCAD CAD recipe** → `cadcam_run_command` with `command: "createDrawing"` or `"applyCadRecipe"`. Pass the recipe inline in `recipe` (CAD v1 only) or use `inputs.recipe` for a file. This runs native MiniCAD and is not the Drawing Editor.
 - **New 3D model** → `cadcam_create_3d_model` with an inline scene recipe. For a packaged parametric 3D model use `cadcam_list_templates` (`category: "scene"`), `cadcam_get_template`, `cadcam_expand_template` and pass the expanded scene as `scene`. `cadcam_run_command` with `create3DModel` remains available when a scene recipe file already exists.
-- **CAM from an existing drawing** → `cadcam_list_commands` with `workflow: "drawing-cam"` first. Inspect the actual geometry with `minicad.inspect` (`options.source`, `geometry: true`, `json: true`), author the confirmed CAM recipe, then call `cadcam_generate_cam`. It writes an inline recipe temporarily and runs real `minicad cam generate`.
+- **CAM from an existing drawing** → `cadcam_list_commands` with `workflow: "drawing-cam"` first. Inspect the actual geometry with `minicad.inspect` (`options.source`, `geometry: true`, `json: true`), query `cadcam_machining_rules` and `cadcam_select_tool` for confirmed features, use `cadcam_use_library_tool` to copy full native tool geometry and obtain project T, author the confirmed CAM recipe, then call `cadcam_generate_cam`. It writes an inline recipe temporarily and runs real `minicad cam generate`.
 - **Postprocess** → `cadcam_postprocess` with the resulting `.cnc`. For FANUC use `postprocessor: "fanuc"`. The tool posts the program only; stock simulation is a separate verification step.
 - **CAM command list** → `cadcam_list_commands` with `query: "CAM"`. The compact search now derives category words from real operation steps, so it includes `postprocess` as well as `generateCamOperations` and native `minicad.cam.*` commands.
 - **G-code analysis** → `cadcam_analyze_editor` for the active editor (including unsaved edits), or `cadcam_run_command` with `command: "analyzeGCode"` for a saved file with an output report path.
@@ -92,9 +94,9 @@ For vector drawings, `cadcam_convert_pdf_to_dxf` can write the selected page and
 
 The template tools return a version 1 recipe after local validation; they do not launch MiniCAD. Expanded scene/CAM recipes can be passed inline to `cadcam_create_3d_model` / `cadcam_generate_cam`, so saving a recipe file is not required for those routes. CAD templates can be passed inline to `cadcam_run_command` with `command: "createDrawing"` (native MiniCAD) or saved and applied to an existing drawing. See [templates.md](templates.md) and [template-agent-prompt.md](template-agent-prompt.md).
 
-## Why the agent has 12 tools but users see 60 commands
+## Command Palette versus language-model tools
 
-The 60 Command Palette entries are the VS Code command contract, not 60 language-model tools. Of those 60:
+Command Palette entries are the VS Code command contract, not individual language-model tools:
 
 - 48 are executable through `cadcam_run_command` (catalog operations, presets and native command IDs);
 - `cadcam.analyzeEditor` is exposed as the dedicated `cadcam_analyze_editor` tool;
@@ -126,7 +128,7 @@ Live progress is reported through the VS Code notification and CAD/CAM Output ch
 
 Run `npm run test:lm-real` with a VS Code executable and the real CLI paths. The runner launches a real VS Code Extension Host (`@vscode/test-electron`), activates the extension, and calls every tool through `vscode.lm.invokeTool`. It uses the real Drawing Editor webview, real MiniCAD CLI and real EGP CLI; no fake CLI or canned output is used. It auto-approves only the modal CAD/CAM command dialogs inside the isolated test host and records every approval.
 
-The latest run verified all 12 tools. Key results:
+The earlier verification run covered the original 12 tools, before the three machining knowledge tools were added. Key results:
 
 - registration: all 12 tools present in `vscode.lm.tools` and all 12 `toolReferenceName` values declared with `canBeReferencedInPrompt: true`;
 - square 100 mm with Ø50 H7: Drawing Editor state contained rectangle, circle and 3 native dimensions; all dimensions used `GOST_AU.shx`; the Ø50 H7 dimension had deviations `+0.025/0`; saved DXF, no error;
@@ -151,4 +153,4 @@ No authenticated chat language model was available in the isolated Extension Hos
 - compatibility with any particular agent (GitHub Copilot Chat, Codex/ChatGPT, Claude Code or others). Compatibility depends on whether that agent forwards VS Code language model tools;
 - real machine motion, collision or machining safety.
 
-To verify selection in your own signed-in VS Code Chat, install the latest VSIX, open a trusted workspace, open **Tools** in Agent mode, search for `cadcam` and enable the 12 individual `cadcam_*` tools, then send the four natural-language requests from [chat-tools.md](chat-tools.md) in a fresh conversation. Record the first tool call and the produced file. A model's tool choice is not guaranteed by metadata tests.
+To verify selection in your own signed-in VS Code Chat, install the latest VSIX, open a trusted workspace, open **Tools** in Agent mode, search for `cadcam` and enable the 15 individual `cadcam_*` tools, then send the four natural-language requests from [chat-tools.md](chat-tools.md) in a fresh conversation. Record the first tool call and the produced file. A model's tool choice is not guaranteed by metadata tests.

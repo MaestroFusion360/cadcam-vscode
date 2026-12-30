@@ -1,10 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { t } from '../localization';
+import { t } from '../core/localization';
 import type { SceneQuery } from './sceneWorker';
-import { record, strings } from '../model';
-import type { JsonRecord } from '../opCatalog';
+import { record, strings } from '../core/model';
+import type { JsonRecord } from '../catalog/opCatalog';
 
 export type SceneInspect = ((args: string[]) => Promise<unknown>) & {
     query?: (query: SceneQuery) => Promise<unknown>;

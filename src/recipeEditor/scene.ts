@@ -3,8 +3,8 @@ import { readFile, stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { t } from '../localization';
-import { resolvePreviewAssets } from '../preview/previewAssets';
+import { t } from '../core/localization';
+import { resolvePreviewAssets } from '../preview/editor/previewAssets';
 import {
     type SceneInspect,
     migrateScene,
@@ -15,8 +15,8 @@ import {
     withRecipeFile,
     writeNativeRecipe,
 } from '../minicad/nativeRecipe';
-import { message, record } from '../model';
-import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../opCatalog';
+import { message, record } from '../core/model';
+import { FieldDef, JsonRecord, publicCatalog, validateScene } from '../catalog/opCatalog';
 import { resolveGroupTransforms, validateEditorScene } from './sceneTransform';
 import { createRecipeWebview } from './webview';
 import { playFrames } from './playback';
@@ -323,7 +323,7 @@ async function sceneResources(extension: vscode.Uri) {
         if (!assets) return undefined;
         const root = vscode.Uri.file(assets);
         const three = vscode.Uri.joinPath(root, 'three-view.js');
-        const cube = vscode.Uri.joinPath(root, 'view-cube.js');
+        const cube = vscode.Uri.joinPath(root, 'geometry', 'view-cube.js');
         await stat(three.fsPath);
         const cubeExists = await stat(cube.fsPath).then(
             () => true,

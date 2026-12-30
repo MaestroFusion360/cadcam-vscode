@@ -1,12 +1,12 @@
-import { registerStartPage } from './startPage';
+import { registerStartPage } from './ui/startPage';
 import * as path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
-import { registerNcEditor } from './ncEditor';
-import { activeUri, fileKind } from './activeFile';
-import { commandText } from './commandText';
-import { promptsFor } from './commandPrompts';
-import { forAgent } from './agentResult';
+import { registerNcEditor } from './nc/ncEditor';
+import { activeUri, fileKind } from './ui/activeFile';
+import { commandText } from './commands/commandText';
+import { promptsFor } from './commands/commandPrompts';
+import { forAgent } from './workflow/agentResult';
 import {
     cancelled,
     commandApplication,
@@ -16,26 +16,27 @@ import {
     engineeringResourceProviders,
     Invocation,
     parseInvocation,
-} from './commands';
-import { configureApplications, settingsFor, settingsForCommand } from './configuration';
-import { EngineeringPreview, supportsEngineeringPreview } from './preview/engineeringPreview';
-import { registerPdfTools } from './preview/pdfTool';
-import { setTranslator, t } from './localization';
+} from './commands/commands';
+import { configureApplications, settingsFor, settingsForCommand } from './config/configuration';
+import { EngineeringPreview, supportsEngineeringPreview } from './preview/editor/engineeringPreview';
+import { registerPdfTools } from './preview/pdf/pdfTool';
+import { setTranslator, t } from './core/localization';
 import { RecipeCancelled } from './minicad/recipePrompts';
-import { RunResult, Settings, message, record } from './model';
+import { RunResult, Settings, message, record } from './core/model';
 import type { SceneQuery } from './minicad/sceneWorker';
 import { SceneWorkers } from './minicad/sceneWorkers';
-import { launchProgram, runProcess, stopRunningProcesses } from './processRunner';
-import { Job, execute, planJob, rawJob } from './workflow';
-import { assertWithinRoots } from './destinations';
-import { resolveWorkingDirectory } from './settings';
-import { registerSidebar } from './sidebar';
-import { RunReplay, repeatInvocation } from './runHistory';
+import { launchProgram, runProcess, stopRunningProcesses } from './runtime/processRunner';
+import { Job, execute, planJob, rawJob } from './workflow/workflow';
+import { assertWithinRoots } from './workflow/destinations';
+import { resolveWorkingDirectory } from './config/settings';
+import { registerSidebar } from './ui/sidebar';
+import { RunReplay, repeatInvocation } from './workflow/runHistory';
 import { previewAgentRecipe } from './recipeEditor/agentPlayback';
 import { openDrawingEditor } from './recipeEditor/drawing';
 import { validateEditorScene } from './recipeEditor/sceneTransform';
 import { rebaseScene, withRecipeFile, writeNativeRecipe } from './minicad/nativeRecipe';
 import { registerTemplateTools } from './templates/tools';
+import { registerTechnology } from './technology/integration';
 
 let output: vscode.OutputChannel;
 let engineeringPreview: EngineeringPreview;
@@ -380,6 +381,13 @@ export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     registerStartPage(context);
     registerTemplateTools(context, requireTrust);
+    registerTechnology(context, {
+        requireTrust,
+        settings: (request, interactive) => invocationSettings(request, activeUri(), interactive),
+        call: (args, settings, signal) => runMiniCadInspection(args, settings, undefined, signal),
+        activeSource: () => activeUri()?.fsPath,
+        openResult: (file, settings) => openResult(file, settings, true),
+    });
     output = vscode.window.createOutputChannel('CAD/CAM');
     registerPdfTools(context, requireTrust, output);
     registerNcEditor(context, requireTrust, output);
@@ -566,10 +574,11 @@ export function activate(context: vscode.ExtensionContext) {
                     : undefined;
             const provider =
                 supplied ??
-                (await vscode.window.showQuickPick(Object.keys(engineeringResourceProviders), {
+                (await vscode.window.showQuickPick([t('Tool Library'), ...Object.keys(engineeringResourceProviders)], {
                     title: t('Engineering Resources'),
                 }));
             if (!provider) return;
+            if (provider === t('Tool Library')) return vscode.commands.executeCommand('cadcam.toolLibrary');
             const result = await invoke('engineeringResources', { parameters: { provider } });
             if (result.status !== 'ok') return result;
             const report = result.steps.at(-1)?.report;

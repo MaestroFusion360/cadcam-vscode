@@ -1,5 +1,5 @@
 import type { WebviewPanel } from 'vscode';
-import { message } from '../model';
+import { message } from '../core/model';
 import { recipeLifecycleRequest } from './requests';
 
 /** A dedicated read-only panel: never overwrite the user's editor or undo history. */

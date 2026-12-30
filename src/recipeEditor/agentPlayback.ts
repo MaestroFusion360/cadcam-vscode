@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Uri } from 'vscode';
-import { assertWithinRoots } from '../destinations';
+import { assertWithinRoots } from '../workflow/destinations';
 import { nativeScenePreview, rebaseScene, withRecipeFile, writeNativeRecipe } from '../minicad/nativeRecipe';
-import { record, Settings } from '../model';
-import { runProcess } from '../processRunner';
-import type { Job } from '../workflow';
+import { record, Settings } from '../core/model';
+import { runProcess } from '../runtime/processRunner';
+import type { Job } from '../workflow/workflow';
 import { playDrawingRecipe } from './drawing';
 import { decodeDxf } from './drawingSource';
 import { playSceneRecipe, SceneEditorHost } from './scene';

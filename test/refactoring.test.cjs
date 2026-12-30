@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const { mkdtemp, rm, writeFile } = require('node:fs/promises');
-const { SelectionController } = require('../out/preview/previewSelection');
-const { oneShotWorker } = require('../out/oneShotWorker');
-const { saveUserPreset, recipeDatabasePath, loadUserPresets } = require('../out/recipeStore');
+const { SelectionController } = require('../out/preview/editor/previewSelection');
+const { oneShotWorker } = require('../out/runtime/oneShotWorker');
+const { saveUserPreset, recipeDatabasePath, loadUserPresets } = require('../out/recipes/recipeStore');
 
 async function directory(t) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cadcam-regression-'));
@@ -62,7 +62,7 @@ test('trace worker transfers multiple vertex pages and rejects malformed reports
     const destination = path.join(await directory(t), 'trace.json');
     const draw = () =>
         oneShotWorker(
-            require.resolve('../out/preview/traceWorker'),
+            require.resolve('../out/preview/trace/traceWorker'),
             { workerData: { destination, exitCode: 0 } },
             10000,
             { timeout: 'timeout', exit: 'exit' },
@@ -147,7 +147,7 @@ test('drawing and scene hosts reject invalid requests before starting work', () 
 });
 
 test('preview messages validate ids, payloads and binary data at the host boundary', () => {
-    const { previewWebviewRequest } = require('../out/preview/previewMessages');
+    const { previewWebviewRequest } = require('../out/preview/editor/previewMessages');
     const bytes = new Uint8Array([1, 2, 3]).buffer;
     assert.equal(previewWebviewRequest({ type: 'load', id: 1, language: 'fanuc_mill' }), true);
     assert.equal(previewWebviewRequest({ type: 'ready', id: 1, canSelect: false }), true);
@@ -205,7 +205,7 @@ test('preview messages validate ids, payloads and binary data at the host bounda
 });
 
 test('sidebar and point picker messages reject malformed payloads', () => {
-    const { commandViewRequest, pointPickerRequest } = require('../out/webviewMessages');
+    const { commandViewRequest, pointPickerRequest } = require('../out/ui/webviewMessages');
     assert.equal(commandViewRequest({ ready: true }), true);
     assert.equal(commandViewRequest({ command: 'inspectDrawing' }), true);
     assert.equal(commandViewRequest({ command: '' }), false);
@@ -342,7 +342,7 @@ test('idle scene workers are evicted and cannot restart after disposal', async (
 });
 
 test('drawing size checks reject oversized and empty input before decoding', async (t) => {
-    const { readBoundedFile } = require('../out/readBoundedFile');
+    const { readBoundedFile } = require('../out/runtime/readBoundedFile');
     const file = path.join(await directory(t), 'drawing.dxf');
     await writeFile(file, '');
     await assert.rejects(readBoundedFile(file, 3), /non-empty drawing/);

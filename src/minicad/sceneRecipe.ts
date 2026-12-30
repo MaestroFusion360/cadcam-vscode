@@ -1,7 +1,7 @@
 import * as path from 'node:path';
-import { t } from '../localization';
-import { SCENE_PRIMITIVES } from '../opCatalog';
-import { PathField, record } from '../model';
+import { t } from '../core/localization';
+import { SCENE_PRIMITIVES } from '../catalog/opCatalog';
+import { PathField, record } from '../core/model';
 import {
     RecipeCancelled,
     RecipePrompts,

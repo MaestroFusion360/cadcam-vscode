@@ -57,7 +57,7 @@ function isThreadReference(value) {
  * @param {HTMLElement} section
  * @param {SceneAction} action
  * @param {(key:string,value:unknown)=>void} change
- * @param {import('../../../../src/opCatalogTypes.js').OperationDef} definition
+ * @param {import('../../../../src/catalog/opCatalogTypes.js').OperationDef} definition
  * @param {FieldRenderer} fields
  * @param {import('../../types.js').Label} L
  */

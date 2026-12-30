@@ -3,11 +3,11 @@ const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
-const { operations } = require('../out/adapters');
-const { nativeCommand, listNativeCommands } = require('../out/nativeCommands');
-const { createCommands, parseInvocation } = require('../out/commands');
-const { commandText } = require('../out/commandText');
-const { resolveSettings } = require('../out/settings');
+const { operations } = require('../out/workflow/adapters');
+const { nativeCommand, listNativeCommands } = require('../out/commands/nativeCommands');
+const { createCommands, parseInvocation } = require('../out/commands/commands');
+const { commandText } = require('../out/commands/commandText');
+const { resolveSettings } = require('../out/config/settings');
 const { mkdtemp, rm } = require('node:fs/promises');
 const os = require('node:os');
 const { presets } = require('../presets/builtin.json');
@@ -79,7 +79,7 @@ test('additional native commands are contributed to the Command Palette with bot
             .commands.map(({ id }) => id)
             .filter((id) => !guided.has(id)),
     );
-    assert.equal(additional.length, 24);
+    assert.equal(additional.length, 16);
     assert.equal(
         manifest.contributes.commands.filter(({ command }) => /^cadcam\.(minicad|egp)\./.test(command)).length,
         additional.length,
@@ -92,6 +92,8 @@ test('additional native commands are contributed to the Command Palette with bot
         assert.match(english[key], /\S/, id);
         assert.match(russianManifest[key], /[А-Яа-яЁё]/, id);
     }
+    assert.ok(!listNativeCommands('minicad').commands.some(({ id }) => id.startsWith('minicad.cam.library.')));
+    assert.ok(!manifest.contributes.commands.some(({ command }) => command.startsWith('cadcam.minicad.cam.library.')));
 });
 
 test('every adapter and built-in preset uses catalogued native commands and flags', () => {
@@ -258,6 +260,9 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
             'cadcam_list_templates',
             'cadcam_get_template',
             'cadcam_expand_template',
+            'cadcam_machining_rules',
+            'cadcam_select_tool',
+            'cadcam_use_library_tool',
         ],
     );
     for (const tool of tools) {
@@ -336,7 +341,7 @@ test('drawing schema exposes every field accepted by the live Drawing Editor', (
 });
 
 test('LM preview flags are boolean and exposed in both locales', () => {
-    const { parseInvocation } = require('../out/commands');
+    const { parseInvocation } = require('../out/commands/commands');
     const tool = require('../package.json').contributes.languageModelTools.find(
         ({ name }) => name === 'cadcam_run_command',
     );

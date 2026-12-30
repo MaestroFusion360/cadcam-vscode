@@ -1,4 +1,4 @@
-import { record } from '../model';
+import { record } from '../core/model';
 
 /** Replay native recipe prefixes, never mutate the original or the requested output. */
 export function* recipeFrames(recipe: Record<string, unknown>, scene: boolean) {

@@ -10,7 +10,7 @@ const load = Module._load;
 Module._load = function (name, ...args) {
     return name === 'vscode' ? { l10n: { t: (text) => text } } : load.call(this, name, ...args);
 };
-const { CamSession, runCamStep, runCamExcel, runCamStock } = require('../out/preview/camSession');
+const { CamSession, runCamStep, runCamExcel, runCamStock } = require('../out/preview/cam/camSession');
 const { SceneWorker } = require('../out/minicad/sceneWorker');
 const { readCncProject, readZipEntry } = require('../out/minicad/zip');
 Module._load = load;

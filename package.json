@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -40,7 +40,10 @@
     "onLanguageModelTool:cadcam_postprocess",
     "onLanguageModelTool:cadcam_list_templates",
     "onLanguageModelTool:cadcam_get_template",
-    "onLanguageModelTool:cadcam_expand_template"
+    "onLanguageModelTool:cadcam_expand_template",
+    "onLanguageModelTool:cadcam_machining_rules",
+    "onLanguageModelTool:cadcam_select_tool",
+    "onLanguageModelTool:cadcam_use_library_tool"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -50,14 +53,17 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "build": "npm run package",
+    "build": "npm run package && node scripts/clean-stale-catalogs.cjs",
+    "clean:catalogs": "node scripts/clean-stale-catalogs.cjs",
+    "dev": "npm run compile && node scripts/dev.cjs",
+    "dev:web": "npm run compile && node scripts/dev-web.cjs",
     "check": "npm run lint && npm run format:check && node scripts/check-drawing.cjs && npm run compile",
     "compile": "npm run typecheck:webview && tsc -p . && node scripts/prepare-preview.cjs",
     "typecheck:webview": "tsc -p resources/recipe-editor/tsconfig.json && tsc -p tsconfig.preview-webview.json",
-    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
-    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
-    "lint": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs resources/recipe-editor --max-warnings 0",
-    "lint:fix": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs resources/recipe-editor --fix",
+    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
+    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
+    "lint": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs resources/recipe-editor --max-warnings 0",
+    "lint:fix": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs resources/recipe-editor --fix",
     "test": "npm run compile && node scripts/run-tests.cjs",
     "test:native": "npm run compile && node scripts/run-tests.cjs --native",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
@@ -436,46 +442,6 @@
         "title": "%command.minicad.cam.export-excel.title%"
       },
       {
-        "command": "cadcam.minicad.cam.library.list",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.list.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.save",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.save.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.save-project",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.save-project.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.copy",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.copy.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.delete",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.delete.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.import",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.import.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.export",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.export.title%"
-      },
-      {
-        "command": "cadcam.minicad.cam.library.use",
-        "category": "%command.category%",
-        "title": "%command.minicad.cam.library.use.title%"
-      },
-      {
         "command": "cadcam.egp.parse",
         "category": "%command.category%",
         "title": "%command.egp.parse.title%"
@@ -489,6 +455,24 @@
         "command": "cadcam.egp.catalog",
         "category": "%command.category%",
         "title": "%command.egp.catalog.title%"
+      },
+      {
+        "command": "cadcam.chooseCatalog",
+        "title": "%command.chooseCatalog.title%",
+        "category": "%command.category%",
+        "icon": "$(database)"
+      },
+      {
+        "command": "cadcam.cuttingData",
+        "title": "%command.cuttingData.title%",
+        "category": "%command.category%",
+        "icon": "$(database)"
+      },
+      {
+        "command": "cadcam.toolLibrary",
+        "title": "%command.toolLibrary.title%",
+        "category": "%command.category%",
+        "icon": "$(database)"
       }
     ],
     "menus": {
@@ -687,6 +671,18 @@
           "scope": "resource",
           "default": ".cadcam/presets.json",
           "description": "%setting.presetsPath%"
+        },
+        "cadcam.technology.database": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%setting.technology.database%"
+        },
+        "cadcam.toolLibrary.database": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%setting.toolLibrary.database%"
         }
       }
     },
@@ -1645,6 +1641,304 @@
           "required": [
             "id"
           ],
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_machining_rules",
+        "tags": [
+          "cadcam",
+          "cam",
+          "technology",
+          "features",
+          "operation"
+        ],
+        "toolReferenceName": "cadcamMachiningRules",
+        "displayName": "%tool.machiningRules.name%",
+        "userDescription": "%tool.machiningRules.user%",
+        "modelDescription": "%tool.machiningRules.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Optional trusted workspace folder. Use the same folder for rules and tool selection."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Machining class. Omit for available classes.",
+              "enum": [
+                "milling",
+                "turning",
+                "cutting"
+              ]
+            },
+            "feature": {
+              "type": "string",
+              "description": "Exact feature ID from the class list. Omit for the available feature IDs."
+            },
+            "confirmed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Explicitly verified true facts listed in strategy.requires or strategy.forbids; omit unknown facts."
+            },
+            "denied": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Explicitly verified false facts listed in strategy.requires or strategy.forbids; omit unknown facts."
+            },
+            "diameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Finished feature diameter (nominal thread diameter for tapping; major diameter for thread milling)."
+            },
+            "minorDiameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Thread minor diameter in mm."
+            },
+            "widthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Minimum clear machining width including constraints, not just bounding box."
+            },
+            "depthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Maximum required axial cutting reach including drill-point/through allowance where relevant."
+            },
+            "pitchMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed thread pitch in mm."
+            },
+            "chamferAngleDeg": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Included angle of the required chamfer tool."
+            },
+            "cuttingDiameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Effective cutting diameter for chamfering or actual maximum working diameter for fixed-rpm turning."
+            },
+            "maxRpm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed machine/tool spindle speed limit, rpm."
+            },
+            "maxFeedMmMin": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed machine feed limit, mm/min."
+            }
+          },
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_select_tool",
+        "tags": [
+          "cadcam",
+          "cam",
+          "tools",
+          "cutting data",
+          "feeds",
+          "speeds"
+        ],
+        "toolReferenceName": "cadcamSelectTool",
+        "displayName": "%tool.selectTool.name%",
+        "userDescription": "%tool.selectTool.user%",
+        "modelDescription": "%tool.selectTool.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "machine",
+            "feature"
+          ],
+          "properties": {
+            "machine": {
+              "type": "string",
+              "description": "Machining class.",
+              "enum": [
+                "milling",
+                "turning"
+              ]
+            },
+            "feature": {
+              "type": "string",
+              "description": "Confirmed feature ID from machining rules."
+            },
+            "strategy": {
+              "type": "string",
+              "description": "Optional allowed strategy ID. Omit to evaluate all strategies in catalog order; the recommendation is for one operation, not a process route."
+            },
+            "toolMaterial": {
+              "type": "string",
+              "description": "Confirmed cutting material or insert grade. Never infer from geometry."
+            },
+            "flutes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Confirmed tooth count of the selected cutter. Specify toolKey for per-tooth calculations."
+            },
+            "material": {
+              "type": "string",
+              "description": "Confirmed material key exactly as stored in the cutting profile (case insensitive)."
+            },
+            "toolKey": {
+              "type": "string",
+              "description": "Optional specific persistent tool library key."
+            },
+            "confirmed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Explicitly verified true facts listed in strategy.requires or strategy.forbids; omit unknown facts."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Optional trusted workspace folder."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "diameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Finished feature diameter (nominal thread diameter for tapping; major diameter for thread milling)."
+            },
+            "minorDiameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Thread minor diameter in mm."
+            },
+            "widthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Minimum clear machining width including constraints, not just bounding box."
+            },
+            "depthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Maximum required axial cutting reach including drill-point/through allowance where relevant."
+            },
+            "pitchMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed thread pitch in mm."
+            },
+            "chamferAngleDeg": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Included angle of the required chamfer tool."
+            },
+            "cuttingDiameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Effective cutting diameter for chamfering or actual maximum working diameter for fixed-rpm turning."
+            },
+            "maxRpm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed machine/tool spindle speed limit, rpm."
+            },
+            "maxFeedMmMin": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Confirmed machine feed limit, mm/min."
+            },
+            "denied": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Explicitly verified false facts listed in strategy.requires or strategy.forbids; omit unknown facts."
+            }
+          },
+          "additionalProperties": {
+            "not": {}
+          }
+        }
+      },
+      {
+        "name": "cadcam_use_library_tool",
+        "tags": [
+          "cadcam",
+          "cam",
+          "tools",
+          "library"
+        ],
+        "toolReferenceName": "cadcamUseLibraryTool",
+        "displayName": "%tool.useLibraryTool.name%",
+        "userDescription": "%tool.useLibraryTool.user%",
+        "modelDescription": "%tool.useLibraryTool.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "kind",
+            "key",
+            "source",
+            "output"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "Library record type.",
+              "enum": [
+                "milling",
+                "turning"
+              ]
+            },
+            "key": {
+              "type": "string",
+              "description": "Persistent key from cadcam_select_tool or native library list."
+            },
+            "fingerprint": {
+              "type": "string",
+              "description": "Geometry fingerprint returned by cadcam_select_tool; use it to detect stale selection."
+            },
+            "source": {
+              "type": "string",
+              "description": "Source DXF or CNC project."
+            },
+            "output": {
+              "type": "string",
+              "description": "New separate project path (.cnc or .dxf), must not exist."
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999,
+              "description": "Optional free T; omitted lets MiniCAD assign it."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Optional trusted workspace folder."
+            },
+            "openPreview": {
+              "type": "boolean",
+              "default": true
+            }
+          },
           "additionalProperties": {
             "not": {}
           }

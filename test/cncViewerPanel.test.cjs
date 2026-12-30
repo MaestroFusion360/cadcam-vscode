@@ -1,3 +1,4 @@
+const { importPreviewModule } = require('./previewModules.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -108,6 +109,7 @@ class FakeElement {
     getBoundingClientRect() {
         return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 };
     }
+    focus() {}
     querySelectorAll(selector) {
         return walk(this).filter((node) => matches(node, selector));
     }
@@ -192,8 +194,8 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         globalThis.HTMLSelectElement = previous.select;
         globalThis.ResizeObserver = previous.resize;
     });
-    const { operationPanel } = await import('../src/preview/webview/cnc-viewer.js');
-    const { defaultSetup, newTool } = await import('../src/preview/webview/cam-project.js');
+    const { operationPanel } = await importPreviewModule('cnc/cnc-viewer.js');
+    const { defaultSetup, newTool } = await importPreviewModule('cam/cam-project.js');
     const project = {
         setup: structuredClone(defaultSetup),
         tools: [newTool(false, 1), newTool(false, 2)],
@@ -217,7 +219,18 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         ],
     };
     const sent = [];
-    const modes = { show: async () => {}, paths: async () => {}, stock: async () => {}, reset: () => {} };
+    let pathReturns = 0;
+    let stockReturns = 0;
+    const modes = {
+        show: async () => {},
+        paths: async () => {
+            pathReturns++;
+        },
+        stock: async () => {
+            stockReturns++;
+        },
+        reset: () => {},
+    };
     const viewport = new FakeElement('main');
     const surface = new FakeElement('div');
     surface.className = 'cam-model-surface';
@@ -235,18 +248,54 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     const button = (predicate) => walk(panel).find((node) => node.tag === 'button' && predicate(node));
     const icon = (name) =>
         button((node) => node.children.some((child) => String(child.className).includes(`codicon-${name}`)));
-    const textButton = (text) => button((node) => node.textContent === text);
+    const textButton = (text) =>
+        button((node) => node.getAttribute('aria-label') === text || node.textContent === text);
     const parameter = (index) =>
         control(walk(panel).filter((node) => node.tag === 'label' && node.dataset.parameterKey === 'bottom')[index]);
     const projectField = (key) =>
         control(walk(panel).find((node) => node.tag === 'label' && node.dataset.projectField === key));
 
-    const undo = icon('debug-step-back');
+    const undo = icon('discard');
     const redo = icon('redo');
     assert.equal(undo.disabled, true);
     assert.equal(redo.disabled, true);
 
-    textButton('Calculate stock').onclick();
+    const actionsMenu = walk(panel).find((node) => node.classes.has('cam-menu'));
+    const [menuToggle, menuItems] = actionsMenu.children;
+    assert.ok(menuItems.contains(undo));
+    assert.ok(menuItems.contains(redo));
+    assert.ok(menuItems.contains(icon('save')));
+    assert.ok(menuItems.contains(icon('close')));
+    const stock = textButton('Stock');
+    assert.deepEqual(actionsMenu.parent.children.slice(1), [stock, actionsMenu]);
+    assert.equal(menuItems.contains(stock), false);
+    assert.equal(textButton('Toolpaths'), undefined);
+    assert.equal(textButton('Recalculate'), undefined);
+    assert.equal(icon('run-all'), undefined);
+    assert.ok(menuItems.contains(textButton('Export Excel')));
+    assert.ok(menuItems.contains(textButton('Postprocess')));
+    assert.ok(menuItems.contains(textButton('Refresh')));
+    assert.equal(textButton('Move up'), undefined);
+    assert.equal(textButton('Move down'), undefined);
+    assert.equal(walk(panel).filter((node) => node.classes.has('cam-panel-content')).length, 1);
+    assert.equal(
+        walk(panel).some((node) => node.classes.has('cam-view-modes')),
+        false,
+    );
+    let menuFocused = false;
+    menuToggle.focus = () => {
+        menuFocused = true;
+    };
+    actionsMenu.open = true;
+    actionsMenu.events.toggle[0]();
+    assert.equal(menuItems.style.left, '8px');
+    assert.equal(menuItems.style.top, '104px');
+    listeners.get('keydown')[0]({ key: 'Escape' });
+    assert.equal(actionsMenu.open, false);
+    assert.equal(menuFocused, true);
+    assert.equal(stock.getAttribute('aria-pressed'), 'false');
+
+    textButton('Stock').onclick();
     assert.deepEqual(sent.at(-1), { type: 'camStock', id: 1, ids: [], draft: { operations: [] } });
     const cancel = textButton('Cancel');
     assert.equal(cancel.hidden, false);
@@ -268,9 +317,15 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     assert.equal(undo.disabled, true);
 
     const bottom = parameter(0);
+    const states = () =>
+        walk(panel)
+            .filter((node) => node.classes.has('cam-operation-state'))
+            .map((node) => node.title);
+    assert.deepEqual(states(), ['current', 'current']);
     bottom.value = '-5';
     bottom.valueAsNumber = -5;
     bottom.onchange();
+    assert.deepEqual(states(), ['stale', 'current']);
     assert.deepEqual(sent.at(-1).draft, {
         operations: [{ id: 'op1', parameters: { bottom: -5 } }],
     });
@@ -280,11 +335,13 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     bottom.onchange();
     assert.equal(bottom.value, '-5');
     undo.onclick();
+    assert.deepEqual(states(), ['current', 'current']);
     assert.deepEqual(sent.at(-1).draft, { operations: [] });
     assert.equal(parameter(0).value, '-1');
     assert.equal(undo.disabled, true);
     assert.equal(redo.disabled, false);
     redo.onclick();
+    assert.deepEqual(states(), ['stale', 'current']);
     assert.deepEqual(sent.at(-1).draft, {
         operations: [{ id: 'op1', parameters: { bottom: -5 } }],
     });
@@ -293,10 +350,12 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     const wcs = projectField('wcs');
     wcs.value = 'G55';
     wcs.onchange();
+    assert.deepEqual(states(), ['stale', 'stale']);
     assert.equal(sent.at(-1).draft.setup.wcs, 'G55');
     assert.deepEqual(sent.at(-1).draft.operations, [{ id: 'op1', parameters: { bottom: -5 } }]);
     undo.onclick();
     assert.equal(projectField('wcs').value, 'G54');
+    assert.deepEqual(states(), ['stale', 'current']);
     assert.equal(sent.at(-1).draft.setup, undefined);
     assert.deepEqual(sent.at(-1).draft.operations, [{ id: 'op1', parameters: { bottom: -5 } }]);
     redo.onclick();
@@ -319,7 +378,7 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     assert.equal(prevented, true);
     assert.equal(projectField('wcs').value, 'G54');
 
-    textButton('Calculate stock').onclick();
+    textButton('Stock').onclick();
     const stockRequest = sent.at(-1);
     assert.equal(stockRequest.type, 'camStock');
     assert.equal(stockRequest.id, 2);
@@ -336,11 +395,16 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
                     report: {
                         remaining_volume_mm3: 10,
                         removed_volume_mm3: 5,
-                        verification: { material_removal_verified: true },
+                        verification: { material_removal_verified: false },
                     },
                 },
             },
         });
+    const status = walk(panel).find((node) => node.classes.has('cam-project-status'));
+    assert.equal(status.textContent, '');
+    assert.equal(status.childElementCount, 0);
+    assert.deepEqual(states(), ['stale', 'current']);
+    assert.equal(stock.getAttribute('aria-pressed'), 'true');
     let menuPrevented = false;
     surface.events.contextmenu[0]({
         clientX: 40,
@@ -371,9 +435,30 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         walk(panel).find((node) => node.classes.has('cam-project-status')).textContent,
         'Remaining stock saved as STL.',
     );
+    await stock.onclick();
+    assert.equal(stock.getAttribute('aria-pressed'), 'false');
+    assert.equal(pathReturns, 1);
+    assert.equal(status.textContent, '');
     const message = async (data) => {
         for (const listener of listeners.get('message') ?? []) await listener({ data });
     };
+    await stock.onclick();
+    assert.equal(stockReturns, 1);
+    assert.equal(stock.getAttribute('aria-pressed'), 'true');
+    assert.equal(sent.at(-1).type, 'camSaveStock');
+    const escape = () => listeners.get('keydown')[0]({ key: 'Escape', preventDefault() {} });
+    surface.events.contextmenu[0]({ clientX: 40, clientY: 50, preventDefault() {} });
+    escape();
+    assert.equal(menu.hidden, true);
+    assert.equal(pathReturns, 1);
+    actionsMenu.open = true;
+    escape();
+    assert.equal(actionsMenu.open, false);
+    assert.equal(pathReturns, 1);
+    escape();
+    await Promise.resolve();
+    assert.equal(pathReturns, 2);
+    assert.equal(stock.getAttribute('aria-pressed'), 'false');
     const number = projectField('number');
     const save = icon('save');
     for (const value of ['1.5', '2', '0', '10000']) {
@@ -384,16 +469,19 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     }
     number.value = '3';
     number.onchange();
+    assert.deepEqual(states(), ['stale', 'stale']);
     assert.equal(save.disabled, false);
     save.onclick();
-    const { previewWebviewRequest } = require('../out/preview/previewMessages');
+    const { previewWebviewRequest } = require('../out/preview/editor/previewMessages');
     assert.equal(previewWebviewRequest(sent.at(-1)), true);
     assert.equal(save.disabled, true);
     await message({ type: 'camIdle', message: 'Invalid CAM request' });
     assert.equal(save.disabled, false);
     assert.equal(number.disabled, false);
     for (const result of ['cancelled', 'error']) {
+        actionsMenu.open = true;
         textButton('Export Excel').onclick();
+        assert.equal(actionsMenu.open, false);
         const { id, draft } = sent.at(-1);
         assert.equal(undo.disabled, true);
         await message({
@@ -410,8 +498,49 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
         redo.onclick();
         assert.equal(projectField('number').value, '3');
     }
-    // Closing a preview mid-drag must release the global pointer handlers.
+    textButton('Refresh').onclick();
+    assert.deepEqual(sent.at(-1), { type: 'camRefresh' });
+    await message({ type: 'camIdle' });
+    textButton('Postprocess').onclick();
+    assert.deepEqual(sent.at(-1), { type: 'camPostprocess' });
+    assert.equal(textButton('Postprocess').disabled, true);
+    await message({ type: 'camIdle' });
+    assert.equal(textButton('Postprocess').disabled, false);
+
+    const operationList = walk(panel).find((node) => node.classes.has('cam-operation-list'));
+    const [first, second] = operationList.children;
+    const expand = walk(first).find((node) => node.classes.has('cam-operation-expand'));
+    const parameters = first.children.find((node) => node.classes.has('cam-operation-body'));
+    expand.onclick();
+    assert.equal(parameters.hidden, false);
+    assert.equal(parameters.parent, first);
+    assert.ok(panel.contains(parameters));
+    assert.equal(parameters.getAttribute('role'), undefined);
+    expand.onclick();
+    assert.equal(parameters.hidden, true);
+
+    const source = walk(second).find((node) => node.classes.has('cam-operation-grip'));
+    const target = first.children[0];
+    const dataTransfer = { setData() {} };
+    const event = { dataTransfer, clientY: 10, preventDefault() {} };
+    source.ondragstart(event);
+    target.ondragover(event);
+    assert.ok(target.classes.has('cam-drop-before'));
+    target.ondrop(event);
+    assert.deepEqual(operationList.children, [second, first]);
+    assert.deepEqual(sent.at(-1).draft.order, ['op2', 'op1']);
+    assert.equal(target.classes.has('cam-drop-before'), false);
+    undo.onclick();
+    assert.equal(sent.at(-1).draft.order, undefined);
+    redo.onclick();
+    assert.deepEqual(sent.at(-1).draft.order, ['op2', 'op1']);
+    save.onclick();
+    assert.equal(sent.at(-1).action, 'save');
+    assert.deepEqual(sent.at(-1).draft.order, ['op2', 'op1']);
+    await message({ type: 'camIdle' });
     const handle = viewport.children.find((child) => child.classes.has('cam-panel-resize'));
+    assert.equal(handle.style.left, `${panel.getBoundingClientRect().right}px`);
+    // Closing a preview mid-drag must release the global pointer handlers.
     handle.events.pointerdown[0]({ button: 0, clientX: 100, preventDefault() {} });
     listeners.get('pointermove')[0]({ clientX: 320 });
     assert.equal(panel.style.width, '320px');
@@ -461,8 +590,8 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
         globalThis.HTMLSelectElement = previous.select;
         globalThis.ResizeObserver = previous.resize;
     });
-    const { operationPanel } = await import('../src/preview/webview/cnc-viewer.js');
-    const { defaultSetup, newTool } = await import('../src/preview/webview/cam-project.js');
+    const { operationPanel } = await importPreviewModule('cnc/cnc-viewer.js');
+    const { defaultSetup, newTool } = await importPreviewModule('cam/cam-project.js');
     const project = {
         setup: structuredClone(defaultSetup),
         tools: [newTool(false, 1)],
@@ -491,6 +620,14 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
                 sheet: 0,
                 parameters: { tool: 1, bottom: -2, direction: 'zigzag' },
             },
+            {
+                id: 'op3',
+                name: 'Pocket',
+                kind: 'pocket',
+                state: 'current',
+                sheet: 0,
+                parameters: { tool: 1, entry_method: 'helix', helix_direction: 'ccw' },
+            },
         ],
     };
     const sent = [];
@@ -518,6 +655,20 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
     const comment = parameter('comment');
     assert.equal(comment.type, 'text');
     assert.equal(comment.value, 'Rough pass');
+    const entry = parameter('entry_method');
+    assert.equal(entry.tag, 'select');
+    assert.equal(entry.value, 'helix');
+    assert.deepEqual(
+        entry.options.map((option) => option.value),
+        ['plunge', 'linear_ramp', 'contour_ramp', 'helix'],
+    );
+    const helixDirection = parameter('helix_direction');
+    assert.equal(helixDirection.tag, 'select');
+    assert.equal(helixDirection.value, 'ccw');
+    assert.deepEqual(
+        helixDirection.options.map((option) => option.value),
+        ['cw', 'ccw'],
+    );
     comment.value = 'Finish pass';
     comment.onchange();
     assert.deepEqual(sent.at(-1).draft.operations, [{ id: 'op1', parameters: { comment: 'Finish pass' } }]);
@@ -564,7 +715,7 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
         },
     ]);
 
-    const undo = icon('debug-step-back');
+    const undo = icon('discard');
     const redo = icon('redo');
     undo.onclick();
     assert.equal(sent.at(-1).draft.operations[0].parameters.custom_note, undefined);
@@ -576,7 +727,7 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
     assert.equal(sent.at(-1).action, 'save');
     assert.equal(sent.at(-1).draft.operations[0].parameters.side, 'outside');
     assert.equal(sent.at(-1).draft.operations[0].parameters.direction, 'ccw');
-    const { previewWebviewRequest } = require('../out/preview/previewMessages');
+    const { previewWebviewRequest } = require('../out/preview/editor/previewMessages');
     assert.equal(previewWebviewRequest(sent.at(-1)), true);
     dispose();
 });

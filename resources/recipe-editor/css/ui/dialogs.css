@@ -410,27 +410,118 @@
     background: var(--recipe-panel);
     color: var(--recipe-foreground);
     box-shadow: var(--recipe-menu-shadow);
-    font: 12px 'Segoe UI', sans-serif;
+    font:
+        12px 'Segoe UI',
+        sans-serif;
     overflow: auto;
 }
-#hatch-dialog::backdrop { background: rgb(8 10 14 / 48%); }
-#hatch-form { padding: 0 11px 11px; }
-#hatch-form .cad-title { margin-bottom: 10px; }
-.hatch-dialog-layout { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(220px, 1.94fr); gap: 6px; }
-.hatch-dialog-layout fieldset { min-width: 0; margin: 0; padding: 11px; border: 1px solid #34363b; border-radius: 2px; min-height: 263px; }
-.hatch-dialog-layout legend { padding: 0; }
-.hatch-pattern-group { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.hatch-pattern-group > .check-field { display: flex; align-items: center; gap: 5px; }
-#hatch-form #hatch-pattern { width: 100%; min-width: 0; height: 22px; padding: 1px 5px; background: linear-gradient(#484b51,#36393e); border: 1px solid #595c62; border-radius: 2px; }
-.hatch-parameter { display: grid; grid-template-columns: 30px minmax(0,1fr); align-items: center; gap: 6px; }
-.hatch-angle-field { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px; }
-#hatch-form input[type='number'] { width: 100%; min-width: 0; height: 28px; padding: 2px 6px; border: 1px solid #282a2d; border-radius: 3px; background: var(--recipe-input); color: inherit; }
-#hatch-form input[type='number']::-webkit-inner-spin-button { opacity: 1; }
-.hatch-preview-group { display: flex; flex-direction: column; }
-#hatch-preview { display: block; width: 100%; height: 220px; background: #000; border: 1px solid #33353a; cursor: grab; touch-action: none; }
-#hatch-preview:active { cursor: grabbing; }
-#hatch-error { min-height: 12px; margin: 5px 0 0; }
-#hatch-form .text-actions { gap: 7px; margin-top: 9px; }
-#hatch-form .text-actions button { min-width: 29px; height: 22px; min-height: 22px; padding: 1px 6px; border-radius: 2px; }
-#hatch-form .text-actions button[type='submit'] { background: linear-gradient(#484b51,#36393e); border-color: #3b82f6; }
-@media (max-width: 440px) { .hatch-dialog-layout { grid-template-columns: minmax(0,1fr); } .hatch-pattern-group { min-height: 0; } }
+#hatch-dialog::backdrop {
+    background: rgb(8 10 14 / 48%);
+}
+#hatch-form {
+    padding: 0 11px 11px;
+}
+#hatch-form .cad-title {
+    margin-bottom: 10px;
+}
+.hatch-dialog-layout {
+    display: grid;
+    grid-template-columns: minmax(145px, 1fr) minmax(220px, 1.94fr);
+    gap: 6px;
+}
+.hatch-dialog-layout fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 11px;
+    border: 1px solid #34363b;
+    border-radius: 2px;
+    min-height: 263px;
+}
+.hatch-dialog-layout legend {
+    padding: 0;
+}
+.hatch-pattern-group {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+.hatch-pattern-group > .check-field {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+#hatch-form #hatch-pattern {
+    width: 100%;
+    min-width: 0;
+    height: 22px;
+    padding: 1px 5px;
+    background: linear-gradient(#484b51, #36393e);
+    border: 1px solid #595c62;
+    border-radius: 2px;
+}
+.hatch-parameter {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+}
+.hatch-angle-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+}
+#hatch-form input[type='number'] {
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 2px 6px;
+    border: 1px solid #282a2d;
+    border-radius: 3px;
+    background: var(--recipe-input);
+    color: inherit;
+}
+.hatch-preview-group {
+    display: flex;
+    flex-direction: column;
+}
+#hatch-preview {
+    display: block;
+    width: 100%;
+    height: 220px;
+    background: #000;
+    border: 1px solid #33353a;
+    cursor: grab;
+    touch-action: none;
+}
+#hatch-preview:active {
+    cursor: grabbing;
+}
+#hatch-error {
+    min-height: 12px;
+    margin: 5px 0 0;
+}
+#hatch-form .text-actions {
+    gap: 7px;
+    margin-top: 9px;
+}
+#hatch-form .text-actions button {
+    min-width: 29px;
+    height: 22px;
+    min-height: 22px;
+    padding: 1px 6px;
+    border-radius: 2px;
+}
+#hatch-form .text-actions button[type='submit'] {
+    background: linear-gradient(#484b51, #36393e);
+    border-color: #3b82f6;
+}
+@media (max-width: 440px) {
+    .hatch-dialog-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .hatch-pattern-group {
+        min-height: 0;
+    }
+}

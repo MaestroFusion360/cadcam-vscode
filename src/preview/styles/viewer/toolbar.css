@@ -1,0 +1,208 @@
+.toolbar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 0;
+    min-height: 34px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--vscode-editorGroup-border, var(--vscode-panel-border, transparent));
+    background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background));
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
+}
+
+.group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.group + .group {
+    margin-inline-start: 6px;
+    padding-inline-start: 6px;
+    border-inline-start: 1px solid var(--vscode-editorGroup-border, var(--vscode-panel-border, transparent));
+}
+
+.toolbar .group.zoom {
+    margin-inline-start: auto;
+}
+
+#kinematics {
+    max-width: 13em;
+}
+
+.toolbar button.icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--cadcam-control-size);
+    height: var(--cadcam-control-size);
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--cadcam-control-radius);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.toolbar button.icon:hover:enabled {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.toolbar button.icon:active:enabled {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+.toolbar button.icon[aria-pressed='true'] {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+.toolbar button.icon:disabled {
+    background: transparent;
+}
+
+.toolbar button.export-format {
+    width: auto;
+    min-width: 28px;
+    padding-inline: 4px;
+    font-size: 11px;
+}
+
+.toolbar .codicon {
+    font-size: 16px;
+}
+
+.select {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    min-width: 0;
+}
+
+.select select {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    height: var(--cadcam-control-size);
+    margin: 0;
+    padding: 0 20px 0 6px;
+    border: 1px solid transparent;
+    border-radius: var(--cadcam-control-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: normal;
+    cursor: pointer;
+    text-overflow: ellipsis;
+}
+
+.select select:hover:enabled {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.select select:active:enabled {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+.select select:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.select option {
+    background: var(--vscode-dropdown-background, var(--vscode-input-background));
+    color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+}
+
+.select > .codicon {
+    position: absolute;
+    inset-inline-end: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    pointer-events: none;
+    opacity: 0.8;
+}
+
+.select:hover > .codicon {
+    opacity: 1;
+}
+
+.toolbar input[type='color'] {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    flex: none;
+    width: var(--cadcam-control-size);
+    height: var(--cadcam-control-size);
+    margin: 0;
+    padding: 3px;
+    border: 1px solid transparent;
+    border-radius: var(--cadcam-control-radius);
+    background: transparent;
+    cursor: pointer;
+}
+
+.toolbar input[type='color']:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.toolbar input[type='color']:active {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+.toolbar input[type='color']::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.toolbar input[type='color']::-webkit-color-swatch {
+    border: 1px solid var(--vscode-contrastBorder, transparent);
+    border-radius: 2px;
+}
+
+.toolbar input[type='color']::-moz-color-swatch {
+    border: 1px solid var(--vscode-contrastBorder, transparent);
+    border-radius: 2px;
+}
+
+.toolbar button:disabled,
+.toolbar select:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.pagination {
+    font-variant-numeric: tabular-nums;
+}
+
+.toolbar button.icon[hidden],
+.pagination[hidden],
+.pagination button[hidden] {
+    display: none;
+}
+
+#page {
+    appearance: textfield;
+    box-sizing: border-box;
+    height: var(--cadcam-control-size);
+    width: 5ch;
+    padding: 0 4px;
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: var(--cadcam-control-radius);
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+    text-align: center;
+}
+
+#page::-webkit-inner-spin-button,
+#page::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+}
+
+#pages {
+    white-space: nowrap;
+}

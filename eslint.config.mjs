@@ -4,7 +4,7 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-const webviews = ['src/preview/webview/**/*.{js,mjs}', 'resources/recipe-editor/**/*.{js,mjs}'];
+const webviews = ['src/preview/webview/**/*.ts', 'src/toolLibrary/**/*.ts', 'resources/recipe-editor/**/*.{js,mjs}'];
 const webviewTypes = 'resources/recipe-editor/**/*.d.ts';
 
 export default defineConfig([

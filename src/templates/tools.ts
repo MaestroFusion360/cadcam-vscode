@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import { message, record } from '../model';
-import { t } from '../localization';
+import { message, record } from '../core/model';
+import { t } from '../core/localization';
 import { expand } from './expand';
 import { getTemplate, listTemplates, loadLibrary } from './library';
 

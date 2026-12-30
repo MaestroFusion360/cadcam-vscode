@@ -1,8 +1,8 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
-import { t } from '../localization';
-import type { CamStep, CamExcelStep, CamStockStep } from '../preview/camSession';
-import { Launcher, record } from '../model';
-import { stopProcess, trackComputation } from '../processRunner';
+import { t } from '../core/localization';
+import type { CamStep, CamExcelStep, CamStockStep } from '../preview/cam/camSession';
+import { Launcher, record } from '../core/model';
+import { stopProcess, trackComputation } from '../runtime/processRunner';
 
 export type SceneQuery =
     | { method: 'stats'; scene: string }

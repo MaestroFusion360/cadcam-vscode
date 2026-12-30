@@ -1,6 +1,6 @@
-import { t } from '../localization';
-import { record } from '../model';
-import { CAD_MAP } from '../opCatalog';
+import { t } from '../core/localization';
+import { record } from '../core/model';
+import { CAD_MAP } from '../catalog/opCatalog';
 
 /** Present native annotation settings without adding implicit changes to a recipe. */
 export function annotationEditor(report: unknown, handle: string) {

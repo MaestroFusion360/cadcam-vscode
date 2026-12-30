@@ -1,0 +1,124 @@
+.cam-menu {
+    position: relative;
+    flex: none;
+}
+
+.cam-menu > summary.codicon {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 0;
+    line-height: 1;
+    border-radius: var(--cadcam-control-radius);
+    cursor: pointer;
+    list-style: none;
+}
+
+.cam-menu > summary::-webkit-details-marker {
+    display: none;
+}
+
+.cam-menu summary:hover,
+.cam-menu[open] summary {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.cam-menu:not([open]) .cam-menu-items {
+    display: none;
+}
+
+.cam-menu-items {
+    position: fixed;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: min(200px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    padding: 4px;
+    border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border, transparent));
+    border-radius: 4px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--recipe-panel)));
+    color: var(--vscode-menu-foreground, var(--vscode-foreground));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 26%));
+}
+
+.cam-operation-panel .cam-menu-items button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    height: auto;
+    min-height: 28px;
+    padding: 5px 8px;
+    color: inherit;
+    line-height: 1.3;
+    text-align: left;
+}
+
+.cam-operation-panel .cam-menu-items button .codicon {
+    flex: none;
+    width: 16px;
+}
+
+.cam-operation-panel .cam-menu-items .cam-cancel-button:not([hidden]) {
+    color: var(--vscode-errorForeground);
+}
+
+.cam-operation-panel .cam-menu-items button:hover:enabled,
+.cam-operation-panel .cam-menu-items button:focus-visible {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+.cam-stock-menu {
+    position: fixed;
+    z-index: 20;
+    min-width: 160px;
+    max-width: min(260px, calc(100vw - 16px));
+    padding: 4px;
+    border: 1px solid
+        var(--vscode-menu-border, var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent)));
+    border-radius: 4px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)));
+    color: var(--vscode-menu-foreground, var(--vscode-editorWidget-foreground, var(--vscode-foreground)));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgb(0 0 0 / 26%));
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.3;
+}
+
+.cam-stock-menu[hidden] {
+    display: none;
+}
+
+.cam-stock-menu button {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+}
+
+.cam-stock-menu button:hover,
+.cam-stock-menu button:focus-visible {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+    outline: none;
+}

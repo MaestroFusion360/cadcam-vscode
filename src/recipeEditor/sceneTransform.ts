@@ -1,8 +1,8 @@
-import { t } from '../localization';
+import { t } from '../core/localization';
 import { validateNativeRecipe } from '../minicad/nativeRecipe';
 import { SOLID_TRANSFORM } from '../minicad/sceneContract';
-import { record, strings } from '../model';
-import { JsonRecord, validateField, validateScene } from '../opCatalog';
+import { record, strings } from '../core/model';
+import { JsonRecord, validateField, validateScene } from '../catalog/opCatalog';
 
 type Vector = [number, number, number];
 type Axis = 'X' | 'Y' | 'Z';

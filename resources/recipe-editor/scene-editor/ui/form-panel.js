@@ -138,7 +138,7 @@ export function createFormPanel({
             if (group && field.key === 'object') continue;
             if (feature && (field.key === 'object' || field.key === 'select')) continue;
             if (action.op === 'pivot' && (field.key === 'mode' || field.key === 'point')) continue;
-            /** @type {import("../../../../src/opCatalogTypes.js").FieldDef & { primitive?: string }} */
+            /** @type {import("../../../../src/catalog/opCatalogTypes.js").FieldDef & { primitive?: string }} */
             let spec = field;
             if (field.kind === 'primitiveParameters') spec = { ...field, primitive: action.primitive };
             else if (group && field.key === 'point') spec = { ...field, label: 'Translation (X, Y, Z)' };
