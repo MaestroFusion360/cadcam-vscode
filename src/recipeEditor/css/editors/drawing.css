@@ -1,0 +1,501 @@
+.recipe-panel {
+    padding: 7px 8px;
+}
+
+section {
+    margin-bottom: 10px;
+}
+
+canvas {
+    outline: none;
+    cursor: crosshair;
+    min-height: 0;
+    min-width: 0;
+}
+
+[data-editor='drawing'] .recipe-workspace {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+#command-bar {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px 7px;
+    font-size: 12px;
+    margin: 0;
+    padding: 3px 6px;
+    min-width: 0;
+    max-height: 38vh;
+    overflow: hidden auto;
+    background: var(--recipe-header);
+    border-bottom: 1px solid var(--recipe-border);
+}
+
+#coordinate-field,
+#command-parameters,
+#dimension-style-fields,
+#selection-properties {
+    display: contents;
+}
+
+#selection-properties[hidden] {
+    display: none;
+}
+
+#command-bar .field,
+#command-bar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin: 0;
+}
+
+#command-bar input:not([type='checkbox']),
+#command-bar select {
+    height: 24px;
+    width: 86px;
+    max-width: 100%;
+    min-width: 0;
+}
+
+#command-bar select {
+    width: auto;
+    max-width: 160px;
+}
+
+#command-bar #mode {
+    min-width: 70px;
+    font-weight: 500;
+}
+
+#command-bar .command-action {
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 26px;
+    padding: 0;
+    background-color: var(--recipe-button);
+}
+
+#command-bar .command-action::before {
+    content: '';
+    width: 18px;
+    height: 18px;
+    background-color: var(--recipe-accent);
+    mask: center / contain no-repeat;
+}
+
+#command-bar #apply::before {
+    mask-image: url('../../../../resources/recipe-editor/icons/check.svg');
+}
+
+#command-bar #command-cancel::before {
+    mask-image: url('../../../../resources/recipe-editor/icons/x.svg');
+}
+
+#command-bar .selection-apply::before {
+    mask-image: url('../../../../resources/recipe-editor/icons/check.svg');
+}
+
+#command-bar .selection-cancel::before {
+    mask-image: url('../../../../resources/recipe-editor/icons/x.svg');
+}
+
+#command-bar [data-command-unit],
+#command-bar #value-unit {
+    color: var(--recipe-foreground);
+}
+
+hr {
+    border: 0;
+    border-top: 1px solid var(--recipe-border);
+    margin: 10px 0;
+}
+
+#properties {
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+#properties > div:first-child {
+    margin-bottom: 3px;
+    color: var(--recipe-foreground);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+#properties .hint {
+    margin: 0 0 4px;
+}
+
+#properties > input:not([type='checkbox']),
+#properties > select,
+#properties > button {
+    width: 100%;
+    margin: 4px 0;
+}
+
+#layers + .row {
+    gap: 4px;
+}
+
+#layers + .row input {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+}
+
+#layers + .row button {
+    flex: 0 0 24px;
+    width: 24px;
+    height: var(--recipe-control-height, 24px);
+    padding: 0;
+}
+
+#assignLayer {
+    width: 100%;
+    min-height: 28px;
+    margin: 4px 0 2px;
+    padding: 4px 8px;
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    background: transparent;
+    border-color: var(--recipe-border);
+}
+
+#assignLayer:hover:not(:disabled) {
+    background: var(--recipe-hover);
+    border-color: var(--recipe-accent);
+}
+
+#assignLayer:disabled {
+    opacity: 0.45;
+}
+
+.hint {
+    margin: 0;
+    color: var(--recipe-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+#recipe-right-panel {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+}
+
+#drawing-panel-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 7px 8px;
+}
+
+#drawing-settings {
+    flex: none;
+    max-height: 46%;
+    overflow: auto;
+    margin: 0;
+    padding: 5px 8px;
+    font-size: 12px;
+    background: var(--recipe-panel);
+    border-top: 1px solid var(--recipe-border-strong);
+}
+
+#drawing-settings .field {
+    flex-wrap: wrap;
+}
+
+#polar-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 5px;
+    margin-bottom: 5px;
+    border-bottom: 1px solid var(--recipe-border-strong);
+}
+
+.check-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+}
+
+.check-row .check-field {
+    margin: 0;
+}
+
+#polar-settings .field {
+    margin: 2px 0;
+}
+
+#grid-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--recipe-row-height, 26px);
+    margin: 4px 0;
+    cursor: pointer;
+}
+
+#drawing-settings #gridStep {
+    width: 100%;
+}
+
+#drawing-stage {
+    margin: 0;
+    background: var(--recipe-canvas);
+}
+
+#native-drawing,
+#drawing-stage > canvas {
+    position: absolute;
+    inset: 0;
+}
+
+#native-drawing {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+#native-drawing.ready {
+    visibility: visible;
+}
+
+.dimension-property-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(70px, 42%);
+    gap: 4px 8px;
+    align-items: center;
+    margin: 6px 0;
+}
+
+.dimension-property-grid label {
+    min-width: 0;
+    color: var(--recipe-muted);
+    font-size: 11px;
+}
+
+.dimension-property-grid input:not([type='checkbox']) {
+    width: 100%;
+    min-width: 0;
+}
+
+.dimension-property-check {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.check-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--recipe-row-height, 26px);
+    margin: 4px 0;
+    color: var(--recipe-foreground);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+#object-snaps .toolTitle {
+    margin-top: 8px;
+}
+
+@media (max-width: 850px) {
+    .field input:not([type='checkbox']),
+    .field select {
+        width: 70px;
+    }
+}
+
+.property-layer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+    margin: 8px 0;
+}
+.property-layer select {
+    width: 100%;
+    min-width: 0;
+}
+.property-headings span:not(:first-child) {
+    flex: 1;
+    color: var(--recipe-muted);
+}
+#properties .propRow input {
+    font-variant-numeric: tabular-nums;
+    appearance: textfield;
+}
+#properties .propRow input::-webkit-inner-spin-button {
+    appearance: none;
+}
+
+#sheet-dialog {
+    width: min(580px, 96vw);
+    max-height: 94vh;
+    padding: 0;
+    color: var(--recipe-foreground);
+    background: var(--recipe-panel);
+    border: 1px solid var(--recipe-border-strong);
+    border-radius: 6px;
+    box-shadow: var(--recipe-menu-shadow);
+    font:
+        12px 'Segoe UI',
+        sans-serif;
+}
+#sheet-dialog::backdrop {
+    background: rgb(0 0 0 / 45%);
+}
+#sheet-heading {
+    margin: 0;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    background: var(--recipe-header);
+    border-bottom: 1px solid var(--recipe-border);
+}
+.sheet-body {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+}
+.sheet-body label,
+.sheet-body fieldset > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.sheet-body label {
+    flex: 1;
+    min-width: 0;
+}
+.sheet-body label > :not([type='checkbox']) {
+    width: 69%;
+    margin-left: auto;
+}
+.sheet-body fieldset {
+    min-width: 0;
+    border: 1px solid var(--recipe-border);
+    padding: 9px;
+}
+.sheet-body fieldset > div {
+    margin-top: 4px;
+}
+.sheet-body fieldset > div > input {
+    width: 26%;
+}
+.sheet-body fieldset label input {
+    width: 58%;
+}
+.sheet-body :is(input, select, textarea) {
+    min-width: 0;
+    padding: 4px 6px;
+}
+.sheet-body > button {
+    justify-self: start;
+}
+.sheet-grid {
+    display: grid;
+    grid-template-columns: auto minmax(115px, 1.4fr) minmax(85px, 1fr) auto auto;
+    align-items: center;
+    gap: 5px;
+}
+.sheet-grid [aria-pressed='true'] {
+    background: var(--recipe-accent);
+    color: white;
+}
+.sheet-grid input {
+    justify-self: center;
+}
+#sheet-dialog [role='alert']:not(:empty) {
+    padding: 0 12px 8px;
+    color: var(--recipe-error);
+}
+#sheet-dialog footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--recipe-border);
+}
+#sheet-dialog footer button {
+    min-width: 82px;
+}
+@media (max-width: 500px) {
+    .sheet-body {
+        overflow: auto;
+    }
+    .sheet-body fieldset > div {
+        flex-wrap: wrap;
+    }
+    .sheet-body fieldset > div > input {
+        width: 100%;
+    }
+}
+
+.sheet-choice-row {
+    display: flex;
+    align-items: center;
+}
+.sheet-choice {
+    position: relative;
+    display: flex;
+    width: 69%;
+    min-width: 0;
+}
+.sheet-choice input {
+    flex: 1;
+    width: 0;
+}
+.sheet-choice button {
+    flex: 0 0 26px;
+    padding: 0;
+}
+.sheet-suggestions {
+    position: absolute;
+    inset: 100% 0 auto;
+    z-index: 5;
+    max-height: min(184px, 32vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--recipe-border-strong);
+    box-shadow: var(--recipe-menu-shadow);
+    background: var(--recipe-panel);
+    color: var(--recipe-foreground);
+}
+.sheet-suggestions.above {
+    top: auto;
+    bottom: 100%;
+}
+.sheet-suggestions [role='option'] {
+    padding: 5px 8px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.sheet-suggestions [role='option']:is(:hover, [aria-selected='true']) {
+    background: var(--recipe-selected);
+}
+#tolerance-form #dim-location input {
+    width: 75px;
+    min-width: 0;
+}
+#tolerance-form details > summary {
+    cursor: pointer;
+}

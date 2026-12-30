@@ -59,11 +59,11 @@
     "dev:web": "npm run compile && node scripts/dev-web.cjs",
     "check": "npm run lint && npm run format:check && node scripts/check-drawing.cjs && npm run compile",
     "compile": "npm run typecheck:webview && tsc -p . && node scripts/prepare-preview.cjs",
-    "typecheck:webview": "tsc -p resources/recipe-editor/tsconfig.json && tsc -p tsconfig.preview-webview.json",
-    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
-    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs \"resources/recipe-editor/**/*.{js,mjs,d.ts}\" tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview resources/recipe-editor/tsconfig.json eslint.config.mjs .vscode/settings.json",
-    "lint": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs resources/recipe-editor --max-warnings 0",
-    "lint:fix": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs resources/recipe-editor --fix",
+    "typecheck:webview": "tsc -p src/recipeEditor/tsconfig.json && tsc -p tsconfig.preview-webview.json",
+    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
+    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
+    "lint": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs --max-warnings 0",
+    "lint:fix": "eslint src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/clean-stale-catalogs.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs --fix",
     "test": "npm run compile && node scripts/run-tests.cjs",
     "test:native": "npm run compile && node scripts/run-tests.cjs --native",
     "test:vscode": "npm run compile && node test/run-vscode.cjs",
@@ -80,8 +80,10 @@
     "@mlightcad/data-model": "1.16.16",
     "@mlightcad/libredwg-converter": "3.16.16",
     "@mlightcad/libredwg-web": "0.9.10",
+    "@mlightcad/mtext-parser": "1.5.8",
     "@mlightcad/mtext-renderer": "0.13.13",
     "@mlightcad/shx-parser": "1.4.6",
+    "@mlightcad/three-renderer": "file:vendor/mlightcad/mlightcad-three-renderer-1.8.2.tgz",
     "@types/node": "^22.0.0",
     "@types/three": "0.186.0",
     "@types/vscode": "1.100.0",
@@ -96,9 +98,7 @@
     "prettier": "^3.10.1",
     "three": "0.186.1",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.74.0",
-    "@mlightcad/three-renderer": "file:vendor/mlightcad/mlightcad-three-renderer-1.8.2.tgz",
-    "@mlightcad/mtext-parser": "1.5.8"
+    "typescript-eslint": "^8.74.0"
   },
   "contributes": {
     "configurationDefaults": {

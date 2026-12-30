@@ -1,7 +1,6 @@
 import { CamSession, runCamStep, runCamExcel, runCamStock, type CamStep } from '../cam/camSession';
 import { exportCam, camError } from '../cam/camExport';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { readCncProject } from '../../minicad/zip';
 import type { SceneWorkers } from '../../minicad/sceneWorkers';
 import { SelectionController, type PreviewSelection, type PreviewSelectionOptions } from './previewSelection';
@@ -25,6 +24,7 @@ import { launchPreview, resolvePreviewLaunch } from './previewLaunch';
 import { previewHtml } from './previewHtml';
 import { execute, rawJob } from '../../workflow/workflow';
 import { ToolLibrary } from '../../technology/library';
+import { toolLibraryDatabase } from '../../technology/toolLibraryDatabase';
 import type { CamLibraryTool } from '../../../types/protocol/preview';
 
 const viewType = 'cadcam.engineeringPreview';
@@ -35,14 +35,6 @@ export function supportsEngineeringPreview(uri: vscode.Uri) {
 
 function viewTypeFor(uri: vscode.Uri) {
     return isOptionalPreview(uri.fsPath) ? ncViewType : viewType;
-}
-
-function toolLibraryDatabase() {
-    const value = vscode.workspace.getConfiguration('cadcam').get<string>('toolLibrary.database', '').trim();
-    if (!value) return undefined;
-    const filename = value.startsWith('~/') || value.startsWith('~\\') ? path.join(homedir(), value.slice(2)) : value;
-    if (!path.isAbsolute(filename)) throw Error('Tool library database setting must be an absolute path.');
-    return filename;
 }
 
 function nativeApplication(document: Document) {

@@ -2,7 +2,6 @@ import { registerCuttingPanel } from './cuttingPanel';
 import { CuttingDataStore } from './cuttingDatabase';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
-import { homedir } from 'node:os';
 import { stat } from 'node:fs/promises';
 import { message, record, Settings } from '../core/model';
 import { t } from '../core/localization';
@@ -13,6 +12,7 @@ import { describeRules, isToolKind } from './rules';
 import { LibraryTool, ToolLibrary, fingerprint, positive, toolDefinition } from './library';
 import { selectTools, parseSelection } from './selectTool';
 import { openToolLibrary } from './libraryPanel';
+import { toolLibraryDatabase } from './toolLibraryDatabase';
 import type { Invocation } from '../commands/commandContracts';
 
 type Host = {
@@ -25,14 +25,6 @@ type Host = {
 
 function result(value: unknown) {
     return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(value))]);
-}
-
-function configuredDatabase() {
-    const value = vscode.workspace.getConfiguration('cadcam').get<string>('toolLibrary.database', '').trim();
-    if (!value) return undefined;
-    const filename = value.startsWith('~/') || value.startsWith('~\\') ? path.join(homedir(), value.slice(2)) : value;
-    if (!path.isAbsolute(filename)) throw Error('Tool library database setting must be an absolute path.');
-    return filename;
 }
 
 function sourcePath(value: unknown, settings: Settings) {
@@ -143,7 +135,7 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
         return ((uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0])?.uri
             .fsPath;
     }
-    function library(settings: Settings, signal: AbortSignal, database = configuredDatabase()) {
+    function library(settings: Settings, signal: AbortSignal, database = toolLibraryDatabase()) {
         // The only non-workspace resource is the fixed per-user library (or the user setting).
         // Callers may not supply arbitrary CLI flags, and agent project paths are checked separately.
         return new ToolLibrary((args) => host.call(args, { ...settings, allowedRoots: undefined }, signal), database);

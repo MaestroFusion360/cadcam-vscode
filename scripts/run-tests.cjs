@@ -1,5 +1,6 @@
 const { readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 if (process.argv.includes('--native')) {
     const path = require('node:path');
     const { accessSync } = require('node:fs');
@@ -31,6 +32,11 @@ const files = readdirSync('test')
     .sort()
     .map((file) => 'test/' + file);
 if (!files.length) throw Error('No test files found');
-const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' });
+const register = path.resolve(__dirname, 'register-ts-source-loader.cjs');
+const nodeOptions = [process.env.NODE_OPTIONS, `--require=${register}`].filter(Boolean).join(' ');
+const result = spawnSync(process.execPath, ['--test', ...files], {
+    stdio: 'inherit',
+    env: { ...process.env, NODE_OPTIONS: nodeOptions },
+});
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

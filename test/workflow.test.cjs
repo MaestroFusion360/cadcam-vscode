@@ -2100,8 +2100,8 @@ test('PDF GOST font loading uses a custom folder and tolerates missing folders',
 test('PDF export and preview share the packaged GOST fonts for diameter and tolerance glyphs', async () => {
     const { ShxFont } = await import('@mlightcad/shx-parser');
     const { gostLayout } = await import('../out/preview/pdfjs/pdf-gost.mjs');
-    const { libreCadFont } = await import('../resources/recipe-editor/drawing-editor/geometry/lff.js');
-    const { fontAliases } = await import('../resources/recipe-editor/drawing-editor/geometry/font-programs.js');
+    const { libreCadFont } = await import('../src/recipeEditor/drawing-editor/geometry/lff.js');
+    const { fontAliases } = await import('../src/recipeEditor/drawing-editor/geometry/font-programs.js');
     for (const type of ['a', 'b']) {
         const name = 'lc_opengost-' + type + 'r.lff';
         const shx = 'gost_' + type + 'u.shx';

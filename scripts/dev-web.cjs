@@ -541,6 +541,7 @@ async function createRecipe(sessionState, editor) {
     shim.__pendingSession = undefined;
     sessionState.panel = panel;
     const assetsDir = path.join(out, 'preview', 'webview', assetsFiles().revision);
+    let copiedProperties;
     panel.session.onMessage = (message) => {
         if (!message || typeof message !== 'object') return;
         if (message.type === 'ready') {
@@ -560,6 +561,8 @@ async function createRecipe(sessionState, editor) {
                     source: 'plate.dxf',
                     documentSource: source,
                 });
+                // The real host sends this after loading so the editor can leave its busy state.
+                sessionState.send({ type: 'open-finished' });
             } else {
                 sessionState.send({
                     type: 'init',
@@ -578,6 +581,48 @@ async function createRecipe(sessionState, editor) {
                     document: JSON.parse(readFileSync(path.join(root, 'examples', 'bearing-housing.json'), 'utf8')),
                     base: path.join(root, 'examples'),
                 });
+            }
+        } else if (editor === 'drawing') {
+            switch (message.type) {
+                case 'new':
+                    sessionState.send({ type: 'new-approved' });
+                    sessionState.send({ type: 'open-finished' });
+                    break;
+                case 'open':
+                    sessionState.send({
+                        type: 'open-finished',
+                        error: 'Opening files is not available in the browser preview.',
+                    });
+                    break;
+                case 'cancel':
+                    sessionState.send({ type: 'cancel-finished' });
+                    break;
+                case 'copy-properties':
+                    copiedProperties = message.properties;
+                    break;
+                case 'paste-properties':
+                    sessionState.send({ type: 'graphic-properties', id: message.id, properties: copiedProperties });
+                    break;
+                case 'save':
+                    sessionState.send({
+                        type: 'save-finished',
+                        error: 'Saving is not available in the browser preview.',
+                    });
+                    break;
+                case 'save-dxf':
+                    sessionState.send({
+                        type: 'save-dxf-finished',
+                        error: 'Saving DXF is not available in the browser preview.',
+                    });
+                    break;
+                case 'apply':
+                    sessionState.send({
+                        type: 'apply-finished',
+                        error: 'Applying is not available in the browser preview.',
+                    });
+                    break;
+                default:
+                    break;
             }
         }
     };

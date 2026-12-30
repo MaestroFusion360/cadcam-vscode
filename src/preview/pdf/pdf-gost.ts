@@ -1,9 +1,9 @@
 import type { TextRun } from '@mlightcad/cad-pdf-plugin-headless';
-import { libreCadFont } from '../../../resources/recipe-editor/drawing-editor/geometry/lff.js';
+import { libreCadFont } from '../../recipeEditor/drawing-editor/geometry/lff.js';
 import { readFile, readdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gostGlyphs } from '../../../resources/recipe-editor/drawing-editor/geometry/gost.js';
+import { gostGlyphs } from '../../recipeEditor/drawing-editor/geometry/gost.js';
 import { ShxFont } from '@mlightcad/shx-parser';
 
 const bundled = fileURLToPath(new URL('../../../resources/fonts/', import.meta.url));

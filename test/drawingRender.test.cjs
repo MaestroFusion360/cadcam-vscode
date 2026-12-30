@@ -105,7 +105,7 @@ const resizeCallbacks = [];
 test('drawing tools have distinct SVG icons and Russian labels', async () => {
     const { readFile } = require('node:fs/promises');
     const path = require('node:path');
-    const { TOOL_GROUPS } = await import('../resources/recipe-editor/drawing-editor/commands/catalog.js');
+    const { TOOL_GROUPS } = await import('../src/recipeEditor/drawing-editor/commands/catalog.js');
     const ru = require('../l10n/bundle.l10n.ru.json');
     const icons = new Map();
     for (const [group, commands] of TOOL_GROUPS) {
@@ -182,7 +182,7 @@ test('drawing renderer draws geometry, grid, text, selection and command preview
         element(id).value = String(value);
     element('grid').checked = true;
 
-    const { initializeDrawing } = await import('../resources/recipe-editor/drawing-editor/app.js');
+    const { initializeDrawing } = await import('../src/recipeEditor/drawing-editor/app.js');
     const drawing = initializeDrawing();
     resizeCallbacks[0]();
 
@@ -429,7 +429,7 @@ test('native drawing layer leaves imported text for the editable canvas', async 
             '}',
         ].join('\n'),
     );
-    const { createNativeDrawingView } = await import('../resources/recipe-editor/drawing-editor/vscode/native-view.js');
+    const { createNativeDrawingView } = await import('../src/recipeEditor/drawing-editor/vscode/native-view.js');
     const host = { classList: { add() {}, remove() {} } };
     const ready = Promise.withResolvers();
     const view = createNativeDrawingView(host, ready.resolve);
@@ -491,7 +491,7 @@ test('layers panel reuses rows on geometry refreshes and rebuilds for new docume
         }
     };
     try {
-        const { createLayersPanel } = await import('../resources/recipe-editor/drawing-editor/ui/layers-panel.js');
+        const { createLayersPanel } = await import('../src/recipeEditor/drawing-editor/ui/layers-panel.js');
         const layers = {
             0: { color: '#e4e6eb', visible: true, locked: false },
             Wall: { color: '#55aaff', visible: true, locked: false },

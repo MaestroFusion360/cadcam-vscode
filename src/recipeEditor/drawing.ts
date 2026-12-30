@@ -36,7 +36,7 @@ async function nativeDrawingResources(extension: vscode.Uri) {
         await stat(engine.fsPath);
         const adapter = vscode.Uri.joinPath(
             extension,
-            'resources',
+            'src',
             'recipe-editor',
             'drawing-editor',
             'native',

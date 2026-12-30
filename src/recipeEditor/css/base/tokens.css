@@ -1,0 +1,43 @@
+:root {
+    color-scheme: dark;
+    --recipe-surface: var(--vscode-sideBar-background, #24262a);
+    --recipe-panel: var(--vscode-sideBar-background, #24262a);
+    --recipe-header: var(--vscode-sideBarSectionHeader-background, #24262a);
+    --recipe-input: var(--vscode-input-background, #181a1d);
+    --recipe-input-border: var(--vscode-input-border, #404248);
+    --recipe-hover: var(--vscode-list-hoverBackground, #383b41);
+    --recipe-border: var(--vscode-panel-border, #393c42);
+    --recipe-border-strong: var(--vscode-editorWidget-border, #505359);
+    --recipe-foreground: var(--vscode-foreground, #e0e0e0);
+    --recipe-muted: var(--vscode-descriptionForeground, #b6bac1);
+    --recipe-accent: var(--vscode-focusBorder, #3b82f6);
+    --recipe-active: var(--vscode-button-background, #245ba8);
+    --recipe-active-hover: var(--vscode-button-hoverBackground, #306cb6);
+    --recipe-checked: #172d49;
+    --recipe-button: var(--vscode-button-secondaryBackground, #303238);
+    --recipe-selected: #245ba8;
+    --recipe-status-bg: var(--vscode-sideBar-background, #24262a);
+    --recipe-error: #ff8585;
+    --recipe-success: #73c991;
+    --recipe-warning: #cca700;
+    --recipe-canvas: #181a1d;
+    --recipe-grid: #303030;
+    --recipe-axis-x: #737373;
+    --recipe-axis-y: #737373;
+    --recipe-cursor: #7d8897;
+    --recipe-snap: #ffce55;
+    --recipe-selection: #ffffff;
+    --recipe-preview: #8bc5dd;
+    --recipe-radius: 3px;
+    --recipe-radius-large: 5px;
+    --recipe-control-height: 24px;
+    --recipe-row-height: 26px;
+    --recipe-menu-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+}
+
+body.vscode-light,
+body.vscode-high-contrast-light {
+    color-scheme: light;
+    --recipe-checked: var(--vscode-list-inactiveSelectionBackground, #d6e8fa);
+    --recipe-error: var(--vscode-errorForeground, #a31515);
+}

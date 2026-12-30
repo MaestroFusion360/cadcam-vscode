@@ -59,12 +59,14 @@ test('Command reference indexes all published commands and native IDs', () => {
     const readme = readFileSync(path.join(__dirname, '../docs/commands.md'), 'utf8');
     const manifest = require('../package.json');
     const labels = require('../package.nls.json');
+    const tableCells = readme.split(/\r?\n/).map((line) => line.split('|').map((cell) => cell.trim()));
+    const hasCell = (value) => tableCells.some((cells) => cells.includes(value));
     for (const { title } of manifest.contributes.commands) {
         const name = labels[title.slice(1, -1)] ?? title;
-        assert.ok(readme.includes('| ' + name + ' |'), name);
+        assert.ok(hasCell(name), name);
     }
     for (const app of ['minicad', 'egp']) {
-        for (const { id } of listNativeCommands(app).commands) assert.ok(readme.includes('| `' + id + '` |'), id);
+        for (const { id } of listNativeCommands(app).commands) assert.ok(hasCell('`' + id + '`'), id);
     }
 });
 

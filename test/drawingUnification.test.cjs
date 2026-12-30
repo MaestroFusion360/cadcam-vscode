@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { browserPort, line, square } = require('./drawingPort.helpers.cjs');
-const port = '../resources/recipe-editor/drawing-editor/';
+const port = '../src/recipeEditor/drawing-editor/';
 
 async function model() {
     const { createDrawingStore } = await import(port + 'document/document-store.js');

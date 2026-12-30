@@ -33,7 +33,7 @@ test('Russian drawing labels preserve the interpolation arguments', () => {
 });
 
 test('all literal drawing labels used by the webview are in the catalog', () => {
-    const editorRoot = path.join(__dirname, '../resources/recipe-editor/drawing-editor');
+    const editorRoot = path.join(__dirname, '../src/recipeEditor/drawing-editor');
     const keys = new Set();
     const collectStrings = (node) => {
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) keys.add(node.text);
@@ -43,13 +43,13 @@ test('all literal drawing labels used by the webview are in the catalog', () => 
         for (const entry of require('node:fs').readdirSync(directory, { withFileTypes: true })) {
             const file = path.join(directory, entry.name);
             if (entry.isDirectory()) walk(file);
-            else if (file.endsWith('.js') && !file.endsWith('i18n.js')) {
+            else if (file.endsWith('.ts') && !file.endsWith('i18n.ts')) {
                 const source = ts.createSourceFile(
                     file,
                     readFileSync(file, 'utf8'),
                     ts.ScriptTarget.Latest,
                     true,
-                    ts.ScriptKind.JS,
+                    ts.ScriptKind.TS,
                 );
                 const visit = (node) => {
                     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
@@ -78,10 +78,10 @@ test('all literal drawing labels used by the webview are in the catalog', () => 
         }
     };
     walk(editorRoot);
-    const partial = readFileSync(path.join(__dirname, '../resources/recipe-editor/partials/drawing.html'), 'utf8');
+    const partial = readFileSync(path.join(__dirname, '../src/recipeEditor/partials/drawing.html'), 'utf8');
     for (const match of partial.matchAll(/data-i18n(?:-title|-aria|-placeholder)?="([^"]+)"/g)) keys.add(match[1]);
     for (const match of partial.matchAll(/data-length-label="([^"]+)"/g)) keys.add(match[1]);
-    const header = readFileSync(path.join(__dirname, '../resources/recipe-editor/js/ui/header-toolbar.js'), 'utf8');
+    const header = readFileSync(path.join(__dirname, '../src/recipeEditor/shared/ui/header-toolbar.ts'), 'utf8');
     const drawingTools = header.match(/const DRAWING_TOOLS = \[([\s\S]*?)\];/)?.[1] ?? '';
     for (const match of drawingTools.matchAll(/title: '([^']+)'/g)) keys.add(match[1]);
     const catalog = new Set(drawingLabelKeys);
@@ -108,7 +108,7 @@ test('localizeElements applies text, title, aria and placeholder translations', 
             return [];
         },
     };
-    const { localizeElements } = await import('../resources/recipe-editor/js/core/dom.js');
+    const { localizeElements } = await import('../src/recipeEditor/shared/core/dom.js');
     localizeElements((key) => `RU:${key}`);
     assert.equal(textNode.textContent, 'RU:Snap');
     assert.equal(titleNode.title, 'RU:Undo');

@@ -1,15 +1,25 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "Node16",
-    "rootDir": "src",
-    "outDir": "out",
-    "strict": true,
-    "forceConsistentCasingInFileNames": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "types": ["node", "vscode"]
-  },
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/preview/webview", "src/preview/pdf/pdf-*.ts", "src/toolLibrary", "src/cuttingData", "src/libraryUi"]
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "Node16",
+        "rootDir": "src",
+        "outDir": "out",
+        "strict": true,
+        "forceConsistentCasingInFileNames": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "types": ["node", "vscode"]
+    },
+    "include": ["src/**/*.ts"],
+    "exclude": [
+        "src/preview/webview",
+        "src/preview/pdf/pdf-*.ts",
+        "src/toolLibrary",
+        "src/cuttingData",
+        "src/libraryUi",
+        "src/recipeEditor/shared",
+        "src/recipeEditor/drawing-editor",
+        "src/recipeEditor/scene-editor",
+        "src/recipeEditor/types.d.ts"
+    ]
 }

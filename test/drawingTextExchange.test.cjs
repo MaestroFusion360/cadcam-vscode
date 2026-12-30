@@ -1,7 +1,7 @@
 ﻿const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { browserPort } = require('./drawingPort.helpers.cjs');
-const port = '../resources/recipe-editor/drawing-editor/';
+const port = '../src/recipeEditor/drawing-editor/';
 function dxf(rows, tables = []) {
     return (
         [

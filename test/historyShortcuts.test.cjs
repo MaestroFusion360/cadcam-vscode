@@ -29,10 +29,10 @@ for (const editor of ['drawing', 'scene']) {
             globalThis[name] = value;
         }
         if (editor === 'drawing') {
-            const { bindKeyboard } = await import('../resources/recipe-editor/drawing-editor/input/keyboard.js');
+            const { bindKeyboard } = await import('../src/recipeEditor/drawing-editor/input/keyboard.js');
             bindKeyboard({ store: { travel: (back) => calls.push(back ? 'undo' : 'redo') } });
         } else {
-            const { bindSceneEvents } = await import('../resources/recipe-editor/scene-editor/ui/scene-events.js');
+            const { bindSceneEvents } = await import('../src/recipeEditor/scene-editor/ui/scene-events.js');
             bindSceneEvents({
                 state: {},
                 actions: {},

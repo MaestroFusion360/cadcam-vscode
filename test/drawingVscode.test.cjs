@@ -183,7 +183,7 @@ async function startEditor(state) {
 
     const posted = [];
     let receive;
-    const { startDrawingEditor } = await import('../resources/recipe-editor/drawing-editor/vscode/editor-adapter.js');
+    const { startDrawingEditor } = await import('../src/recipeEditor/drawing-editor/vscode/editor-adapter.js');
     startDrawingEditor({
         getState: () => state?.value,
         setState: (value) => {

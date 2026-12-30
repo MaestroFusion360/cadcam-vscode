@@ -1,5 +1,5 @@
 // English source strings used by the drawing recipe editor.
-// Keep in sync with resources/recipe-editor/drawing-editor so every visible
+// Keep in sync with src/recipeEditor/drawing-editor so every visible
 // label is translated through the VS Code l10n bundle.
 export const drawingLabelKeys = [
     'Extend',

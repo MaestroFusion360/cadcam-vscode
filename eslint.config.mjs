@@ -4,16 +4,23 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-const webviews = ['src/preview/webview/**/*.ts', 'src/toolLibrary/**/*.ts', 'resources/recipe-editor/**/*.{js,mjs}'];
-const webviewTypes = 'resources/recipe-editor/**/*.d.ts';
+const webviews = [
+    'src/preview/webview/**/*.ts',
+    'src/toolLibrary/**/*.ts',
+    'src/recipeEditor/shared/**/*.ts',
+    'src/recipeEditor/drawing-editor/**/*.ts',
+    'src/recipeEditor/scene-editor/**/*.ts',
+    'src/recipeEditor/**/*.mjs',
+];
+const webviewTypes = 'src/recipeEditor/**/*.d.ts';
 
 export default defineConfig([
     {
         ignores: [
             'node_modules/**',
             'out/**',
-            'resources/recipe-editor/**/vendor/**',
-            'resources/recipe-editor/**/*.{min,bundle}.{js,mjs}',
+            'src/recipeEditor/**/vendor/**',
+            'src/recipeEditor/**/*.{min,bundle}.{js,mjs}',
             'dist/**',
             '.vscode-test/**',
             '.cadcam/**',

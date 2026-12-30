@@ -95,7 +95,7 @@ test('recipe WebViews share one entry and render mode-specific controls in their
 
 test('drawing edits preserve native blocks and dimensions, and keep the edited entity handle', async () => {
     const { readDxfDocument, mergeDxfDrawing, tagValue } =
-        await import('../resources/recipe-editor/drawing-editor/document/dxf-document.js');
+        await import('../src/recipeEditor/drawing-editor/document/dxf-document.js');
     const text = (tags) => tags.flat().join('\n') + '\n';
     const drawing = (...records) =>
         text([[0, 'SECTION'], [2, 'ENTITIES'], ...records.flat(), [0, 'ENDSEC'], [0, 'EOF']]);
@@ -218,7 +218,7 @@ test(
 
 test('editor documents preserve native ordered actions, optional fields and unknown data', async () => {
     const { setDocument, documentValue, setActionField, setObjectField } =
-        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+        await import('../src/recipeEditor/scene-editor/document/scene-document.js');
     const scene = {
         version: 1,
         objects: [

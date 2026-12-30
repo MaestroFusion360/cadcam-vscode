@@ -1,9 +1,10 @@
 // Reproducible, dependency-free benchmark; no wall-clock assertions in CI.
 // Usage: node scripts/bench-drawing-offset.cjs [segment counts...]
 const { performance } = require('node:perf_hooks');
+require('./register-ts-source-loader.cjs');
 
 async function main() {
-    const { Geometry: G } = await import('../resources/recipe-editor/drawing-editor/geometry/geometry.js');
+    const { Geometry: G } = await import('../src/recipeEditor/drawing-editor/geometry/geometry.js');
     const counts = process.argv.length > 2 ? process.argv.slice(2).map(Number) : [100, 200, 400];
     if (counts.some((n) => !Number.isInteger(n) || n < 3)) throw Error('Use integer segment counts >= 3');
     const contour = (n, mixed) =>

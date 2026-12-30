@@ -1,4 +1,4 @@
-import type { Shape } from '../resources/recipe-editor/drawing-editor/types.js';
+import type { Shape } from '../src/recipeEditor/drawing-editor/types.js';
 declare function accept(shape: Shape): void;
 // @ts-expect-error Angular dimensions require a center.
 accept({ kind: 'dimension', dim: 'angular', a: [1, 0], b: [0, 1], p: [2, 2] });

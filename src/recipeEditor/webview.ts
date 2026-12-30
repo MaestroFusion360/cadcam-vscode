@@ -44,7 +44,8 @@ export async function createRecipeWebview<Message extends { type: string } = { t
     options: EditorLayout & { resources?: vscode.Uri[] },
 ) {
     const fonts = options.editor === 'drawing' ? drawingFontDirectories(extension, options.fontResource) : [];
-    const root = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor');
+    const root = vscode.Uri.joinPath(extension, 'src', 'recipeEditor');
+    const icons = vscode.Uri.joinPath(extension, 'resources', 'recipe-editor', 'icons');
     const bundle = vscode.Uri.joinPath(extension, 'out', 'recipe-editor');
     const [template, layout] = await Promise.all([
         readFile(vscode.Uri.joinPath(root, 'index.html').fsPath, 'utf8'),
@@ -70,11 +71,11 @@ export async function createRecipeWebview<Message extends { type: string } = { t
     const panel = vscode.window.createWebviewPanel('cadcam.recipeEditor', title, vscode.ViewColumn.Active, {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [root, bundle, ...fonts, ...(options.resources ?? [])],
+        localResourceRoots: [root, icons, bundle, ...fonts, ...(options.resources ?? [])],
     });
     const version = Date.now().toString(36);
     const resource = (uri: vscode.Uri) => `${panel.webview.asWebviewUri(uri)}?v=${version}`;
-    const iconRoot = String(panel.webview.asWebviewUri(vscode.Uri.joinPath(root, 'icons')));
+    const iconRoot = String(panel.webview.asWebviewUri(icons));
     const source = panel.webview.cspSource;
     const self = options.editor === 'drawing' ? " 'self'" : '';
     const wasm = options.editor === 'drawing' ? " 'wasm-unsafe-eval'" : '';

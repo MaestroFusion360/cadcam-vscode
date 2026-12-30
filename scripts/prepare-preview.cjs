@@ -84,7 +84,7 @@ async function browserAssets() {
 async function prepareRecipeEditor() {
     const outdir = path.join(root, 'out', 'recipe-editor');
     const { metafile } = await build({
-        entryPoints: { app: path.join(root, 'resources', 'recipe-editor', 'js', 'app', 'bootstrap.js') },
+        entryPoints: { app: path.join(root, 'src', 'recipeEditor', 'shared', 'app', 'bootstrap.ts') },
         absWorkingDir: root,
         outdir,
         bundle: true,
@@ -243,9 +243,7 @@ async function prepare() {
 
 async function prepareTemplateGeometry() {
     await build({
-        entryPoints: [
-            path.join(root, 'resources', 'recipe-editor', 'drawing-editor', 'geometry', 'template-arrays.js'),
-        ],
+        entryPoints: [path.join(root, 'src', 'recipeEditor', 'drawing-editor', 'geometry', 'template-arrays.ts')],
         outfile: path.join(root, 'out', 'templates', 'drawing-geometry.cjs'),
         bundle: true,
         platform: 'node',

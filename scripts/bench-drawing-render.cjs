@@ -1,8 +1,9 @@
 // CPU-side Canvas2D submission benchmark (no GPU or browser required).
 const { performance } = require('node:perf_hooks');
+require('./register-ts-source-loader.cjs');
 
 async function fixture(count) {
-    const port = '../resources/recipe-editor/drawing-editor/';
+    const port = '../src/recipeEditor/drawing-editor/';
     const { createRenderer } = await import(port + 'rendering/renderer.js');
     const { createEntityGeometry } = await import(port + 'document/entities.js');
     const { createDrawingStore } = await import(port + 'document/document-store.js');

@@ -171,7 +171,7 @@ function sceneDom() {
 }
 async function sceneEditor() {
     const { element, pagehide } = sceneDom();
-    const { startSceneEditor } = await import('../resources/recipe-editor/scene-editor/app.js');
+    const { startSceneEditor } = await import('../src/recipeEditor/scene-editor/app.js');
     const posted = [];
     let savedState;
     let receive;
@@ -448,7 +448,7 @@ test('native preview is rebuilt after an existing body is renamed and after hist
 });
 
 test('group transform uses native preview even when no Three.js view exists', async () => {
-    const { createGroupTransform } = await import('../resources/recipe-editor/scene-editor/scene/group-transform.js');
+    const { createGroupTransform } = await import('../src/recipeEditor/scene-editor/scene/group-transform.js');
     const state = { objects: [{ name: 'A' }, { name: 'B' }], view3d: null };
     const posted = [];
     const transform = createGroupTransform({
@@ -526,7 +526,7 @@ test('native group planning obtains an implicit pivot from real reported bounds'
 
 test('explicit dependencies include copy results and prevent forward/history references', async () => {
     const { renameBody, dependentItems, forwardReferences, changesHistoryIndices } =
-        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+        await import('../src/recipeEditor/scene-editor/document/scene-document.js');
     const state = {
         objects: [{ name: 'A' }],
         actions: [
@@ -547,7 +547,7 @@ test('explicit dependencies include copy results and prevent forward/history ref
 
 test('feature arrays preserve their source action reference', async () => {
     const { isArraySource, changesHistoryIndices } =
-        await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+        await import('../src/recipeEditor/scene-editor/document/scene-document.js');
     const history = [
         { op: 'hole', object: 'A' },
         { op: 'rectangular_array', object: 'A', source_action: 0, counts: [3, 2], steps: [20, 30] },
@@ -560,7 +560,7 @@ test('feature arrays preserve their source action reference', async () => {
 });
 
 test('request watchdog warns only for an unresolved transaction', async () => {
-    const { createRequestWatchdog } = await import('../resources/recipe-editor/js/core/request-watchdog.js');
+    const { createRequestWatchdog } = await import('../src/recipeEditor/shared/core/request-watchdog.js');
     let warnings = 0;
     const watch = createRequestWatchdog(() => warnings++, 5);
     watch(true);
@@ -575,7 +575,7 @@ test('request watchdog warns only for an unresolved transaction', async () => {
 });
 
 test('scene inspection fit shortcut accepts a key event dispatched on window', async () => {
-    const { bindSceneEvents } = await import('../resources/recipe-editor/scene-editor/ui/scene-events.js');
+    const { bindSceneEvents } = await import('../src/recipeEditor/scene-editor/ui/scene-events.js');
     const original = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
     let keydown;
     let fits = 0;
@@ -601,7 +601,7 @@ test('scene inspection fit shortcut accepts a key event dispatched on window', a
 });
 
 test('canvas selection infers the body and makes no MiniCAD request on a face or edge click', async () => {
-    const { createCanvasPicking } = await import('../resources/recipe-editor/scene-editor/ui/canvas-picking.js');
+    const { createCanvasPicking } = await import('../src/recipeEditor/scene-editor/ui/canvas-picking.js');
     const editor = sceneDom();
     const state = {
         nativePreview: null,
@@ -659,8 +659,8 @@ test('canvas selection infers the body and makes no MiniCAD request on a face or
 });
 
 test('feature Apply posts exactly one request with the picked body and points', async () => {
-    const { createSceneCommands } = await import('../resources/recipe-editor/scene-editor/scene/commands.js');
-    const { createNativePreview } = await import('../resources/recipe-editor/scene-editor/vscode/native-preview.js');
+    const { createSceneCommands } = await import('../src/recipeEditor/scene-editor/scene/commands.js');
+    const { createNativePreview } = await import('../src/recipeEditor/scene-editor/vscode/native-preview.js');
     const state = {
         objects: [{ name: 'A' }, { name: 'B' }],
         actions: [],
@@ -732,7 +732,7 @@ test('feature selection uses the native selector without an extra stats request'
 
 test('mesh picking joins the triangles of each box face and excludes tessellation diagonals', async () => {
     const THREE = await import('three');
-    const { createMeshPicking } = await import('../resources/recipe-editor/scene-editor/view3d/mesh-picking.js');
+    const { createMeshPicking } = await import('../src/recipeEditor/scene-editor/view3d/mesh-picking.js');
     const geometry = new THREE.BoxGeometry(5, 5, 5).toNonIndexed();
     const mesh = new THREE.Mesh(geometry);
     mesh.position.set(10, 20, 30);
@@ -748,8 +748,8 @@ test('mesh picking joins the triangles of each box face and excludes tessellatio
 
 async function historyFixture() {
     const { element } = sceneDom();
-    const { createEditorState } = await import('../resources/recipe-editor/scene-editor/state/editor-state.js');
-    const { createHistory } = await import('../resources/recipe-editor/scene-editor/document/history.js');
+    const { createEditorState } = await import('../src/recipeEditor/scene-editor/state/editor-state.js');
+    const { createHistory } = await import('../src/recipeEditor/scene-editor/document/history.js');
     const state = createEditorState();
     state.loading = false;
     state.objects = [{ source: 'original.step' }];
@@ -815,7 +815,7 @@ test('redo during a new edit keeps the new branch and refreshes its preview once
 });
 
 test('face tools, reference faces and mixed measurements share local picks without losing edges', async () => {
-    const { createCanvasPicking } = await import('../resources/recipe-editor/scene-editor/ui/canvas-picking.js');
+    const { createCanvasPicking } = await import('../src/recipeEditor/scene-editor/ui/canvas-picking.js');
     const { element } = sceneDom();
     const state = { objects: [{ name: 'A' }, { name: 'B' }], actions: [], requestId: 0, operation: 'hole' };
     const picking = createCanvasPicking({ state, L: (key) => key, status() {}, redraw() {} });
@@ -923,8 +923,8 @@ test('Apply resolves only index fields, batches measurement probes and rejects a
 });
 
 test('canvas pivot stages world coordinates and waits for explicit confirmation', async () => {
-    const { createOperationPanel } = await import('../resources/recipe-editor/scene-editor/ui/operation-panel.js');
-    const { createSceneModel } = await import('../resources/recipe-editor/scene-editor/document/scene-model.js');
+    const { createOperationPanel } = await import('../src/recipeEditor/scene-editor/ui/operation-panel.js');
+    const { createSceneModel } = await import('../src/recipeEditor/scene-editor/document/scene-model.js');
     const { element } = sceneDom();
     const state = {
         objects: [{ name: 'A' }, { name: 'B' }],
@@ -978,7 +978,7 @@ test('Measure uses the drawing toolbar icon, defaults to faces and never starts 
 });
 
 test('measurement dialog formats the native report, including zero and single-element properties', async () => {
-    const { showMeasurement } = await import('../resources/recipe-editor/scene-editor/ui/measurement.js');
+    const { showMeasurement } = await import('../src/recipeEditor/scene-editor/ui/measurement.js');
     const { element } = sceneDom();
     const modal = element('measurement-dialog');
     modal.showModal = () => {
@@ -1025,8 +1025,8 @@ test('measurement dialog formats the native report, including zero and single-el
 });
 
 test('hole presets use explicit drill values, restore manual diameter and remove inactive dimensions', async () => {
-    const { createFieldRenderer } = await import('../resources/recipe-editor/scene-editor/ui/field-renderer.js');
-    const { renderHolePanel, threads } = await import('../resources/recipe-editor/scene-editor/ui/hole-panel.js');
+    const { createFieldRenderer } = await import('../src/recipeEditor/scene-editor/ui/field-renderer.js');
+    const { renderHolePanel, threads } = await import('../src/recipeEditor/scene-editor/ui/hole-panel.js');
     const { publicCatalog, validateScene } = require('../out/catalog/opCatalog');
     const { element } = sceneDom();
     const L = (key) => key;
@@ -1269,8 +1269,8 @@ test('native preview requests all meshes once and does not repeat failed request
 });
 
 test('scene list rows are transparent until selected, then use the blue selected color', () => {
-    const css = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/editors/scene.css'), 'utf8');
-    const tokens = readFileSync(path.join(__dirname, '../resources/recipe-editor/css/base/tokens.css'), 'utf8');
+    const css = readFileSync(path.join(__dirname, '../src/recipeEditor/css/editors/scene.css'), 'utf8');
+    const tokens = readFileSync(path.join(__dirname, '../src/recipeEditor/css/base/tokens.css'), 'utf8');
     assert.match(css, /\.scene-tree\s*\{\s*background:\s*transparent;\s*\}/);
     assert.match(
         css,

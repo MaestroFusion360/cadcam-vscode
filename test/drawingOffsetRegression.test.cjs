@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 test('outward cut offset preserves candidate segment counts and baseline areas', async () => {
-    const { Geometry: G } = await import('../resources/recipe-editor/drawing-editor/geometry/geometry.js');
+    const { Geometry: G } = await import('../src/recipeEditor/drawing-editor/geometry/geometry.js');
     for (const [mixed, areas] of [
         [false, [31647.048658, 31666.462117, 31667.675697]],
         [true, [31762.016713, 31778.869804, 31778.588773]],

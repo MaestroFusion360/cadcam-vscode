@@ -75,8 +75,8 @@ test('Shift+drag stretches only vertices inside the frame and is one undo operat
 });
 
 test('Extend preserves the circular support and chooses the clicked endpoint', async () => {
-    const { Geometry: G } = await import('../resources/recipe-editor/drawing-editor/geometry/geometry.js');
-    const { extendSegment } = await import('../resources/recipe-editor/drawing-editor/geometry/extend.js');
+    const { Geometry: G } = await import('../src/recipeEditor/drawing-editor/geometry/geometry.js');
+    const { extendSegment } = await import('../src/recipeEditor/drawing-editor/geometry/extend.js');
     const quarter = new G.Segment([5, 0], [0, 5], Math.tan(Math.PI / 8));
     const boundary = new G.Segment([-6, 0], [-4, 0]);
     const extended = extendSegment(quarter, boundary, [0, 5]);

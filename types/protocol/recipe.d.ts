@@ -1,11 +1,11 @@
 import type { DrawingRequest, SceneRequest } from './requests.js';
-import type { Point3 } from '../../resources/recipe-editor/types.js';
+import type { Point3 } from '../../src/recipeEditor/types.js';
 import type {
     DrawingDocument,
     DrawingEditorState,
     EditableDrawingFile,
     NativeDrawingResources,
-} from '../../resources/recipe-editor/drawing-editor/types.js';
+} from '../../src/recipeEditor/drawing-editor/types.js';
 import type {
     CanvasTopologySelection,
     NativePreview,
@@ -14,8 +14,8 @@ import type {
     SceneDocument,
     SceneDraft,
     SceneReport,
-} from '../../resources/recipe-editor/scene-editor/types.js';
-import type { createInspector } from '../../resources/recipe-editor/drawing-editor/document/inspect.js';
+} from '../../src/recipeEditor/scene-editor/types.js';
+import type { createInspector } from '../../src/recipeEditor/drawing-editor/document/inspect.js';
 
 export interface WebviewBridge<Inbound extends { type: string }, Outbound extends { type: string }, State = unknown> {
     post(message: Outbound): void;
@@ -102,7 +102,7 @@ export type SceneHostMessage =
           id: number;
           error?: string;
           resolvedAction?: SceneAction;
-          measurementResult?: import('../../resources/recipe-editor/scene-editor/ui/measurement.js').MeasurementResult;
+          measurementResult?: import('../../src/recipeEditor/scene-editor/ui/measurement.js').MeasurementResult;
           resolvedPoint?: Point3;
       } & NativePreview)
     | { type: 'topology'; id: number; error?: string; report?: unknown }

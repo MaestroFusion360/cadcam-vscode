@@ -1,4 +1,4 @@
-@import '../../resources/recipe-editor/css/base/tokens.css';
+@import '../recipeEditor/css/base/tokens.css';
 @import '../preview/styles/cam/controls.css';
 @import '../libraryUi/controls.css';
 * {

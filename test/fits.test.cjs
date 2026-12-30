@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 let lookupFit, table;
 before(async () => {
-    ({ lookupFit, table } = await import('../resources/recipe-editor/drawing-editor/geometry/fits.js'));
+    ({ lookupFit, table } = await import('../src/recipeEditor/drawing-editor/geometry/fits.js'));
 });
 
 function check(mm, field, upper, lower) {

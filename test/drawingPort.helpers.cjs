@@ -3,7 +3,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { execFile } = require('node:child_process');
 
-const port = '../resources/recipe-editor/drawing-editor/';
+const port = '../src/recipeEditor/drawing-editor/';
 const layer = () => ({ color: '#e4e6eb', visible: true, locked: false });
 const line = (start, end, layer = '0') => ({
     kind: 'line',
@@ -376,12 +376,12 @@ function setDisplayUnit(ui, unit) {
     ui.element('drawing-units').onchange({ target: { value: unit } });
 }
 
-/** @returns {Promise<typeof import('../resources/recipe-editor/drawing-editor/geometry/geometry.js').Geometry>} */
+/** @returns {Promise<typeof import('../src/recipeEditor/drawing-editor/geometry/geometry.js').Geometry>} */
 async function geometryTools() {
     return (await import(port + 'geometry/geometry.js')).Geometry;
 }
 
-/** @returns {Promise<Array<{ name: string; title: string; field: string; create: () => object[]; preserved: (entity: import('../resources/recipe-editor/drawing-editor/types.js').DrawingEntity) => number[] }>>} */
+/** @returns {Promise<Array<{ name: string; title: string; field: string; create: () => object[]; preserved: (entity: import('../src/recipeEditor/drawing-editor/types.js').DrawingEntity) => number[] }>>} */
 async function precisionCases() {
     const G = await geometryTools();
     const cx = 0.123456789;

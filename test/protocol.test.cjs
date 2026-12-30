@@ -74,13 +74,13 @@ function posts(files) {
     }
     return result;
 }
-function scripts(root, extension = '.js') {
+function scripts(root, extension = '.ts') {
     return fs
         .readdirSync(root, { recursive: true })
         .filter((p) => p.endsWith(extension) && !p.includes('vendor'))
         .map((p) => parse(root + '/' + p));
 }
-const base = 'resources/recipe-editor/';
+const base = 'src/recipeEditor/';
 for (const editor of ['drawing', 'scene']) {
     test(editor + ' request types match host cases and webview posts', () => {
         const expected = declared('requests', [
@@ -91,7 +91,7 @@ for (const editor of ['drawing', 'scene']) {
             cases('src/recipeEditor/requests.ts', ['recipeLifecycleRequest', editor + 'Request']),
             expected,
         );
-        const sent = posts([parse(base + 'js/app/bootstrap.js'), ...scripts(base + editor + '-editor')]);
+        const sent = posts([parse(base + 'shared/app/bootstrap.ts'), ...scripts(base + editor + '-editor')]);
         // Debug responses go only to the extension-host test client.
         const debug = declared('recipe', ['DebugWebviewMessage']);
         const handled = new Set();

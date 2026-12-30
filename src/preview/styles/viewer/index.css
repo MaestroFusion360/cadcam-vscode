@@ -1,4 +1,4 @@
-@import '../../../../resources/recipe-editor/css/base/tokens.css';
+@import '../../../recipeEditor/css/base/tokens.css';
 @import './base.css';
 @import './toolbar.css';
 @import './viewport.css';

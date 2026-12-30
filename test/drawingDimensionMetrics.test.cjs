@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const port = '../resources/recipe-editor/drawing-editor/';
+const port = '../src/recipeEditor/drawing-editor/';
 
 test('dimension placement uses glyph advances, stacked tolerance and multiline labels', async () => {
     const { dimensionParts } = await import(port + 'geometry/dimension.js');

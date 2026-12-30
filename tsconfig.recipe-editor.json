@@ -17,15 +17,17 @@
     },
     "include": [
         "types/shape.check.ts",
-        "resources/recipe-editor/**/*.js",
-        "resources/recipe-editor/**/*.mjs",
-        "resources/recipe-editor/**/*.d.ts"
+        "src/recipeEditor/shared/**/*.ts",
+        "src/recipeEditor/drawing-editor/**/*.ts",
+        "src/recipeEditor/scene-editor/**/*.ts",
+        "src/recipeEditor/**/*.mjs",
+        "src/recipeEditor/**/*.d.ts"
     ],
     "exclude": [
-        "resources/recipe-editor/**/vendor/**",
-        "resources/recipe-editor/**/*.min.js",
-        "resources/recipe-editor/**/*.min.mjs",
-        "resources/recipe-editor/**/*.bundle.js",
-        "resources/recipe-editor/**/*.bundle.mjs"
+        "src/recipeEditor/**/vendor/**",
+        "src/recipeEditor/**/*.min.js",
+        "src/recipeEditor/**/*.min.mjs",
+        "src/recipeEditor/**/*.bundle.js",
+        "src/recipeEditor/**/*.bundle.mjs"
     ]
 }

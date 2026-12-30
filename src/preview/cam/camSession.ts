@@ -54,29 +54,34 @@ function report(value: unknown): CamReport {
     return value;
 }
 
+async function runCamFallback<T>(
+    step: T,
+    worker: (step: T, signal: AbortSignal) => Promise<unknown>,
+    cli: CamCli,
+    signal: AbortSignal,
+    args: (step: T) => string[],
+) {
+    const result = await workerResult(step, worker, signal);
+    if (result !== undefined) return report(result);
+    signal.throwIfAborted();
+    return report(await cli(args(step), signal));
+}
+
 export async function runCamExcel(
     step: CamExcelStep,
     worker: (step: CamExcelStep, signal: AbortSignal) => Promise<unknown>,
     cli: CamCli,
     signal: AbortSignal,
 ) {
-    const result = await workerResult(step, worker, signal);
-    if (result !== undefined) return report(result);
-    signal.throwIfAborted();
-    return report(
-        await cli(
-            [
-                'cam',
-                'export-excel',
-                step.source,
-                '-o',
-                step.output,
-                '--json',
-                ...(step.overwrite ? ['--overwrite'] : []),
-            ],
-            signal,
-        ),
-    );
+    return runCamFallback(step, worker, cli, signal, (current) => [
+        'cam',
+        'export-excel',
+        current.source,
+        '-o',
+        current.output,
+        '--json',
+        ...(current.overwrite ? ['--overwrite'] : []),
+    ]);
 }
 
 export async function runCamStock(
@@ -85,22 +90,14 @@ export async function runCamStock(
     cli: CamCli,
     signal: AbortSignal,
 ) {
-    const result = await workerResult(step, worker, signal);
-    if (result !== undefined) return report(result);
-    signal.throwIfAborted();
-    return report(
-        await cli(
-            [
-                'cam',
-                'stock-removal',
-                step.source,
-                '--json',
-                ...(step.output ? ['-o', step.output] : []),
-                ...(step.operations?.length ? ['--operations', ...step.operations] : []),
-            ],
-            signal,
-        ),
-    );
+    return runCamFallback(step, worker, cli, signal, (current) => [
+        'cam',
+        'stock-removal',
+        current.source,
+        '--json',
+        ...(current.output ? ['-o', current.output] : []),
+        ...(current.operations?.length ? ['--operations', ...current.operations] : []),
+    ]);
 }
 
 /** Prefer one warm worker request; older MiniCAD builds use one CLI call per stage. */

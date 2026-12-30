@@ -109,7 +109,7 @@ The template route was also verified: `cadcam_list_templates(category:"scene")` 
 
 3. **Real `lwpolyline` failure #1: recipe validation.** `cadcam_create_drawing` with 2D vertices returned `Operation 4: Vertices: each vertex needs X, Y and bulge`. `parseInvocation` validated the recipe through `validateCad`, but the existing `normalizeCad` was never called. `src/commands/commands.ts` now normalizes 2D vertices to `[x, y, bulge]` before validation; a unit test was added.
 
-4. **Real `lwpolyline` failure #2: webview geometry.** After the validation fix, the call returned `Invalid contour vertex`: `agent-recipe.js` passed 2D vertices to `G.Contour`, which requires three components. Fixed: the webview appends `bulge = 0` to 2D vertices. The schema accepts both `[x, y]` and `[x, y, bulge]`. The final run with `arc` and `lwpolyline` passed.
+4. **Real `lwpolyline` failure #2: webview geometry.** After the validation fix, the call returned `Invalid contour vertex`: `src/recipeEditor/drawing-editor/commands/agent-recipe.ts` passed 2D vertices to `G.Contour`, which requires three components. Fixed: the webview appends `bulge = 0` to 2D vertices. The schema accepts both `[x, y]` and `[x, y, bulge]`. The final run with `arc` and `lwpolyline` passed.
 
 5. **`cadcam_analyze_editor` used the long `modelDescription` as `userDescription`.** Added a dedicated `tool.editor.user` key in both languages and tags.
 
@@ -119,7 +119,7 @@ The template route was also verified: `cadcam_list_templates(category:"scene")` 
 
 8. **Nine tools forced the agent through `cadcam_run_command` and heuristic routing.** Added dedicated `cadcam_create_3d_model`, `cadcam_generate_cam` and `cadcam_postprocess` tools with inline recipe schemas and examples in `modelDescription`. Activation events, NLS (EN/RU), tests and the user guide were updated. Total tool count: 12.
 
-9. **Floating-point noise in the diameter report.** `measured` for Ø50 returned `49.99999999999999`. Rounding the report to 9 decimals in `agent-recipe.js` returns `50`; geometry and dimension text are unchanged.
+9. **Floating-point noise in the diameter report.** `measured` for Ø50 returned `49.99999999999999`. Rounding the report to 9 decimals in `src/recipeEditor/drawing-editor/commands/agent-recipe.ts` returns `50`; geometry and dimension text are unchanged.
 
 10. **`languageModelToolSets` hid every CAD/CAM tool in normal VS Code.** The tool-set contribution requires the proposed `contribLanguageModelToolSets` API. The normal VS Code log showed `Extension 'MaestroFusion360.cadcam-vscode' CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled`, and the tool handler placed all tools of an extension that declares tool sets in a generated hidden tool set. The contribution was removed; the 12 tools are declared individually and appear in the Tools picker after reload.
 

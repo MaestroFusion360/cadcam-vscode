@@ -1,3 +1,5 @@
+@import '../../../recipeEditor/css/base/form-reset.css';
+
 :root {
     color-scheme: light dark;
     --cadcam-control-size: var(--recipe-control-height);
@@ -42,23 +44,4 @@ input:focus-visible,
 select:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: -1px;
-}
-
-input[type='number'] {
-    appearance: textfield;
-    -moz-appearance: textfield;
-}
-
-input[type='number']::-webkit-inner-spin-button,
-input[type='number']::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    appearance: none;
-    margin: 0;
-}
-
-input[type='search']::-webkit-search-cancel-button,
-input[type='search']::-webkit-search-decoration {
-    -webkit-appearance: none;
-    appearance: none;
-    display: none;
 }

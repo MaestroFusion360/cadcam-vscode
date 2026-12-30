@@ -89,7 +89,7 @@ test('trace worker transfers multiple vertex pages and rejects malformed reports
 });
 
 test('history restores order, layer metadata and entity values across edits and branching', async () => {
-    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const { createDrawingStore } = await import('../src/recipeEditor/drawing-editor/document/document-store.js');
     const store = createDrawingStore();
     store.change(() => {
         for (let x = 0; x < 3; x++) store.put({ kind: 'point', p: [x, 0] }, '0');
@@ -219,7 +219,7 @@ test('sidebar and point picker messages reject malformed payloads', () => {
 });
 
 test('drawing history snapshots restore undo, redo and the next entity id together', async () => {
-    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const { createDrawingStore } = await import('../src/recipeEditor/drawing-editor/document/document-store.js');
     const first = createDrawingStore();
     first.change(() => {
         first.put({ kind: 'point', p: [1, 2] }, '0');
@@ -248,9 +248,9 @@ test('drawing history snapshots restore undo, redo and the next entity id togeth
 });
 
 test('scene drafts restore selection, tool state, history and camera', async () => {
-    const { createEditorState } = await import('../resources/recipe-editor/scene-editor/state/editor-state.js');
-    const { createDraftStore } = await import('../resources/recipe-editor/scene-editor/state/draft-store.js');
-    const { setDocument } = await import('../resources/recipe-editor/scene-editor/document/scene-document.js');
+    const { createEditorState } = await import('../src/recipeEditor/scene-editor/state/editor-state.js');
+    const { createDraftStore } = await import('../src/recipeEditor/scene-editor/state/draft-store.js');
+    const { setDocument } = await import('../src/recipeEditor/scene-editor/document/scene-document.js');
     let stored;
     const original = createEditorState();
     original.loading = false;
@@ -353,7 +353,7 @@ test('drawing size checks reject oversized and empty input before decoding', asy
 });
 
 test('history handles appending and trimming multiple entities without changing their order', async () => {
-    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const { createDrawingStore } = await import('../src/recipeEditor/drawing-editor/document/document-store.js');
     const store = createDrawingStore();
     store.change(() => {
         for (let x = 0; x < 5; x++) store.put({ kind: 'point', p: [x, 0] }, '0');
@@ -375,8 +375,8 @@ test('history handles appending and trimming multiple entities without changing 
 });
 
 test('failed fit restores drawing, history, selection, viewport and rendered data', async () => {
-    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
-    const { createDocumentIo } = await import('../resources/recipe-editor/drawing-editor/io/document-io.js');
+    const { createDrawingStore } = await import('../src/recipeEditor/drawing-editor/document/document-store.js');
+    const { createDocumentIo } = await import('../src/recipeEditor/drawing-editor/io/document-io.js');
     const store = createDrawingStore();
     store.change(() => store.put({ kind: 'point', p: [3, 4] }, '0'));
     store.setSelection([1]);
@@ -412,7 +412,7 @@ test('failed fit restores drawing, history, selection, viewport and rendered dat
 });
 
 test('scoped drawing transactions preserve order, history, selection and saved state across failures', async () => {
-    const { createDrawingStore } = await import('../resources/recipe-editor/drawing-editor/document/document-store.js');
+    const { createDrawingStore } = await import('../src/recipeEditor/drawing-editor/document/document-store.js');
     const store = createDrawingStore();
     store.change(() => {
         for (let x = 0; x < 5; x++) store.put({ kind: 'point', p: [x, 0] }, '0');

@@ -1,4 +1,4 @@
-import { camCheckbox } from './checkbox';
+import { camCheckbox } from './checkbox.js';
 import { toolLabel } from './cam-project.js';
 import {
     camLabel,

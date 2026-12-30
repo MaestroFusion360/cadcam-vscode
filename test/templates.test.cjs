@@ -232,9 +232,9 @@ test('array limits apply to final coordinates and to repeated axes', async () =>
 });
 
 test('2D template arrays match the actual Drawing Editor array command geometry', async () => {
-    const { createArrayCommands } = await import('../resources/recipe-editor/drawing-editor/commands/arrays.js');
-    const { createEntityGeometry } = await import('../resources/recipe-editor/drawing-editor/document/entities.js');
-    const { Geometry } = await import('../resources/recipe-editor/drawing-editor/geometry/geometry.js');
+    const { createArrayCommands } = await import('../src/recipeEditor/drawing-editor/commands/arrays.js');
+    const { createEntityGeometry } = await import('../src/recipeEditor/drawing-editor/document/entities.js');
+    const { Geometry } = await import('../src/recipeEditor/drawing-editor/geometry/geometry.js');
     const library = await load();
     const entities = createEntityGeometry({ measureLine: () => 1 });
     const previous = globalThis.document;
