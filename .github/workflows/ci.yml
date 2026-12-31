@@ -4,7 +4,6 @@ name: CI
 on:
     push:
         branches: [main]
-        tags: ['v*']
     pull_request:
         branches: [main]
     workflow_dispatch:
@@ -12,11 +11,10 @@ on:
 permissions:
     contents: read
 
-# Branch and pull request runs are cancelled by newer commits; a release is never
-# cancelled, because a half-uploaded release would be worse than a late one.
+# A tag may be waiting for this exact main commit, even after the next push.
 concurrency:
-    group: ci-${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+    cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
     check:
@@ -24,7 +22,7 @@ jobs:
         runs-on: ${{ matrix.os }}
         timeout-minutes: 20
         env:
-            NATIVE_CHECK: ${{ matrix.os == 'windows-latest' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.CADCAM_MINICAD_REPOSITORY != '' }}
+            NATIVE_CHECK: ${{ matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CADCAM_MINICAD_REPOSITORY != '' }}
         strategy:
             fail-fast: false
             matrix:
@@ -51,7 +49,7 @@ jobs:
             - name: Run unit tests
               run: node scripts/run-tests.cjs
 
-            # Only trusted main and release-tag pushes may read the optional private MiniCAD checkout.
+            # Only trusted main pushes may read the optional private MiniCAD checkout.
             - name: Check out MiniCAD for native integration
               if: env.NATIVE_CHECK == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -139,16 +137,6 @@ jobs:
                   node-version: '22'
                   cache: npm
 
-            - name: Verify release tag matches package version
-              if: ${{ startsWith(github.ref, 'refs/tags/') }}
-              run: |
-                  version="$(node -p "require('./package.json').version")"
-                  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-                      printf 'Tag %s does not match package.json version v%s\n' \
-                          "$GITHUB_REF_NAME" "$version" >&2
-                      exit 1
-                  fi
-
             - name: Install dependencies
               run: npm ci
 
@@ -167,68 +155,3 @@ jobs:
                   path: dist/*.vsix
                   if-no-files-found: error
                   retention-days: 14
-
-    # Publish only the validated artifact produced by this tag workflow run.
-    release:
-        name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        needs: [package]
-        runs-on: ubuntu-latest
-        timeout-minutes: 30
-        permissions:
-            contents: write
-            actions: read
-
-        steps:
-            - name: Download the VSIX built by this workflow
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  gh run download "$GITHUB_RUN_ID" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
-
-            - name: Check out VSIX verification script
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-                  path: source
-
-            - name: Verify the VSIX contains the compiled extension
-              run: |
-                  vsix="dist/cadcam-vscode-${GITHUB_REF_NAME#v}.vsix"
-                  bash source/scripts/verify-vsix.sh "$vsix"
-
-            - name: Add checksums
-              run: |
-                  cd dist
-                  vsix="$(ls ./*.vsix)"
-                  vsix="${vsix#./}"
-                  sha256sum "$vsix" > "$vsix.sha256"
-                  sha256sum -c "$vsix.sha256"
-                  sha256sum "$vsix" "$vsix.sha256" > SHA256SUMS.txt
-                  cat SHA256SUMS.txt
-
-            - name: Create release or replace its assets
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  set -euo pipefail
-                  tag="$GITHUB_REF_NAME"
-                  shopt -s nullglob
-                  assets=(dist/*.vsix dist/*.vsix.sha256 dist/SHA256SUMS.txt)
-                  if [ "${#assets[@]}" -ne 3 ]; then
-                      printf 'Expected the VSIX and two checksum files, found %s\n' \
-                          "${#assets[@]}" >&2
-                      exit 1
-                  fi
-                  if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-                      gh release upload "$tag" "${assets[@]}" \
-                          --clobber \
-                          --repo "$GITHUB_REPOSITORY"
-                  else
-                      gh release create "$tag" "${assets[@]}" \
-                          --repo "$GITHUB_REPOSITORY" \
-                          --verify-tag \
-                          --generate-notes \
-                          --title "CAD/CAM Tools $tag"
-                  fi
-                  gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,107 @@
+---
+name: Release
+
+on:
+    push:
+        tags: ['v*']
+
+permissions:
+    contents: write
+    actions: read
+
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    release:
+        name: Publish GitHub Release
+        runs-on: ubuntu-latest
+        timeout-minutes: 70
+
+        steps:
+            - name: Check out tagged commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Verify release tag matches package version
+              run: |
+                  version="$(node -p "require('./package.json').version")"
+                  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+                      printf 'Tag %s does not match package.json version v%s\n' \
+                          "$GITHUB_REF_NAME" "$version" >&2
+                      exit 1
+                  fi
+
+            - name: Download the verified VSIX from main for the tagged commit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  sha="$(git rev-parse HEAD)"
+                  endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha"
+                  # The release script pushes main and the tag back to back.
+                  for attempt in {1..180}; do
+                      run="$(gh api "$endpoint" --jq '.workflow_runs[0] | select(. != null) | [.id, .status, .conclusion] | @tsv')"
+                      if [[ -z "$run" ]]; then
+                          if (( attempt >= 10 )); then
+                              echo "::error::No CI push run on main for $sha. Push the tagged commit to main first."
+                              exit 1
+                          fi
+                      else
+                          read -r id status conclusion <<< "$run"
+                          if [[ "$status" == completed ]]; then
+                              if [[ "$conclusion" != success ]]; then
+                                  echo "::error::CI run $id for $sha ended with $conclusion."
+                                  exit 1
+                              fi
+                              gh run download "$id" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
+                              exit 0
+                          fi
+                      fi
+                      sleep 20
+                  done
+                  echo "::error::Timed out waiting for CI on main for $sha."
+                  exit 1
+
+            - name: Verify the VSIX contains the compiled extension
+              run: |
+                  vsix="dist/cadcam-vscode-${GITHUB_REF_NAME#v}.vsix"
+                  bash scripts/verify-vsix.sh "$vsix"
+
+            - name: Add checksums
+              run: |
+                  cd dist
+                  vsix="$(ls ./*.vsix)"
+                  vsix="${vsix#./}"
+                  sha256sum "$vsix" > "$vsix.sha256"
+                  sha256sum -c "$vsix.sha256"
+                  sha256sum "$vsix" "$vsix.sha256" > SHA256SUMS.txt
+                  cat SHA256SUMS.txt
+
+            - name: Create release or replace its assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  tag="$GITHUB_REF_NAME"
+                  shopt -s nullglob
+                  assets=(dist/*.vsix dist/*.vsix.sha256 dist/SHA256SUMS.txt)
+                  if [ "${#assets[@]}" -ne 3 ]; then
+                      printf 'Expected the VSIX and two checksum files, found %s\n' \
+                          "${#assets[@]}" >&2
+                      exit 1
+                  fi
+                  if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+                      gh release upload "$tag" "${assets[@]}" \
+                          --clobber \
+                          --repo "$GITHUB_REPOSITORY"
+                  else
+                      gh release create "$tag" "${assets[@]}" \
+                          --repo "$GITHUB_REPOSITORY" \
+                          --verify-tag \
+                          --generate-notes \
+                          --title "CAD/CAM Tools $tag"
+                  fi
+                  gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"

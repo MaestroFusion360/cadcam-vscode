@@ -67,6 +67,7 @@ version="$(node -p "require('./package.json').version")"
 bash scripts/verify-vsix.sh "dist/cadcam-vscode-${version}.vsix"
 ```
 
-CI performs the same checks before uploading the VSIX. Release-tag workflows
-run the checks and build their own VSIX before publishing the artifact from
-that same workflow run; they do not depend on a separate main-branch run.
+CI verifies the VSIX before uploading it. Push the release commit to main first,
+then push its matching version tag. The release workflow waits for the successful
+main push run for that exact commit, downloads its VSIX and verifies it again
+before publication. CI artifacts are retained for 14 days.
