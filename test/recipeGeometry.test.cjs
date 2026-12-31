@@ -48,9 +48,11 @@ test('recipe WebViews share one entry and render mode-specific controls in their
         assert.equal(script[1], path.join(extension.fsPath, 'out', 'recipe-editor', 'app.js'));
         assert.ok((await readFile(script[1], 'utf8')).includes('ready'));
         const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)\?[^"]*">/g)].map((match) => match[1]);
-        assert.ok(styles.length >= 10);
-        assert.ok(styles.some((file) => file.endsWith(path.join('css', 'editors', `${options.editor}.css`))));
-        for (const file of styles) await readFile(file, 'utf8');
+        assert.deepEqual(styles, [path.join(extension.fsPath, 'out', 'recipe-editor', `${options.editor}-editor.css`)]);
+        const css = await readFile(styles[0], 'utf8');
+        assert.ok(css.includes('.recipe-shell'));
+        assert.ok(css.includes('data-ui-profile'));
+        assert.match(html, /data-ui-profile="recipe"/);
         return html;
     };
 

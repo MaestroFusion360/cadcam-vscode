@@ -13,9 +13,3 @@ code --install-extension "$vsix" --force
 if ($LASTEXITCODE -ne 0) {
     throw "Extension installation failed."
 }
-
-node (Join-Path $RepoRoot "scripts/clean-stale-catalogs.cjs")
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Stale technology database cleanup failed."
-}

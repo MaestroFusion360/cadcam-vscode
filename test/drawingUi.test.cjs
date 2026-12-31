@@ -163,7 +163,7 @@ test('panel splitters clamp widths, persist the layout and reset with a double-c
 test('drawing settings share one text size and place Ortho with Polar in one row', () => {
     const { readFileSync } = require('node:fs');
     const path = require('node:path');
-    const css = readFileSync(path.join(__dirname, '../src/recipeEditor/css/editors/drawing.css'), 'utf8');
+    const css = readFileSync(path.join(__dirname, '../src/shared/ui/styles/layouts/drawing-editor.css'), 'utf8');
     assert.match(css, /#drawing-settings\s*\{[^}]*font-size:\s*12px;/);
     assert.match(css, /#polar-settings\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/);
     assert.match(css, /\.check-row\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/);
@@ -173,8 +173,8 @@ test('drawing settings share one text size and place Ortho with Polar in one row
 test('layer rows use distinct visibility and lock icons and a restrained active highlight', () => {
     const { readFileSync } = require('node:fs');
     const path = require('node:path');
-    const lists = readFileSync(path.join(__dirname, '../src/recipeEditor/css/ui/lists.css'), 'utf8');
-    const drawing = readFileSync(path.join(__dirname, '../src/recipeEditor/css/editors/drawing.css'), 'utf8');
+    const lists = readFileSync(path.join(__dirname, '../src/shared/ui/styles/components/recipe-lists.css'), 'utf8');
+    const drawing = readFileSync(path.join(__dirname, '../src/shared/ui/styles/layouts/drawing-editor.css'), 'utf8');
     assert.match(lists, /#layers \.layer \.layer-visibility\s*\{[^}]*eye\.svg/);
     assert.match(lists, /#layers \.layer \.layer-visibility:not\(:checked\)\s*\{[^}]*eye-off\.svg/);
     assert.match(lists, /#layers \.layer \.layer-lock\s*\{[^}]*lock-open\.svg/);

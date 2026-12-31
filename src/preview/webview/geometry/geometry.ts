@@ -1,3 +1,7 @@
+import { sectionControl } from './section.js';
+import { traceToolMesh } from './trace-tool.js';
+import { orbitTrace } from './trace-orbit.js';
+import type { CamTool } from '../../../../types/protocol/preview.js';
 import * as THREE from '../three-view.js';
 import { raster } from './raster.js';
 import { orientCadView, viewCube } from './view-cube.js';
@@ -5,7 +9,14 @@ import { readPreviewResource, runPreviewTask } from '../workers/worker-task.js';
 
 type ViewOrientation = 'iso' | 'xy' | 'xz' | 'yz';
 
-type CameraStateValue = { position: number[]; target: number[]; zoom: number; halfWidth: number; halfHeight: number };
+export type CameraStateValue = {
+    position: number[];
+    target: number[];
+    up?: number[];
+    zoom: number;
+    halfWidth: number;
+    halfHeight: number;
+};
 
 type CameraState = { initial?: CameraStateValue; save: (value: CameraStateValue) => void };
 
@@ -41,9 +52,11 @@ type RenderableObject = THREE.Object3D & {
 
 type ModelView = {
     draw: () => void;
+    clip: (plane?: THREE.Plane) => void;
     camera: THREE.OrthographicCamera;
     canvas: HTMLCanvasElement;
     setOrientation: (value: ViewOrientation) => void;
+    rotate: (dx: number, dy: number) => void;
     fit: () => void;
     zoom: (factor: number) => void;
     capture: () => HTMLCanvasElement;
@@ -52,6 +65,7 @@ type ModelView = {
 
 type TraceViewMethods = {
     motionCount: number;
+    setTool: (tool?: CamTool) => void;
     range: (start: number, end: number) => void;
     dashed: (enabled: boolean) => void;
     style: (feed: string, rapidColor: string, diagnostics: boolean) => void;
@@ -122,7 +136,7 @@ function modelViewer(
     viewport: HTMLElement,
     model: THREE.Object3D,
     initialView: ViewOrientation,
-    fixedPlanes: boolean = false,
+    navigation: 'model' | 'trace' | 'planes',
     cameraState?: CameraState,
 ): ModelView {
     const bounds = new THREE.Box3().setFromObject(model);
@@ -161,6 +175,7 @@ function modelViewer(
             cameraState?.save({
                 position: camera.position.toArray(),
                 target: controls.target.toArray(),
+                up: navigation === 'trace' ? camera.up.toArray() : undefined,
                 zoom: camera.zoom,
                 halfWidth,
                 halfHeight,
@@ -179,9 +194,10 @@ function modelViewer(
         renderer.setSize(width, height, false);
         draw();
     }
-    function orient() {
+    function orient(preserveUp = false) {
+        if (!preserveUp) camera.up.set(0, 0, 1);
         orientCadView(controls, direction, { center: new THREE.Vector3(), distance: radius * 3, zoom: 1 });
-        if (fixedPlanes) {
+        if (navigation === 'planes') {
             inverse.copy(camera.quaternion).invert();
             halfWidth = halfHeight = radius * 0.01;
             for (const corner of corners) {
@@ -195,6 +211,15 @@ function modelViewer(
     function setOrientation(value: ViewOrientation) {
         direction.fromArray(directions[value]);
         orient();
+    }
+    function rotate(dx: number, dy: number) {
+        if (navigation === 'trace') {
+            orbitTrace(camera, controls.target, dx, dy);
+            draw();
+        } else if (navigation === 'model') {
+            controls.rotateLeft(dx);
+            controls.rotateUp(dy);
+        }
     }
     function dispose() {
         if (frame !== undefined) cancelAnimationFrame(frame);
@@ -211,7 +236,7 @@ function modelViewer(
         controls = new THREE.OrbitControls(camera, renderer.domElement);
         controls.minZoom = 0.05;
         controls.maxZoom = 150;
-        if (fixedPlanes) {
+        if (navigation === 'planes') {
             // Match the MLightCAD drawing viewport's wheel and pinch zoom.
             controls.zoomSpeed = 5;
             controls.zoomToCursor = true;
@@ -220,16 +245,15 @@ function modelViewer(
             controls.touches.ONE = THREE.TOUCH.PAN;
             controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
         } else {
+            // Trace gestures share the canvas with OrbitControls pan, zoom and pointer capture.
+            if (navigation === 'trace') controls.enableRotate = false;
             cube = viewCube(
                 viewport,
                 (position: { x: number; y: number; z: number }) => {
                     direction.set(position.x, position.y, position.z);
                     orient();
                 },
-                (x: number, y: number) => {
-                    controls.rotateLeft(x * 0.012);
-                    controls.rotateUp(y * 0.012);
-                },
+                (x: number, y: number) => rotate(x * 0.012, y * 0.012),
             );
         }
         controls.addEventListener('change', draw);
@@ -238,6 +262,7 @@ function modelViewer(
         if (initialCamera) {
             camera.position.fromArray(initialCamera.position);
             controls.target.fromArray(initialCamera.target);
+            if (navigation === 'trace' && initialCamera.up) camera.up.fromArray(initialCamera.up);
             camera.zoom = initialCamera.zoom;
             halfWidth = initialCamera.halfWidth;
             halfHeight = initialCamera.halfHeight;
@@ -253,12 +278,16 @@ function modelViewer(
     }
     return {
         draw,
+        clip(plane) {
+            renderer.clippingPlanes = plane ? [plane] : [];
+        },
         camera,
         canvas: renderer.domElement,
         setOrientation,
+        rotate,
         fit() {
             direction.copy(camera.position).sub(controls.target).normalize();
-            orient();
+            orient(true);
         },
         zoom(factor: number) {
             camera.zoom = THREE.MathUtils.clamp(camera.zoom * factor, controls.minZoom, controls.maxZoom);
@@ -391,11 +420,17 @@ export async function solidViewer(
         }
         surfaces.add(new THREE.Mesh(geometry, appearance));
     }
-    const view = modelViewer(viewport, model, 'iso', false, cameraState);
+    const view = modelViewer(viewport, model, 'iso', 'model', cameraState);
+    const removeSection = format === 'step' ? sectionControl(viewport, model, meshes, view.draw, view.clip) : undefined;
     let wireframe: THREE.Group | undefined;
     let edgeTask: AbortController | undefined;
     return {
         ...view,
+        dispose() {
+            edgeTask?.abort();
+            removeSection?.();
+            view.dispose();
+        },
         async setWireframe(enabled: boolean) {
             if (enabled && !wireframe) {
                 edgeTask = new AbortController();
@@ -541,7 +576,25 @@ export function traceViewer(
         marker.frustumCulled = false;
         group.add(marker);
     }
-    const view = modelViewer(viewport, group, initialView, fixedPlanes, cameraState);
+    const view = modelViewer(viewport, group, initialView, fixedPlanes ? 'planes' : 'trace', cameraState);
+    let silhouette: THREE.Mesh | undefined;
+    let activeTool: CamTool | undefined;
+    function setTool(tool?: CamTool) {
+        if (tool === activeTool) return;
+        if (silhouette) {
+            group.remove(silhouette);
+            disposeObjects(silhouette);
+            silhouette = undefined;
+        }
+        activeTool = tool;
+        if (tool && marker) {
+            silhouette = traceToolMesh(tool);
+            silhouette.position.copy(marker.position);
+            silhouette.visible = marker.visible;
+            group.add(silhouette);
+        }
+        view.draw();
+    }
     function highlightLine(lineNumber: number): boolean {
         if (!lines.length || activeLine === lineNumber) return false;
         const old = activeLine;
@@ -570,6 +623,10 @@ export function traceViewer(
         );
         activeMarker.position.copy(point);
         activeMarker.visible = true;
+        if (silhouette) {
+            silhouette.position.copy(point);
+            silhouette.visible = true;
+        }
         view.draw();
         return lines[Math.max(0, offset / 2 - 1)];
     }
@@ -611,6 +668,7 @@ export function traceViewer(
     return {
         ...view,
         motionCount,
+        setTool,
         range(start: number, end: number) {
             for (const [channel, line] of paths.entries()) {
                 const first = progress[start * 2 + channel] ?? 0;
@@ -618,6 +676,7 @@ export function traceViewer(
                 line?.geometry.setDrawRange(first, Math.max(0, last - first));
             }
             if (marker) marker.visible = false;
+            if (silhouette) silhouette.visible = false;
             view.draw();
         },
         dashed(enabled: boolean) {

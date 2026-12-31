@@ -1,0 +1,74 @@
+.recipe-shell select {
+    appearance: none;
+    background-color: var(--recipe-input);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23aab8ca' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 5px center;
+    background-size: 10px 10px;
+    padding: 2px 22px 2px 6px;
+    color: var(--recipe-foreground);
+    border: 1px solid var(--recipe-border);
+    border-radius: var(--recipe-radius);
+}
+
+.recipe-shell select option {
+    background: var(--recipe-input);
+    color: var(--recipe-foreground);
+}
+
+:where(:root[data-ui-profile='preview']) .select {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    min-width: 0;
+}
+
+:where(:root[data-ui-profile='preview']) .select select {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    height: var(--cadcam-control-size);
+    margin: 0;
+    padding: 0 20px 0 6px;
+    border: 1px solid transparent;
+    border-radius: var(--cadcam-control-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: normal;
+    cursor: pointer;
+    text-overflow: ellipsis;
+}
+
+:where(:root[data-ui-profile='preview']) .select select:hover:enabled {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+:where(:root[data-ui-profile='preview']) .select select:active:enabled {
+    background: var(--vscode-toolbar-activeBackground);
+}
+
+:where(:root[data-ui-profile='preview']) .select select:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+:where(:root[data-ui-profile='preview']) .select option {
+    background: var(--vscode-dropdown-background, var(--vscode-input-background));
+    color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+}
+
+:where(:root[data-ui-profile='preview']) .select > .codicon {
+    position: absolute;
+    inset-inline-end: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    pointer-events: none;
+    opacity: 0.8;
+}
+
+:where(:root[data-ui-profile='preview']) .select:hover > .codicon {
+    opacity: 1;
+}

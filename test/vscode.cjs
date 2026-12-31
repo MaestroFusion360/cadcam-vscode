@@ -19,8 +19,9 @@ async function checkPreviewMarkup(extensionUri) {
     const camCss = await readFile(vscode.Uri.joinPath(assets, 'cam-panel.css').fsPath, 'utf8');
     assert.doesNotMatch(viewerCss, /\.cam-operation-panel|@import/);
     assert.doesNotMatch(camCss, /@import/);
-    for (const selector of ['.cam-operation-panel', '.cam-menu', '.cam-operation-summary', '.cam-checkbox-control'])
+    for (const selector of ['.cam-operation-panel', '.cam-menu', '.cam-operation-summary'])
         assert.ok(camCss.includes(selector), selector);
+    assert.ok(viewerCss.includes('.cam-checkbox-control'));
 
     const source = 'https://preview.test';
     const webview = {
@@ -1168,6 +1169,43 @@ process.stdout.write(JSON.stringify(report));
     await command('engineeringResources', { parameters: { provider: 'egp-milling' } });
     tested.add('cadcam.openSettings');
     await vscode.commands.executeCommand('cadcam.openSettings');
+    tested.add('cadcam.chooseCatalog');
+    tested.add('cadcam.cuttingData');
+    const quickPick = vscode.window.showQuickPick;
+    try {
+        vscode.window.showQuickPick = async (items) => {
+            const choices = await items;
+            const choice = choices.find(({ id }) => id === 'default');
+            assert.ok(choice, 'Use VS Code profile catalog');
+            return choice;
+        };
+        await vscode.commands.executeCommand('cadcam.chooseCatalog');
+    } finally {
+        vscode.window.showQuickPick = quickPick;
+    }
+    assert.equal(vscode.workspace.getConfiguration('cadcam').get('technology.database'), '');
+    async function waitForTab(viewType) {
+        for (let attempt = 0; attempt < 100; attempt++) {
+            const tab = vscode.window.tabGroups.all
+                .flatMap((group) => group.tabs)
+                .find((tab) => tab.input?.viewType?.endsWith(viewType));
+            if (tab) return tab;
+            await delay(50);
+        }
+        assert.fail(`Tab ${viewType} did not open`);
+    }
+    const cuttingTab = await waitForTab('cadcam.cuttingData');
+    await vscode.commands.executeCommand('cadcam.cuttingData');
+    await delay(50);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab, cuttingTab);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    tested.add('cadcam.toolLibrary');
+    await vscode.commands.executeCommand('cadcam.toolLibrary');
+    const toolLibraryTab = await waitForTab('cadcam.toolLibrary');
+    await vscode.commands.executeCommand('cadcam.toolLibrary');
+    await delay(50);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab, toolLibraryTab);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     const { operations } = require('../out/workflow/adapters');
     const { listNativeCommands } = require('../out/commands/nativeCommands');
     const guidedNativeIds = new Set(

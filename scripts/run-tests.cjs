@@ -17,6 +17,7 @@ if (process.argv.includes('--native')) {
     const plot = launcher(egp, 'cli_main.py');
     Object.assign(process.env, {
         CADCAM_MINICAD_SOURCE: path.resolve(mini),
+        CADCAM_TECHNOLOGY_MINICAD: cad.args[0],
         MINICAD_PYTHON: cad.path,
         CADCAM_MINICAD_PYTHON: cad.path,
         CADCAM_EGP_PYTHON: plot.path,

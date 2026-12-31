@@ -19,40 +19,12 @@ concurrency:
     cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-    tag:
-        name: Verify release tag
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-
-        steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              with:
-                  node-version: '22'
-                  cache: npm
-
-            - name: Verify release tag matches package version
-              run: |
-                  version="$(node -p "require('./package.json').version")"
-                  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-                      printf 'Tag %s does not match package.json version v%s\n' \
-                          "$GITHUB_REF_NAME" "$version" >&2
-                      exit 1
-                  fi
-
     check:
         name: Check (${{ matrix.os }})
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 20
         env:
-            NATIVE_CHECK: ${{ matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CADCAM_MINICAD_REPOSITORY != '' }}
+            NATIVE_CHECK: ${{ matrix.os == 'windows-latest' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.CADCAM_MINICAD_REPOSITORY != '' }}
         strategy:
             fail-fast: false
             matrix:
@@ -79,7 +51,7 @@ jobs:
             - name: Run unit tests
               run: node scripts/run-tests.cjs
 
-            # Only trusted main builds may read the optional private MiniCAD checkout.
+            # Only trusted main and release-tag pushes may read the optional private MiniCAD checkout.
             - name: Check out MiniCAD for native integration
               if: env.NATIVE_CHECK == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -119,7 +91,6 @@ jobs:
 
     vscode-host:
         name: Extension host tests
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         runs-on: windows-latest
         timeout-minutes: 30
 
@@ -143,7 +114,6 @@ jobs:
 
     package:
         name: Package VSIX
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         needs: [check, vscode-host]
         runs-on: ubuntu-latest
         timeout-minutes: 20
@@ -159,6 +129,16 @@ jobs:
               with:
                   node-version: '22'
                   cache: npm
+
+            - name: Verify release tag matches package version
+              if: ${{ startsWith(github.ref, 'refs/tags/') }}
+              run: |
+                  version="$(node -p "require('./package.json').version")"
+                  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+                      printf 'Tag %s does not match package.json version v%s\n' \
+                          "$GITHUB_REF_NAME" "$version" >&2
+                      exit 1
+                  fi
 
             - name: Install dependencies
               run: npm ci
@@ -179,12 +159,11 @@ jobs:
                   if-no-files-found: error
                   retention-days: 14
 
-    # Tags do not repeat the checks above: they wait for the CI run of the same
-    # commit on main and publish its VSIX artifact.
+    # Publish only the validated artifact produced by this tag workflow run.
     release:
         name: Publish GitHub Release
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        needs: [tag]
+        needs: [package]
         runs-on: ubuntu-latest
         timeout-minutes: 30
         permissions:
@@ -192,48 +171,11 @@ jobs:
             actions: read
 
         steps:
-            - name: Wait for the CI run of this commit on main
-              id: ci-run
+            - name: Download the VSIX built by this workflow
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  set -euo pipefail
-                  status_of() {
-                      gh api \
-                          "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" \
-                          --jq '(.workflow_runs[0] // {status: "missing"}) | "\(.status):\(.conclusion):\(.id)"' \
-                          2>/dev/null || printf 'missing:none'
-                  }
-                  for _ in $(seq 1 90); do
-                      result="$(status_of)"
-                      case "$result" in
-                          completed:success:*)
-                              run_id="${result##*:}"
-                              printf 'run_id=%s\n' "$run_id" >> "$GITHUB_OUTPUT"
-                              printf 'CI run %s passed for %s\n' "$run_id" "$GITHUB_SHA"
-                              exit 0
-                              ;;
-                          completed:*)
-                              conclusion="${result#completed:}"
-                              printf 'CI finished with %s for %s\n' "${conclusion%:*}" "$GITHUB_SHA" >&2
-                              exit 1
-                              ;;
-                          missing:*)
-                              sleep 5
-                              ;;
-                          *)
-                              sleep 10
-                              ;;
-                      esac
-                  done
-                  printf 'Timed out waiting for CI on main for %s\n' "$GITHUB_SHA" >&2
-                  exit 1
-
-            - name: Download the VSIX built by CI
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  CI_RUN_ID: ${{ steps.ci-run.outputs.run_id }}
-              run: gh run download "$CI_RUN_ID" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
+                  gh run download "$GITHUB_RUN_ID" --name cadcam-vscode-vsix --dir dist --repo "$GITHUB_REPOSITORY"
 
             - name: Check out VSIX verification script
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

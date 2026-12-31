@@ -17,7 +17,6 @@ function load(storageKey: string): LayoutWidths {
         const raw = globalThis.localStorage?.getItem(storageKey);
         if (!raw) return {};
         const value = JSON.parse(raw);
-        /** @param {unknown} item */
         const width = (item: unknown) =>
             typeof item === 'number' && Number.isFinite(item) && item > 0 ? item : undefined;
         return {
@@ -79,14 +78,12 @@ export function bindSplitters({
     if (!workspace || !leftPanel || !rightPanel || !leftHandle || !rightHandle)
         return { reset: () => {}, left: () => undefined, right: () => undefined };
 
-    /** @type {LayoutWidths} */
     const state: LayoutWidths = load(storageKey);
     if (!Object.keys(state).length) {
         state.left = null;
         state.right = null;
     }
 
-    /** @param {HTMLElement} node */
     const measure = (node: HTMLElement) => {
         const rect = node.getBoundingClientRect?.();
         return rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 0;
@@ -95,11 +92,9 @@ export function bindSplitters({
         const rect = workspace.getBoundingClientRect?.();
         return rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : Number(workspace.clientWidth) || 0;
     };
-    /** @param {number} value @param {number} minimum @param {number} maximum */
     const clamp = (value: number, minimum: number, maximum: number) =>
         Math.max(minimum, Math.min(value, Math.max(minimum, maximum)));
 
-    /** @param {HTMLElement} node @param {string} name @param {number | null} value */
     function css(node: HTMLElement, name: string, value: number | null) {
         if (!node?.style) return;
         if (value == null) node.style.removeProperty?.(name);
@@ -129,7 +124,6 @@ export function bindSplitters({
         if (right != null) rightHandle.setAttribute?.('aria-valuenow', String(Math.round(right)));
     }
 
-    /** @param {'left' | 'right'} side */
     function bounds(side: 'left' | 'right') {
         const total = workspaceWidth();
         const other =
@@ -140,7 +134,6 @@ export function bindSplitters({
         return side === 'left' ? [MIN_LEFT, available] : [MIN_RIGHT, available];
     }
 
-    /** @param {'left' | 'right'} side @param {number} value */
     function resize(side: 'left' | 'right', value: number) {
         const [minimum, maximum] = bounds(side);
         const next = clamp(value, minimum, maximum);
@@ -150,9 +143,7 @@ export function bindSplitters({
         save(state, storageKey);
     }
 
-    /** @param {HTMLElement} handle @param {'left' | 'right'} side */
     function drag(handle: HTMLElement, side: 'left' | 'right') {
-        /** @type {{ pointerId: number, x: number, initial: number | null | undefined } | null} */
         let active: { pointerId: number; x: number; initial: number | null | undefined } | null = null;
         handle.addEventListener('pointerdown', (event) => {
             if (event.button !== undefined && event.button !== 0) return;
@@ -173,15 +164,19 @@ export function bindSplitters({
             const start = active.initial ?? (side === 'left' ? state.left : state.right) ?? 0;
             resize(side, side === 'left' ? start + delta : start - delta);
         });
-        /** @param {PointerEvent} event */
         const stop = (event: PointerEvent) => {
-            if (!active) return;
+            if (!active || (event.pointerId !== undefined && event.pointerId !== active.pointerId)) return;
             active = null;
             handle.releasePointerCapture?.(event.pointerId);
             handle.classList?.toggle('dragging', false);
         };
         handle.addEventListener('pointerup', stop);
         handle.addEventListener('pointercancel', stop);
+        handle.addEventListener('lostpointercapture', (event) => {
+            if (active?.pointerId !== event.pointerId) return;
+            active = null;
+            handle.classList?.toggle('dragging', false);
+        });
         handle.addEventListener('dblclick', () => {
             if (side === 'left') state.left = null;
             else state.right = null;
@@ -189,12 +184,17 @@ export function bindSplitters({
             save(state, storageKey);
         });
         handle.addEventListener('keydown', (event) => {
-            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault?.();
             state.left = Math.round(measure(leftPanel)) || state.left || null;
             state.right = Math.round(measure(rightPanel)) || state.right || null;
             const current = side === 'left' ? (state.left ?? 0) : (state.right ?? 0);
-            const delta = event.key === 'ArrowLeft' ? -STEP : STEP;
+            if (event.key === 'Home' || event.key === 'End') {
+                resize(side, bounds(side)[event.key === 'Home' ? 0 : 1]);
+                return;
+            }
+            const delta = (event.key === 'ArrowLeft' ? -STEP : STEP) * (event.shiftKey ? 4 : 1);
             resize(side, side === 'left' ? current + delta : current - delta);
         });
     }

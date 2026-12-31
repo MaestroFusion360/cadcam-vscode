@@ -23,6 +23,15 @@ export async function openToolLibrary(
     const labels = [
         'Tool Library',
         'Search tools',
+        'Fit',
+        'mm',
+        'Select a tool',
+        'Enter a name.',
+        'Enter a positive value.',
+        'Discard changes?',
+        'The tool library is empty',
+        'No matching tools',
+        'Tool',
         'All tools',
         'Milling',
         'Turning',
@@ -65,6 +74,8 @@ export async function openToolLibrary(
         'Waiting for MiniCAD…',
         'Close',
         'Diameter (mm)',
+        'Number of teeth',
+        'Maximum feed per tooth (mm/tooth)',
         'H offset',
         'D offset',
         'Total length (mm)',
@@ -156,7 +167,7 @@ export async function openToolLibrary(
         '<',
         '\\u003c',
     );
-    panel.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language.startsWith('ru') ? 'ru' : 'en'}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' ${panel.webview.cspSource}; style-src ${panel.webview.cspSource}; img-src ${panel.webview.cspSource};"><link rel="stylesheet" href="${uri('library.css')}"><title>Tool Library</title></head><body><main id="root"></main><script nonce="${nonce}" type="application/json" id="translations">${translations}</script><script nonce="${nonce}" type="module" src="${uri('library.js')}"></script></body></html>`;
+    panel.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language.startsWith('ru') ? 'ru' : 'en'}" data-ui-profile="library"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' ${panel.webview.cspSource}; style-src ${panel.webview.cspSource}; img-src ${panel.webview.cspSource};"><link rel="stylesheet" href="${uri('library.css')}"><title>Tool Library</title></head><body><main id="root"></main><script nonce="${nonce}" type="application/json" id="translations">${translations}</script><script nonce="${nonce}" type="module" src="${uri('library.js')}"></script></body></html>`;
     let busy = false;
     let closed = false;
     panel.webview.onDidReceiveMessage(

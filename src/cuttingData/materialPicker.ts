@@ -18,7 +18,7 @@ export function materialPicker(
     label.htmlFor = select.id;
     row.append(label, select);
     parent.append(row);
-    select.add(new Option(t('Выберите…', 'Choose…'), ''));
+    select.add(new Option(t('Choose…'), ''));
     for (const item of materials) if (item.kind === kind) select.add(new Option(item.name, String(item.id)));
     select.value = String(value ?? '');
     return select;

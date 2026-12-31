@@ -7,7 +7,6 @@ node_modules/**
 src/**
 !src/recipeEditor/index.html
 !src/recipeEditor/partials/**
-!src/recipeEditor/css/**
 !src/recipeEditor/drawing-editor/native/recipe-drawing.mjs
 src/recipeEditor/**/*.ts
 src/recipeEditor/**/*.tsx

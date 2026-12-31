@@ -577,6 +577,22 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         }
                         return;
                     }
+                    case 'traceTools': {
+                        if (document.format !== 'nc') return;
+                        try {
+                            const settings = document.settings;
+                            const library = new ToolLibrary(
+                                (args) =>
+                                    this.#runMiniCad(args, { ...settings, allowedRoots: undefined }, lifetime.signal),
+                                toolLibraryDatabase(),
+                            );
+                            const { tools } = await library.list();
+                            await post({ type: 'traceToolsResult', id: request.id, tools: tools as CamLibraryTool[] });
+                        } catch (error) {
+                            await post({ type: 'traceToolsResult', id: request.id, message: camError(error) });
+                        }
+                        return;
+                    }
                     case 'camTools': {
                         if (path.extname(document.uri.fsPath).toLowerCase() !== '.cnc') return;
                         try {

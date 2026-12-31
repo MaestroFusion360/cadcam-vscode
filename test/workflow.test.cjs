@@ -797,7 +797,7 @@ test('finishes handoff even when the EGP GUI inherits the launcher pipes', { tim
 
 test('scoped paths reject outside paths, parent traversal and symlink targets', async (t) => {
     const { assertWithinRoots } = require('../out/workflow/destinations');
-    const { symlink } = require('node:fs/promises');
+    const { lstat, realpath, symlink } = require('node:fs/promises');
     const { root } = await workspace(t);
     const outside = await mkdtemp(path.join(os.tmpdir(), 'cadcam outside '));
     t.after(() => rm(outside, { recursive: true, force: true }));
@@ -807,9 +807,25 @@ test('scoped paths reject outside paths, parent traversal and symlink targets', 
         assertWithinRoots([root], [root + path.sep + '..' + path.sep + 'escape.nc']),
         /outside the permitted/,
     );
-    const link = path.join(root, 'link');
-    await symlink(outside, link, 'junction');
-    await assert.rejects(assertWithinRoots([root], [path.join(link, 'file.nc')]), /outside the permitted/);
+    let link = path.join(root, 'link');
+    try {
+        await symlink(outside, link, 'junction');
+    } catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+        // Use Windows' existing Users\All Users -> ProgramData link read-only.
+        // Only the disposable workspace above is registered for cleanup.
+        link = path.join(path.dirname(os.homedir()), 'All Users');
+        t.diagnostic('Windows denies junction creation. Checking an existing directory link.');
+    }
+    assert.ok((await lstat(link)).isSymbolicLink());
+    const parent = path.dirname(link);
+    const actual = await realpath(link);
+    const relative = path.relative(await realpath(parent), actual);
+    assert.ok(path.isAbsolute(relative) || relative.startsWith('..' + path.sep));
+    const output = path.join(link, path.basename(root), 'file.nc');
+    await assertWithinRoots([link], [output]);
+    await assert.rejects(assertWithinRoots([parent], [link]), /outside the permitted/);
+    await assert.rejects(assertWithinRoots([parent], [output]), /outside the permitted/);
 });
 
 test('scoped execution checks native and raw paths before starting a process', async (t) => {

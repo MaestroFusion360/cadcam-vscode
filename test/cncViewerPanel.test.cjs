@@ -316,6 +316,12 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     assert.equal(cancel.hidden, true);
     assert.equal(undo.disabled, true);
 
+    const openFirst = walk(panel).find((node) => node.classes.has('cam-operation-expand'));
+    assert.equal(
+        walk(panel).some((node) => node.dataset.parameterKey),
+        false,
+    );
+    openFirst.onclick();
     const bottom = parameter(0);
     const states = () =>
         walk(panel)
@@ -511,7 +517,7 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     const [first, second] = operationList.children;
     const expand = walk(first).find((node) => node.classes.has('cam-operation-expand'));
     const parameters = first.children.find((node) => node.classes.has('cam-operation-body'));
-    expand.onclick();
+    if (parameters.hidden) expand.onclick();
     assert.equal(parameters.hidden, false);
     assert.equal(parameters.parent, first);
     assert.ok(panel.contains(parameters));
@@ -539,6 +545,10 @@ test('CAM panel supports per-step undo/redo and cancelling stock', async (t) => 
     assert.deepEqual(sent.at(-1).draft.order, ['op2', 'op1']);
     await message({ type: 'camIdle' });
     const handle = viewport.children.find((child) => child.classes.has('cam-panel-resize'));
+    handle.events.keydown[0]({ key: 'Home', preventDefault() {} });
+    assert.equal(panel.style.width, '220px');
+    handle.events.keydown[0]({ key: 'End', preventDefault() {} });
+    assert.equal(panel.style.width, '484px');
     assert.equal(handle.style.left, `${panel.getBoundingClientRect().right}px`);
     // Closing a preview mid-drag must release the global pointer handlers.
     handle.events.pointerdown[0]({ button: 0, clientX: 100, preventDefault() {} });
@@ -652,9 +662,12 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
         return label && control(label);
     };
 
+    const toggles = walk(panel).filter((node) => node.classes.has('cam-operation-expand'));
+    toggles[0].onclick();
     const comment = parameter('comment');
     assert.equal(comment.type, 'text');
     assert.equal(comment.value, 'Rough pass');
+    toggles[2].onclick();
     const entry = parameter('entry_method');
     assert.equal(entry.tag, 'select');
     assert.equal(entry.value, 'helix');
@@ -669,6 +682,7 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
         helixDirection.options.map((option) => option.value),
         ['cw', 'ccw'],
     );
+    toggles[0].onclick();
     comment.value = 'Finish pass';
     comment.onchange();
     assert.deepEqual(sent.at(-1).draft.operations, [{ id: 'op1', parameters: { comment: 'Finish pass' } }]);
@@ -697,6 +711,7 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
         { id: 'op1', parameters: { comment: 'Finish pass', side: 'outside', direction: 'ccw' } },
     ]);
 
+    toggles[1].onclick();
     const faceDirection = parameter('direction', 1);
     assert.deepEqual(
         faceDirection.options.map((option) => option.value),
@@ -704,6 +719,7 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
     );
     assert.equal(faceDirection.value, 'zigzag');
     assert.equal(parameter('custom_data'), undefined);
+    toggles[0].onclick();
     const note = parameter('custom_note');
     assert.equal(note.type, 'text');
     note.value = 'updated note';
@@ -730,4 +746,36 @@ test('CAM panel edits string and enum parameters without losing unknown fields',
     const { previewWebviewRequest } = require('../out/preview/editor/previewMessages');
     assert.equal(previewWebviewRequest(sent.at(-1)), true);
     dispose();
+});
+
+test('turning mode switches relabel feed and speed without changing their numeric values', async (t) => {
+    const old = globalThis.document;
+    globalThis.document = { body: new FakeElement('body'), createElement: (tag) => new FakeElement(tag) };
+    t.after(() => {
+        globalThis.document = old;
+    });
+    const { renderOperationFields } = await importPreviewModule('cam/cam-operation-fields.js');
+    const fields = new Map();
+    const edits = [];
+    renderOperationFields(
+        new FakeElement('div'),
+        { id: 'rough', kind: 'turn_rough' },
+        { feed_mode: 'G99', feed: 0.2, spindle_mode: 'G97', speed: 800 },
+        fields,
+        () => {},
+        (...args) => edits.push(args),
+    );
+    for (const [key, next, dependent, units] of [
+        ['feed_mode', 'G98', 'feed', 'mm/min'],
+        ['spindle_mode', 'G96', 'speed', 'm/min'],
+    ]) {
+        const select = fields.get(key).children[1];
+        select.value = next;
+        select.onchange();
+        assert.ok(fields.get(dependent).children[0].textContent.includes(units));
+    }
+    assert.deepEqual(edits, [
+        ['rough', 'feed_mode', 'G98'],
+        ['rough', 'spindle_mode', 'G96'],
+    ]);
 });

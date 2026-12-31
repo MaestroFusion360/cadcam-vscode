@@ -28,6 +28,29 @@ const camParameterGroupOrder: ReadonlyArray<{ id: CamParameterGroupId; labelKey:
 ];
 
 const camParameterMetadata: Record<string, CamParameterMetadata> = {
+    feed_mode: { group: 'cutting', labelKey: 'param.feed_mode', fallback: 'Feed mode', order: 19 },
+    spindle_mode: { group: 'cutting', labelKey: 'param.spindle_mode', fallback: 'Spindle mode', order: 8 },
+    spindle_direction: {
+        group: 'cutting',
+        labelKey: 'param.spindle_direction',
+        fallback: 'Spindle direction',
+        order: 9,
+    },
+    side: { group: 'strategy', labelKey: 'param.side', fallback: 'Cutting side', order: 1 },
+    direction: { group: 'strategy', labelKey: 'param.direction', fallback: 'Toolpath direction', order: 2 },
+    pocket_order: { group: 'strategy', labelKey: 'param.pocket_order', fallback: 'Pocket order', order: 3 },
+    cycle: { group: 'strategy', labelKey: 'param.cycle', fallback: 'Cycle', order: 4 },
+    milling_direction: {
+        group: 'strategy',
+        labelKey: 'param.milling_direction',
+        fallback: 'Milling direction',
+        order: 5,
+    },
+    bore_mode: { group: 'strategy', labelKey: 'param.bore_mode', fallback: 'Bore mode', order: 6 },
+    handedness: { group: 'strategy', labelKey: 'param.handedness', fallback: 'Thread direction', order: 7 },
+    rough_direction: { group: 'strategy', labelKey: 'param.rough_direction', fallback: 'Roughing direction', order: 8 },
+    comment: { group: 'other', labelKey: 'param.comment', fallback: 'Operation comment', order: 1 },
+    enabled: { group: 'other', labelKey: 'param.enabled', fallback: 'Enabled', order: 2 },
     tool: { group: 'tool', labelKey: 'param.tool', fallback: 'Tool', order: 5 },
     diameter: { group: 'tool', labelKey: 'param.diameter', fallback: 'Diameter (mm)', order: 10 },
     bore_diameter: { group: 'tool', labelKey: 'param.boreDiameter', fallback: 'Finished diameter (mm)', order: 20 },

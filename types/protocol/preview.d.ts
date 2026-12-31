@@ -96,6 +96,7 @@ export type PreviewWebviewRequest =
     | { type: 'camStock'; id: number; ids: string[]; draft: CamDraft }
     | { type: 'camSaveStock'; id: number }
     | { type: 'camCancel'; id: number }
+    | { type: 'traceTools'; id: number }
     | { type: 'camTools'; id: number }
     | { type: 'camLibraryTool'; id: number; kind: 'milling' | 'turning' }
     | { type: 'camLibrarySaveTool'; id: number; kind: 'milling' | 'turning'; tool: CamTool }
@@ -119,6 +120,7 @@ export type PreviewHostMessage =
     | { type: 'error'; id: number; message: string }
     | { type: 'camIdle'; message?: string }
     | { type: 'camSaveStockDone'; id: number; status: 'ok' | 'cancelled' | 'error'; message?: string }
+    | { type: 'traceToolsResult'; id: number; tools?: CamLibraryTool[]; message?: string }
     | { type: 'camToolsResult'; id: number; tools?: CamTool[]; message?: string }
     | { type: 'camLibraryToolResult'; id: number; tool?: CamLibraryTool; message?: string }
     | { type: 'camLibrarySaveToolResult'; id: number; message?: string }

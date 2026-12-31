@@ -1,0 +1,99 @@
+@import './metrics.css';
+@import './form-reset.css';
+@import '../components/checkboxes.css';
+@import '../components/native-controls.css';
+
+/* Drawing and Scene editor profile. */
+:where(:root[data-ui-profile='recipe']),
+:where(:root[data-ui-profile='recipe']) * {
+    box-sizing: border-box;
+}
+
+html:where([data-ui-profile='recipe']),
+:where(:root[data-ui-profile='recipe']) body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--recipe-surface);
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell * {
+    scrollbar-color: var(--recipe-border) transparent;
+    scrollbar-width: thin;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 5px;
+    background: var(--recipe-border);
+    background-clip: padding-box;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::-webkit-scrollbar-thumb:hover {
+    background: var(--recipe-border-strong);
+    background-clip: padding-box;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::-webkit-scrollbar-track,
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+:where(:root[data-ui-profile='recipe']) [data-editor='drawing'] {
+    --recipe-disabled-opacity: 0.35;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-shell ::selection {
+    background: var(--recipe-selected);
+    color: white;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-stage {
+    background: var(--recipe-canvas);
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+:where(:root[data-ui-profile='recipe']) .recipe-stage > canvas,
+:where(:root[data-ui-profile='recipe']) .viewport3d > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+}
+
+:where(:root[data-ui-profile='recipe']) [data-editor='drawing'] #status.error {
+    color: var(--recipe-error);
+}
+
+/* Engineering Preview profile. */
+:root:where([data-ui-profile='preview']) {
+    color-scheme: light dark;
+    --cadcam-control-size: var(--recipe-control-height);
+    --cadcam-control-radius: var(--recipe-radius);
+}
+
+:where(:root[data-ui-profile='preview']) body {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-editor-foreground);
+    font: var(--vscode-font-size) var(--vscode-font-family);
+}
+
+/* Tool Library and Materials & Cutting Data profile. */
+:where(:root[data-ui-profile='library']) [hidden] {
+    display: none !important;
+}

@@ -29,7 +29,12 @@ require_entry extension/out/preview/trace/traceWorker.js
 require_entry extension/out/preview/cam/camSession.js
 require_entry extension/out/preview/cam/camExport.js
 require_entry extension/out/recipe-editor/app.js
-require_entry extension/resources/recipe-editor/drawing-editor/native/recipe-drawing.mjs
+require_entry extension/out/recipe-editor/drawing-editor.css
+require_entry extension/out/recipe-editor/scene-editor.css
+require_entry extension/src/recipeEditor/drawing-editor/native/recipe-drawing.mjs
+require_entry extension/src/recipeEditor/index.html
+require_entry extension/src/recipeEditor/partials/drawing.html
+require_entry extension/src/recipeEditor/partials/scene.html
 require_entry extension/package.nls.ru.json
 if ! grep -Eq '^extension/out/recipe-editor/chunks/.+\.js$' <<< "$entries"; then
     printf 'Missing Recipe Editor chunks in VSIX\n' >&2

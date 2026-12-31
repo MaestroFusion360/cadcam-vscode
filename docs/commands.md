@@ -76,7 +76,9 @@ In the Explorer, open DXF, DWG, STEP, STP, STL or PDF files directly in the buil
 
 ![DXF layers](../resources/assets/dxf-detail.png)
 
-![Fusion sample in wireframe mode](../resources/assets/step-detail.png)
+In [fusion_sample.step](../examples/fusion_sample.step), open **Section**, select **Y** and enter **−22 mm** to see the [pocket and island](../resources/assets/step.png). Set **Y** to **51 mm**, reverse the cut with **⇄** and rotate toward the back to inspect both counterbores.
+
+![STEP section through both counterbored mounting holes](../resources/assets/step-detail.png)
 
 ## CNC project and NC program previews
 
@@ -88,6 +90,10 @@ The `.cnc` extension is reserved for MiniCAD project archives. Use `.nc` or anot
 
 - CNC and NC toolpaths open in **XY**. CNC uses the plane selector next to zoom. NC uses the view cube. The slider below either view scrubs through movements in execution order.
 - **Rapid moves (G0)** toggles rapid moves. **Dashed rapid moves** switches their line style. Selecting a source line or clicking a toolpath segment moves the trace slider to the end of that source line. **Open in EGP** requires the EGP desktop application and opens the program with the selected machining mode. Choose **Auto**, **Milling** or **Turning** to set that mode. Auto delegates to EGP. For ambiguous FANUC files, select Milling explicitly if needed. For simulation, pass the MiniCAD v2 manifest with `--bundle`. The optional `millingCylinder` array contains center X, center Y, diameter, Zmin and Zmax in mm along WCS Z and requires an updated EGP build. The resolved trace metadata determines the displayed machining plane. The button is disabled with a setup hint until EGP is found or the mode is known. EGP identifies the source controller and the toolbar displays it next to **Auto**. If EGP returns a partial trajectory, the preview shows the resolved movements with a status message. Programs with no displayable movements fall back to their read-only source with **Retry** and **Open Source**. Diagnostics, native command output and exit status appear in the CAD/CAM Output channel.
+
+Select **Tool** in NC preview to show the matching tool from the MiniCAD Tool Library. Drag the slider to move the tool along the path. If the match is ambiguous, choose the tool in the drop-down list.
+
+![FANUC pocket toolpath with the 8 mm end mill T2 selected automatically](../resources/assets/cadcam-vscode.png)
 
 **Export SVG** writes the displayed DXF or MiniCAD CNC drawing as vectors. Other CAD/CAM exports capture the visible view at up to three times its displayed size. 3D models and NC trajectories retain the current orientation and zoom in both export formats.
 
@@ -210,7 +216,7 @@ Open a `.cnc` file to edit Setup, project tools, operation parameters and machin
 
 #### MiniCAD tool library
 
-![Tool Library with a saved ball end mill and geometry preview](../resources/assets/tool-library.png)
+![Tool Library showing a 10 mm ball end mill with two teeth and a maximum feed of 0.06 mm per tooth](../resources/assets/tool-library.png)
 
 **CAD/CAM: Tool Library** opens the native tool library with searchable Milling and Turning groups, a live preview of the actual tool silhouette with the red trace-point marker and zoom controls, and geometry fields. Add, edit, duplicate and remove saved tools from the header. **Engineering Resources** retains the native catalog views. **Project tools** edits the tables in the open project. The library actions are available only inside **Tool Library**; they are not registered as separate commands. See [machining knowledge](machining-knowledge.md) for the shared database setting and agent workflow.
 
@@ -435,4 +441,4 @@ Run `npm run dev:web` to compile and serve the real WebView interfaces at a loca
 
 Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
 
-To require native tests before packaging on pushes to `main`, set the GitHub Actions repository variables `CADCAM_MINICAD_REPOSITORY` (owner/repository) and `CADCAM_MINICAD_REVISION` (full commit SHA). For a private checkout, provide `CADCAM_MINICAD_READ_TOKEN` with read access to that repository. Pull requests run the portable suite without this token.
+To require native tests before packaging on pushes to `main` and release tags, set the GitHub Actions repository variables `CADCAM_MINICAD_REPOSITORY` (owner/repository) and `CADCAM_MINICAD_REVISION` (full commit SHA). For a private checkout, provide `CADCAM_MINICAD_READ_TOKEN` with read access to that repository. Pull requests run the portable suite without this token.

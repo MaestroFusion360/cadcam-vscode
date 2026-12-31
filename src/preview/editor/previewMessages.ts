@@ -203,6 +203,7 @@ export function previewWebviewRequest(value: unknown): value is PreviewWebviewRe
             return camDraft(value.draft);
         case 'camExcel':
             return positiveInteger(value.id) && camDraft(value.draft);
+        case 'traceTools':
         case 'camTools':
             return positiveInteger(value.id);
         case 'camLibraryTool':

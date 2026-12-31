@@ -59,6 +59,7 @@ export const nativeInsertFields = [
     'orientation',
     'drill_diameter',
 ];
+const optionalMillingFields = ['z', 'fz'];
 const nativeTurningFields = ['number', 'name', 'insert', 'spindle_direction'];
 const keyValid = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
 export const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -75,9 +76,9 @@ export function toolDefinition(kind: ToolKind, value: unknown): Record<string, u
         !['cw', 'ccw'].includes(String(value.spindle_direction))
     )
         throw Error('Invalid native tool definition.');
-    const allowed = kind === 'milling' ? nativeMillingFields : nativeTurningFields;
+    const allowed = kind === 'milling' ? [...nativeMillingFields, ...optionalMillingFields] : nativeTurningFields;
     if (Object.keys(value).some((key) => !allowed.includes(key)))
-        throw Error('Only native tool geometry fields are allowed.');
+        throw Error('Only supported native tool fields are allowed.');
     if (kind === 'turning') {
         if (
             !record(value.insert) ||
@@ -98,6 +99,12 @@ export function toolDefinition(kind: ToolKind, value: unknown): Record<string, u
                 .some((key) => !finite(value[key]))
         )
             throw Error('Invalid native milling tool geometry.');
+        if (value.z != null && (!positive(value.z) || !Number.isInteger(value.z)))
+            throw Error('Invalid milling tool tooth count (z).');
+        if (value.fz != null && !positive(value.fz)) throw Error('Invalid milling tool feed per tooth (fz).');
+        const tool = { ...value };
+        for (const key of optionalMillingFields) if (tool[key] == null) delete tool[key];
+        return tool;
     }
     // MiniCAD remains responsible for complete geometry validation.
     return value;
@@ -134,7 +141,12 @@ export class ToolLibrary {
         const result = await this.call(
             nativeArgv(native, { ...options, json: true, ...(this.database ? { database: this.database } : {}) }),
         );
-        if (!record(result) || result.status !== 'ok') throw Error('MiniCAD tool library action failed.');
+        if (!record(result) || result.status !== 'ok')
+            throw Error(
+                record(result) && typeof result.error === 'string' && result.error
+                    ? result.error
+                    : 'MiniCAD tool library action failed.',
+            );
         return result;
     }
     async list() {

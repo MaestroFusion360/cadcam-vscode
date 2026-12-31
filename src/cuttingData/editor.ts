@@ -1,3 +1,8 @@
+import { featureLabel } from './labels';
+import { el, button } from '../libraryUi/elements';
+import { detailSplitter } from '../libraryUi/detailSplitter';
+import { routeEditor, machineName } from './routeEditor';
+import { navigateRows, libraryShortcuts } from '../libraryUi/navigation';
 import { libraryButton, libraryHeader, librarySearch } from '../libraryUi/controls';
 import { materialPicker } from './materialPicker';
 import type {
@@ -19,26 +24,29 @@ const footer = document.querySelector('footer')!;
 const notice = document.querySelector('output')!;
 const main = document.querySelector('main')!;
 const splitter = document.querySelector<HTMLElement>('#splitter')!;
-const { search, searchBox, searchClear } = librarySearch(t('Поиск', 'Search'), t('Очистить поиск', 'Clear search'));
+const { search, searchBox, searchClear } = librarySearch(t('Search'), t('Clear search'));
 const filterHost = document.querySelector('#filter')!;
 filterHost.prepend(searchBox);
-const isoControl = document.createElement('div');
-isoControl.className = 'iso-filter';
-const isoLabel = document.createElement('label');
-isoLabel.textContent = 'ISO';
-const isoFilter = document.createElement('select');
-isoFilter.id = 'iso-filter';
-isoLabel.htmlFor = isoFilter.id;
-isoControl.append(isoLabel, isoFilter);
-isoFilter.add(new Option(t('Все материалы', 'All materials'), ''));
-for (const name of ['ISO P', 'ISO M', 'ISO K', 'ISO N', 'ISO S']) isoFilter.add(new Option(name, name));
-filterHost.insertBefore(isoControl, filterHost.querySelector('span'));
+function filterSelect(title: string) {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', title);
+    select.add(new Option(title, ''));
+    filterHost.insertBefore(select, filterHost.querySelector('span'));
+    return select;
+}
+const materialFilter = filterSelect(t('All materials'));
+const processFilter = filterSelect(t('All processes'));
+const processes = new Map<string, string>();
 const list = document.querySelector<HTMLElement>('#list')!;
+const syncRows = navigateRows(list, 'tbody tr');
+const rowByItem = new Map<Item, HTMLTableRowElement>();
+const rateCounts = new Map<number, number>();
+const modes = new Map<string, CuttingState['strategies'][number]['mode']>();
 const tabs = {
-    rate: t('Режимы резания', 'Cutting data'),
-    work: t('Материалы детали', 'Workpiece materials'),
-    cutter: t('Материалы инструмента', 'Cutting materials'),
-    route: t('Правила обработки', 'Machining rules'),
+    rate: t('Cutting data'),
+    work: t('Workpiece materials'),
+    cutter: t('Cutting materials'),
+    route: t('Machining rules'),
 };
 type Tab = keyof typeof tabs;
 type Item = Rate | Material | Feature;
@@ -53,31 +61,18 @@ function syncFooter() {
     for (const action of footerActions) action.hidden = !dirty;
 }
 const fmt = (n: number) => String(Number(n.toPrecision(14)));
-function el<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, text = '', cls = '') {
-    const e = document.createElement(tag);
-    e.className = cls;
-    e.textContent = text;
-    parent.append(e);
-    return e;
-}
-function button(parent: HTMLElement, label: string, click: () => void, cls = '') {
-    const b = el(parent, 'button', label, cls);
-    b.type = 'button';
-    b.onclick = click;
-    return b;
-}
 function confirmAction(message: string, next: () => void) {
     notice.replaceChildren();
     el(notice, 'span', message);
-    button(notice, t('Да', 'Yes'), () => {
+    button(notice, t('Yes'), () => {
         notice.replaceChildren();
         next();
     });
-    button(notice, t('Отмена', 'Cancel'), () => notice.replaceChildren());
+    button(notice, t('Cancel'), () => notice.replaceChildren());
 }
 function leave(next: () => void) {
     if (busy) return;
-    if (dirty) confirmAction(t('Отменить изменения?', 'Discard changes?'), next);
+    if (dirty) confirmAction(t('Discard changes?'), next);
     else next();
 }
 function send(change?: Change) {
@@ -91,35 +86,40 @@ const items = (): Item[] =>
     tab === 'route' ? state.features : tab === 'rate' ? state.rates : state.materials.filter((m) => m.kind === tab);
 const visibleItems = (): Item[] =>
     items().filter((r) => {
-        if (!isoFilter.value) return true;
-        if (tab === 'rate') return 'strategy' in r && r.material === isoFilter.value;
-        if (tab === 'work') return 'name' in r && r.name === isoFilter.value;
+        if ('strategy' in r)
+            return (
+                (!materialFilter.value || r.work === Number(materialFilter.value)) &&
+                (!processFilter.value || processes.get(r.strategy) === processFilter.value)
+            );
+        if ('preferred' in r) return !processFilter.value || r.machine === processFilter.value;
         return true;
     });
-const title = (r: Item) => ('strategy' in r ? r.material + ' / ' + r.toolMaterial : 'name' in r ? r.name : r.label);
-const mode = (id: string) => state.strategies.find((s) => s.id === id)?.mode;
+const title = (r: Item) =>
+    'strategy' in r ? r.material + ' / ' + r.toolMaterial : 'name' in r ? r.name : featureLabel(r, t);
+const mode = (id: string) => modes.get(id);
 const feedUnit = (id: string) =>
-    mode(id) === 'pitch' ? 'mm' : mode(id) === 'per_tooth' ? t('мм/зуб', 'mm/tooth') : t('мм/об', 'mm/rev');
+    mode(id) === 'pitch' ? t('mm') : mode(id) === 'per_tooth' ? t('mm/tooth') : t('mm/rev');
+function syncSelection() {
+    for (const [item, row] of rowByItem) row.setAttribute('aria-selected', String(current === item));
+    removeButton.disabled = !current || dirty || !rowByItem.has(current);
+    syncRows();
+}
 function table() {
+    rowByItem.clear();
     list.replaceChildren();
-    isoControl.hidden = tab !== 'rate' && tab !== 'work';
+    materialFilter.hidden = tab !== 'rate';
+    processFilter.hidden = tab !== 'rate' && tab !== 'route';
     const table = el(list, 'table');
     const head = el(el(table, 'thead'), 'tr');
     const columns =
         tab === 'rate'
-            ? [
-                  t('Деталь', 'Workpiece'),
-                  t('Инструмент', 'Tool material'),
-                  t('Операция', 'Operation'),
-                  t('Vc, м/мин', 'Vc, m/min'),
-                  t('Подача', 'Feed'),
-              ]
+            ? [t('Workpiece'), t('Tool material'), t('Operation'), t('Vc, m/min'), t('Feed')]
             : tab === 'route'
-              ? [t('Элемент', 'Feature'), t('Обработка', 'Process'), t('Основная операция', 'Preferred operation')]
-              : [t('Обозначение', 'Designation'), t('Количество режимов', 'Rate count')];
+              ? [t('Feature'), t('Process'), t('Preferred operation')]
+              : [t('Designation'), t('Rate count')];
     for (const c of columns) el(head, 'th', c);
-    const body = el(table, 'tbody');
-    const q = search.value.toLowerCase().trim();
+    const body = document.createElement('tbody');
+    const tokens = search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const pool = visibleItems();
     for (const r of pool) {
         const cells =
@@ -132,13 +132,29 @@ function table() {
                       fmt(r.feed) + ' ' + feedUnit(r.strategy),
                   ]
                 : 'name' in r
-                  ? [r.name, String(state.rates.filter((a) => a[r.kind] === r.id).length)]
-                  : [r.label, r.machine, operation(r.preferred[0])];
-        if (![...cells, String(r.id), 'strategy' in r ? r.strategy : ''].join(' ').toLowerCase().includes(q)) continue;
+                  ? [r.name, String(rateCounts.get(r.id) ?? 0)]
+                  : [featureLabel(r, t), machineName(r.machine), operation(r.preferred[0])];
+        const text = [
+            ...cells,
+            String(r.id),
+            'strategy' in r
+                ? r.strategy + ' ' + (r.approved ? '' : t('Draft'))
+                : 'preferred' in r
+                  ? [r.label, ...[...r.preferred, ...r.alternatives].map(operation)].join(' ')
+                  : '',
+        ]
+            .join(' ')
+            .toLowerCase();
+        if (!tokens.every((token) => text.includes(token))) continue;
         const row = el(body, 'tr');
-        row.tabIndex = 0;
-        row.setAttribute('aria-selected', String(current === r));
-        row.onclick = () => leave(() => select(r));
+        rowByItem.set(r, row);
+        row.onclick = () => {
+            if (r !== current)
+                leave(() => {
+                    select(r);
+                    row.focus({ preventScroll: true });
+                });
+        };
         row.onkeydown = (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -149,44 +165,58 @@ function table() {
             const cell = el(row, 'td', v);
             cell.title = v;
             cell.dataset.label = columns[i];
+            if (i === 2 && 'strategy' in r && !r.approved) {
+                cell.classList.add('draft-rate');
+                cell.textContent = t('Draft') + ' · ' + v;
+            }
         });
     }
+    table.append(body);
     document.querySelector('#filter > span')!.textContent = String(body.rows.length) + ' / ' + pool.length;
-    if (!body.rows.length) el(list, 'p', t('Нет записей', 'No records'));
+    syncSelection();
+    if (!body.rows.length) el(list, 'p', t('No records'));
 }
 function rateEditor(rate?: Rate) {
-    const work = t('Материал детали', 'Workpiece material'),
-        cutter = t('Материал инструмента', 'Cutting material');
-    function choice(label: string, options: [string, string][], value?: string | number) {
-        const select = el(el(details, 'label', label), 'select');
-        if (value === undefined) select.add(new Option(t('Выберите…', 'Choose…'), ''));
-        for (const [id, n] of options) select.add(new Option(n, id));
-        select.value = String(value ?? '');
-        select.required = true;
-        return select;
-    }
+    const work = t('Workpiece material'),
+        cutter = t('Cutting material');
     const w = materialPicker(details, 'work', work, state.materials, rate?.work);
     const c = materialPicker(details, 'cutter', cutter, state.materials, rate?.cutter);
-    const op = choice(
-        t('Операция', 'Operation'),
-        state.strategies.filter((s) => s.machine !== 'cutting').map((s) => [s.id, operation(s.id)]),
-        rate?.strategy,
-    );
+    const op = el(el(details, 'label', t('Operation'), 'wide'), 'select');
+    op.required = true;
+    if (!rate) op.add(new Option(t('Choose…'), ''));
+    for (const machine of ['milling', 'turning']) {
+        const group = el(op, 'optgroup');
+        group.label = machineName(machine);
+        for (const strategy of state.strategies) {
+            if (strategy.machine === machine) group.append(new Option(operation(strategy.id), strategy.id));
+        }
+    }
+    op.value = rate?.strategy ?? '';
+    if (!rate && materialFilter.value) w.value = materialFilter.value;
+    const enabled = el(details, 'label', '', 'rate-enabled');
+    const approved = el(enabled, 'input');
+    approved.type = 'checkbox';
+    approved.checked = rate?.approved === 1;
+    el(enabled, 'span', t('Use for automatic tool selection'));
     const params = el(details, 'div', '', 'parameters');
     const inputs = new Map<NumericField, HTMLInputElement>();
+    const drafts = new Map<string, Map<NumericField, string>>();
+    let previous = '';
     function draw() {
+        if (previous) drafts.set(previous, new Map([...inputs].map(([key, input]) => [key, input.value])));
+        previous = op.value;
         params.replaceChildren();
         inputs.clear();
         if (!op.value) return;
-        el(params, 'h4', t('Параметры резания', 'Cutting parameters'));
+        el(params, 'h4', t('Cutting parameters'));
         for (const key of parameters(op.value)) {
             const label = el(
                 params,
                 'label',
                 key === 'feed' && mode(op.value) === 'pitch'
-                    ? t('Шаг резьбы', 'Thread pitch')
+                    ? t('Thread pitch')
                     : key === 'maxStepdown' && op.value === 'drilling.G83'
-                      ? t('Шаг сверления', 'Peck depth')
+                      ? t('Peck depth')
                       : fields[key],
             );
             const input = el(label, 'input');
@@ -196,31 +226,41 @@ function rateEditor(rate?: Rate) {
             input.min = '0';
             input.required = key === 'vc' || key === 'feed';
             const value = rate?.[key];
-            if (rate?.strategy === op.value && value != null) input.value = fmt(value);
+            input.value =
+                drafts.get(op.value)?.get(key) ?? (rate?.strategy === op.value && value != null ? fmt(value) : '');
+            input.oninput = () =>
+                input.setCustomValidity(input.value && input.valueAsNumber <= 0 ? t('Enter a positive value.') : '');
             el(
                 label,
                 'span',
                 key === 'vc'
-                    ? t('м/мин', 'm/min')
+                    ? t('m/min')
                     : key === 'feed'
                       ? feedUnit(op.value)
                       : key === 'plungePerRev' || key === 'maxHelixStep'
-                        ? t('мм/об', 'mm/rev')
-                        : t('мм', 'mm'),
+                        ? t('mm/rev')
+                        : t('mm'),
             );
         }
     }
-    op.onchange = draw;
+    op.onchange = () => {
+        approved.checked = false;
+        draw();
+    };
+    w.onchange = c.onchange = () => {
+        approved.checked = false;
+    };
     draw();
     const original = rate?.source ?? '';
     const url = original.match(/https?:\/\/[^\s]+/)?.[0] ?? '';
-    const conditions = original.replace(url, '').replace(/^[\s·•]+|[\s·•]+$/g, '');
-    const source = el(el(details, 'label', t('Источник', 'Source'), 'wide'), 'input');
-    const notes = el(el(details, 'label', t('Условия обработки', 'Cutting conditions'), 'wide'), 'textarea');
-    source.value = url || original;
-    notes.value = url ? conditions : '';
-    source.placeholder = t('URL или название источника', 'URL or source name');
-    notes.placeholder = t('Условия обработки и примечания', 'Cutting conditions and notes');
+    const [reference, ...parts] = original.split(' · ');
+    const conditions = url ? original.replace(url, '').replace(/^[\s·•]+|[\s·•]+$/g, '') : parts.join(' · ');
+    const source = el(el(details, 'label', t('Source'), 'wide'), 'input');
+    const notes = el(el(details, 'label', t('Cutting conditions'), 'wide'), 'textarea');
+    source.value = url || reference;
+    notes.value = conditions;
+    source.placeholder = t('URL or source name');
+    notes.placeholder = t('Cutting conditions and notes');
     notes.rows = 3;
     notes.wrap = 'soft';
     source.required = true;
@@ -235,16 +275,19 @@ function rateEditor(rate?: Rate) {
     function validateSource() {
         source.title = source.value;
         notes.title = notes.value;
-        notes.setCustomValidity(
-            provenance().length > 512
-                ? t('Максимум 512 символов в двух полях', 'Maximum 512 characters across both fields')
-                : '',
-        );
+        notes.setCustomValidity(provenance().length > 512 ? t('Maximum 512 characters across both fields') : '');
     }
     source.oninput = notes.oninput = validateSource;
     return () => {
         const numbers = Object.fromEntries(
-            state.fields.map((k) => [k, inputs.get(k)?.value ? Number(inputs.get(k)!.value) : null]),
+            state.fields.map((k) => {
+                const input = inputs.get(k);
+                // Preserve catalog limits not exposed by this strategy's form.
+                return [
+                    k,
+                    input ? (input.value ? input.valueAsNumber : null) : rate?.strategy === op.value ? rate[k] : null,
+                ];
+            }),
         ) as Record<NumericField, number | null>;
         send({
             ...numbers,
@@ -254,110 +297,14 @@ function rateEditor(rate?: Rate) {
             cutter: Number(c.value),
             source: provenance(),
             strategy: op.value,
-            approved: true,
-        });
-    };
-}
-function routeEditor(feature?: Feature) {
-    const label = el(el(details, 'label', t('Элемент', 'Feature')), 'input');
-    label.value = feature?.label ?? '';
-    label.required = true;
-    label.maxLength = 128;
-    label.placeholder = t('Название элемента обработки', 'Feature name');
-    const machine = el(el(details, 'label', t('Обработка', 'Process')), 'select');
-    for (const value of ['milling', 'turning', 'cutting']) machine.add(new Option(value, value));
-    machine.value = feature?.machine ?? 'milling';
-    const primary = el(el(details, 'label', t('Основная операция', 'Primary operation')), 'select');
-    primary.required = true;
-    function fillPrimary(selected?: string) {
-        primary.replaceChildren();
-        const all = state.strategies.filter((s) => s.machine === machine.value).map((s) => s.id);
-        for (const id of all) primary.add(new Option(operation(id), id));
-        primary.value = selected && all.includes(selected) ? selected : (all[0] ?? '');
-    }
-    fillPrimary(feature?.preferred[0]);
-    machine.onchange = () => {
-        fillPrimary();
-        dirty = true;
-        syncFooter();
-    };
-    primary.onchange = () => {
-        dirty = true;
-        syncFooter();
-    };
-    return () => {
-        const machineValue = machine.value;
-        const sameMachine = Boolean(feature && feature.machine === machineValue);
-        const existing = feature ? [...feature.preferred, ...feature.alternatives] : [];
-        const order = (
-            sameMachine ? [primary.value, ...existing.filter((id) => id !== primary.value)] : [primary.value]
-        ).filter(Boolean);
-        const preferredCount = sameMachine ? Math.min(Math.max(1, feature?.preferred.length ?? 1), order.length) : 1;
-        const translit: Record<string, string> = {
-            а: 'a',
-            б: 'b',
-            в: 'v',
-            г: 'g',
-            д: 'd',
-            е: 'e',
-            ё: 'e',
-            ж: 'zh',
-            з: 'z',
-            и: 'i',
-            й: 'y',
-            к: 'k',
-            л: 'l',
-            м: 'm',
-            н: 'n',
-            о: 'o',
-            п: 'p',
-            р: 'r',
-            с: 's',
-            т: 't',
-            у: 'u',
-            ф: 'f',
-            х: 'h',
-            ц: 'c',
-            ч: 'ch',
-            ш: 'sh',
-            щ: 'sch',
-            ъ: '',
-            ы: 'y',
-            ь: '',
-            э: 'e',
-            ю: 'yu',
-            я: 'ya',
-        };
-        const slug = (value: string) =>
-            [...value.toLowerCase()]
-                .map((char) => translit[char] ?? char)
-                .join('')
-                .replace(/[^a-z0-9]+/g, '_')
-                .replace(/^_+|_+$/g, '')
-                .slice(0, 80) || 'rule';
-        let featureId = feature?.id ?? slug(label.value);
-        if (!feature) {
-            const base = featureId;
-            let suffix = 2;
-            while (state.features.some((item) => item.machine === machineValue && item.id === featureId))
-                featureId = `${base}_${suffix++}`;
-        }
-        send({
-            action: 'rule',
-            id: 0,
-            ...(feature ? { original: { machine: feature.machine, feature: feature.id } } : {}),
-            machine: machineValue,
-            feature: featureId,
-            label: label.value.trim(),
-            order,
-            preferredCount,
+            approved: approved.checked,
         });
     };
 }
 function select(item?: Item, adding = false) {
     current = item;
     const routeTab = tab === 'route';
-    removeButton.disabled = !item || (routeTab ? !('preferred' in item) : typeof item.id !== 'number');
+
     form.onsubmit = (e) => e.preventDefault();
     dirty = false;
     notice.replaceChildren();
@@ -365,24 +312,19 @@ function select(item?: Item, adding = false) {
     footer.replaceChildren();
     footerActions = [];
     details.oninput = null;
-    table();
+    syncSelection();
     details.scrollTop = 0;
     if (!item && !adding) {
-        el(details, 'p', t('Выберите запись', 'Select a record'));
+        el(details, 'p', t('Select a record'));
         return;
     }
-    el(
-        details,
-        'h3',
-        item ? title(item) : routeTab && adding ? t('Новое правило', 'New rule') : tabs[tab],
-        'detail-title',
-    );
+    el(details, 'h3', item ? title(item) : routeTab && adding ? t('New rule') : tabs[tab], 'detail-title');
     let save: () => void;
     if (tab === 'rate') save = rateEditor(item && 'strategy' in item ? item : undefined);
-    else if (tab === 'route') save = routeEditor(item && 'preferred' in item ? item : undefined);
+    else if (tab === 'route') save = routeEditor(details, state, send, item && 'preferred' in item ? item : undefined);
     else {
         const kind = tab === 'work' ? 'work' : 'cutter';
-        const input = el(el(details, 'label', t('Обозначение', 'Designation')), 'input');
+        const input = el(el(details, 'label', t('Designation')), 'input');
         input.value = item ? title(item) : '';
         input.required = true;
         input.maxLength = 128;
@@ -390,19 +332,26 @@ function select(item?: Item, adding = false) {
     }
     form.onsubmit = (e) => {
         e.preventDefault();
-        save();
+        if (dirty && !busy) save();
     };
-    const saveButton = el(footer, 'button', t('Сохранить', 'Save'), 'primary');
+    const saveButton = el(footer, 'button', t('Save'), 'primary');
     saveButton.type = 'submit';
-    const cancelButton = button(footer, t('Отмена', 'Cancel'), () => select(item ?? items()[0]));
+    const cancelButton = button(footer, t('Cancel'), () =>
+        select(item && rowByItem.has(item) ? item : rowByItem.keys().next().value),
+    );
     footerActions = [saveButton, cancelButton];
     syncFooter();
+    if (adding) {
+        dirty = true;
+        syncFooter();
+    }
+    if (adding) details.querySelector<HTMLElement>('input, select')?.focus();
 }
-const addButton = libraryButton(t('Добавить', 'Add'), () => leave(() => select(undefined, true)), true);
-const removeButton = libraryButton(t('Удалить', 'Remove'), () => {
+const addButton = libraryButton(t('Add'), () => leave(() => select(undefined, true)), true);
+const removeButton = libraryButton(t('Remove'), () => {
     const item = current;
-    if (!item) return;
-    confirmAction(t('Удалить', 'Remove') + ' «' + title(item) + '»?', () => {
+    if (!item || dirty || !rowByItem.has(item)) return;
+    confirmAction(t('Remove') + ' «' + title(item) + '»?', () => {
         if (tab === 'route') {
             if (!('preferred' in item)) return;
             send({ action: 'removeFeature', id: 0, machine: item.machine, feature: item.id });
@@ -413,37 +362,56 @@ const removeButton = libraryButton(t('Удалить', 'Remove'), () => {
     });
 });
 document.body.prepend(
-    libraryHeader(
-        t('Материалы и режимы резания', 'Materials and cutting data'),
-        t('Фрезерование и точение', 'Milling and turning'),
-        addButton,
-        removeButton,
-    ),
+    libraryHeader(t('Materials and cutting data'), t('Milling and turning'), addButton, removeButton),
 );
 function render(item?: Item) {
     const nav = document.querySelector('nav')!;
     nav.replaceChildren();
     for (const key of Object.keys(tabs) as Tab[]) {
-        button(
+        const tabButton = button(
             nav,
             tabs[key],
             () =>
                 leave(() => {
+                    if (key === tab) {
+                        select(current);
+                        return;
+                    }
                     tab = key;
+                    processFilter.value = materialFilter.value = '';
                     search.value = '';
                     searchClear.hidden = true;
                     render();
                 }),
             key === tab ? 'detail-tab active' : 'detail-tab',
         );
+        tabButton.setAttribute('aria-pressed', String(key === tab));
     }
-    select(item ?? visibleItems()[0] ?? items()[0]);
+    table();
+    if (item && !rowByItem.has(item)) {
+        search.value = materialFilter.value = processFilter.value = '';
+        searchClear.hidden = true;
+        table();
+    }
+    select(item ?? rowByItem.keys().next().value);
+    if (current) rowByItem.get(current)?.scrollIntoView({ block: 'nearest' });
 }
-search.placeholder = t('Поиск', 'Search');
-search.oninput = table;
-isoFilter.onchange = table;
+libraryShortcuts(search, () => {
+    if (dirty && !busy) form.requestSubmit();
+});
+search.placeholder = t('Search');
+function filter() {
+    if (!state) return;
+    table();
+    if (!dirty && (!current || !rowByItem.has(current))) select(rowByItem.keys().next().value);
+    list.scrollTop = 0;
+    if (current) rowByItem.get(current)?.scrollIntoView({ block: 'nearest' });
+}
+search.oninput = filter;
+materialFilter.onchange = processFilter.onchange = filter;
 form.oninput = () => {
     dirty = true;
+    removeButton.disabled = true;
     notice.replaceChildren();
     syncFooter();
 };
@@ -452,14 +420,32 @@ window.addEventListener('message', ({ data }: MessageEvent<Response>) => {
     document.body.inert = false;
     if ('error' in data) {
         notice.textContent = data.error.includes('UNIQUE')
-            ? t('Запись уже существует', 'Duplicate entry')
+            ? t('Duplicate entry')
             : data.error.includes('FOREIGN KEY')
-              ? t('Материал используется', 'Material in use')
+              ? t('Material in use')
               : data.error;
         return;
     }
     const change = pending;
+    pending = undefined;
     state = data;
+    const workId = materialFilter.value;
+    const machine = processFilter.value;
+    materialFilter.replaceChildren(new Option(t('All materials'), ''));
+    for (const material of state.materials)
+        if (material.kind === 'work') materialFilter.add(new Option(material.name, String(material.id)));
+    materialFilter.value = workId;
+    if (materialFilter.selectedIndex < 0) materialFilter.selectedIndex = 0;
+    processes.clear();
+    for (const strategy of state.strategies) processes.set(strategy.id, strategy.machine);
+    processFilter.replaceChildren(new Option(t('All processes'), ''));
+    for (const id of new Set(processes.values())) processFilter.add(new Option(machineName(id), id));
+    processFilter.value = machine;
+    modes.clear();
+    for (const strategy of state.strategies) modes.set(strategy.id, strategy.mode);
+    rateCounts.clear();
+    for (const rate of state.rates)
+        for (const id of [rate.work, rate.cutter]) rateCounts.set(id, (rateCounts.get(id) ?? 0) + 1);
     const selected = items().find((r) =>
         change?.action === 'rate'
             ? 'strategy' in r && r.work === change.work && r.cutter === change.cutter && r.strategy === change.strategy
@@ -473,96 +459,12 @@ window.addEventListener('message', ({ data }: MessageEvent<Response>) => {
                     ? false
                     : r.id === current?.id,
     );
-    if (change) {
-        search.value = '';
-        searchClear.hidden = true;
-        if (
-            isoFilter.value &&
-            (!selected ||
-                (tab === 'rate' && 'strategy' in selected && selected.material !== isoFilter.value) ||
-                (tab === 'work' && 'name' in selected && selected.name !== isoFilter.value))
-        )
-            isoFilter.value = '';
-    }
     render(selected);
     if (change)
         notice.textContent =
             change.action === 'removeRate' || change.action === 'removeMaterial' || change.action === 'removeFeature'
-                ? t('Удалено', 'Removed')
-                : t('Сохранено', 'Saved');
+                ? t('Removed')
+                : t('Saved');
 });
-if (splitter) {
-    const STORAGE_KEY = 'cadcam.cuttingData.detailWidth';
-    const MIN_FORM = 300;
-    const MIN_LIST = 280;
-    let drag: { x: number; width: number } | undefined;
-    const readWidth = () => {
-        try {
-            return Number(localStorage.getItem(STORAGE_KEY));
-        } catch {
-            return NaN;
-        }
-    };
-    const maxWidth = () => Math.max(MIN_FORM, main.clientWidth - MIN_LIST - splitter.getBoundingClientRect().width);
-    function applyWidth(width: number, persist = true) {
-        const clamped = Math.round(Math.min(Math.max(width, MIN_FORM), maxWidth()));
-        main.style.setProperty('--detail-width', clamped + 'px');
-        splitter.setAttribute('aria-valuemin', String(MIN_FORM));
-        splitter.setAttribute('aria-valuemax', String(Math.round(maxWidth())));
-        splitter.setAttribute('aria-valuenow', String(clamped));
-        if (persist)
-            try {
-                localStorage.setItem(STORAGE_KEY, String(clamped));
-            } catch {
-                /* Storage can be unavailable in restricted webviews. */
-            }
-    }
-    const saved = readWidth();
-    if (Number.isFinite(saved) && saved > 0) applyWidth(saved, false);
-    else splitter.setAttribute('aria-valuenow', String(Math.round(form.getBoundingClientRect().width)));
-    splitter.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        drag = { x: e.clientX, width: form.getBoundingClientRect().width };
-        splitter.setPointerCapture(e.pointerId);
-        splitter.classList.add('dragging');
-        document.body.classList.add('resizing');
-        e.preventDefault();
-    });
-    splitter.addEventListener('pointermove', (e) => {
-        if (drag) applyWidth(drag.width - (e.clientX - drag.x));
-    });
-    const endDrag = (e: PointerEvent) => {
-        if (!drag) return;
-        drag = undefined;
-        splitter.classList.remove('dragging');
-        document.body.classList.remove('resizing');
-        if (splitter.hasPointerCapture(e.pointerId)) splitter.releasePointerCapture(e.pointerId);
-    };
-    splitter.addEventListener('pointerup', endDrag);
-    splitter.addEventListener('pointercancel', endDrag);
-    splitter.addEventListener('lostpointercapture', () => {
-        drag = undefined;
-        splitter.classList.remove('dragging');
-        document.body.classList.remove('resizing');
-    });
-    splitter.addEventListener('keydown', (e) => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-        e.preventDefault();
-        if (e.key === 'Home') applyWidth(MIN_FORM);
-        else if (e.key === 'End') applyWidth(maxWidth());
-        else applyWidth(form.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 16 : -16));
-    });
-    splitter.addEventListener('dblclick', () => {
-        main.style.removeProperty('--detail-width');
-        try {
-            localStorage.removeItem(STORAGE_KEY);
-        } catch {
-            /* Storage can be unavailable in restricted webviews. */
-        }
-        splitter.setAttribute('aria-valuenow', String(Math.round(form.getBoundingClientRect().width)));
-    });
-    new ResizeObserver(() => {
-        if (main.style.getPropertyValue('--detail-width')) applyWidth(form.getBoundingClientRect().width, false);
-    }).observe(main);
-}
+detailSplitter(main, splitter, form);
 send();

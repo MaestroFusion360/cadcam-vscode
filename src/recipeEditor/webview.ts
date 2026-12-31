@@ -86,20 +86,6 @@ export async function createRecipeWebview<Message extends { type: string } = { t
         `connect-src ${source}${self} blob:; img-src ${source} blob: data:;`,
         `font-src ${source} blob: data:; worker-src ${source} blob:;`,
     ].join(' ');
-    const stylesheets = [
-        'base/tokens.css',
-        'base/reset.css',
-        'ui/fields.css',
-        'ui/lists.css',
-        'ui/toolbars.css',
-        'ui/dialogs.css',
-        'ui/menus.css',
-        'ui/status.css',
-        'ui/panels.css',
-        `editors/${options.editor}.css`,
-        'ui/layout.css',
-        'ui/buttons.css',
-    ];
     const html = render(template, {
         ...slots,
         tools: slots.tools.replaceAll('{{iconRoot}}', iconRoot),
@@ -109,12 +95,7 @@ export async function createRecipeWebview<Message extends { type: string } = { t
         editor: options.editor,
         drawingFonts: options.editor === 'drawing' ? await drawingFontUrls(panel.webview, fonts) : '',
         csp,
-        styles: stylesheets
-            .map(
-                (file) =>
-                    `<link rel="stylesheet" href="${resource(vscode.Uri.joinPath(root, 'css', ...file.split('/')))}">`,
-            )
-            .join('\n    '),
+        styles: `<link rel="stylesheet" href="${resource(vscode.Uri.joinPath(bundle, `${options.editor}-editor.css`))}">`,
         script: resource(vscode.Uri.joinPath(bundle, 'app.js')),
     });
     let disposed = false;

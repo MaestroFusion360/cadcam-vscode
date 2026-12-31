@@ -46,8 +46,13 @@ The build compiles the browser TypeScript modules in `src/preview/webview` and
 the Tool Library frontend in `src/toolLibrary`, and bundles the PDF worker in
 `src/preview/pdf`. Host-side preview modules are grouped in
 `src/preview/cam`, `src/preview/editor`, `src/preview/trace` and `src/preview/pdf`.
-It bundles the styles in
-`src/preview/styles` and copies static assets from `resources/preview/vendor`,
+All five WebViews build their CSS from the common UI kit in
+`src/shared/ui/styles`. The profile entry points preserve the existing
+compact editor, preview toolbar and library variants, while sharing the
+foundation, form controls and component styles. CAD editor CSS is emitted
+alongside its JS in `out/recipe-editor`; the preview, optional CAM and library
+CSS bundles are emitted in the revisioned preview assets. The script also
+copies static assets from `resources/preview/vendor`,
 including the local Codicons CSS, font and licenses.
 Engineering Preview and the Drawing and Scene editors resolve their
 shared assets using the same revision marker.
@@ -62,4 +67,6 @@ version="$(node -p "require('./package.json').version")"
 bash scripts/verify-vsix.sh "dist/cadcam-vscode-${version}.vsix"
 ```
 
-CI performs the same checks before uploading the VSIX.
+CI performs the same checks before uploading the VSIX. Release-tag workflows
+run the checks and build their own VSIX before publishing the artifact from
+that same workflow run; they do not depend on a separate main-branch run.

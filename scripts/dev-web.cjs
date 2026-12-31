@@ -1,13 +1,13 @@
 const { createServer } = require('node:http');
 const { spawn } = require('node:child_process');
-const { createReadStream, existsSync, mkdirSync, readFileSync, statSync, watch } = require('node:fs');
-const { copyFileSync } = require('node:fs');
+const { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const Module = require('node:module');
 const os = require('node:os');
 
 const root = path.resolve(__dirname, '..');
+const realRoot = realpathSync(root);
 const out = path.join(root, 'out');
 const version = require('../package.json').version;
 const args = process.argv.slice(2);
@@ -109,9 +109,25 @@ class Uri {
     }
 }
 
+function insideRoot(file) {
+    const allowed = (rel) => rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+    if (!allowed(path.relative(root, file))) return false;
+
+    // Resolve existing files and parent directories as well, so symlinks and
+    // Windows junctions cannot redirect reads or uploads outside the repository.
+    for (let candidate = file; ; candidate = path.dirname(candidate)) {
+        try {
+            return allowed(path.relative(realRoot, realpathSync(candidate)));
+        } catch (error) {
+            if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return false;
+            if (path.dirname(candidate) === candidate) return false;
+        }
+    }
+}
+
 function webviewUri(uri) {
+    if (!insideRoot(uri.fsPath)) return '/__dev/fs-outside';
     const relative = path.relative(root, uri.fsPath);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) return '/__dev/fs-outside';
     return (devBase || '') + '/__dev/fs/' + relative.split(path.sep).map(encodeURIComponent).join('/');
 }
 
@@ -189,9 +205,7 @@ const shim = {
         isTrusted: true,
         workspaceFolders: [{ uri: Uri.file(root), name: 'cadcam-vscode', index: 0 }],
         getWorkspaceFolder(uri) {
-            return uri && !path.relative(root, uri.fsPath).startsWith('..')
-                ? { uri: Uri.file(root), name: 'cadcam-vscode', index: 0 }
-                : undefined;
+            return uri && insideRoot(uri.fsPath) ? { uri: Uri.file(root), name: 'cadcam-vscode', index: 0 } : undefined;
         },
         getConfiguration() {
             return { get: (_key, fallback) => fallback, update: () => Promise.resolve() };
@@ -220,10 +234,7 @@ refreshOut();
 
 const devDir = path.join(out, 'dev-web');
 mkdirSync(devDir, { recursive: true });
-const catalogSource = path.join(root, 'technology', 'catalog.sqlite3');
 const catalogFile = path.join(devDir, 'catalog.sqlite3');
-if (!existsSync(catalogFile) || statSync(catalogSource).mtimeMs > statSync(catalogFile).mtimeMs)
-    copyFileSync(catalogSource, catalogFile);
 
 function encode(value) {
     if (value instanceof ArrayBuffer) return { __devBytes: Buffer.from(value).toString('base64') };
@@ -267,7 +278,7 @@ function createSession(view) {
 async function createCutting(sessionState) {
     const { CuttingDataStore } = loadOut('technology/cuttingDatabase.js');
     const { registerCuttingPanel } = loadOut('technology/cuttingPanel.js');
-    const store = new CuttingDataStore(catalogFile, [], false);
+    const store = new CuttingDataStore(catalogFile);
     const context = {
         extensionUri: Uri.file(root),
         globalStorageUri: Uri.file(devDir),
@@ -287,10 +298,8 @@ async function createCutting(sessionState) {
     return created.webview.html;
 }
 
-async function createToolLibrary(sessionState) {
-    const { openToolLibrary } = loadOut('technology/libraryPanel.js');
-    const { fingerprint } = loadOut('technology/library.js');
-    const entries = [
+function exampleTools() {
+    return [
         {
             key: 'DEV-FLAT-10',
             kind: 'milling',
@@ -349,7 +358,7 @@ async function createToolLibrary(sessionState) {
                 name: 'Dev turning insert',
                 spindle_direction: 'cw',
                 insert: {
-                    number: 1,
+                    number: 3,
                     shape: 'diamond_80',
                     application: 'od',
                     nose_radius: 0.4,
@@ -361,7 +370,13 @@ async function createToolLibrary(sessionState) {
             },
         },
     ];
-    let counter = 10;
+}
+const devTools = exampleTools();
+let counter = 10;
+async function createToolLibrary(sessionState) {
+    const { openToolLibrary } = loadOut('technology/libraryPanel.js');
+    const { fingerprint } = loadOut('technology/library.js');
+    const entries = devTools;
     const state = () => ({
         status: 'ok',
         database: 'dev-web (in-memory)',
@@ -398,11 +413,12 @@ async function createToolLibrary(sessionState) {
 }
 
 async function createPreview(sessionState, file) {
+    const absolute = path.resolve(root, file);
+    if (!insideRoot(absolute)) throw Object.assign(Error('Outside repository'), { code: 'OUTSIDE_REPOSITORY' });
     const { previewHtml } = loadOut('preview/editor/previewHtml.js');
     const { previewFormat } = loadOut('preview/editor/previewFormats.js');
     const { drawingFontUrls } = loadOut('preview/editor/drawingFonts.js');
     const { readCncProject } = loadOut('minicad/zip.js');
-    const absolute = path.resolve(root, file);
     if (!existsSync(absolute)) throw Error('File not found: ' + file);
     const assetsDir = path.join(out, 'preview', 'webview', assetsFiles().revision);
     const format = previewFormat(absolute);
@@ -426,6 +442,10 @@ async function createPreview(sessionState, file) {
     );
     panel.session.onMessage = async (message) => {
         if (!message || typeof message !== 'object') return;
+        if ((message.type === 'load' || message.type === 'sourceText') && !insideRoot(absolute)) {
+            sessionState.send({ type: 'error', id: message.id, message: 'Outside repository' });
+            return;
+        }
         if (message.type === 'load') {
             try {
                 if (format === 'nc') {
@@ -455,6 +475,8 @@ async function createPreview(sessionState, file) {
             } catch (error) {
                 sessionState.send({ type: 'error', id: message.id, message: String(error?.message ?? error) });
             }
+        } else if (message.type === 'traceTools' && format === 'nc') {
+            sessionState.send({ type: 'traceToolsResult', id: message.id, tools: devTools });
         } else if (message.type === 'kinematicsProfiles') {
             sessionState.send({ type: 'kinematicsProfiles', profiles: [] });
         } else if (message.type === 'nativeState') {
@@ -632,64 +654,179 @@ async function createRecipe(sessionState, editor) {
 function chooser() {
     const ru = language.startsWith('ru');
     const tr = (en, value) => (ru ? value : en);
-    const previews = [
-        ['examples/plate.dxf', 'plate.dxf'],
-        ['examples/plate.pdf', 'plate.pdf'],
-        ['examples/fusion_sample.step', 'fusion_sample.step'],
-        ['examples/fanuc-mill.nc', 'fanuc-mill.nc'],
-        ['examples/fusion_sample.cnc', 'fusion_sample.cnc'],
+    const { previewExtensions } = loadOut('preview/editor/previewFormats.js');
+    const accept = previewExtensions.map((ext) => '.' + ext).join(',');
+    const icons = {
+        open: 'M2 17V4h6l2 3h11v3M2 19l3-9h17l-3 9H2Z',
+        drawing: 'M4 8v12h12M3 4h17v17M7 17l1-4 8-8 3 3-8 8-4 1ZM14 7l3 3',
+        scene: 'M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10',
+        tool: 'M8 2h8v10H8V2ZM9 12v10h6V12M9 17l6-4M9 21l6-4',
+        rates: 'M3 5h7m4 0h7M3 12h12m4 0h2M3 19h3m4 0h11M10 3h4v4h-4ZM15 10h4v4h-4ZM6 17h4v4H6Z',
+        program: 'm8 7-5 5 5 5m8-10 5 5-5 5m-2-14-4 18',
+        cam: 'M3 18V6h18v12H3Zm4-4 3-5 4 6 3-5',
+        pdf: 'M5 2h9l5 5v15H5ZM14 2v6h5M8 12h8M8 16h6',
+    };
+    const icon = (key) =>
+        `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
+    const action = (view, glyph, title) => `<a href="/view/${view}">${icon(glyph)}${title}</a>`;
+    const examples = [
+        ['plate.dxf', 'drawing', tr('Drawing', 'Чертёж')],
+        ['plate.pdf', 'pdf', tr('Document', 'Документ')],
+        ['fusion_sample.step', 'scene', tr('3D model', '3D-модель')],
+        ['fusion_sample.cnc', 'cam', tr('CAM project', 'Проект CAM')],
+        ['fanuc-mill.nc', 'program', tr('NC program', 'УП Fanuc')],
     ];
-    const cards = [
-        ['/view/cutting', 'Режимы резания', 'Cutting data'],
-        ['/view/tool-library', 'Библиотека инструмента', 'Tool library'],
-        ['/view/drawing', 'Drawing Editor', 'Drawing Editor'],
-        ['/view/scene', 'Scene Editor', 'Scene Editor'],
-    ];
-    return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CAD/CAM Tools</title>
+    const files = examples.map(([file, glyph, description]) => {
+        const url = '/view/preview?file=' + encodeURIComponent('examples/' + file);
+        return `<a class="file" href="${url}">${icon(glyph)}<span>${file}</span><small>${description}</small></a>`;
+    });
+    const hint = tr('Drop a file anywhere in this window', 'Перетащите файл в любую часть окна');
+    return `<!doctype html>
+<html lang="${ru ? 'ru' : 'en'}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CAD/CAM Tools</title>
 <style>
-:root{color-scheme:dark;--bg:#141414;--panel:#1b1b1b;--panel2:#222;--border:#2b2b2b;--border-strong:#3c3c3c;--text:#d4d4d4;--muted:#8c8c8c;--accent:#007acc;--accent-hover:#1a8ad4;--focus:#4da3ff}
-*{box-sizing:border-box}html,body{height:100%}body{display:flex;flex-direction:column;min-height:100vh;margin:0;background:var(--bg);color:var(--text);font:14px/1.5 'Segoe UI',system-ui,sans-serif}
-a{color:inherit}.top{height:52px;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--border);background:var(--panel)}
-.brand{display:flex;align-items:center;gap:10px}.brand img{width:22px;height:22px}.brand h1{margin:0;font-size:13px;font-weight:500}
-.shell{flex:1;width:100%;max-width:1120px;margin:0 auto;padding:40px 32px 48px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:32px 40px;align-content:start}
-section{min-width:0}h2{margin:0 0 12px;font-size:13px;font-weight:400;color:var(--muted)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.card{display:flex;align-items:center;min-height:92px;padding:20px;border:1px solid var(--border);border-radius:6px;background:var(--panel);text-decoration:none;font-size:14px;font-weight:400;transition:border-color .15s ease-out,background .15s ease-out}
-.card:hover{border-color:var(--border-strong);background:var(--panel2)}
-.list{border:1px solid var(--border);border-radius:6px;background:var(--panel);overflow:hidden}
-.file{display:block;padding:12px 16px;border-bottom:1px solid var(--border);text-decoration:none;font:13px/1.4 Consolas,'Courier New',monospace;transition:background .15s ease-out}
-.file:last-child{border-bottom:0}.file:hover{background:var(--panel2)}
-.preview{grid-column:1/-1}.drop{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:24px;border:1px solid var(--border);border-radius:6px;background:var(--panel);transition:border-color .15s ease-out,background .15s ease-out}
-.drop.over{border-color:var(--focus);background:var(--panel2)}.drop p{margin:0;color:var(--text);font-size:14px;font-weight:400}
-.primary{min-width:116px;padding:8px 16px;border:1px solid transparent;border-radius:4px;background:var(--accent);color:#fff;font:inherit;font-weight:400;cursor:pointer}
-.primary:hover{background:var(--accent-hover)}.primary:disabled{opacity:.5;cursor:default}
-.card:focus-visible,.file:focus-visible,.primary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-top:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:12px}
-@media (max-width:800px){.shell{grid-template-columns:1fr;padding:24px 16px 40px;gap:32px}.grid{grid-template-columns:1fr}.drop{flex-direction:column;align-items:flex-start}.footer{padding:16px}}
-</style></head><body>
-<header class="top"><div class="brand"><img src="/__dev/fs/resources/assets/logo.png" alt=""><h1>CAD/CAM Tools</h1></div></header>
-<main class="shell">
-<section><h2>${tr('Editors', 'Редакторы')}</h2><div class="grid">${cards
-        .map(
-            ([href, ruTitle, enTitle]) =>
-                `<a class="card" href="${href}"><strong>${ru ? ruTitle : enTitle}</strong></a>`,
-        )
-        .join('')}</div></section>
-<section><h2>${tr('Examples', 'Примеры')}</h2><div class="list">${previews
-        .map(([file, name]) => `<a class="file" href="/view/preview?file=${encodeURIComponent(file)}">${name}</a>`)
-        .join('')}</div></section>
-<section class="preview"><h2>${tr('Preview a file', 'Просмотр файла')}</h2><div class="drop" id="drop"><p>${tr('Drop a file here', 'Перетащите файл сюда')}</p><button type="button" class="primary" id="pick">${tr('Open file', 'Открыть файл')}</button><input id="file" type="file" hidden accept=".dxf,.dwg,.step,.stp,.stl,.pdf,.cnc,.nc,.mpf,.spf,.ptp,.tap,.gcode"></div></section>
+:root {
+    color-scheme: dark;
+    --bg: #181818;
+    --fg: #dedede;
+    --muted: #a5a5a5;
+    --line: #343434;
+    --hover: #26282a;
+    --accent: #75beff;
+}
+* { box-sizing: border-box }
+body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+main { width: min(880px, 100%); margin: auto; padding: clamp(28px, 13vh, 132px) 32px 40px }
+header, a, button { display: flex; align-items: center; gap: 12px }
+header { padding-bottom: 22px; border-bottom: 1px solid var(--line) }
+h1 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 600; letter-spacing: -.5px }
+small, #version, p { color: var(--muted); font-size: 13px }
+#version { font-variant-numeric: tabular-nums }
+nav { display: grid; grid-template-columns: minmax(240px, .85fr) minmax(320px, 1.15fr); gap: 64px; padding: 26px 0 32px }
+h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600 }
+h2:not(:first-child) { margin-top: 22px }
+a { color: inherit; text-decoration: none; margin: 0 -8px; padding: 8px; min-height: 40px; border-radius: 3px }
+a svg { flex: none; color: var(--accent) }
+a:hover, a:focus-visible { background: var(--hover) }
+.file { min-height: 43px }
+.file span { font: 14px/1.45 Consolas, "Courier New", monospace }
+.file svg { color: var(--muted) }
+.file:hover svg, .file:focus-visible svg { color: var(--accent) }
+.file small { margin-left: auto; text-align: right }
+button {
+    margin-left: auto;
+    padding: 6px 14px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: #0e639c;
+    color: white;
+    cursor: pointer;
+    font: inherit;
+    gap: 8px;
+}
+button:hover { background: #1177bb }
+button:disabled { cursor: progress; opacity: .65 }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+p { margin: 0; padding-top: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+p.error { color: #f48771 }
+body.over { outline: 2px dashed var(--accent); outline-offset: -10px }
+body.over p { color: var(--accent) }
+@media (max-width: 720px) {
+    main { max-width: 520px; padding: 28px 22px }
+    header { flex-wrap: wrap; gap: 10px }
+    h1 { font-size: 21px }
+    nav { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 20px 0 }
+    button { margin: 6px 0 0; justify-content: center; width: 100% }
+    .file { min-height: 40px }
+}
+@media (max-width: 370px) {
+    .file small { display: none }
+    .file span { overflow-wrap: anywhere }
+}
+</style>
+</head>
+<body id="drop">
+<main>
+    <header>
+        <img src="/__dev/fs/resources/assets/logo.png" width="34" height="34" alt="">
+        <h1>CAD/CAM Tools</h1><span id="version">${version}</span>
+        <button type="button" id="pick">${icon('open')}${tr('Open file…', 'Открыть файл…')}</button>
+        <input type="file" hidden id="file" accept="${accept}">
+    </header>
+    <nav>
+        <section>
+            <h2>${tr('Editors', 'Редакторы')}</h2>
+            ${action('drawing', 'drawing', tr('Drawing editor', 'Редактор чертежей'))}
+            ${action('scene', 'scene', tr('3D scene editor', 'Редактор 3D-сцен'))}
+            <h2>${tr('Libraries', 'Справочники')}</h2>
+            ${action('tool-library', 'tool', tr('Tool library', 'Библиотека инструментов'))}
+            ${action('cutting', 'rates', tr('Materials and cutting data', 'Материалы и режимы резания'))}
+        </section>
+        <section>
+            <h2>${tr('Examples', 'Примеры')}</h2>
+            ${files.join('')}
+        </section>
+    </nav>
+    <p id="status" role="status">${hint}</p>
 </main>
-<footer class="footer"><span>CAD/CAM Tools ${version}</span><span>${tr('Local preview', 'Локальный предпросмотр')}</span></footer>
 <script>
-const input=document.querySelector('#file');const drop=document.querySelector('#drop');const pick=document.querySelector('#pick');
-pick.onclick=()=>input.click();
-async function openFile(file){if(!file)return;try{input.disabled=true;const response=await fetch('/__dev/upload?name='+encodeURIComponent(file.name),{method:'POST',body:await file.arrayBuffer()});if(!response.ok)throw Error(await response.text());const result=await response.json();location.href='/view/preview?file='+encodeURIComponent(result.file)}catch(error){alert(String(error));input.disabled=false}}
-input.onchange=e=>openFile(e.target.files&&e.target.files[0]);
-for(const type of ['dragenter','dragover'])drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add('over')});
-for(const type of ['dragleave','drop'])drop.addEventListener(type,e=>{e.preventDefault();drop.classList.remove('over')});
-drop.addEventListener('drop',e=>openFile(e.dataTransfer.files&&e.dataTransfer.files[0]));
-</script></body></html>`;
+const input = document.querySelector('#file');
+const pick = document.querySelector('#pick');
+const statusLine = document.querySelector('#status');
+const hint = statusLine.textContent;
+const formats = new Set(input.accept.split(','));
+function reset() {
+    input.value = '';
+    pick.disabled = false;
+    statusLine.classList.remove('error');
+    statusLine.textContent = hint;
+}
+async function openFile(file) {
+    if (!file || pick.disabled) return;
+    reset();
+    try {
+        if (!formats.has(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()))
+            throw Error('${tr('Unsupported format', 'Формат не поддерживается')}' + ' · ' + file.name);
+        pick.disabled = true;
+        statusLine.textContent = '${tr('Opening', 'Открытие')}' + ' ' + file.name + '…';
+        const response = await fetch('/__dev/upload?name=' + encodeURIComponent(file.name), {method:'POST', body:file});
+        if (!response.ok) throw Error(await response.text());
+        const result = await response.json();
+        location.href = '/view/preview?file=' + encodeURIComponent(result.file);
+    } catch (error) {
+        reset();
+        statusLine.classList.add('error');
+        statusLine.textContent = error.message;
+    }
+}
+pick.onclick = () => input.click();
+input.onchange = () => openFile(input.files[0]);
+window.addEventListener('pageshow', reset);
+window.addEventListener('dragover', event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    document.body.classList.add('over');
+});
+window.addEventListener('dragleave', event => {
+    if (!event.relatedTarget) document.body.classList.remove('over');
+});
+window.addEventListener('drop', event => {
+    event.preventDefault();
+    document.body.classList.remove('over');
+    openFile(event.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>`;
 }
 
 function egpSettings() {
@@ -756,10 +893,20 @@ function parseRange(header, size) {
 }
 
 function serveFile(request, response, relative) {
-    const decoded = decodeURIComponent(relative).replaceAll('\\', '/');
+    let decoded;
+    try {
+        decoded = decodeURIComponent(relative).replaceAll('\\', '/');
+    } catch {
+        response.writeHead(400, { 'content-type': 'text/plain' });
+        response.end('Invalid URL encoding');
+        return;
+    }
     let file = path.resolve(root, decoded);
-    if (!existsSync(file) && existsSync(file + '.js') && statSync(file + '.js').isFile()) file += '.js';
-    if (path.relative(root, file).startsWith('..') || !existsSync(file) || !statSync(file).isFile()) {
+    const inRoot = insideRoot(file);
+    const fallback = file + '.js';
+    if (inRoot && !existsSync(file) && insideRoot(fallback) && existsSync(fallback) && statSync(fallback).isFile())
+        file = fallback;
+    if (!inRoot || !existsSync(file) || !statSync(file).isFile()) {
         response.writeHead(404, { 'content-type': 'text/plain' });
         response.end('Not found');
         return;
@@ -869,6 +1016,17 @@ for (const directory of ['src', 'resources', 'types']) {
 }
 
 async function handle(request, response) {
+    const port = request.socket.localPort;
+    const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+    const origin = request.headers.origin;
+    if (
+        !hosts.includes(request.headers.host) ||
+        (request.method === 'POST' && origin !== undefined && !hosts.some((host) => origin === `http://${host}`))
+    ) {
+        response.writeHead(403, { 'content-type': 'text/plain' });
+        response.end('Forbidden');
+        return;
+    }
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/__dev/adapter.js') {
         response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
@@ -935,8 +1093,13 @@ async function handle(request, response) {
             try {
                 const name = path.basename(url.searchParams.get('name') || 'file');
                 const directory = path.join(devDir, 'uploads', randomUUID());
-                mkdirSync(directory, { recursive: true });
                 const destination = path.join(directory, name);
+                if (!insideRoot(destination)) {
+                    response.writeHead(403, { 'content-type': 'text/plain' });
+                    response.end('Outside repository');
+                    return;
+                }
+                mkdirSync(directory, { recursive: true });
                 require('node:fs').writeFileSync(destination, Buffer.concat(chunks));
                 response.writeHead(200, { 'content-type': 'application/json' });
                 response.end(JSON.stringify({ file: path.relative(root, destination).replaceAll('\\', '/') }));
@@ -968,8 +1131,13 @@ async function handle(request, response) {
             response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
             response.end(prepareHtml(html, item.id));
         } catch (error) {
-            console.error('[dev:web] view error', error);
             sessions.delete(item.id);
+            if (error?.code === 'OUTSIDE_REPOSITORY') {
+                response.writeHead(403, { 'content-type': 'text/plain' });
+                response.end('Outside repository');
+                return;
+            }
+            console.error('[dev:web] view error', error);
             response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
             response.end(String(error?.stack ?? error));
         }

@@ -1,10 +1,12 @@
+import { toolInspector } from './ui/tool-inspector.js';
 import { drawingSelection } from './drawing/drawing-selection.js';
 import { diagnosticsResize } from './ui/diagnostics-resize.js';
 import { encodeJpeg } from './geometry/raster.js';
 import { traceReadout } from './ui/trace-readout.js';
+import { traceGestures } from './ui/trace-gestures.js';
+import type { CameraStateValue as ModelCameraView } from './geometry/geometry.js';
 import { readPreviewResource } from './workers/worker-task.js';
 
-type ModelCameraView = { position: number[]; target: number[]; zoom: number; halfWidth: number; halfHeight: number };
 type DrawingCameraView = { x: number; y: number; zoom: number };
 type PdfView = { page?: number; scale?: string };
 type TraceViewer = ReturnType<typeof import('./geometry/geometry.js').traceViewer>;
@@ -29,6 +31,7 @@ const isModelCameraView = (value: unknown): value is ModelCameraView => {
     return (
         isNumberArray(value.position) &&
         isNumberArray(value.target) &&
+        (value.up === undefined || (isNumberArray(value.up) && value.up.length === 3)) &&
         isNumber(value.zoom) &&
         isNumber(value.halfWidth) &&
         isNumber(value.halfHeight)
@@ -129,6 +132,7 @@ let pendingSeek: number | undefined;
 
 let lastRevealedLine: number | undefined;
 
+let inspector: ReturnType<typeof toolInspector> | undefined;
 let readMotion: ReturnType<typeof traceReadout> | undefined;
 wireframe?.setAttribute('aria-pressed', 'false');
 
@@ -167,6 +171,7 @@ function updateTracePosition() {
     const label = tool || '—';
     if (traceTool.value !== label) traceTool.value = label;
     traceTool.title = tool || '';
+    inspector?.motion(tool);
 }
 
 function focusLine(line: unknown) {
@@ -281,6 +286,7 @@ function reportError(error: unknown) {
     api.postMessage({ type: 'ready', id: current, error: message || defaultError });
     viewer?.dispose();
     viewer = undefined;
+    inspector = undefined;
     for (const button of exports) button.disabled = true;
     if (textExport) textExport.disabled = true;
     if (dxfExport) dxfExport.disabled = true;
@@ -312,6 +318,7 @@ function reset() {
     controller?.abort();
     viewer?.dispose();
     viewer = undefined;
+    inspector = undefined;
     readMotion = undefined;
     for (const field of traceFields) field.value = '';
     effectiveLanguage = undefined;
@@ -395,6 +402,10 @@ window.addEventListener('message', async ({ data: result }) => {
         return;
     }
     if (result?.id !== current) return;
+    if (result.type === 'traceToolsResult') {
+        inspector?.receive(result.tools ?? [], result.message);
+        return;
+    }
     if (result.type === 'exportDxfDone') {
         dxfExport.disabled = !viewer;
         return;
@@ -453,6 +464,29 @@ window.addEventListener('message', async ({ data: result }) => {
                 isPressed(rapid),
                 false,
                 savedView('camera', isModelCameraView),
+            );
+            const paths = viewer;
+            traceGestures(
+                paths.canvas,
+                paths.rotate,
+                (event) => {
+                    const line = paths.pick(event);
+                    if (!line) return;
+                    lastRevealedLine = undefined;
+                    focusLine(line);
+                    api.postMessage({ type: 'pickLine', id: current, line });
+                },
+                signal,
+            );
+            inspector = toolInspector(
+                viewport,
+                trace.turningAxes,
+                trace.language === 'fanuc_turn',
+                (tool) => {
+                    paths.setTool(tool);
+                    if (tool) paths.seek(tracePosition.valueAsNumber);
+                },
+                () => api.postMessage({ type: 'traceTools', id: current }),
             );
             readMotion = traceReadout(trace);
             updateStyle();
@@ -643,19 +677,6 @@ function updateStyle() {
     }
 }
 
-let down: number[] | undefined;
-viewport.addEventListener('pointerdown', (event) => {
-    down = [event.clientX, event.clientY];
-});
-viewport.addEventListener('click', (event) => {
-    if (!language || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 4) return;
-    const line = viewer && 'pick' in viewer ? viewer.pick(event) : undefined;
-    if (typeof line === 'number' && line) {
-        lastRevealedLine = undefined;
-        focusLine(line);
-        api.postMessage({ type: 'pickLine', id: current, line });
-    }
-});
 byId('dashed')?.addEventListener('click', () => {
     const control = byId('dashed');
     const enabled = !isPressed(control);

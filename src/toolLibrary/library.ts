@@ -1,11 +1,15 @@
+import { navigateRows, libraryShortcuts } from '../libraryUi/navigation';
 // Tool library frontend. Uses VS Code webview styling; tool silhouettes are
 // ported from the MiniCAD / Easy G-Code Plot preview geometry.
 /* eslint-disable @typescript-eslint/no-explicit-any -- Native MiniCAD tool records are dynamic JSON. */
 import { libraryButton, libraryHeader, librarySearch } from '../libraryUi/controls';
-import { millingToolProfile, turningToolPolygon } from './tool-geometry.js';
+import { t } from '../libraryUi/localization';
+import { drawCanvas } from './toolPreview';
+import { newTool as createTool } from '../preview/webview/cam/tool-model.js';
+import { toolSearch } from './toolSearch';
 
-type Kind = 'milling' | 'turning';
-type Tool = Record<string, any>;
+export type Kind = 'milling' | 'turning';
+export type Tool = Record<string, any>;
 type Entry = {
     key: string;
     kind: Kind;
@@ -23,8 +27,6 @@ type Editing = {
 type LibraryVsCodeApi = { postMessage(message: unknown): void };
 
 const vscode = acquireVsCodeApi() as unknown as LibraryVsCodeApi;
-const translations = JSON.parse(document.getElementById('translations')!.textContent ?? '{}') as Record<string, string>;
-const t = (value: string): string => translations[value] || value;
 const root = document.getElementById('root')!;
 const node = <Tag extends keyof HTMLElementTagNameMap>(
     tag: Tag,
@@ -72,6 +74,8 @@ const fields: Record<string, string> = {
     type: 'Tool type',
     spindle_direction: 'Spindle direction',
     diameter: 'Diameter (mm)',
+    z: 'Number of teeth',
+    fz: 'Maximum feed per tooth (mm/tooth)',
     h: 'H offset',
     d: 'D offset',
     length: 'Total length (mm)',
@@ -98,29 +102,41 @@ const fields: Record<string, string> = {
 let state: State = { tools: [], database: '' };
 let busy = true;
 let searchText = '';
+let match = toolSearch('');
+const grouped = new Map<Kind, Entry[]>();
 let kindFilter = '';
-let selectedKey: string | undefined;
+let previousEntry: Entry | undefined;
 let editing: Editing | undefined;
 const zoom: Record<Kind, number> = { milling: 1, turning: 1 };
 const kinds: Kind[] = ['milling', 'turning'];
 
+function leave(next: () => void) {
+    if (busy) return;
+    if (!editing?.dirty) return next();
+    const discard = button('Discard', next);
+    const cancel = button('Cancel', () => setStatus(t('Unsaved geometry')));
+    setStatus(t('Discard changes?'));
+    status.append(discard, cancel);
+    cancel.focus();
+}
 function startNewTool() {
     if (busy) return;
-    const kind = kindFilter === 'turning' ? 'turning' : 'milling';
-    selectedKey = undefined;
+    const kind = kindFilter === 'turning' || (!kindFilter && editing?.kind === 'turning') ? 'turning' : 'milling';
+    previousEntry = editing?.entry ?? previousEntry;
     editing = {
         mode: 'new',
         kind,
         entry: undefined,
         draft: newTool(kind),
-        dirty: '',
+        dirty: 'geometry',
     };
-    setStatus('');
+    setStatus(t('Unsaved geometry'));
     renderAll();
+    detailBody.querySelector('input')?.select();
 }
 
 // Header
-const addButton = button('Add', startNewTool, true);
+const addButton = button('Add', () => leave(startNewTool), true);
 const duplicateButton = button('Duplicate', () => {
     if (editing?.entry) send('copy', requestFor(editing.entry));
 });
@@ -138,7 +154,7 @@ const header = libraryHeader(
 // Left pane: search, filter and grouped tool list
 const layout = node('div', undefined, 'library-layout');
 const sidebar = node('aside', undefined, 'tool-sidebar');
-const { search, searchBox } = librarySearch(t('Search tools'), t('Clear search'));
+const { search, searchBox, searchClear } = librarySearch(t('Search tools'), t('Clear search'));
 const kindSelect = node('select');
 kindSelect.setAttribute('aria-label', t('Type'));
 for (const [key, label] of [
@@ -151,7 +167,11 @@ for (const [key, label] of [
     kindSelect.append(op);
 }
 const toolList = node('div', undefined, 'tool-list');
-sidebar.append(searchBox, kindSelect, toolList);
+const syncRows = navigateRows(toolList, '.tool-row');
+const searchHelp = node('div', 'T1   Ø10   FL>=20   Z4', 'tool-search-help');
+searchHelp.id = 'tool-query';
+search.setAttribute('aria-describedby', searchHelp.id);
+sidebar.append(searchBox, kindSelect, searchHelp, toolList);
 
 // Centre: actual tool geometry
 const previewPane = node('section', undefined, 'preview-pane');
@@ -189,8 +209,8 @@ const detailBody = node('div', undefined, 'detail-body');
 const detailFooter = node('div', undefined, 'detail-footer');
 const saveButton = button('Save tool', () => saveDraft(), true);
 const discardButton = button('Discard', () => {
-    const entry = state.tools.find((item) => item.key === selectedKey) || state.tools[0];
-    selectEntry(entry);
+    const item = editing?.entry ?? previousEntry;
+    selectEntry(item && visible(item) ? item : allEntries().find(visible));
 });
 detailFooter.append(saveButton, discardButton);
 detailPane.append(detailHead, detailMeta, detailBody, detailFooter);
@@ -200,13 +220,26 @@ status.setAttribute('role', 'status');
 status.hidden = true;
 root.replaceChildren(header, layout, status);
 
+libraryShortcuts(search, () => {
+    if (editing?.dirty) saveDraft();
+});
+function applyFilter() {
+    if (!busy && !editing?.dirty && (!editing?.entry || !visible(editing.entry))) {
+        selectEntry(allEntries().find(visible));
+    } else {
+        renderList();
+        setBusyUi();
+    }
+    toolList.scrollTop = 0;
+}
 search.oninput = () => {
-    searchText = search.value;
-    renderList();
+    searchText = search.value.trim();
+    match = toolSearch(searchText);
+    applyFilter();
 };
 kindSelect.onchange = () => {
     kindFilter = kindSelect.value;
-    renderList();
+    applyFilter();
 };
 
 function setStatus(text: string, error = false): void {
@@ -215,15 +248,23 @@ function setStatus(text: string, error = false): void {
     status.className = 'status' + (error ? ' error' : '');
 }
 function libraryEntries(kind: Kind): Entry[] {
-    return state.tools
-        .filter((entry) => entry.kind === kind)
-        .sort((a, b) => String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
+    return grouped.get(kind) ?? [];
+}
+function indexEntries() {
+    for (const kind of kinds)
+        grouped.set(
+            kind,
+            state.tools
+                .filter((entry) => entry.kind === kind)
+                .sort(
+                    (a, b) =>
+                        a.tool.number - b.tool.number ||
+                        String(a.key).localeCompare(String(b.key), undefined, { numeric: true }),
+                ),
+        );
 }
 function allEntries(): Entry[] {
     return kinds.flatMap((kind) => libraryEntries(kind));
-}
-function currentEntry(): Entry | undefined {
-    return selectedKey === undefined ? undefined : state.tools.find((entry) => entry.key === selectedKey);
 }
 function requestFor(entry: Entry): Record<string, unknown> {
     return {
@@ -234,7 +275,7 @@ function requestFor(entry: Entry): Record<string, unknown> {
 }
 function selectEntry(entry: Entry | undefined): void {
     if (busy) return;
-    selectedKey = entry?.key;
+    previousEntry = undefined;
     editing = entry
         ? {
               mode: 'edit',
@@ -246,18 +287,25 @@ function selectEntry(entry: Entry | undefined): void {
         : undefined;
     setStatus('');
     renderAll();
+    detailBody.scrollTop = 0;
 }
 function mark(area: string): void {
     if (!editing) return;
     editing.dirty = area;
+    detailTitle.textContent = editing.draft.name || t('New tool');
+    detailMeta.textContent = typeLabel(editing.kind, editing.draft) + ' · ' + geometryText(editing.kind, editing.draft);
+    setBusyUi();
     setStatus(t('Unsaved geometry'));
     saveButton.hidden = false;
     discardButton.hidden = false;
 }
 function setBusyUi(): void {
+    detailBody.inert = busy;
+    sidebar.inert = busy;
+    root.setAttribute('aria-busy', String(busy));
     addButton.disabled = busy;
-    duplicateButton.disabled = busy || !editing?.entry;
-    removeButton.disabled = busy || !editing?.entry;
+    duplicateButton.disabled = busy || !editing?.entry || !!editing.dirty;
+    removeButton.disabled = busy || !editing?.entry || !!editing.dirty;
     saveButton.disabled = busy || !editing;
     discardButton.disabled = busy;
 }
@@ -295,21 +343,25 @@ function geometryText(kind: Kind, tool: Tool): string {
     if (shape === 'groove') {
         return `W${formatNumber(insert.groove_width)}  R${formatNumber(insert.nose_radius)}`;
     }
-    if (shape === 'thread') {
-        return `P${insert.orientation}  EX0.8`;
-    }
     return `P${insert.orientation}  R${formatNumber(insert.nose_radius)}  L${formatNumber(insert.insert_length)}`;
+}
+function visible(entry: Entry) {
+    return (!kindFilter || kindFilter === entry.kind) && matches(entry);
 }
 function matches(entry: Entry): boolean {
     const tool = entry.tool;
-    const text = [entry.key, tool.name, typeLabel(entry.kind, tool), geometryText(entry.kind, tool)]
+    const text = [
+        entry.key,
+        'T' + tool.number,
+        tool.name,
+        tool.type,
+        tool.z ? 'Z' + tool.z : '',
+        typeLabel(entry.kind, tool),
+        geometryText(entry.kind, tool),
+    ]
         .join(' ')
         .toLowerCase();
-    return String(searchText)
-        .toLowerCase()
-        .split(/\s+/)
-        .filter(Boolean)
-        .every((token) => text.includes(token));
+    return match(tool, text);
 }
 function renderList(): void {
     toolList.replaceChildren();
@@ -318,23 +370,44 @@ function renderList(): void {
         if (kindFilter && kindFilter !== kind) continue;
         const entries = libraryEntries(kind).filter(matches);
         if (!entries.length) continue;
-        toolList.append(node('div', t(kind === 'milling' ? 'Milling' : 'Turning').toUpperCase(), 'list-group-title'));
+        toolList.append(
+            node('div', t(kind === 'milling' ? 'Milling' : 'Turning') + ' · ' + entries.length, 'list-group-title'),
+        );
         for (const entry of entries) {
             count += 1;
-            const row = node('button', undefined, 'tool-row' + (entry.key === selectedKey ? ' selected' : ''));
+            const selected = editing?.entry === entry;
+            const row = node('button', undefined, 'tool-row' + (selected ? ' selected' : ''));
+            row.setAttribute('aria-pressed', String(selected));
+            const number = node('span', 'T' + entry.tool.number, 'tool-number');
+            row.append(number);
             row.type = 'button';
             row.dataset.key = entry.key;
             row.dataset.kind = entry.kind;
+            row.title = [entry.tool.name, typeLabel(kind, entry.tool), geometryText(kind, entry.tool)].join(' · ');
             const text = node('div', undefined, 'tool-row-text');
             text.append(
                 node('div', entry.tool.name || entry.key, 'tool-row-name'),
-                node('div', `${typeLabel(kind, entry.tool)} · ${geometryText(kind, entry.tool)}`, 'tool-row-meta'),
+                node('div', typeLabel(kind, entry.tool), 'tool-row-meta'),
+            );
+            text.append(
+                node(
+                    'div',
+                    geometryText(kind, entry.tool) + (entry.tool.z ? '  Z' + entry.tool.z : ''),
+                    'tool-row-size',
+                ),
             );
             row.append(text);
-            row.onclick = () => selectEntry(entry);
+            row.onclick = () => {
+                if (selected) return;
+                leave(() => {
+                    selectEntry(entry);
+                    toolList.querySelector<HTMLElement>('.selected')?.focus();
+                });
+            };
             toolList.append(row);
         }
     }
+    syncRows();
     if (!count) {
         toolList.append(node('div', t(searchText ? 'No matching tools' : 'The tool library is empty'), 'empty'));
     }
@@ -344,145 +417,6 @@ function setZoom(value: number): void {
     const kind = editing?.kind || 'milling';
     zoom[kind] = Math.min(4, Math.max(0.25, value));
     drawPreview();
-}
-function drawMessage(c: CanvasRenderingContext2D, w: number, h: number, text: string): void {
-    c.save();
-    c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--vscode-foreground').trim() || '#ddd';
-    c.font = '13px ' + getComputedStyle(document.documentElement).getPropertyValue('--vscode-font-family').trim();
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(text, w / 2, h / 2);
-    c.restore();
-}
-function tracePoint(c: CanvasRenderingContext2D, x: number, y: number): void {
-    c.save();
-    c.fillStyle = '#e02020';
-    c.strokeStyle = '#9d0000';
-    c.lineWidth = 1.5;
-    c.beginPath();
-    c.arc(x, y, 4.5, 0, Math.PI * 2);
-    c.fill();
-    c.stroke();
-    c.beginPath();
-    c.moveTo(x - 9, y);
-    c.lineTo(x + 9, y);
-    c.moveTo(x, y - 9);
-    c.lineTo(x, y + 9);
-    c.stroke();
-    c.restore();
-}
-function tracePath(c: CanvasRenderingContext2D, points: [number, number][]): void {
-    c.beginPath();
-    points.forEach(([x, y], index) => (index ? c.lineTo(x, y) : c.moveTo(x, y)));
-    c.closePath();
-}
-function drawMilling(
-    c: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    tool: Tool,
-    scaleZoom: number,
-    withTrace: boolean,
-): void {
-    const profile = millingToolProfile(tool);
-    if (!profile.length) throw Error('Invalid tool geometry');
-    const length = Math.max(...profile.map(([z]) => z));
-    const radius = Math.max(...profile.map(([, r]) => r));
-    const span = Math.max(length, radius * 2, 1);
-    const scale = (Math.min(w, h) * 0.8 * scaleZoom) / span;
-    const height = length * scale;
-    const cx = w / 2;
-    const cy = h / 2 + height / 2;
-    const left = profile.map(([z, r]): [number, number] => [cx - r * scale, cy - z * scale]);
-    const right = profile
-        .slice()
-        .reverse()
-        .map(([z, r]): [number, number] => [cx + r * scale, cy - z * scale]);
-    const outline = left.concat(right);
-    tracePath(c, outline);
-    c.lineJoin = 'round';
-    c.lineWidth = 2;
-    c.strokeStyle = '#9a6500';
-    c.fillStyle = '#e3aa37';
-    c.fill();
-    c.stroke();
-    const body = Number(tool.body_length) || 0;
-    const flute = Number(tool.flute_length) || 0;
-    if (body > 0) {
-        c.save();
-        c.beginPath();
-        c.rect(cx - radius * scale - 2, cy - height - 2, radius * scale * 2 + 4, height - flute * scale + 2);
-        c.clip();
-        tracePath(c, outline);
-        c.fillStyle = '#94999f';
-        c.strokeStyle = '#555b62';
-        c.fill();
-        c.stroke();
-        c.restore();
-    }
-    if (withTrace) tracePoint(c, cx, cy);
-}
-function drawTurning(
-    c: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    tool: Tool,
-    scaleZoom: number,
-    withTrace: boolean,
-): void {
-    const points = turningToolPolygon(tool.insert, 50);
-    if (!points.length) throw Error('Invalid tool geometry');
-    const projected = points.map(([radius, z]): [number, number] => [z, -radius]);
-    const minX = Math.min(...projected.map(([x]) => x));
-    const maxX = Math.max(...projected.map(([x]) => x));
-    const minY = Math.min(...projected.map(([, y]) => y));
-    const maxY = Math.max(...projected.map(([, y]) => y));
-    const span = Math.max(maxX - minX, maxY - minY, 1);
-    const scale = (Math.min(w, h) * 0.8 * scaleZoom) / span;
-    const cx = w / 2 - ((minX + maxX) / 2) * scale;
-    const cy = h / 2 - ((minY + maxY) / 2) * scale;
-    tracePath(
-        c,
-        projected.map(([x, y]): [number, number] => [cx + x * scale, cy + y * scale]),
-    );
-    c.lineJoin = 'round';
-    c.lineWidth = 2;
-    c.strokeStyle = '#9a6500';
-    c.fillStyle = '#e3aa37';
-    c.fill();
-    c.stroke();
-    if (withTrace) tracePoint(c, cx, cy);
-}
-function drawCanvas(
-    canvas: HTMLCanvasElement,
-    kind: Kind,
-    tool: Tool | undefined,
-    scaleZoom: number,
-    withTrace = true,
-): void {
-    const parent = canvas.parentElement;
-    const width = parent?.clientWidth || 0;
-    const height = parent?.clientHeight || 0;
-    if (!width || !height) return;
-    const ratio = window.devicePixelRatio || 1;
-    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-        canvas.width = Math.round(width * ratio);
-        canvas.height = Math.round(height * ratio);
-    }
-    const c = canvas.getContext('2d');
-    if (!c) return;
-    c.setTransform(ratio, 0, 0, ratio, 0, 0);
-    c.clearRect(0, 0, width, height);
-    if (!tool) {
-        if (withTrace) drawMessage(c, width, height, t('Select a tool to preview'));
-        return;
-    }
-    try {
-        if (kind === 'milling') drawMilling(c, width, height, tool, scaleZoom, withTrace);
-        else drawTurning(c, width, height, tool, scaleZoom, withTrace);
-    } catch {
-        if (withTrace) drawMessage(c, width, height, t('Invalid tool geometry'));
-    }
 }
 function drawPreview(): void {
     const kind = editing?.kind || 'milling';
@@ -499,44 +433,12 @@ previewViewport.addEventListener(
 );
 
 function newTool(kind: Kind): Tool {
-    const number = 1;
-    return kind === 'milling'
-        ? {
-              number,
-              name: 'Tool 1',
-              type: 'mill_flat',
-              diameter: 10,
-              h: number,
-              d: number,
-              tool_angle: 90,
-              tip_diameter: 0,
-              length: 50,
-              flute_length: 30,
-              body_length: 20,
-              shank_diameter: 10,
-              corner_radius: 0,
-              taper_angle: 6,
-              tip_angle: 118,
-              thread_root_diameter: 8,
-              thread_angle: 60,
-              thread_tip_width: 0.1,
-              spindle_direction: 'cw',
-          }
-        : {
-              number,
-              name: 'Tool 1',
-              spindle_direction: 'cw',
-              insert: {
-                  number,
-                  shape: 'diamond_80',
-                  application: 'od',
-                  nose_radius: 0.4,
-                  insert_length: 12,
-                  groove_width: 3,
-                  orientation: 3,
-                  drill_diameter: 10,
-              },
-          };
+    const used = new Set(libraryEntries(kind).map((entry) => entry.tool.number));
+    let number = 1;
+    while (used.has(number) && number < (kind === 'turning' ? 99 : 9999)) number++;
+    const tool = createTool(kind === 'turning', number);
+    tool.name = t('Tool') + ' ' + number;
+    return tool;
 }
 function control(
     parent: HTMLElement,
@@ -546,8 +448,9 @@ function control(
     area = 'geometry',
     numeric = false,
     onChange?: () => void,
+    optional = false,
 ): HTMLInputElement | HTMLSelectElement {
-    const id = 'field-' + Math.random().toString(36).slice(2);
+    const id = 'tool-field-' + key;
     const label = node('label', t(fields[key] || key));
     label.htmlFor = id;
     let input: HTMLInputElement | HTMLSelectElement;
@@ -567,15 +470,40 @@ function control(
         field.dataset.area = area;
         if (numeric) {
             field.type = 'number';
-            field.step = 'any';
+            field.step = ['z', 'number'].includes(key) ? '1' : 'any';
+            field.required = !optional;
+            if (key === 'z' || key === 'number') field.min = '1';
+            if (key === 'number') field.max = editing?.kind === 'turning' ? '99' : '9999';
+            if (['body_length', 'corner_radius', 'nose_radius', 'tip_diameter', 'h', 'd'].includes(key))
+                field.min = '0';
+            if (
+                [
+                    'fz',
+                    'diameter',
+                    'shank_diameter',
+                    'flute_length',
+                    'insert_length',
+                    'groove_width',
+                    'drill_diameter',
+                ].includes(key)
+            )
+                field.oninput = () =>
+                    field.setCustomValidity(
+                        field.value && field.valueAsNumber <= 0 ? t('Enter a positive value.') : '',
+                    );
+        }
+        if (key === 'name') {
+            field.required = true;
+            field.oninput = () => field.setCustomValidity(field.value.trim() ? '' : t('Enter a name.'));
         }
         input = field;
     }
     input.value = object[key] === undefined || object[key] === null ? '' : String(object[key]);
     const update = () => {
-        object[key] = numeric ? (input.value === '' ? undefined : Number(input.value)) : input.value;
-        mark(area);
+        if (optional && input.value === '') delete object[key];
+        else object[key] = numeric ? (input.value === '' ? undefined : Number(input.value)) : input.value;
         onChange?.();
+        mark(area);
     };
     input.addEventListener(options ? 'change' : 'input', update);
     parent.append(label, input);
@@ -586,7 +514,8 @@ function renderFields(container: HTMLElement): void {
     if (!current) return;
     const grid = node('div', undefined, 'fields');
     container.append(grid);
-    const redraw = () => requestAnimationFrame(drawPreview);
+    const redraw = schedulePreview;
+    const section = (title: string) => grid.append(node('h3', t(title), 'field-section'));
     control(grid, current.draft, 'name', null, 'geometry', false, redraw);
     control(grid, current.draft, 'number', null, 'geometry', true, () => {
         if (current.draft.insert) current.draft.insert.number = current.draft.number;
@@ -612,6 +541,7 @@ function renderFields(container: HTMLElement): void {
             renderDetail();
             redraw();
         });
+        section('Geometry');
         for (const key of ['diameter', 'h', 'd', 'flute_length', 'body_length', 'shank_diameter'])
             control(grid, current.draft, key, null, 'geometry', true, () => {
                 if (key === 'diameter' && current.draft.type === 'mill_ball')
@@ -631,7 +561,9 @@ function renderFields(container: HTMLElement): void {
                 } as Record<string, string[]>
             )[current.draft.type] || [];
         for (const key of extra) control(grid, current.draft, key, null, 'geometry', true, redraw);
+        for (const key of ['z', 'fz']) control(grid, current.draft, key, null, 'geometry', true, undefined, true);
     } else {
+        section('Geometry');
         const insert = current.draft.insert;
         const normalize = () => {
             const applications = orientations[insert.shape];
@@ -689,10 +621,10 @@ function renderDetail(): void {
     saveButton.hidden = !editing.dirty;
     discardButton.hidden = !editing.dirty;
     setBusyUi();
-    requestAnimationFrame(drawPreview);
 }
 function saveDraft(): void {
     if (busy || !editing) return;
+    for (const field of detailBody.querySelectorAll('input')) if (!field.reportValidity()) return;
     send(editing.mode === 'new' ? 'new' : 'save', {
         ...(editing.entry ? requestFor(editing.entry) : {}),
         kind: editing.kind,
@@ -703,44 +635,39 @@ function renderAll(): void {
     setBusyUi();
     renderList();
     renderDetail();
-    requestAnimationFrame(drawPreview);
+    schedulePreview();
 }
-const observer = new ResizeObserver(() => drawPreview());
+let previewFrame = 0;
+function schedulePreview() {
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+        previewFrame = 0;
+        drawPreview();
+    });
+}
+const observer = new ResizeObserver(schedulePreview);
 observer.observe(previewViewport);
 window.addEventListener('message', ({ data }) => {
     if (data?.type === 'state') {
         const focus = data.value.focus || {};
         state = data.value;
+        indexEntries();
         busy = false;
         setStatus('');
-        if (focus?.key && state.tools.some((entry) => entry.key === focus.key && entry.kind === focus.kind)) {
-            selectedKey = focus.key;
-        } else if (!state.tools.some((entry) => entry.key === selectedKey)) {
-            selectedKey = allEntries()[0]?.key;
+        const target = focus.key ? focus : editing?.entry;
+        const entry = state.tools.find((item) => item.key === target?.key && item.kind === target?.kind);
+        if (entry && !matches(entry)) {
+            search.value = searchText = '';
+            match = toolSearch('');
+            searchClear.hidden = true;
         }
-        let entry = currentEntry();
-        if (focus?.key && state.tools.some((item) => item.key === focus.key && item.kind === focus.kind)) {
-            const found = state.tools.find((item) => item.key === focus.key && item.kind === focus.kind);
-            if (found) {
-                entry = found;
-                selectedKey = found.key;
-            }
-        }
-        editing = entry
-            ? {
-                  mode: 'edit',
-                  kind: entry.kind,
-                  entry,
-                  draft: structuredClone(entry.tool),
-                  dirty: '',
-              }
-            : undefined;
-        renderAll();
+        if (entry && kindFilter && kindFilter !== entry.kind) kindSelect.value = kindFilter = entry.kind;
+        selectEntry(entry ?? allEntries().find(visible));
+        toolList.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
     } else if (data?.type === 'error') {
         busy = false;
         setStatus(data.message, true);
         setBusyUi();
-        renderDetail();
     }
 });
 renderAll();

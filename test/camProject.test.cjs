@@ -123,6 +123,16 @@ test('project form preserves full Setup, normalizes stocks, and retains string l
     change(root, 'wcs', 'G55');
     assert.deepEqual(ui.draft().setup.post_formats, original.post_formats);
     assert.equal(original.wcs, 'G54');
+    for (const [key, value] of [
+        ['stock', '2,1,-1,1,-1,1'],
+        ['milling_cylinder', '0,0,0,-2,1'],
+        ['milling_cylinder', '0,0,8,1,0'],
+    ]) {
+        change(root, key, value);
+        assert.equal(ui.valid(), false);
+        assert.deepEqual(ui.draft().setup.stock, original.stock);
+        change(root, key, key === 'stock' ? original.stock.join(',') : '');
+    }
     change(root, 'milling_cylinder', '10, 20, 8, -5, 0');
     assert.deepEqual(ui.draft().setup.stock, [6, 14, 16, 24, -5, 0]);
     change(root, 'stock', '-20,20,-20,20,-10,0');
@@ -130,6 +140,11 @@ test('project form preserves full Setup, normalizes stocks, and retains string l
     change(root, 'machine', 'turning');
     assert.equal(field(root, 'stock'), undefined);
     assert.deepEqual(ui.draft().setup.stock, [-25, 25, -25, 25, -100, 0]);
+    change(root, 'turning_stock', '40,40,100,0');
+    assert.equal(ui.valid(), false);
+    assert.deepEqual(ui.draft().setup.turning_stock, [50, 0, 100, 0]);
+    change(root, 'turning_stock', '40,12,60,2');
+    assert.equal(ui.valid(), true);
     change(root, 'machine', 'cutting');
     assert.equal(ui.draft().setup.turning_stock, null);
     assert.equal(ui.draft().setup.postprocessor, 'amada_laser');

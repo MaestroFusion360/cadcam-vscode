@@ -8,65 +8,8 @@ type Field = { key: string; label: string; numeric?: boolean; choices?: string[]
 
 export const machines = ['milling', 'turning', 'cutting'];
 export const postprocessors = ['fanuc', 'itnc530', 'sin840d', 'amada_laser'];
-export const toolTypes = [
-    'mill_flat',
-    'mill_bull',
-    'mill_ball',
-    'taper_ball_mill',
-    'face_mill',
-    'slot_mill',
-    'chamfer_mill',
-    'drill',
-    'tap',
-    'thread_mill',
-];
-
-const choiceLabels: Record<string, string> = {
-    milling: 'Milling',
-    turning: 'Turning',
-    cutting: 'Laser cutting',
-    fanuc: 'Fanuc',
-    itnc530: 'Heidenhain ITNC 530',
-    sin840d: 'Sinumerik 840D',
-    amada_laser: 'AMADA Laser',
-    mill_flat: 'Flat end mill',
-    mill_bull: 'Bull nose end mill',
-    mill_ball: 'Ball end mill',
-    taper_ball_mill: 'Tapered ball end mill',
-    face_mill: 'Face mill',
-    slot_mill: 'Slot mill',
-    chamfer_mill: 'Chamfer mill',
-    drill: 'Drill',
-    tap: 'Tap',
-    thread_mill: 'Thread mill',
-    diamond_80: '80° diamond insert',
-    diamond_35: '35° diamond insert',
-    groove: 'Grooving insert',
-    thread: 'Threading insert',
-    od: 'Outside diameter',
-    id: 'Inside diameter',
-    face: 'Face',
-    cw: 'Clockwise',
-    ccw: 'Counterclockwise',
-};
-
-/** Use the saved tool type, not the operation kind or a repeated default name. */
-export function toolLabel(tool: Tool, text: (text: string) => string) {
-    const type = tool.insert?.shape ?? tool.type;
-    const kind = typeof type === 'string' ? text(choiceLabels[type] ?? type) : text('Tool');
-    const diameter = tool.insert
-        ? tool.insert.shape === 'drill'
-            ? tool.insert.drill_diameter
-            : undefined
-        : tool.diameter;
-    const size =
-        typeof diameter === 'number'
-            ? ` Ø${new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(diameter)} ${text('mm')}`
-            : '';
-    const name = tool.name.trim();
-    const standard = new RegExp(`^(?:Tool|Инструмент|T)\\s*${tool.number}$`, 'i').test(name);
-    return `T${tool.number} — ${kind}${size}${name && !standard ? ` — ${name}` : ''}`;
-}
+import { toolLabel, toolTypes, choiceLabels } from './tool-model.js';
+export { newTool, toolLabel, toolTypes } from './tool-model.js';
 
 export const defaultSetup: Setup = {
     name: '1000',
@@ -85,44 +28,18 @@ export const defaultSetup: Setup = {
     laser_wcs_y: 50,
 };
 
-export function newTool(turning: boolean, number: number): Tool {
-    return turning
-        ? {
-              number,
-              name: `T${number}`,
-              spindle_direction: 'cw',
-              insert: {
-                  number,
-                  shape: 'diamond_80',
-                  application: 'od',
-                  nose_radius: 0.4,
-                  insert_length: 12,
-                  groove_width: 3,
-                  orientation: 3,
-                  drill_diameter: 10,
-              },
-          }
-        : {
-              number,
-              name: `T${number}`,
-              type: 'mill_flat',
-              diameter: 10,
-              h: number,
-              d: number,
-              tool_angle: 90,
-              tip_diameter: 0,
-              length: 50,
-              flute_length: 30,
-              body_length: 20,
-              shank_diameter: 10,
-              corner_radius: 0,
-              taper_angle: 6,
-              tip_angle: 118,
-              thread_root_diameter: 8,
-              thread_angle: 60,
-              thread_tip_width: 0.1,
-              spindle_direction: 'cw',
-          };
+function validStock(key: string, values: number[]) {
+    const [a, b, c, d, e, f] = values;
+    switch (key) {
+        case 'stock':
+            return a < b && c < d && e < f;
+        case 'milling_cylinder':
+            return c > 0 && d < e;
+        case 'turning_stock':
+            return a > b && b >= 0 && c > 0;
+        default:
+            return true;
+    }
 }
 
 /** Keep the full Setup while updating its dependent stock bounds. */
@@ -269,6 +186,8 @@ export function projectForms(
                     (next && (next.length !== field.size || !next.every(Number.isFinite)))
                 )
                     input.setCustomValidity(text('Enter the required finite numbers.'));
+                else if (next && !validStock(field.key, next as number[]))
+                    input.setCustomValidity(text('Check stock bounds, diameters and length.'));
             } else if (field.numeric) {
                 next = input.value === '' && field.optional ? null : Number(input.value);
                 if (next !== null && (!input.value.trim() || !Number.isFinite(next)))
@@ -361,93 +280,93 @@ export function projectForms(
 
     function renderTools() {
         toolsBody.replaceChildren();
-        const families = setup.machine === 'turning' ? [true] : setup.machine === 'milling' ? [false] : [];
-        for (const isTurning of families) {
-            const family = document.createElement('details');
-            const title = document.createElement('summary');
-            title.textContent = text(isTurning ? 'Turning tools' : 'Milling tools');
-            family.append(title);
-            const table = isTurning ? turning : milling;
-            const add = document.createElement('button');
-            add.type = 'button';
-            add.textContent = text('Add from library');
-            add.onclick = async () => {
-                const selected = await addFromLibrary?.(isTurning);
-                if (!selected) return;
-                const limit = isTurning ? 99 : 9999;
-                const used = new Set(table.map((tool) => tool.number));
-                const original = selected.number;
-                const number =
-                    original > 0 && original <= limit && !used.has(original)
-                        ? original
-                        : Array.from({ length: limit }, (_, index) => index + 1).find((value) => !used.has(value));
-                if (number === undefined) return;
-                const tool = structuredClone(selected);
-                tool.number = number;
-                if (tool.insert) tool.insert.number = number;
-                else {
-                    if (tool.h === original) tool.h = number;
-                    if (tool.d === original) tool.d = number;
-                }
-                table.push(tool);
-                const entry = appendTool(tool);
-                entry.open = true;
-                rememberTools(isTurning);
-                entry.querySelector('summary')?.focus();
-                entry.scrollIntoView?.({ block: 'start' });
-            };
-            family.append(add);
-            function appendTool(tool: Tool) {
-                const entry = document.createElement('details');
-                const title = document.createElement('summary');
-                title.textContent = toolLabel(tool, text);
-                entry.append(title);
-                const commit = () => {
-                    title.textContent = toolLabel(tool, text);
-                    rememberTools(isTurning);
-                };
-                control(entry, tool, { key: 'number', label: 'Tool number', numeric: true }, () => {
-                    if (tool.insert) tool.insert.number = tool.number;
-                    commit();
-                });
-                control(entry, tool, { key: 'name', label: 'Tool name' }, commit);
-                control(
-                    entry,
-                    tool,
-                    { key: 'spindle_direction', label: 'Spindle direction', choices: ['cw', 'ccw'] },
-                    commit,
-                );
-                for (const field of isTurning ? insertFields : millingFields)
-                    control(entry, isTurning ? (tool.insert ?? {}) : tool, field, commit);
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.textContent = text('Remove tool');
-                remove.onclick = () => {
-                    table.splice(table.indexOf(tool), 1);
-                    entry.remove();
-                    rememberTools(isTurning);
-                    add.focus();
-                };
-                entry.append(remove);
-                const save = document.createElement('button');
-                save.type = 'button';
-                save.textContent = text('Save to library');
-                save.onclick = async () => {
-                    if (!saveToLibrary) return;
-                    save.disabled = true;
-                    try {
-                        await saveToLibrary(isTurning, tool);
-                    } finally {
-                        save.disabled = false;
-                    }
-                };
-                entry.append(save);
-                family.append(entry);
-                return entry;
+        if (setup.machine !== 'turning' && setup.machine !== 'milling') return;
+        const isTurning = setup.machine === 'turning';
+        const table = isTurning ? turning : milling;
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.textContent = text('Add from library');
+        add.onclick = async () => {
+            const selected = await addFromLibrary?.(isTurning);
+            if (
+                !selected ||
+                table !== (isTurning ? turning : milling) ||
+                (isTurning ? 'turning' : 'milling') !== setup.machine
+            )
+                return;
+            const limit = isTurning ? 99 : 9999;
+            const used = new Set(table.map((tool) => tool.number));
+            const original = selected.number;
+            const number =
+                original > 0 && original <= limit && !used.has(original)
+                    ? original
+                    : Array.from({ length: limit }, (_, index) => index + 1).find((value) => !used.has(value));
+            if (number === undefined) return;
+            const tool = structuredClone(selected);
+            tool.number = number;
+            if (tool.insert) tool.insert.number = number;
+            else {
+                if (tool.h === original) tool.h = number;
+                if (tool.d === original) tool.d = number;
             }
-            for (const tool of table) appendTool(tool);
-            toolsBody.append(family);
+            table.push(tool);
+            const entry = appendTool(tool);
+            entry.open = true;
+            rememberTools(isTurning);
+            entry.querySelector('summary')?.focus();
+            entry.scrollIntoView?.({ block: 'start' });
+        };
+        toolsBody.append(add);
+        function appendTool(tool: Tool) {
+            const entry = document.createElement('details');
+            const title = document.createElement('summary');
+            title.textContent = toolLabel(tool, text);
+            entry.append(title);
+            const commit = () => {
+                title.textContent = toolLabel(tool, text);
+                rememberTools(isTurning);
+            };
+            control(entry, tool, { key: 'number', label: 'Tool number', numeric: true }, () => {
+                if (tool.insert) tool.insert.number = tool.number;
+                commit();
+            });
+            control(entry, tool, { key: 'name', label: 'Tool name' }, commit);
+            control(
+                entry,
+                tool,
+                { key: 'spindle_direction', label: 'Spindle direction', choices: ['cw', 'ccw'] },
+                commit,
+            );
+            for (const field of isTurning ? insertFields : millingFields)
+                control(entry, isTurning ? (tool.insert ?? {}) : tool, field, commit);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'cam-remove-tool';
+            remove.textContent = text('Remove tool');
+            remove.onclick = () => {
+                table.splice(table.indexOf(tool), 1);
+                entry.remove();
+                rememberTools(isTurning);
+                add.focus();
+            };
+            entry.append(remove);
+            const save = document.createElement('button');
+            save.type = 'button';
+            save.textContent = text('Save to library');
+            save.onclick = async () => {
+                if (!saveToLibrary) return;
+                save.disabled = true;
+                try {
+                    await saveToLibrary(isTurning, tool);
+                } finally {
+                    save.disabled = false;
+                }
+            };
+            entry.append(save);
+            toolsBody.append(entry);
+            return entry;
         }
+        for (const tool of table) appendTool(tool);
     }
     renderSetup();
     renderTools();

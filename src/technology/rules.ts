@@ -197,33 +197,44 @@ export function mergeRules(base: Rules, overlay: unknown): Rules {
 
 export function readRules(db: DatabaseSync): Rules {
     const rows = (table: string) => db.prepare('SELECT * FROM tech_' + table + ' ORDER BY rowid').all();
-    const terms = rows('term');
-    const params = rows('parameter');
-    const checks = rows('check');
-    const routes = rows('route');
+    // Group once, preserving SQLite row order within each strategy and route.
+    type Row = ReturnType<typeof rows>[number];
+    function index(table: string, key: (row: Row) => string) {
+        const groups = new Map<string, Row[]>();
+        for (const row of rows(table)) {
+            const id = key(row);
+            const group = groups.get(id);
+            if (group) group.push(row);
+            else groups.set(id, [row]);
+        }
+        return (id: string) => groups.get(id) ?? [];
+    }
+    const byStrategy = (row: Row) => String(row.strategy);
+    const terms = index('term', byStrategy);
+    const params = index('parameter', byStrategy);
+    const checks = index('check', byStrategy);
+    const routes = index('route', (row) => JSON.stringify([row.machine, row.feature]));
     const strategies = Object.fromEntries(
         rows('strategy').map((row) => {
             const list = (category: string) =>
-                terms.filter((t) => t.strategy === row.id && t.category === category).map((t) => t.value);
+                terms(String(row.id))
+                    .filter((t) => t.category === category)
+                    .map((t) => t.value);
             const { id, ...attributes } = row;
-            const conditions = checks
-                .filter((c) => c.strategy === id)
-                .map((c) => ({
-                    id: c.id,
-                    left: { field: c.lhs },
-                    op: c.op,
-                    right: { field: c.rhs },
-                    reason: c.reason,
-                    source: c.source,
-                }));
+            const conditions = checks(String(id)).map((c) => ({
+                id: c.id,
+                left: { field: c.lhs },
+                op: c.op,
+                right: { field: c.rhs },
+                reason: c.reason,
+                source: c.source,
+            }));
             return [
                 String(id),
                 {
                     ...Object.fromEntries(Object.entries(attributes).filter(([, v]) => v !== null)),
                     parameters: Object.fromEntries(
-                        params
-                            .filter((p) => p.strategy === id)
-                            .map((p) => [String(p.name), p.kind === 'bool' ? Boolean(p.value) : p.value]),
+                        params(String(id)).map((p) => [String(p.name), p.kind === 'bool' ? Boolean(p.value) : p.value]),
                     ),
                     toolTypes: list('toolTypes'),
                     conditions: list('conditions'),
@@ -246,8 +257,8 @@ export function readRules(db: DatabaseSync): Rules {
                     .filter((f) => f.machine === machine)
                     .map((f) => {
                         const list = (category: string) =>
-                            routes
-                                .filter((r) => r.machine === machine && r.feature === f.id && r.category === category)
+                            routes(JSON.stringify([machine, f.id]))
+                                .filter((r) => r.category === category)
                                 .map((r) => r.value);
                         return {
                             id: f.id,

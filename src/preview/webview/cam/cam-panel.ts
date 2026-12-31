@@ -110,9 +110,12 @@ export function operationPanel(
         const ordered: typeof rows = [];
         for (const id of order) {
             const row = byId.get(id);
-            if (row) ordered.push(row);
+            if (row) {
+                ordered.push(row);
+                byId.delete(id);
+            }
         }
-        for (const row of rows) if (!order.includes(row.id)) ordered.push(row);
+        ordered.push(...byId.values());
         rows.splice(0, rows.length, ...ordered);
         resources.restore(restored);
         stockView = 'empty';
@@ -130,14 +133,16 @@ export function operationPanel(
         stockView = 'empty';
         modes.reset();
         status.textContent = '';
-        history?.record(draft());
-        send?.({ type: 'camDraft', draft: draft() });
+        const snapshot = draft();
+        history?.record(snapshot);
+        send?.({ type: 'camDraft', draft: snapshot });
         updateHeaderActions();
     };
     const rememberEdit = (id: string, key: string, value: import('../../../../types/protocol/preview.js').CamValue) => {
         const edits = pendingEdits.get(id) ?? {};
         edits[key] = value;
         pendingEdits.set(id, edits);
+        operationList.syncEdits(id);
         changed();
     };
     const perform = (action: 'save' | 'discard') => {
@@ -158,6 +163,7 @@ export function operationPanel(
         if (redoButton) redoButton.disabled = busy || !history?.canRedo;
         if (refreshButton) refreshButton.disabled = busy;
         if (postprocessButton) postprocessButton.disabled = busy || invalid;
+        title.classList.toggle('cam-unsaved', unsaved);
         title.title = unsaved ? (document.body.dataset.camUnsaved ?? 'Unsaved CAM changes') : '';
         panel.setAttribute('aria-busy', String(busy));
         excelButton.disabled = !send || busy || invalid;
@@ -198,7 +204,7 @@ export function operationPanel(
             '.cam-project-forms input,.cam-project-forms select,.cam-project-forms button,.cam-operation-list input,.cam-operation-list select',
         ))
             (control as HTMLInputElement).disabled = busy;
-        operationList.refresh(staleOperations());
+        operationList.refresh(staleOperations(), busy);
         if (!stockVisible || busy) stockMenu?.hide();
         positionMenu();
     };
@@ -369,7 +375,7 @@ export function operationPanel(
         ? attachStockMenu(stockSurface, () => stockView === 'visible' && !busy, saveStock)
         : undefined;
     const requestTools = () => {
-        if (toolsLoaded || toolsRequest || busy) return;
+        if (!send || toolsLoaded || toolsRequest || busy) return;
         toolsRequest = ++nextCamRequest;
         busy = true;
         updateHeaderActions();
@@ -523,6 +529,7 @@ export function operationPanel(
             pendingEdits.clear();
             for (const edit of data.camState.operations) pendingEdits.set(edit.id, edit.parameters);
             if (!data.camState.order) savedOrder.splice(0, savedOrder.length, ...rows.map((row) => row.id));
+            operationList.syncEdits();
             resources.accept(data.camState);
             baseUnsaved = data.camState.unsaved === true;
             unsaved = baseUnsaved;

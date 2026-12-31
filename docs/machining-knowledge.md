@@ -36,7 +36,19 @@ turning-insert outline with the red trace-point marker and zoom controls, and
 geometry fields. Add, edit,
 duplicate and remove saved tools from the header; changes are written to the
 native library. MiniCAD validates every native geometry edit. The native
-library format contains geometry, not local cutting data.
+library contains geometry and optional milling tool fields `z` (positive integer tooth count)
+and `fz` (positive maximum feed per tooth, mm/tooth). Empty fields are omitted
+when saving; no default is assumed. These fields require MiniCAD support.
+If the installed MiniCAD rejects them, its save error is shown rather than
+silently discarding the fields. Material/operation cutting data is still
+maintained separately.
+
+Combine names with exact dimensions or comparisons in the search box. For example,
+`Ø10 FL>=20 Z4` finds four-tooth tools with a 10 mm diameter and at least 20 mm
+of flute length. `T1` excludes T10. The supported fields are `T`, `D` or `Ø`,
+`R`, `FL`, `BL`, `L`, `W`, `Z` and `FZ`. Use a dot or comma for decimals.
+For turning inserts, W refers to groove width, R to nose radius and L to insert
+length. D applies to drills. The search uses stored values before display rounding.
 
 The panel calls existing `minicad cam library list/save/copy/delete` commands
 internally. They are not registered as
@@ -54,26 +66,30 @@ Existing EGP resource commands remain available.
 ![Materials and cutting data with the ISO K / Carbide adaptive clearing rate](../resources/assets/cutting-data.png)
 
 The selector reads cutting rates by workpiece material, cutting material and operation.
-Open **CAM → Materials and cutting data**. Use the ISO filter to show all materials or
-only ISO P, M, K, N or S; search remains a text filter within the visible rows.
-The divider between the list and the form can be dragged, and double-clicking it
-restores the default width. Select a row to edit it, or use **Add**. Choose both
-materials and the operation. Only the parameters for that operation appear. Check
-feed units and edit the source and the multiline conditions; their combined length
-is limited to 512 characters for a stored record. The rate form has no approval
-checkbox and the table has no status column: saved rows are available for agent
-selection. Save the record.
+Open **CAM → Materials and cutting data**. Filter by any saved workpiece material
+or process and use search to narrow the result. Drag the divider to resize the
+form or double-click it to restore the default width.
 
-Use **Workpiece materials** and **Cutting materials** to maintain designations and
-add or remove them; the rate form only selects existing designations. Renaming a
-material keeps related rates active. **Machining rules** lists features with their
-preferred and alternative operations. The selected feature opens in the right
-side form with three fields: the feature designation, the machine class
-(`milling`, `turning`, `cutting`) and the primary operation. Use **Add** to
-create a rule and **Remove** to delete the current one; Save and Cancel appear
-only after a change. Existing alternative operations are preserved when the
-machine class is unchanged, and new rules get a generated ID. Tool Library
-manages geometry only.
+Select a row to edit it, or use **Add**. Choose both materials and the operation.
+Check the feed units and enter the source and conditions within the combined limit
+of 512 characters. New rates start as drafts. Enable **Use for automatic tool
+selection** to make the saved rate available to the selector. Changing the
+operation or either material clears this checkbox. Editing an existing rate's
+numeric values keeps its current approval state. Search for **Draft** to locate
+rates excluded from automatic selection.
+
+Use **Workpiece materials** and **Cutting materials** to maintain designations.
+Renaming a material keeps its related rates. Under **Machining rules**, choose
+a feature and edit the preferred operations and alternatives. Use the arrows
+to reorder operations or move them between groups. A rule requires at least
+one preferred operation. Changing the process starts a separate list for that
+process. Switching back before saving restores the original list. Each line
+of the notes field is a separate note.
+
+The selector reads rules and approved rates from one SQLite snapshot. Where
+the machine limits spindle speed, the candidate's `limits` array identifies
+`maxRpm`, `maxFeedMmMin` or both. An empty array means neither limit reduced
+the requested integer speed.
 
 The initial catalog uses the ISO 513 workpiece material groups: `ISO P` (steels),
 `ISO M` (stainless steels), `ISO K` (cast irons), `ISO N` (non-ferrous metals)
@@ -110,6 +126,12 @@ Tapping and thread-turning pitch is taken from the selection request
 (`pitchMm`). The stored `feed` on a pitch-profile row is only an informational
 reference pitch, so one material/cutting-material/operation row works for any
 requested pitch; thread milling uses feed per tooth as usual.
+For a per-tooth profile, the selector uses the tool's `z` or, if absent,
+the confirmed request `flutes`. Effective feed per tooth is the smaller of
+the profile feed and optional `tool.fz`; feed per revolution is that value
+times the tooth count. Candidates report `z`, `fz`, and `fzSource`
+(`tool` when its ceiling is lower, otherwise `profile`). Per-revolution
+and pitch calculations are unchanged.
 `maxDrillDepthMm` is an absolute limit for the Ø10 reference tool, so scale and
 verify it for other diameters and L/D ratios.
 
@@ -156,19 +178,17 @@ For a clean installation, the first use copies it to catalog.sqlite3 in the
 extension's VS Code profile storage. All project folders in that profile use
 one editable catalog. Extension updates leave that file alone.
 
-On first use after upgrading, an existing technology catalog in the active
-workspace's .cadcam/scenarios.sqlite3 takes precedence over the bundled data.
-The older global scenarios file is also checked. Only technology tables are
-copied, including custom edits and deletions. The original files stay intact.
-Other project databases are not merged. Project scenarios remain local.
+Old machining rules and cutting data are not migrated. The technology
+catalog is independent of workspace `.cadcam/scenarios.sqlite3`, which
+continues to store user scenarios. Existing technology catalogs are neither
+overwritten nor deleted. If an existing catalog uses an unsupported schema,
+the extension reports its path and asks you to rename the file manually.
+Reopen the editor to create a fresh default profile catalog from the bundled
+database, or choose a separate current-schema catalog.
 
-For local development, `npm run build` packages the VSIX and then removes stale
-technology databases: the profile `catalog.sqlite3` and legacy
-`scenarios.sqlite3` copies (including SQLite sidecar files), workspace
-`.cadcam/scenarios.sqlite3`, and other technology catalogs under the repository
-`tmp` and `.vscode-test` folders. The next extension start copies the bundled
-catalog afresh. Export or back up local edits before building; a catalog at a
-custom `cadcam.technology.database` path is not removed.
+Local builds and extension installation do not delete the profile catalog or
+workspace scenario databases. The browser development editor also creates its
+own catalog only when the file is absent.
 
 In the Command Palette, use **Choose or copy materials and cutting database** and select **Save a copy of the catalog** to export to a new SQLite
 file. On the other PC choose **Open SQLite catalog** in the same command and select
@@ -188,7 +208,7 @@ before packaging. Check that the copy contains no private shop data.
    prerequisites; do not infer missing facts.
 3. For milling/turning, call `cadcam_select_tool` with the same class and
    feature, optional strategy (omit for ranked strategy evaluation), known
-   feature dimensions, `material`, `toolMaterial`, confirmed `flutes` for per-tooth feed, confirmed/denied prerequisites and machine limits. It returns matching native tool
+   feature dimensions, `material`, `toolMaterial`, confirmed `flutes` when per-tooth feed is required and tool `z` is absent, confirmed/denied prerequisites and machine limits. It returns matching native tool
    records, candidate parameters or explicit missing-data reasons.
    A `needs_input` result is not approval to guess. Ask for the missing fact
    or have the operator enter a verified profile. Only `candidate` means the

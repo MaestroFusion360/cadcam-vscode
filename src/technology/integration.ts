@@ -5,12 +5,11 @@ import * as path from 'node:path';
 import { stat } from 'node:fs/promises';
 import { message, record, Settings } from '../core/model';
 import { t } from '../core/localization';
-import { activeUri } from '../ui/activeFile';
 import { bundledCatalog, checkCatalog } from './catalogFile';
 import { assertWithinRoots } from '../workflow/destinations';
 import { describeRules, isToolKind } from './rules';
 import { LibraryTool, ToolLibrary, fingerprint, positive, toolDefinition } from './library';
-import { selectTools, parseSelection } from './selectTool';
+import { rankTools, parseSelection } from './selectTool';
 import { openToolLibrary } from './libraryPanel';
 import { toolLibraryDatabase } from './toolLibraryDatabase';
 import type { Invocation } from '../commands/commandContracts';
@@ -71,38 +70,31 @@ function findTool(tools: LibraryTool[], value: unknown) {
 
 export function registerTechnology(context: vscode.ExtensionContext, host: Host) {
     const storage = context.globalStorageUri.fsPath;
-    function storeFor(workspace?: string) {
+    function storeFor() {
         const configured = vscode.workspace.getConfiguration('cadcam').get<string>('technology.database', '').trim();
         if (configured) {
             if (!path.isAbsolute(configured) || path.relative(bundledCatalog, configured) === '')
                 throw Error('Choose an absolute path to a separate SQLite catalog.');
-            return new CuttingDataStore(configured, [], false);
+            return new CuttingDataStore(configured, false);
         }
-        const legacy = [path.join(storage, 'scenarios.sqlite3')];
-        if (workspace) legacy.unshift(path.join(workspace, '.cadcam', 'scenarios.sqlite3'));
-        return new CuttingDataStore(path.join(storage, 'catalog.sqlite3'), legacy);
-    }
-    function knowledge(workspace?: string) {
-        const store = storeFor(workspace);
-        return { catalog: store.catalog(), store };
+        return new CuttingDataStore(path.join(storage, 'catalog.sqlite3'));
     }
     context.subscriptions.push(
         vscode.commands.registerCommand('cadcam.chooseCatalog', async () => {
             host.requireTrust();
-            const ru = vscode.env.language.startsWith('ru');
             const choices = [
-                { label: ru ? 'Открыть базу SQLite' : 'Open SQLite catalog', id: 'open' },
-                { label: ru ? 'Сохранить копию базы' : 'Save a copy of the catalog', id: 'copy' },
-                { label: ru ? 'Использовать базу профиля VS Code' : 'Use VS Code profile catalog', id: 'default' },
+                { label: t('Open SQLite catalog'), id: 'open' },
+                { label: t('Save a copy of the catalog'), id: 'copy' },
+                { label: t('Use VS Code profile catalog'), id: 'default' },
             ];
             const chosen = await vscode.window.showQuickPick(choices, {
-                title: ru ? 'База материалов и режимов' : 'Materials and cutting data',
+                title: t('Materials and cutting data'),
             });
             if (!chosen) return;
             const filters = { SQLite: ['sqlite3', 'sqlite', 'db'] };
             const config = vscode.workspace.getConfiguration('cadcam');
             if (chosen.id === 'copy') {
-                const store = storeFor(defaultWorkspace());
+                const store = storeFor();
                 store.catalog();
                 const file = await vscode.window.showSaveDialog({ filters });
                 if (!file || file.scheme !== 'file') return;
@@ -126,15 +118,10 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
         context,
         () => {
             host.requireTrust();
-            return storeFor(defaultWorkspace());
+            return storeFor();
         },
         () => host.requireTrust(),
     );
-    function defaultWorkspace() {
-        const uri = activeUri();
-        return ((uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0])?.uri
-            .fsPath;
-    }
     function library(settings: Settings, signal: AbortSignal, database = toolLibraryDatabase()) {
         // The only non-workspace resource is the fixed per-user library (or the user setting).
         // Callers may not supply arbitrary CLI flags, and agent project paths are checked separately.
@@ -152,17 +139,17 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
                     ? { workspaceFolder: input.workspaceFolder }
                     : {};
             if (mode === 'rules') {
-                const workspace = request.workspaceFolder
-                    ? (await host.settings(request)).workspaceFolder
-                    : defaultWorkspace();
-                const { catalog } = knowledge(workspace);
+                if (request.workspaceFolder) await host.settings(request);
+                const catalog = storeFor().catalog();
                 return result(describeRules(catalog, input));
             }
-            parseSelection(input);
+            const query = parseSelection(input);
             const settings = await host.settings(request);
-            const { catalog, store } = knowledge(settings.workspaceFolder);
+            const store = storeFor();
             const snapshot = await library(settings, controller.signal).list();
-            return result(await selectTools(catalog, snapshot, store, input));
+            controller.signal.throwIfAborted();
+            const { rules, profiles } = store.selection(query.material, query.toolMaterial);
+            return result(rankTools(rules, snapshot, profiles, query));
         } catch (error) {
             return result({ status: 'error', error: message(error) });
         } finally {

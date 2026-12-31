@@ -1269,8 +1269,8 @@ test('native preview requests all meshes once and does not repeat failed request
 });
 
 test('scene list rows are transparent until selected, then use the blue selected color', () => {
-    const css = readFileSync(path.join(__dirname, '../src/recipeEditor/css/editors/scene.css'), 'utf8');
-    const tokens = readFileSync(path.join(__dirname, '../src/recipeEditor/css/base/tokens.css'), 'utf8');
+    const css = readFileSync(path.join(__dirname, '../src/shared/ui/styles/layouts/scene-editor.css'), 'utf8');
+    const tokens = readFileSync(path.join(__dirname, '../src/shared/ui/styles/base/tokens.css'), 'utf8');
     assert.match(css, /\.scene-tree\s*\{\s*background:\s*transparent;\s*\}/);
     assert.match(
         css,

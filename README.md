@@ -3,7 +3,10 @@
 <!-- markdownlint-disable MD033 -->
 
 <p align="center">
-  <img src="resources/assets/cadcam-vscode.png" alt="CAD/CAM Tools">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="resources/assets/cadcam-vscode.png">
+    <img src="resources/assets/cadcam-vscode.webp" alt="NC preview showing the 8 mm end mill T2 following the pocket contour in the Fusion sample">
+  </picture>
 </p>
 
 CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engineering drawings, 3D models and PDF documentation, and optional integration with CAD/CAM applications for automated engineering workflows.
@@ -29,7 +32,7 @@ Open [plate.dxf](examples/plate.dxf) and hide NOTES to remove the centre lines. 
 
 ### Scene Editor and 3D inspection
 
-Rotate [fusion_sample.step](examples/fusion_sample.step) with the mouse or use the view cube to check a face. Toggle **Wireframe** to inspect the pocket and stepped holes. Open [fusion_sample.cnc](examples/fusion_sample.cnc) alongside it to compare the saved toolpaths.
+Rotate [fusion_sample.step](examples/fusion_sample.step) with the mouse or use the view cube to check a face. Toggle **Wireframe** to inspect the pocket and stepped holes. In STEP/STP, open **Section** in the viewport, choose X, Y or Z, then drag the slider or enter a position in mm. Reverse the cut with ⇄. The highlighted contour follows the preview mesh. Open [fusion_sample.cnc](examples/fusion_sample.cnc) alongside it to compare the saved toolpaths.
 
 Run **Build 3D Model** and open [bearing-housing.json](examples/bearing-housing.json). MiniCAD CLI builds a ribbed housing with a six-hole flange, a stepped bore and four counterbored mounting holes. Select **Housing** in the body tree to see the last Boolean cut. [Explore the bearing seats and export STEP](examples/README.md#bearing-housing).
 
@@ -37,19 +40,27 @@ Run **Build 3D Model** and open [bearing-housing.json](examples/bearing-housing.
 
 ### CAM project
 
-Open [fusion_sample.cnc](examples/fusion_sample.cnc) to review six operations from facing to drilling. Select **Adaptive** to isolate its toolpath, expand the row to inspect cutting parameters and drag the playback slider to follow the passes. Drilling cycles may be schematic.
+Open [fusion_sample.cnc](examples/fusion_sample.cnc) to review six operations from facing to drilling. Select **Adaptive** to isolate its toolpath, expand the row to inspect cutting parameters and drag the playback slider to follow the passes. Drilling cycles may be schematic. Focus the expansion arrow and use Alt+↑/↓ to move an operation.
 
 ![Fusion sample with six saved milling operations](resources/assets/cnc.png)
 
+### NC tool preview
+
+In NC, MPF or H preview, click **Tool** to read the MiniCAD Tool Library and show the tool at the current motion. The viewer matches a unique tool number or name within the active machining class. For Fanuc turning, T0101 uses tool 01. Choose a tool manually to override a match for the current identifier until reload. Milling profiles use the fixed Z axis and turning inserts use the ZX footprint. This is a visual aid only.
+
 ### Tool Library
 
-Open **CAD/CAM: Tool Library** to review saved milling and turning tools with their live geometry preview and native MiniCAD parameters.
+Open **CAD/CAM: Tool Library** to review saved milling and turning tools with their live geometry preview and native MiniCAD parameters. Combine search terms such as `Ø10 FL>=20 Z4` to filter by diameter, flute length and tooth count.
 
-![Tool Library with a saved ball end mill and geometry preview](resources/assets/tool-library.png)
+![Tool Library showing a 10 mm ball end mill with two teeth and a maximum feed of 0.06 mm per tooth](resources/assets/tool-library.png)
 
 ### Materials and cutting data
 
 Open **CAM → Materials and cutting data** to maintain workpiece and cutting materials, cutting rates and machining rules.
+
+New cutting rates start as drafts. Enable **Use for automatic tool selection** when a rate is ready. Under **Machining rules**, order the preferred operations and alternatives for each feature. [See the catalog guide](docs/machining-knowledge.md).
+
+Old machining rules and cutting data are not migrated.
 
 ![Materials and cutting data with the ISO K / Carbide adaptive clearing rate](resources/assets/cutting-data.png)
 

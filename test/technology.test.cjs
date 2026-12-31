@@ -147,7 +147,9 @@ const query = {
 async function fixture(t) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cadcam-technology-'));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
-    const store = new CuttingDataStore(path.join(dir, 'scenarios.sqlite3'));
+    const store = new CuttingDataStore(path.join(dir, 'catalog.sqlite3'));
+    // Catalog publication has its own integration suite. These tests edit an isolated seeded database.
+    await fs.copyFile(require('../out/technology/catalogFile').bundledCatalog, store.file);
     store.change({ action: 'material', id: 0, kind: 'work', name: 'TEST-MATERIAL', revision: store.state().revision });
     return {
         dir,
@@ -331,6 +333,116 @@ test('library parser preserves native data and rejects wrong records', () => {
     assert.equal(fingerprint(rec), fingerprint(entry('A', { number: 2, h: 2, d: 2, name: 'Renamed' })));
     assert.notEqual(fingerprint(rec), fingerprint(entry('A', { diameter: 8 })));
 });
+test('optional tooth data is validated only for milling and null keys are omitted', () => {
+    const parse = (...tools) => parseLibrary({ status: 'ok', database: 'x', tools }).tools;
+    const valid = entry('A', { z: 4, fz: 0.025 });
+    assert.deepEqual(parse(valid), [valid]);
+    assert.deepEqual(parse(entry('B', { z: null, fz: null })), [entry('B')]);
+    for (const z of [0, -1, 2.5, '4', NaN, Infinity])
+        assert.throws(() => parse(valid, entry('B', { z })), /tooth count/);
+    for (const fz of [0, -0.05, '0.05', NaN, Infinity])
+        assert.throws(() => parse(valid, entry('B', { fz })), /feed per tooth/);
+    const turning = {
+        key: 'T',
+        kind: 'turning',
+        tool: {
+            number: 1,
+            name: 'Insert',
+            spindle_direction: 'cw',
+            insert: {
+                number: 1,
+                shape: 'diamond_80',
+                application: 'od',
+                nose_radius: 0.4,
+                insert_length: 12,
+                groove_width: 3,
+                orientation: 3,
+                drill_diameter: 10,
+            },
+        },
+    };
+    assert.deepEqual(parse(turning), [turning]);
+    for (const field of ['z', 'fz'])
+        for (const value of [null, 1])
+            assert.throws(() => parse(valid, { ...turning, tool: { ...turning.tool, [field]: value } }));
+});
+test('per-tooth selection uses tool tooth count and the smaller feed ceiling', async (t) => {
+    const { store, database } = await fixture(t);
+    saveRate(store, profile());
+    async function select(overrides, input = query) {
+        const response = await selectTools(rules, { database, tools: [entry('A', overrides)] }, store, input);
+        return response.candidates[0];
+    }
+    const original = await select({});
+    assert.equal(original.parameters.speed, 1500);
+    assert.equal(original.parameters.feed, 300);
+    assert.equal(original.z, 4);
+    assert.equal(original.fz, 0.05);
+    assert.equal(original.fzSource, 'profile');
+    const lower = await select({ fz: 0.025 });
+    assert.equal(lower.parameters.speed, 2000);
+    assert.equal(lower.parameters.feed, 200);
+    assert.equal(lower.fz, 0.025);
+    assert.equal(lower.fzSource, 'tool');
+    assert.equal(lower.z, 4);
+    for (const fz of [0.05, 0.08]) {
+        const higher = await select({ fz });
+        assert.deepEqual(higher.parameters, original.parameters);
+        assert.equal(higher.fz, 0.05);
+        assert.equal(higher.fzSource, 'profile');
+    }
+    for (const input of [query, { ...query, flutes: undefined }]) {
+        const fromTool = await select({ z: 2 }, input);
+        assert.equal(fromTool.z, 2);
+        assert.equal(fromTool.parameters.speed, 2000);
+        assert.equal(fromTool.parameters.feed, 200);
+    }
+    const missing = await select({}, { ...query, flutes: undefined });
+    assert.equal(missing.status, 'needs_input');
+    assert.ok(missing.missing.includes('flutes'));
+    assert.equal(missing.parameters, undefined);
+});
+test('per-revolution drilling, pitch tapping and turning ignore milling tooth limits', () => {
+    const drill = entry('DRILL', { type: 'drill' });
+    const dq = parseSelection({ ...query, strategy: 'drilling.G81' });
+    const dp = profile({ strategy: 'drilling.G81', feedMode: 'per_rev', feed: 0.1 });
+    const drilling = rules.strategies['drilling.G81'];
+    const baseline = cuttingParameters(drill, drilling, dp, dq);
+    assert.equal(baseline.parameters.feed, baseline.parameters.speed * 0.1);
+    assert.deepEqual(cuttingParameters(entry('DRILL', { type: 'drill', z: 2, fz: 0.01 }), drilling, dp, dq), baseline);
+    assert.equal(baseline.fzSource, undefined);
+    const tap = entry('TAP', { type: 'tap', diameter: 6 });
+    const tq = parseSelection({ ...query, strategy: 'tapping', feature: 'internal_thread', diameterMm: 6, pitchMm: 1 });
+    const tp = profile({ strategy: 'tapping', feedMode: 'pitch', feed: 1 });
+    const tapping = cuttingParameters(tap, rules.strategies.tapping, tp, tq);
+    assert.equal(tapping.parameters.feed, tapping.parameters.speed);
+    assert.deepEqual(
+        cuttingParameters(entry('TAP', { type: 'tap', diameter: 6, z: 3, fz: 0.01 }), rules.strategies.tapping, tp, tq),
+        tapping,
+    );
+    const turning = { key: 'T', kind: 'turning', tool: { spindle_direction: 'cw' } };
+    const turningQuery = parseSelection({
+        ...query,
+        machine: 'turning',
+        feature: 'external_cylinder',
+        strategy: 'turn.rough.od',
+        cuttingDiameterMm: 30,
+    });
+    const result = cuttingParameters(
+        turning,
+        rules.strategies['turn.rough.od'],
+        profile({
+            strategy: 'turn.rough.od',
+            feedMode: 'per_rev',
+            feed: 0.2,
+            maxStepdown: 1,
+        }),
+        turningQuery,
+    );
+    assert.equal(result.parameters.feed, 0.2);
+    assert.equal(result.parameters.feed_mode, 'G99');
+    assert.equal(result.fzSource, undefined);
+});
 test('selector filters incompatible types, oversized/short tools and missing modes; deterministic from saved data', async (t) => {
     const { store, database } = await fixture(t);
     const good = entry('A');
@@ -432,6 +544,17 @@ test('native library adapter passes parent database, exact geometry and project 
     assert.ok(calls[4].includes('--number=5'));
     assert.deepEqual(calls[4].slice(-2), [path.join(dir, 'in.cnc'), 'TEST']);
     assert.ok(calls[4].some((v) => v.includes('out.cnc')));
+});
+test('native library save retains provided tooth limits, omits nulls and propagates MiniCAD rejection', async () => {
+    const saved = [];
+    const lib = new ToolLibrary(async (args) => {
+        saved.push(JSON.parse(await fs.readFile(args.at(-1), 'utf8')));
+        return saved.length === 2 ? { status: 'error', error: 'MiniCAD does not support z/fz' } : { status: 'ok' };
+    });
+    await lib.save('milling', tool({ z: null, fz: null }));
+    assert.deepEqual(saved[0], tool());
+    await assert.rejects(lib.save('milling', tool({ z: 4, fz: 0.03 })), /MiniCAD does not support z\/fz/);
+    assert.deepEqual(saved[1], tool({ z: 4, fz: 0.03 }));
 });
 test('real MiniCAD CLI isolated database round trip', { skip: !process.env.CADCAM_TECHNOLOGY_MINICAD }, async (t) => {
     const { dir, database } = await fixture(t);
@@ -571,4 +694,46 @@ test('round Adaptive requires a documented minimum hole diameter, not an arbitra
     saveRate(store, { ...data, minAdaptiveDiameterMm: 35 });
     assert.equal((await selectTools(rules, snapshot, store, input)).status, 'no_candidate');
     assert.equal((await selectTools(rules, snapshot, store, { ...input, diameterMm: 35 })).status, 'candidate');
+});
+
+test('catalog reads remain consistent during a competing edit and failed writes preserve the revision', async (t) => {
+    const { store } = await fixture(t);
+    saveRate(store, profile());
+    const { revision, rates } = store.state();
+    const rate = rates.find((r) => r.material === 'TEST-MATERIAL');
+    const db = new DatabaseSync(store.file);
+    try {
+        db.exec('BEGIN IMMEDIATE');
+        db.prepare('UPDATE tech_rates SET approved=0 WHERE id=?').run(rate.id);
+        assert.equal(store.selection('test-material', 'HSS').profiles.length, 1);
+        assert.equal(store.state().revision, revision);
+        db.exec('ROLLBACK');
+    } finally {
+        db.close();
+    }
+    assert.throws(() => store.change({ action: 'removeRate', revision, id: 999999 }), /no longer exists/);
+    assert.equal(store.state().revision, revision);
+    store.change({ ...rate, action: 'rate', revision, approved: false });
+    assert.deepEqual(store.selection('TEST-MATERIAL', 'HSS').profiles, []);
+    assert.equal(store.state().rates.find((r) => r.id === rate.id).approved, 0);
+});
+
+test('cutting parameters identify the effective machine limit', () => {
+    const strategy = rules.strategies[query.strategy];
+    const calc = (overrides) =>
+        cuttingParameters(entry('A'), strategy, profile(), parseSelection({ ...query, ...overrides }));
+    assert.deepEqual(calc({}).limits, ['maxFeedMmMin']);
+    assert.deepEqual(calc({ maxRpm: 900 }).limits, ['maxRpm']);
+    assert.deepEqual(calc({ maxRpm: 4000, maxFeedMmMin: 5000 }).limits, []);
+});
+
+test('tool queries distinguish identifiers, exact sizes and native turning insert dimensions', async () => {
+    const { toolSearch } = await import('../src/toolLibrary/toolSearch.ts');
+    const mill = tool({ number: 10, z: 4, fz: 0.05 });
+    assert.equal(toolSearch('T1')(mill, 't10'), false);
+    assert.equal(toolSearch('T10 Ø10 FL>=20 Z4 fz<=0,05 mill')(mill, 'mill'), true);
+    assert.equal(toolSearch('d1')(mill, 'd10'), false);
+    const groove = { insert: { shape: 'groove', drill_diameter: 8, groove_width: 3, nose_radius: 0.2 } };
+    assert.equal(toolSearch('W3 r0.2')(groove, ''), true);
+    assert.equal(toolSearch('D8')(groove, ''), false);
 });

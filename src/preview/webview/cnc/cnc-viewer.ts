@@ -1,9 +1,8 @@
 import { runPreviewTask } from '../workers/worker-task.js';
 import { selectedCamTrace } from '../cam/cam-selection.js';
 import { operationPanel } from '../cam/cam-panel.js';
+import type { CameraStateValue } from '../geometry/geometry.js';
 export { operationPanel };
-
-type CameraStateValue = { position: number[]; target: number[]; zoom: number; halfWidth: number; halfHeight: number };
 
 type CameraState = { initial?: CameraStateValue; save: (value: CameraStateValue) => void };
 

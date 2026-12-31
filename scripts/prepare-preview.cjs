@@ -16,7 +16,8 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const preview = path.join(root, 'out', 'preview');
 const source = path.join(root, 'src', 'preview', 'webview');
-const resources = path.join(root, 'src', 'preview');
+const uiStyles = path.join(root, 'src', 'shared', 'ui', 'styles');
+const uiProfile = (name) => path.join(uiStyles, 'profiles', name + '.css');
 const toolLibrarySource = path.join(root, 'src', 'toolLibrary');
 const vendor = path.join(root, 'resources', 'preview', 'vendor');
 const webview = path.join(preview, 'webview');
@@ -27,12 +28,12 @@ async function browserAssets() {
     const { outputFiles, metafile } = await build({
         absWorkingDir: root,
         entryPoints: {
-            viewer: path.join(resources, 'styles', 'viewer', 'index.css'),
-            'cam-panel': path.join(resources, 'styles', 'cam', 'index.css'),
+            viewer: uiProfile('preview'),
+            'cam-panel': uiProfile('cam'),
             'cad/cad': path.join(source, 'drawing', 'cad-preview.ts'),
             'three-view': path.join(source, 'geometry', 'three-preview.ts'),
-            'cutting/styles': path.join(root, 'src', 'cuttingData', 'editor.css'),
-            'tool-library/library': path.join(toolLibrarySource, 'library.css'),
+            'cutting/styles': uiProfile('cutting-data'),
+            'tool-library/library': uiProfile('tool-library'),
         },
         outdir: output,
         chunkNames: 'chunks/[name]-[hash]',
@@ -84,7 +85,12 @@ async function browserAssets() {
 async function prepareRecipeEditor() {
     const outdir = path.join(root, 'out', 'recipe-editor');
     const { metafile } = await build({
-        entryPoints: { app: path.join(root, 'src', 'recipeEditor', 'shared', 'app', 'bootstrap.ts') },
+        entryPoints: {
+            app: path.join(root, 'src', 'recipeEditor', 'shared', 'app', 'bootstrap.ts'),
+            'drawing-editor': uiProfile('drawing-editor'),
+            'scene-editor': uiProfile('scene-editor'),
+        },
+        loader: { '.svg': 'dataurl' },
         absWorkingDir: root,
         outdir,
         bundle: true,
@@ -174,7 +180,7 @@ async function prepare() {
     assets.set(path.join('cutting', 'editor.js'), cuttingEditor.outputFiles[0].contents);
     assets.set(path.join('tool-library', 'library.js'), toolLibrary.outputFiles[0].contents);
     const hash = createHash('sha256');
-    for (const directory of [source, toolLibrarySource, path.join(resources, 'styles'), vendor]) {
+    for (const directory of [source, toolLibrarySource, uiStyles, vendor]) {
         for (const name of readdirSync(directory, { recursive: true }).sort()) {
             const file = path.join(directory, name);
             if (statSync(file).isFile()) {

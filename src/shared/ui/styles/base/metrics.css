@@ -1,0 +1,7 @@
+/* The compact CAD/preview and standard library densities are existing UI variants. */
+:root {
+    --ui-control-height-compact: 24px;
+    --ui-control-height-standard: 28px;
+    --ui-radius-compact: 2px;
+    --ui-radius-standard: 3px;
+}

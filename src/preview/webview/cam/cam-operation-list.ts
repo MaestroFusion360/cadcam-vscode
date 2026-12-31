@@ -1,14 +1,7 @@
 import { camCheckbox } from './checkbox.js';
 import { toolLabel } from './cam-project.js';
-import {
-    camLabel,
-    camParameterName,
-    camParameterGroupOrder,
-    camParameterInfo,
-    camParameterChoices,
-} from './cam-parameters.js';
-type CamParameterGroupId = import('./cam-parameters.js').CamParameterGroupId;
-
+import { camLabel, camParameterName } from './cam-parameters.js';
+import { renderOperationFields } from './cam-operation-fields.js';
 export function createOperationList(
     panel: HTMLElement,
     {
@@ -71,13 +64,23 @@ export function createOperationList(
         };
         handle.ondragend = endDrag;
     }
-    function fillTools(picker: HTMLSelectElement, turning: boolean) {
+    const pickerVersions = new WeakMap<HTMLSelectElement, string>();
+    function toolOptions(turning: boolean) {
+        const options = resources.tools(turning).map((tool) => ({
+            value: String(tool.number),
+            label: toolLabel(tool, (text) => camLabel('project.' + text, text)),
+        }));
+        return { options, version: JSON.stringify(options) };
+    }
+    function fillTools(picker: HTMLSelectElement, catalog: ReturnType<typeof toolOptions>) {
+        if (pickerVersions.get(picker) === catalog.version) return;
+        pickerVersions.set(picker, catalog.version);
         const selected = picker.value;
         picker.replaceChildren();
-        for (const tool of resources.tools(turning)) {
+        for (const { value, label } of catalog.options) {
             const option = document.createElement('option');
-            option.value = String(tool.number);
-            option.textContent = toolLabel(tool, (text) => camLabel('project.' + text, text));
+            option.value = value;
+            option.textContent = label;
             picker.append(option);
         }
         if (selected && ![...picker.options].some((option) => option.value === selected)) {
@@ -88,6 +91,9 @@ export function createOperationList(
         }
         picker.value = selected;
     }
+    const updateSummaries = new Map<string, () => void>();
+    const editedFields = new Map<string, Map<string, HTMLLabelElement>>();
+    const toggles = new Map<string, HTMLButtonElement>();
     const closers: Map<string, () => void> = new Map();
     const list = document.createElement('div');
     list.className = 'cam-operation-list';
@@ -95,6 +101,9 @@ export function createOperationList(
     function renderOperations() {
         endDrag();
         elements.clear();
+        editedFields.clear();
+        updateSummaries.clear();
+        toggles.clear();
         closers.clear();
         operationChecks.clear();
         updateStates.clear();
@@ -102,6 +111,8 @@ export function createOperationList(
         dragHandles.length = 0;
         list.replaceChildren();
         for (const row of rows) {
+            const fieldLabels = new Map<string, HTMLLabelElement>();
+            editedFields.set(row.id, fieldLabels);
             const details = document.createElement('section');
             details.className = 'cam-operation';
             const summary = document.createElement('div');
@@ -166,6 +177,30 @@ export function createOperationList(
                 camLabel('project.Parameters for {0}', 'Parameters for {0}').replace('{0}', row.name),
             );
             expand.title = camLabel('project.Parameters', 'Parameters');
+            toggles.set(row.id, expand);
+            expand.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown');
+            expand.title += ' · ' + camLabel('project.Alt+↑/↓ to reorder', 'Alt+↑/↓ to reorder');
+            expand.onkeydown = (event) => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    if (event.altKey) return;
+                    event.preventDefault();
+                    if ((event.key === 'ArrowRight') !== expanded.has(row.id)) expand.click();
+                    return;
+                }
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                const direction = event.key === 'ArrowUp' ? -1 : 1;
+                let index = rows.indexOf(row) + direction;
+                if (event.altKey) {
+                    if (!canReorder() || !rows[index]) return;
+                    moveOperation(row.id, rows[index].id, direction > 0);
+                    expand.focus();
+                } else {
+                    while (rows[index] && toggles.get(rows[index].id)?.disabled) index += direction;
+                    if (rows[index]) toggles.get(rows[index].id)?.focus();
+                }
+            };
             expand.append(chevron);
             const name = document.createElement('span');
             name.className = 'cam-operation-name';
@@ -200,169 +235,64 @@ export function createOperationList(
             const body = document.createElement('div');
             body.className = 'cam-operation-body';
             body.hidden = !expanded.has(row.id);
-            const current = { ...row.parameters, ...pendingEdits.get(row.id) };
-            const properties = {
-                ...current.common,
-                ...current.specific,
-                ...current,
-                ...pendingEdits.get(row.id),
-            } as Record<string, unknown>;
-            const fields: {
-                key: string;
-                value: number | boolean | string;
-                group: CamParameterGroupId;
-                label: string;
-                order: number;
-                index: number;
-                readOnly: boolean;
-            }[] = [];
-            const turning = row.kind.startsWith('turn_');
-            if (
-                turning &&
-                properties.insert &&
-                typeof properties.insert === 'object' &&
-                'number' in properties.insert &&
-                typeof properties.insert.number === 'number'
-            )
-                fields.push({
-                    key: 'tool',
-                    value: properties.insert.number,
-                    ...camParameterInfo('tool', row.kind, properties),
-                    index: -1,
-                    readOnly: true,
-                });
-            let fieldIndex = 0;
-            for (const [key, value] of Object.entries(properties)) {
-                if (key === 'tool') {
-                    if (typeof value !== 'number' && typeof value !== 'string') continue;
-                    fields.push({
-                        key,
-                        value,
-                        ...camParameterInfo(key, row.kind, properties),
-                        index: fieldIndex++,
-                        readOnly: true,
-                    });
-                    continue;
-                }
-                if (typeof value !== 'number' && typeof value !== 'boolean' && typeof value !== 'string') continue;
-                if (key === 'program_number') continue;
-                // These strings identify the operation or its machine; they are
-                // not editable operation parameters.
-                if (typeof value === 'string' && ['kind', 'type', 'machine'].includes(key)) continue;
-                fields.push({
-                    key,
-                    value,
-                    ...camParameterInfo(key, row.kind, properties),
-                    index: fieldIndex++,
-                    readOnly: false,
-                });
-            }
-            if (fields.length) {
-                const form = document.createElement('div');
-                form.className = 'cam-parameter-fields';
-                for (const group of camParameterGroupOrder) {
-                    const groupFields = fields
-                        .filter((field) => field.group === group.id)
-                        .sort((first, second) => first.order - second.order || first.index - second.index);
-                    if (!groupFields.length) continue;
-                    const section = document.createElement('section');
-                    section.className = 'cam-parameter-group';
-                    const groupTitle = document.createElement('h3');
-                    groupTitle.className = 'cam-parameter-group-title';
-                    groupTitle.textContent = camLabel(group.labelKey, group.fallback);
-                    section.append(groupTitle);
-                    for (const field of groupFields) {
-                        const label = document.createElement('label');
-                        label.className = 'cam-parameter-field';
-                        label.dataset.parameterKey = field.key;
-                        const caption = document.createElement('span');
-                        caption.className = 'cam-parameter-name';
-                        caption.textContent = field.label;
-                        if (field.readOnly) {
-                            label.classList.add('cam-parameter-tool');
-                            const picker = document.createElement('select');
-                            const option = document.createElement('option');
-                            option.value = String(field.value);
-                            picker.append(option);
-                            picker.value = option.value;
-                            picker.dataset.turning = String(turning);
-                            fillTools(picker, turning);
-                            picker.addEventListener('focus', requestTools);
-                            picker.onchange = () =>
-                                rememberEdit(
-                                    row.id,
-                                    turning ? 'insert' : 'tool',
-                                    turning ? { number: Number(picker.value) } : Number(picker.value),
-                                );
-                            toolPickers.push(picker);
-                            label.append(caption, picker);
-                        } else if (typeof field.value === 'boolean') {
-                            const input = document.createElement('input');
-                            label.classList.add('cam-parameter-boolean');
-                            input.type = 'checkbox';
-                            input.className = 'cam-checkbox';
-                            input.checked = field.value === true;
-                            const control = camCheckbox(input);
-                            label.append(caption, control);
-                            input.onchange = () => {
-                                rememberEdit(row.id, field.key, input.checked);
-                            };
-                        } else if (typeof field.value === 'string') {
-                            label.classList.add('cam-parameter-wide');
-                            const choices = camParameterChoices(field.key, row.kind);
-                            if (choices) {
-                                const select = document.createElement('select');
-                                select.value = field.value;
-                                for (const choice of choices.includes(field.value)
-                                    ? choices
-                                    : [...choices, field.value]) {
-                                    const option = document.createElement('option');
-                                    option.value = choice;
-                                    option.textContent = choice;
-                                    select.append(option);
-                                }
-                                select.value = field.value;
-                                select.onchange = () => rememberEdit(row.id, field.key, select.value);
-                                label.append(caption, select);
-                            } else {
-                                const input = document.createElement('input');
-                                input.type = 'text';
-                                input.className = 'cam-text';
-                                input.value = field.value;
-                                label.append(caption, input);
-                                input.onchange = () => rememberEdit(row.id, field.key, input.value);
-                            }
-                        } else {
-                            const input = document.createElement('input');
-                            input.type = 'number';
-                            input.className = 'cam-number';
-                            input.value = String(field.value);
-                            input.step = 'any';
-                            label.append(caption, input);
-                            input.onchange = () => {
-                                const next = input.valueAsNumber;
-                                if (!Number.isFinite(next)) {
-                                    input.value = String(field.value);
-                                    return;
-                                }
-                                field.value = next;
-                                rememberEdit(row.id, field.key, next);
-                            };
-                        }
-                        section.append(label);
-                    }
-                    form.append(section);
-                }
-                body.append(form);
-            }
+            const properties = () =>
+                ({
+                    ...row.parameters.common,
+                    ...row.parameters.specific,
+                    ...row.parameters,
+                    ...pendingEdits.get(row.id),
+                }) as Record<string, unknown>;
+            const readout = document.createElement('span');
+            readout.className = 'cam-operation-readout';
+            text.append(readout);
+            updateSummaries.set(row.id, () => {
+                const values = properties();
+                const insert = values.insert;
+                const number = insert && typeof insert === 'object' && 'number' in insert ? insert.number : values.tool;
+                const summary = [
+                    ['T', number],
+                    ['S', values.speed],
+                    ['F', values.feed],
+                ]
+                    .filter(([, value]) => typeof value === 'number' && Number.isFinite(value))
+                    .map(([prefix, value]) => String(prefix) + String(value))
+                    .join('  ·  ');
+                readout.textContent = summary;
+                readout.hidden = !summary;
+            });
+            const mount = () => {
+                if (body.childElementCount) return;
+                renderOperationFields(
+                    body,
+                    row,
+                    properties(),
+                    fieldLabels,
+                    (picker, turning) => {
+                        picker.addEventListener('focus', requestTools);
+                        toolPickers.push(picker);
+                        fillTools(picker, toolOptions(turning));
+                    },
+                    rememberEdit,
+                );
+                syncEdits(row.id);
+            };
             const toggle = (open: boolean) => {
+                if (open) mount();
                 body.hidden = !open;
                 if (open) expanded.add(row.id);
                 else expanded.delete(row.id);
                 expand.setAttribute('aria-expanded', String(open));
             };
             closers.set(row.id, () => toggle(false));
-            if (body.childElementCount) {
+            if (
+                Object.entries(properties()).some(
+                    ([key, v]) =>
+                        (key === 'insert' && row.kind.startsWith('turn_') && !!v) ||
+                        (!['kind', 'machine', 'type', 'program_number'].includes(key) &&
+                            ['string', 'boolean', 'number'].includes(typeof v)),
+                )
+            ) {
+                if (!body.hidden) mount();
                 body.onkeydown = (event) => {
                     if (event.key === 'Escape') {
                         event.preventDefault();
@@ -371,18 +301,30 @@ export function createOperationList(
                     }
                 };
                 details.append(body);
-            } else expand.disabled = true;
+            } else expand.dataset.empty = 'true';
             expand.onclick = () => {
                 const open = body.hidden;
-                for (const closeDialog of closers.values()) closeDialog();
+                for (const id of expanded) closers.get(id)?.();
                 toggle(open);
+                if (open) summary.scrollIntoView?.({ block: 'nearest' });
             };
             elements.set(row.id, details);
             list.append(details);
         }
+        syncEdits();
     }
 
-    function refresh(stale: Set<string>) {
+    function syncEdits(id?: string) {
+        const ids = id === undefined ? editedFields.keys() : [id];
+        for (const key of ids) {
+            updateSummaries.get(key)?.();
+            const edits = pendingEdits.get(key);
+            for (const [field, label] of editedFields.get(key) ?? [])
+                label.classList.toggle('cam-edited', !!edits && Object.hasOwn(edits, field));
+        }
+    }
+    function refresh(stale: Set<string>, busy: boolean) {
+        for (const toggle of toggles.values()) toggle.disabled = busy || toggle.dataset.empty === 'true';
         const enabled = canReorder();
         if (!enabled) endDrag();
         for (const handle of dragHandles) handle.draggable = enabled;
@@ -391,10 +333,14 @@ export function createOperationList(
             checkbox.checked = checked.has(id);
             elements.get(id)?.classList.toggle('cam-operation-selected', checkbox.checked);
         }
-        for (const picker of toolPickers) fillTools(picker, picker.dataset.turning === 'true');
+        if (toolPickers.length) {
+            const milling = toolOptions(false);
+            const turning = toolOptions(true);
+            for (const picker of toolPickers) fillTools(picker, picker.dataset.turning === 'true' ? turning : milling);
+        }
     }
     function reorder() {
         for (const row of rows) list.append(elements.get(row.id) as HTMLElement);
     }
-    return { render: renderOperations, refresh, reorder };
+    return { render: renderOperations, refresh, reorder, syncEdits };
 }
