@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { registerCommandsView } from './commandView';
+import { WebServer } from './webServer';
+import { settingsForCommand } from '../config/configuration';
 import { cancelled } from '../commands/commands';
 import { t } from '../core/localization';
 import { RunResult, message } from '../core/model';
@@ -144,7 +146,19 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
     );
     registerRecipeCommands(context, refreshRecipes, actions.requireTrust, actions.showError);
 
+    const web = new WebServer(context.extensionPath);
     context.subscriptions.push(
+        web,
+        vscode.commands.registerCommand('cadcam.openWeb', async () => {
+            try {
+                actions.requireTrust();
+                const { launchers } = await settingsForCommand(vscode.window.activeTextEditor?.document.uri);
+                const url = await web.start(vscode.env.language, launchers);
+                await vscode.env.openExternal(vscode.Uri.parse(url));
+            } catch (error) {
+                return actions.showError(error, true);
+            }
+        }),
         vscode.commands.registerCommand('cadcam.openSettings', async () => {
             await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`);
         }),

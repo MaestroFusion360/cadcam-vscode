@@ -1,26 +1,9 @@
-type PreviewArray = import('three').TypedArray;
-type PreviewMeshGroup = { start: number; count: number; color?: number[] };
-type PreviewMesh = {
-    position: PreviewArray;
-    normal?: PreviewArray;
-    index?: Uint32Array;
-    color?: PreviewArray;
-    opacity?: number;
-    groups?: PreviewMeshGroup[];
-    bounds: [number[], number[]];
-};
-type PreviewTrace = {
-    rapid: ArrayBuffer;
-    cutting: ArrayBuffer;
-    progress: ArrayBuffer;
-    complete: boolean;
-    diagnostics: string[];
-};
-type PreviewTraceResult = { trace: PreviewTrace; drawing?: never; traceError?: never };
-type PreviewDrawingResult = { drawing: Uint8Array; traceError: string | undefined; trace?: never };
-type PreviewCncResult = PreviewTraceResult | PreviewDrawingResult;
-type PreviewTaskResult = PreviewMesh[] | PreviewCncResult | PreviewArray[];
-
+import type {
+    PreviewArray,
+    BoundedMesh as PreviewMesh,
+    CncResult as PreviewCncResult,
+    PreviewTaskResult,
+} from './worker-types.js';
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -83,12 +66,16 @@ export async function runPreviewTask(
                     reject(new Error(String(data.error)));
                     return;
                 }
-                resolve('result' in data ? data.result : undefined);
+                if (!('result' in data) || data.result == null) {
+                    reject(new Error('Invalid preview worker response'));
+                    return;
+                }
+                resolve(data.result);
             };
             currentWorker.onmessage = onMessage;
             currentWorker.onerror = (event) => reject(new Error(event.message));
             currentWorker.onmessageerror = () => reject(new Error('Invalid preview worker response'));
-            currentWorker.postMessage({ task, ...payload }, transfer);
+            currentWorker.postMessage({ ...payload, task }, transfer);
         });
     } finally {
         if (abort) signal.removeEventListener('abort', abort);

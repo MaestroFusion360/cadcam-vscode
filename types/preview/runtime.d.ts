@@ -18,6 +18,7 @@ type PreviewElement<Id extends string> = Id extends 'language' | 'kinematics' | 
                     | 'refresh'
                     | 'source'
                     | 'wireframe'
+                    | 'cnc-tool'
                     | 'rapid'
                     | 'next'
                     | 'previous'

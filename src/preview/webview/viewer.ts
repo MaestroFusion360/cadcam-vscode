@@ -78,6 +78,7 @@ const automaticLabel = automatic?.textContent;
 const kinematics = byId('kinematics');
 const kinematicsLabel = kinematics?.getAttribute('aria-label');
 let profilesPending = false;
+const cncTool = byId('cnc-tool');
 const rapid = byId('rapid');
 const diagnostics = byId('diagnostics');
 const layers = byId('layers');
@@ -88,7 +89,8 @@ const traceControls = byId('trace-controls');
 const tracePosition = byId('trace-position');
 const traceCount = byId('trace-count');
 const traceTool = byId('trace-tool');
-const traceFields = traceTool ? ['x', 'y', 'z', 'i', 'j', 'k', 'f'].map((axis) => byId(`trace-${axis}` as const)) : [];
+const traceFields =
+    format === 'nc' ? ['x', 'y', 'z', 'i', 'j', 'k', 'f'].map((axis) => byId(`trace-${axis}` as const)) : [];
 const traceNumber = new Intl.NumberFormat('en', {
     minimumFractionDigits: 1,
     maximumFractionDigits: 3,
@@ -217,7 +219,12 @@ function setViewControls(enabled: boolean) {
 }
 
 function showTraceControls(count: number | undefined) {
-    if (!traceControls || !count) return;
+    if (cncTool) cncTool.disabled = !count;
+    if (!traceControls) return;
+    if (!count) {
+        traceControls.hidden = true;
+        return;
+    }
     tracePosition.max = String(count);
     setTracePosition(count);
     traceControls.hidden = false;
@@ -525,6 +532,11 @@ window.addEventListener('message', async ({ data: result }) => {
                     sourceName,
                     savedView('drawingCamera', isDrawingCameraView),
                     savedView('camera', isModelCameraView),
+                    showTraceControls,
+                    () => isPressed(cncTool),
+                    (number) => {
+                        traceTool.value = number === undefined ? '—' : 'T' + number;
+                    },
                     (action) => api.postMessage(action),
                     result.camState,
                 );
@@ -694,6 +706,11 @@ language?.addEventListener('change', () => {
 kinematics?.addEventListener('change', () => {
     if (kinematics.value) language.value = 'fanuc_mill';
     load();
+});
+cncTool?.addEventListener('click', () => {
+    if (!viewer || !('seek' in viewer)) return;
+    cncTool.setAttribute('aria-pressed', String(!isPressed(cncTool)));
+    viewer.seek(tracePosition.valueAsNumber);
 });
 rapid?.addEventListener('click', () => {
     const enabled = !isPressed(rapid);

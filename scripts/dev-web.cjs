@@ -11,6 +11,8 @@ const realRoot = realpathSync(root);
 const out = path.join(root, 'out');
 const version = require('../package.json').version;
 const args = process.argv.slice(2);
+const managed = args.includes('--managed') && !!process.send;
+if (managed) process.once('disconnect', () => process.exit(0));
 const option = (name, fallback) => {
     const value = args.find((arg) => arg.startsWith(`--${name}=`));
     return value ? value.slice(name.length + 3) : fallback;
@@ -829,7 +831,20 @@ window.addEventListener('drop', event => {
 </html>`;
 }
 
+let extensionLaunchers;
+function webSettings(launchers) {
+    return {
+        workspaceFolder: root,
+        workingDirectory: root,
+        outputDirectory: root,
+        presetsPath: path.join(root, '.cadcam', 'presets.json'),
+        launchers,
+        gui: {},
+    };
+}
+
 function egpSettings() {
+    if (extensionLaunchers && !process.env.CADCAM_EGP_ENTRY) return webSettings(extensionLaunchers);
     const candidates = [];
     if (process.env.CADCAM_EGP_ENTRY) {
         candidates.push({
@@ -848,20 +863,14 @@ function egpSettings() {
         (item) => existsSync(item.entry) && (item.python === 'python' || existsSync(item.python)),
     );
     if (!found) throw Error('EGP CLI is not available for dev:web. Set CADCAM_EGP_PYTHON and CADCAM_EGP_ENTRY.');
-    return {
-        workspaceFolder: root,
-        workingDirectory: root,
-        outputDirectory: root,
-        presetsPath: path.join(root, '.cadcam', 'presets.json'),
-        launchers: {
-            minicad: { path: 'minicad_cli' },
-            egp: { path: found.python, args: [found.entry], cwd: found.cwd },
-        },
-        gui: {},
-    };
+    return webSettings({
+        minicad: { path: 'minicad_cli' },
+        egp: { path: found.python, args: [found.entry], cwd: found.cwd },
+    });
 }
 
 function minicadSettings() {
+    if (extensionLaunchers && !process.env.CADCAM_MINICAD_ENTRY) return webSettings(extensionLaunchers);
     const checkout = path.resolve(root, '..', 'minicad');
     const python =
         process.env.CADCAM_MINICAD_PYTHON ||
@@ -869,17 +878,10 @@ function minicadSettings() {
     const entry = process.env.CADCAM_MINICAD_ENTRY || path.join(checkout, 'cad_cli.py');
     if (!existsSync(entry) || !existsSync(python))
         throw Error('MiniCAD is not available for dev:web. Set CADCAM_MINICAD_PYTHON and CADCAM_MINICAD_ENTRY.');
-    return {
-        workspaceFolder: root,
-        workingDirectory: root,
-        outputDirectory: root,
-        presetsPath: path.join(root, '.cadcam', 'presets.json'),
-        launchers: {
-            minicad: { path: python, args: [entry], cwd: checkout },
-            egp: { path: 'easy_gcode_plot_cli' },
-        },
-        gui: {},
-    };
+    return webSettings({
+        minicad: { path: python, args: [entry], cwd: path.dirname(entry) },
+        egp: { path: 'easy_gcode_plot_cli' },
+    });
 }
 
 function parseRange(header, size) {
@@ -995,12 +997,13 @@ function restartSelf() {
         activeServer.closeAllConnections?.();
     } else finish();
 }
-try {
-    watch(__filename, () => setTimeout(restartSelf, 250));
-} catch {
-    /* self-restart is optional */
-}
-for (const directory of ['src', 'resources', 'types']) {
+if (!managed)
+    try {
+        watch(__filename, () => setTimeout(restartSelf, 250));
+    } catch {
+        /* self-restart is optional */
+    }
+for (const directory of managed ? [] : ['src', 'resources', 'types']) {
     const absolute = path.join(root, directory);
     if (!existsSync(absolute)) continue;
     try {
@@ -1191,6 +1194,7 @@ function start(port, attempt = 0) {
             return;
         }
         console.error(error);
+        if (managed) process.exit(1);
         process.exitCode = 1;
     });
     server.listen(port, '127.0.0.1', () => {
@@ -1198,6 +1202,7 @@ function start(port, attempt = 0) {
         const actual = server.address().port;
         const base = `http://127.0.0.1:${actual}`;
         devBase = base;
+        if (managed) process.send(actual);
         const target = initialView
             ? `${base}/view/${encodeURIComponent(initialView)}${option('file', '') ? `?file=${encodeURIComponent(option('file', ''))}` : ''}`
             : base;
@@ -1207,4 +1212,10 @@ function start(port, attempt = 0) {
         openBrowser(target);
     });
 }
-start(preferPort);
+if (managed) {
+    process.on('message', ({ launchers }) => {
+        const first = !extensionLaunchers;
+        extensionLaunchers = launchers;
+        if (first) start(preferPort);
+    });
+} else start(preferPort);

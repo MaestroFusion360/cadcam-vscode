@@ -335,6 +335,11 @@ export function createSceneBridge({
                         }
                         break;
                     }
+                    if (nativePreview.displaySection(action, data)) {
+                        threeView.sync3d();
+                        status('');
+                        break;
+                    }
                     history.commit(() => state.actions.push(action), state.selected, data, model.selectedIndices());
                     status(
                         request.action.op === 'boolean'

@@ -42,7 +42,9 @@ Run **Build 3D Model** and open [bearing-housing.json](examples/bearing-housing.
 
 Open [fusion_sample.cnc](examples/fusion_sample.cnc) to review six operations from facing to drilling. Select **Adaptive** to isolate its toolpath, expand the row to inspect cutting parameters and drag the playback slider to follow the passes. Drilling cycles may be schematic. Focus the expansion arrow and use Alt+↑/↓ to move an operation.
 
-![Fusion sample with six saved milling operations](resources/assets/cnc.png)
+Click **Show tool** (the cutter icon next to Refresh) to display the active tool. Drag the slider to follow tool changes. Click the icon again to hide the tool without moving the slider. For a side view, [switch to XZ and inspect the Adaptive cutter](docs/commands.md#cam-project-panel-minicad-0940).
+
+![Fusion sample in XY with all six toolpaths and drill T6 at the final position](resources/assets/cnc.png)
 
 ### NC tool preview
 

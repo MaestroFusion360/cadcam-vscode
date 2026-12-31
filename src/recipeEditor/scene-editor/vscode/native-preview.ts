@@ -1,4 +1,4 @@
-import type { SceneDocument, SceneState } from '../types.js';
+import type { SceneAction, SceneDocument, SceneState } from '../types.js';
 import type { Label, Status } from '../../types.js';
 import type { SceneBridge } from '../../shared/core/messages.js';
 import { errorMessage } from '../../shared/core/errors.js';
@@ -34,7 +34,20 @@ export function createNativePreview({
     flushEdit: (refreshNative?: boolean) => void;
     updateButtons: () => void;
 }) {
+    // Display cuts belong to the current preview, never to the recipe or undo stack.
+    const sections = new Map<string, SceneAction>();
+    function displaySection(action: SceneAction, preview: import('../types.js').NativePreview) {
+        if (action.op !== 'section' && action.op !== 'clear_section') return false;
+        if (action.object) {
+            if (action.op === 'section') sections.set(action.object, action);
+            else sections.delete(action.object);
+        }
+        state.nativePreview = cacheNativePreview(preview);
+        return true;
+    }
+
     function clearSceneResult() {
+        sections.clear();
         state.nativePreview = null;
         state.topologyReport = null;
     }
@@ -83,6 +96,10 @@ export function createNativePreview({
         const snapshot = documentSnapshot();
         const document = documentValue();
         const candidate = action && clone(action);
+        const otherSections =
+            candidate?.op === 'section' || candidate?.op === 'clear_section'
+                ? [...sections.values()].filter((section) => section.object !== candidate.object)
+                : [];
         state.nativePreviewRequest = {
             id,
             snapshot,
@@ -99,7 +116,9 @@ export function createNativePreview({
                 type: 'native-preview',
                 id,
                 base: state.recipeBase,
-                document: candidate ? { ...document, actions: [...state.actions, candidate] } : document,
+                document: candidate
+                    ? { ...document, actions: [...state.actions, ...otherSections, candidate] }
+                    : document,
                 ...(selection && { selection }),
                 ...(worldPivot && { worldPivot }),
             });
@@ -120,6 +139,7 @@ export function createNativePreview({
 
     return {
         cacheNativePreview,
+        displaySection,
         clearSceneResult,
         compatiblePreview,
         requestNativePreview,

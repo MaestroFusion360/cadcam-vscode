@@ -170,7 +170,8 @@ function roundedPolygon(points: Point[], radius: number, segments = 8): Point[] 
         const high = Math.max(start, end);
         for (let quarterTurn = -8; quarterTurn <= 8; quarterTurn += 1) {
             const angle = quarterTurn * Math.PI * 0.5;
-            if (low + EPS < angle && angle < high - EPS) angles.push(angle);
+            if (low + EPS < angle && angle < high - EPS && angles.every((a) => Math.abs(angle - a) > EPS))
+                angles.push(angle);
         }
         angles = [...new Set(angles)].sort((a, b) => a - b);
         if (end < start) angles.reverse();
@@ -209,7 +210,7 @@ function tipFilletCenter(points: Point[], radius: number): Point {
 }
 
 const MIRRORED_DIAMOND_35_ORIENTATIONS = new Set(['id:1', 'od:4']);
-const DIAMOND_35_ID_SCREEN_ANGLES: Record<number, number> = { 6: 90.0, 7: 180.0, 8: 270.0 };
+const DIAMOND_35_CARDINAL_ANGLES: Record<number, number> = { 6: 90.0, 7: 180.0, 8: 270.0 };
 
 function canonicalInsertPolygon(spec: AnySpec, toolType: 'diamond_80' | 'diamond_35', internal: boolean): Point[] {
     const [insertAngle, edgeAngle] = INSERT_GEOMETRY[toolType];
@@ -220,11 +221,15 @@ function canonicalInsertPolygon(spec: AnySpec, toolType: 'diamond_80' | 'diamond
         const minimumLength = nose / Math.max(Math.tan((insertAngle * 0.5 * Math.PI) / 180), EPS) / 0.45;
         length = Math.max(length, minimumLength);
     }
-    const sharp = stockInsertPoints(length, insertAngle, edgeAngle, internal);
+    const orientation = tipOrientation(spec, internal ? 2 : 3);
+    const axial = toolType === 'diamond_35' && orientation in DIAMOND_35_CARDINAL_ANGLES;
+    const points = stockInsertPoints(length, insertAngle, edgeAngle, internal);
+    // Align the sharp diagonal before the virtual corner offset can skew the axis.
+    const sharp = axial ? alignTraceDirection(points, 180.0) : points;
     if (nose <= EPS) return sharp;
     const rounded = roundedPolygon(sharp, nose);
     const noseCenter = tipFilletCenter(sharp, nose);
-    const targetCenter = [internal ? -nose : nose, nose];
+    const targetCenter = [axial ? 0 : internal ? -nose : nose, nose];
     const shiftX = targetCenter[0] - noseCenter[0];
     const shiftZ = targetCenter[1] - noseCenter[1];
     return rounded.map(([x, z]) => [x + shiftX, z + shiftZ]);
@@ -247,9 +252,8 @@ function orientInsertPolygon(
         if (MIRRORED_DIAMOND_35_ORIENTATIONS.has(`${application}:${orientation}`)) {
             return canonical.map(([x, z]): Point => [x, -z]).reverse();
         }
-        if (application === 'od' && orientation === 7) return alignTraceDirection(canonical, 180.0);
-        if (application === 'id' && orientation in DIAMOND_35_ID_SCREEN_ANGLES) {
-            return alignTraceDirection(canonical, DIAMOND_35_ID_SCREEN_ANGLES[orientation]);
+        if (orientation in DIAMOND_35_CARDINAL_ANGLES) {
+            return rotatePolygon(canonical, 180.0 - DIAMOND_35_CARDINAL_ANGLES[orientation]);
         }
     }
     const rotation = ORIENTATION_SCREEN_ANGLES[orientation] - ORIENTATION_SCREEN_ANGLES[expectedOrientation];

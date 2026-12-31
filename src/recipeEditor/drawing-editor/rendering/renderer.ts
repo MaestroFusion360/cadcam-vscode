@@ -1,3 +1,4 @@
+import { pointBounds, mergeBounds } from '../geometry/bounds.js';
 import { drawInscription, strokeRun } from './fonts.js';
 import type {
     DrawingDrag,
@@ -638,20 +639,8 @@ export function createRenderer({
     function renderBounds(entity: import('../types.js').DrawingEntity): import('../../types.js').Bounds2 | undefined {
         // Infinite lines and font-dependent annotations must remain visible.
         if (entity.vertices || entity.kind === 'ellipse' || entity.kind === 'point') return entities.bounds(entity);
-        if (entity.kind === 'spline') {
-            const x = entity.points.map((p) => p[0]),
-                y = entity.points.map((p) => p[1]);
-            return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
-        }
-        if (entity.kind === 'hatch') {
-            const bounds = entity.loops.map((loop) => entities.bounds(loop));
-            return [
-                Math.min(...bounds.map((b) => b[0])),
-                Math.min(...bounds.map((b) => b[1])),
-                Math.max(...bounds.map((b) => b[2])),
-                Math.max(...bounds.map((b) => b[3])),
-            ];
-        }
+        if (entity.kind === 'spline') return pointBounds(entity.points);
+        if (entity.kind === 'hatch') return mergeBounds(entity.loops, (loop) => entities.bounds(loop));
     }
 
     function rebuildViewportIndex() {

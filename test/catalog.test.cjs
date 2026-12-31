@@ -218,6 +218,11 @@ test('filtered catalog keeps the legacy catalog and native expansion available',
     for (const request of [
         { query: '' },
         { query: 123 },
+        { query: ' '.repeat(8) },
+        { query: 'x'.repeat(257) },
+        { commandIds: Array(17).fill('postprocess') },
+        { workflow: 'drawing-cam', commandIds: ['postprocess'] },
+        { subcommand: 'cam', recipeFormat: 'camRecipe' },
         { commandIds: [] },
         { commandIds: ['postprocess'], query: 'cam' },
         { workflow: 'unknown' },
@@ -407,4 +412,49 @@ test('recipe playback preserves order and does not mutate the source recipe', ()
         [1, 2],
     );
     assert.deepEqual([...recipeFrames({ version: 2 }, true)], []);
+});
+
+test('model schemas close operation keys without losing catalog fields or editor-specific actions', () => {
+    const { operations, sceneActions, primitives } = require('../out/catalog/opCatalog').publicCatalog();
+    const tools = Object.fromEntries(
+        require('../package.json').contributes.languageModelTools.map((t) => [t.name, t.inputSchema.properties]),
+    );
+    function check(items, specs, extra, ops) {
+        assert.deepEqual(items.additionalProperties, { not: {} });
+        const keys = new Set([...extra, ...specs.flatMap((s) => s.fields.map((f) => f.key))]);
+        assert.deepEqual(new Set(Object.keys(items.properties)), keys);
+        if (ops) assert.deepEqual(new Set(items.properties.op.enum), new Set(ops));
+    }
+    const drawing = tools.cadcam_create_drawing.actions.items;
+    const live = ['line', 'centerline', 'circle', 'arc', 'rectangle', 'lwpolyline', 'layer', 'hatch', 'dimension'];
+    check(
+        drawing,
+        operations.filter((x) => live.includes(x.op)),
+        ['op'],
+        live,
+    );
+    assert.match(drawing.properties.fit.description, /GOST 25346-2013/);
+    check(
+        tools.cadcam_run_command.recipe.properties.actions.items,
+        operations,
+        ['op'],
+        operations.map((x) => x.op),
+    );
+    const scene = tools.cadcam_create_3d_model.scene.properties;
+    check(scene.objects.items, primitives, [
+        'name',
+        'primitive',
+        'source',
+        'assembly',
+        'boolean',
+        'base',
+        'tool',
+        'transform',
+    ]);
+    check(
+        scene.actions.items,
+        sceneActions,
+        ['op', 'selection', 'transform', 'pivot'],
+        [...sceneActions.map((x) => x.op), 'group_transform'],
+    );
 });

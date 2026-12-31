@@ -55,6 +55,8 @@ export function createListPanel({
         if (!state.inspecting) {
             const byName = new Map(bodies.filter(({ name }) => name).map((item) => [item.name, item]));
             state.actions.forEach((step, index) => {
+                // Preserve indices in older recipes that include display-only actions.
+                if (step?.op === 'section' || step?.op === 'clear_section') return;
                 const name = model.bodyName(step);
                 if (producesBody(step) && !byName.has(name)) {
                     const item = {

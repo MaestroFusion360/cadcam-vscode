@@ -1,3 +1,4 @@
+import { pointBounds } from './bounds.js';
 import type { Shape, ContourShape, DrawingStore, DrawingEntity } from '../types.js';
 import { Geometry as G } from './geometry.js';
 import { L } from '../i18n.js';
@@ -12,8 +13,7 @@ export function axes(shape: Shape): ContourShape[] {
     const points = shape.vertices;
     let x = 0,
         y = 0;
-    const xs = points.map((p) => p[0]),
-        ys = points.map((p) => p[1]);
+    let [left, bottom, right, top] = pointBounds(points);
     for (const p of points) {
         x += p[0] / points.length;
         y += p[1] / points.length;
@@ -25,8 +25,7 @@ export function axes(shape: Shape): ContourShape[] {
         if (center[0] === undefined || center[1] === undefined) return [];
         x = center[0];
         y = center[1];
-        xs.splice(0, xs.length, x - r, x + r);
-        ys.splice(0, ys.length, y - r, y + r);
+        [left, bottom, right, top] = [x - r, y - r, x + r, y + r];
     }
     /** @param {number} a @param {number} b @param {number} c @param {number} e @returns {ContourShape} */
     const axis = (a: number, b: number, c: number, e: number): ContourShape => ({
@@ -38,7 +37,7 @@ export function axes(shape: Shape): ContourShape[] {
         closed: false,
         centerline: axisType(Math.hypot(c - a, e - b)),
     });
-    return [axis(Math.min(...xs) - 2, y, Math.max(...xs) + 2, y), axis(x, Math.min(...ys) - 2, x, Math.max(...ys) + 2)];
+    return [axis(left - 2, y, right + 2, y), axis(x, bottom - 2, x, top + 2)];
 }
 /** @param {DrawingStore} store @param {DrawingEntity} source */
 export function addAxes(store: DrawingStore, source: DrawingEntity) {

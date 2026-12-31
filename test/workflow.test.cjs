@@ -2238,3 +2238,34 @@ test('offline PDF example preserves text and six holes at scale 1:1', async (t) 
     assert.match(page.text, /2 x Ø6/);
     assert.ok(result.layerCounts.PDF_DIMENSIONS > 0);
 });
+
+test('report pagination stops at the UTF-8 byte limit and still counts later matches', async (t) => {
+    const { root } = await workspace(t);
+    const { readAgentReport } = require('../out/workflow/agentResult');
+    const reportId = require('node:crypto').randomUUID();
+    const rows = Array.from({ length: 10 }, (_, i) => ({ layer: i % 2 ? 'A' : 'B', i, title: 'Я'.repeat(15000) }));
+    require('node:fs').writeFileSync(require('node:path').join(root, reportId + '.json'), JSON.stringify(rows));
+    const query = { reportId, layer: 'A' };
+    const page = readAgentReport(query, root);
+    assert.equal(page.total, 5);
+    assert.equal(page.nextOffset, 2);
+    assert.deepEqual(page.items, [rows[1], rows[3]]);
+    assert.deepEqual(readAgentReport({ ...query, offset: '2' }, root).items, [rows[5], rows[7]]);
+    assert.equal(readAgentReport({ ...query, properties: 'i' }, root).nextOffset, null);
+});
+
+test('native capture separates diagnostics from JSON and rejects incomplete oversized reports', () => {
+    const { ProcessCapture } = require('../out/runtime/processCapture');
+    const capture = new ProcessCapture(4, 16);
+    capture.appendOutput('\uFEFF ');
+    capture.appendOutput('{"x":1}');
+    capture.appendError('1234');
+    capture.appendError('5');
+    const result = capture.result(false);
+    assert.deepEqual(result.report, { x: 1 });
+    assert.match(result.stdout, /stdout capture truncated/);
+    assert.equal(result.stderr, '1234\n[stderr capture truncated]\n');
+    capture.appendOutput(' '.repeat(20));
+    assert.throws(() => capture.result(false), /capture limit/);
+    assert.equal(capture.result(true).report, undefined);
+});

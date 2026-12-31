@@ -1,5 +1,5 @@
 import { runPreviewTask } from '../workers/worker-task.js';
-import { selectedCamTrace } from '../cam/cam-selection.js';
+import { camToolAt, selectedCamTrace } from '../cam/cam-selection.js';
 import { operationPanel } from '../cam/cam-panel.js';
 import type { CameraStateValue } from '../geometry/geometry.js';
 export { operationPanel };
@@ -60,6 +60,9 @@ export async function cncViewer(
     name: string,
     drawingCamera: DrawingCameraState,
     traceCamera: CameraState,
+    showControls: (count?: number) => void,
+    toolVisible: () => boolean,
+    showTool: (tool?: number) => void,
     send?: (action: import('../../../../types/protocol/preview.js').PreviewWebviewRequest) => void,
     camState?: import('../../../../types/protocol/preview.js').CamState,
 ) {
@@ -109,8 +112,20 @@ export async function cncViewer(
         activeSignal.throwIfAborted();
         if (trace) {
             const selected = selectedCamTrace(trace, selectedOperationIds);
-            if (selected.rapid.byteLength || selected.cutting.byteLength)
-                return traceViewer(surface, selected, 'xy', true, true, pathCamera);
+            if (selected.rapid.byteLength || selected.cutting.byteLength) {
+                const paths = traceViewer(surface, selected, 'xy', true, true, pathCamera);
+                const toolAt = camToolAt(selected.operations, project.tools);
+                const seek = paths.seek;
+                paths.seek = (index) => {
+                    const tool = toolAt(index);
+                    paths.setTool(toolVisible() ? tool : undefined);
+                    showTool(tool?.number);
+                    return seek(index);
+                };
+                paths.seek(paths.motionCount);
+                showControls(paths.motionCount);
+                return paths;
+            }
             const empty = traceViewer(surface, trace, 'xy', true, true, pathCamera);
             empty.range(0, 0);
             return empty;
@@ -141,6 +156,7 @@ export async function cncViewer(
             .then(async () => {
                 activeSignal.throwIfAborted();
                 if (stock === showingStock && !refresh) return;
+                showControls();
                 view.dispose();
                 surface.replaceChildren();
                 try {

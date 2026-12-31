@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -85,7 +85,7 @@
     "@mlightcad/three-renderer": "file:vendor/mlightcad/mlightcad-three-renderer-1.8.2.tgz",
     "@types/node": "^22.0.0",
     "@types/three": "0.186.0",
-    "@types/vscode": "1.100.0",
+    "@types/vscode": "1.101.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.9.1",
     "esbuild": "0.27.2",
@@ -323,6 +323,12 @@
         "icon": "$(home)"
       },
       {
+        "command": "cadcam.openWeb",
+        "category": "%command.category%",
+        "title": "%command.openWeb.title%",
+        "icon": "$(globe)"
+      },
+      {
         "command": "cadcam.configureApplications",
         "category": "%command.category%",
         "title": "%command.configureApplications.title%"
@@ -482,9 +488,14 @@
           "group": "navigation@0"
         },
         {
+          "command": "cadcam.openWeb",
+          "when": "view == cadcam-sidebar-commands",
+          "group": "navigation@1"
+        },
+        {
           "command": "cadcam.openSettings",
           "when": "view == cadcam-sidebar-commands",
-          "group": "navigation"
+          "group": "navigation@2"
         },
         {
           "command": "cadcam.clearHistory",
@@ -719,7 +730,18 @@
                 "properties": {
                   "op": {
                     "type": "string",
-                    "description": "%tool.drawing.op%"
+                    "description": "%tool.drawing.op%",
+                    "enum": [
+                      "line",
+                      "centerline",
+                      "circle",
+                      "arc",
+                      "rectangle",
+                      "lwpolyline",
+                      "layer",
+                      "hatch",
+                      "dimension"
+                    ]
                   },
                   "start": {
                     "type": "array",
@@ -860,7 +882,7 @@
                   },
                   "fit": {
                     "type": "string",
-                    "description": "ISO 25346 fit grade, e.g. H7 or h12. The Drawing Editor calculates deviations for sizes up to 500 mm (H/h/JS/js grades 5-14, plus g6/f7/p6)."
+                    "description": "GOST 25346-2013 / GOST 25347-2013 fit grade, e.g. H7 or h12. The Drawing Editor calculates deviations for sizes up to 500 mm (H/h/JS/js grades 5-14, plus g6/f7/p6)."
                   },
                   "tolerance": {
                     "type": "object",
@@ -931,9 +953,13 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 255
-                  }
+                  },
+                  "lineweight": {},
+                  "linetype": {}
                 },
-                "additionalProperties": {}
+                "additionalProperties": {
+                  "not": {}
+                }
               },
               "description": "%tool.drawing.actions%"
             },
@@ -1003,9 +1029,36 @@
                     "properties": {
                       "name": {
                         "type": "string"
-                      }
+                      },
+                      "primitive": {
+                        "type": "string",
+                        "enum": [
+                          "box",
+                          "cylinder",
+                          "sphere",
+                          "cone",
+                          "torus",
+                          "prism",
+                          "pyramid"
+                        ]
+                      },
+                      "source": {},
+                      "assembly": {},
+                      "boolean": {},
+                      "base": {},
+                      "tool": {},
+                      "transform": {},
+                      "size": {},
+                      "radius": {},
+                      "height": {},
+                      "top_radius": {},
+                      "major_radius": {},
+                      "minor_radius": {},
+                      "sides": {}
                     },
-                    "additionalProperties": {}
+                    "additionalProperties": {
+                      "not": {}
+                    }
                   }
                 },
                 "actions": {
@@ -1015,7 +1068,91 @@
                     "required": [
                       "op"
                     ],
-                    "additionalProperties": {}
+                    "additionalProperties": {
+                      "not": {}
+                    },
+                    "properties": {
+                      "op": {
+                        "type": "string",
+                        "enum": [
+                          "edit_feature",
+                          "delete_feature",
+                          "hole",
+                          "create",
+                          "split",
+                          "diagnose",
+                          "resolve",
+                          "undo",
+                          "redo",
+                          "pivot",
+                          "position",
+                          "rotate",
+                          "mirror",
+                          "scale",
+                          "copy",
+                          "delete",
+                          "visible",
+                          "material",
+                          "fillet",
+                          "chamfer",
+                          "boolean",
+                          "circular_array",
+                          "rectangular_array",
+                          "section",
+                          "clear_section",
+                          "select",
+                          "measure",
+                          "group_transform"
+                        ]
+                      },
+                      "selection": {},
+                      "transform": {},
+                      "pivot": {},
+                      "object": {},
+                      "index": {},
+                      "parameters": {},
+                      "face": {},
+                      "kind": {},
+                      "offsets": {},
+                      "diameter": {},
+                      "through": {},
+                      "depth": {},
+                      "thread": {},
+                      "drill_angle": {},
+                      "chamfer_width": {},
+                      "chamfer_angle": {},
+                      "head_diameter": {},
+                      "head_depth": {},
+                      "head_angle": {},
+                      "primitive": {},
+                      "name": {},
+                      "plane": {},
+                      "axis": {},
+                      "offset": {},
+                      "from_step": {},
+                      "indices": {},
+                      "mode": {},
+                      "point": {},
+                      "angle": {},
+                      "factor": {},
+                      "value": {},
+                      "material": {},
+                      "size": {},
+                      "select": {},
+                      "size2": {},
+                      "reference_face": {},
+                      "operation": {},
+                      "tool": {},
+                      "source_action": {},
+                      "count": {},
+                      "center": {},
+                      "rotate_copies": {},
+                      "counts": {},
+                      "steps": {},
+                      "positive": {},
+                      "first": {},
+                      "second": {}
+                    }
                   }
                 }
               },
@@ -1286,10 +1423,108 @@
                     ],
                     "properties": {
                       "op": {
-                        "type": "string"
-                      }
+                        "type": "string",
+                        "enum": [
+                          "line",
+                          "circle",
+                          "dimension",
+                          "arc",
+                          "rectangle",
+                          "lwpolyline",
+                          "layer",
+                          "fastener",
+                          "requirements",
+                          "table",
+                          "requirements_edit",
+                          "table_edit",
+                          "hatch",
+                          "hatch_edit",
+                          "text_edit",
+                          "move",
+                          "rotate",
+                          "scale",
+                          "mirror",
+                          "offset",
+                          "trim",
+                          "fillet",
+                          "chamfer",
+                          "join",
+                          "delete"
+                        ]
+                      },
+                      "start": {},
+                      "end": {},
+                      "layer": {},
+                      "center": {},
+                      "radius": {},
+                      "kind": {},
+                      "location": {},
+                      "points": {},
+                      "select": {},
+                      "source_index": {},
+                      "symbol": {},
+                      "fit": {},
+                      "tolerance": {},
+                      "height": {},
+                      "arrow_size": {},
+                      "placement": {},
+                      "show_fit": {},
+                      "start_angle": {},
+                      "sweep": {},
+                      "vertices": {},
+                      "closed": {},
+                      "name": {},
+                      "color": {},
+                      "lineweight": {},
+                      "linetype": {},
+                      "visible": {},
+                      "locked": {},
+                      "standard": {},
+                      "size": {},
+                      "length": {},
+                      "pitch": {},
+                      "engagement_pitch": {},
+                      "execution": {},
+                      "x": {},
+                      "y": {},
+                      "rotation": {},
+                      "representation": {},
+                      "items": {},
+                      "template": {},
+                      "origin": {},
+                      "width": {},
+                      "scale": {},
+                      "language": {},
+                      "cells": {},
+                      "column_width": {},
+                      "row_height": {},
+                      "column_widths": {},
+                      "row_heights": {},
+                      "merges": {},
+                      "alignments": {},
+                      "point": {},
+                      "pattern": {},
+                      "angle": {},
+                      "solid": {},
+                      "text": {},
+                      "delta": {},
+                      "copy": {},
+                      "factor": {},
+                      "axis": {},
+                      "distance": {},
+                      "side": {},
+                      "method": {},
+                      "corner": {},
+                      "keep_degenerate": {},
+                      "replace": {},
+                      "mode": {},
+                      "picks": {},
+                      "cutters": {},
+                      "corners": {}
                     },
-                    "additionalProperties": {}
+                    "additionalProperties": {
+                      "not": {}
+                    }
                   }
                 }
               },

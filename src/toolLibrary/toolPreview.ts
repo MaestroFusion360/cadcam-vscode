@@ -76,36 +76,6 @@ function drawMilling(
         c.restore();
     }
     if (withTrace) tracePoint(c, cx, cy);
-    if (scaleZoom <= 1 && w >= 250 && cy + 28 < h && Number(tool.diameter) > 0) {
-        const rightEdge = cx + radius * scale;
-        const x = rightEdge + 16;
-        const y = cy - height;
-        c.save();
-        c.lineWidth = 1;
-        c.strokeStyle = c.fillStyle =
-            getComputedStyle(document.documentElement).getPropertyValue('--vscode-descriptionForeground').trim() ||
-            '#aaa';
-        c.font =
-            '12px ' +
-            (getComputedStyle(document.documentElement).getPropertyValue('--vscode-font-family').trim() ||
-                'sans-serif');
-        c.textAlign = 'center';
-        c.beginPath();
-        c.moveTo(x, y);
-        c.lineTo(x, cy);
-        for (const end of [y, cy]) {
-            c.moveTo(rightEdge + 4, end);
-            c.lineTo(x + 4, end);
-            c.moveTo(x - 3, end + 3);
-            c.lineTo(x + 3, end - 3);
-        }
-        c.stroke();
-        c.fillText('Ø' + Number(tool.diameter) + ' ' + t('mm'), cx, cy + 24);
-        c.translate(x + 13, h / 2);
-        c.rotate(-Math.PI / 2);
-        c.fillText('L ' + Number(length.toPrecision(8)) + ' ' + t('mm'), 0, 0);
-        c.restore();
-    }
 }
 function drawTurning(
     c: CanvasRenderingContext2D,

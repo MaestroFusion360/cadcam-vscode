@@ -82,41 +82,52 @@ export function readAgentReport(parameters: Record<string, string> = {}, reportD
         pageSize > 500
     )
         throw Error('Invalid report offset or limit (1–500).');
-    const matches = value.filter((row) => {
+    const normalizedHandle = handle?.toUpperCase();
+    const matches = (row: unknown) => {
         if (!layer && !type && !handle) return true;
         if (!record(row)) return false;
         return (
             (!layer || row.layer === layer) &&
             (!type || (row.type ?? row.kind ?? row.dxftype) === type) &&
             (!handle ||
-                String(row.handle ?? '').toUpperCase() === handle.toUpperCase() ||
+                String(row.handle ?? '').toUpperCase() === normalizedHandle ||
                 (Array.isArray(row.handles) &&
-                    row.handles.some((item) => String(item).toUpperCase() === handle.toUpperCase())))
+                    row.handles.some((item) => String(item).toUpperCase() === normalizedHandle)))
         );
-    });
+    };
     const fields = properties
         ?.split(',')
         .map((field) => field.trim())
         .filter(Boolean);
     const items: unknown[] = [];
-    for (const row of matches.slice(offset, offset + pageSize)) {
+    // Count all matches, but only project and serialize rows within this page.
+    let total = 0;
+    let bytes = 2; // JSON array brackets
+    let full = false;
+    for (const row of value) {
+        if (!matches(row)) continue;
+        total++;
+        if (total <= offset || full || items.length >= pageSize) continue;
         const item =
             fields && record(row)
                 ? Object.fromEntries(fields.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]))
                 : row;
-        if (!fits([...items, item])) {
+        const size = Buffer.byteLength(JSON.stringify(item)) + (items.length ? 1 : 0);
+        if (bytes + size > limit - 1024) {
             if (!items.length) throw Error('A report row exceeds the page size. Select properties or a specific path.');
-            break;
+            full = true;
+            continue;
         }
+        bytes += size;
         items.push(item);
     }
     return {
         reportId,
         path: pointer,
-        total: matches.length,
+        total,
         offset,
         items,
-        nextOffset: offset + items.length < matches.length ? offset + items.length : null,
+        nextOffset: offset + items.length < total ? offset + items.length : null,
     };
 }
 

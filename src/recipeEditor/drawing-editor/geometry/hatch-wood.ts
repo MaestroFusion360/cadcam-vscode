@@ -1,3 +1,4 @@
+import { mergeBounds } from './bounds.js';
 // Port of MiniCAD app/dxf/annotations/hatch_wood.py. The tile is clipped
 // against native line/arc boundaries, including holes, before drawing/export.
 import { Geometry as G } from './geometry.js';
@@ -23,11 +24,9 @@ export function woodArcs(hatch: HatchShape): WoodArc[] {
                 true,
             ),
     );
-    const boxes = contours.map((c) => c.bounds());
-    const left = Math.min(...boxes.map((b) => b[0])),
-        bottom = Math.min(...boxes.map((b) => b[1]));
-    const width = Math.max(...boxes.map((b) => b[2])) - left,
-        height = Math.max(...boxes.map((b) => b[3])) - bottom;
+    const [left, bottom, right, top] = mergeBounds(contours, (c) => c.bounds());
+    const width = right - left,
+        height = top - bottom;
     const tile = 100 * scale,
         columns = Math.max(1, Math.ceil(width / tile)),
         rows = Math.max(1, Math.ceil(height / tile));

@@ -261,6 +261,7 @@
     "Could not load EGP kinematics profiles.": "Не удалось загрузить профили кинематики EGP.",
     "EGP kinematics profiles are unavailable. Refresh to retry.": "Профили кинематики EGP недоступны. Обновите просмотр, чтобы повторить запрос.",
     "Resize diagnostics panel": "Изменить высоту панели диагностики",
+    "Show tool": "Показывать инструмент",
     "Active tool": "Активный инструмент",
     "Tool": "Инструмент",
     "Zoom in": "Увеличить",

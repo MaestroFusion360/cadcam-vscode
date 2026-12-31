@@ -139,7 +139,9 @@ Select **Housing** to see how the editor subtracts **Front bearing** from **Rear
 
 ![Final Boolean cut in the Scene Editor](../resources/assets/scene-editor.png)
 
-Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays, sections and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
+Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
+
+To inspect a body, select it, open **Section**, choose the axis and offset, then click **Apply**. Applying again replaces the cut for that body. Use **Clear display section** to restore the full view. These preview changes leave the construction tree, saved recipe and Undo history unchanged.
 
 With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. Drag either border of the scene and parameters panels to resize them; double-click a border to reset its default width, or focus it and use the arrow keys. See [process lifecycle and preview benchmarks](scene-worker.md).
 
@@ -253,21 +255,22 @@ EGP CLI handles analysis, export and verification. Playback opens the EGP deskto
 
 Presets require the applications used by their steps. Opening an existing result in a standalone viewer and configuring application paths do not require both applications.
 
-| Command                   | Description                                                        |
-| ------------------------- | ------------------------------------------------------------------ |
-| Getting Started           | Open offline examples and check the MiniCAD and EGP installations. |
-| Engineering Resources     | Browse MiniCAD tool libraries and EGP resource catalogs.           |
-| Run Preset                | Run a sequence of engineering operations.                          |
-| Open Result               | Open a file generated during the current extension session.        |
-| Configure MiniCAD and EGP | Select the CLI or desktop executable for either application.       |
-| Open Settings             | Open the extension settings.                                       |
-| Add Scenario              | Create a scenario in the workspace database.                       |
-| Refresh Scenarios         | Reload the list of scenarios.                                      |
-| Edit Scenario             | Open the selected scenario in the JSON editor.                     |
-| Delete Scenario           | Remove the selected scenario.                                      |
-| Clear Custom Scenarios    | Remove the workspace’s custom scenarios.                           |
-| Repeat Run                | Repeat a recorded run using the current application settings.      |
-| Clear Run History         | Remove the history entries and keep generated files.               |
+| Command                       | Description                                                        |
+| ----------------------------- | ------------------------------------------------------------------ |
+| Getting Started               | Open offline examples and check the MiniCAD and EGP installations. |
+| Open CAD/CAM Tools in Browser | Start the local web server and open CAD/CAM Tools in a browser.    |
+| Engineering Resources         | Browse MiniCAD tool libraries and EGP resource catalogs.           |
+| Run Preset                    | Run a sequence of engineering operations.                          |
+| Open Result                   | Open a file generated during the current extension session.        |
+| Configure MiniCAD and EGP     | Select the CLI or desktop executable for either application.       |
+| Open Settings                 | Open the extension settings.                                       |
+| Add Scenario                  | Create a scenario in the workspace database.                       |
+| Refresh Scenarios             | Reload the list of scenarios.                                      |
+| Edit Scenario                 | Open the selected scenario in the JSON editor.                     |
+| Delete Scenario               | Remove the selected scenario.                                      |
+| Clear Custom Scenarios        | Remove the workspace’s custom scenarios.                           |
+| Repeat Run                    | Repeat a recorded run using the current application settings.      |
+| Clear Run History             | Remove the history entries and keep generated files.               |
 
 ## Workflows
 
@@ -354,9 +357,15 @@ Noninteractive VS Code requests are restricted to open workspace folders and the
 
 ### CAM project panel (MiniCAD 0.9.40)
 
-Open [fusion_sample.cnc](../examples/fusion_sample.cnc) and expand **Adaptive** to inspect the tool and cutting data.
+Open [fusion_sample.cnc](../examples/fusion_sample.cnc) to inspect the cutter alongside its cutting data.
 
-![Adaptive clearing parameters](../resources/assets/fusion-detail.png)
+1. Check **Adaptive** to isolate its passes, then expand the row with the arrow on the right.
+2. Click **Show tool** (the cutter icon next to Refresh). The tool starts hidden. Choose **XZ** to see the cutting edges and shank in profile.
+3. Drag the playback slider to follow T4, a 10 mm flat end mill. Click **Show tool** again to hide the model at the same step. The tool number stays visible beside the slider.
+
+![Adaptive in XZ with the T4 cutting profile in gold, the shank in gray and the cutting parameters expanded](../resources/assets/fusion-detail.png)
+
+Clear the **Adaptive** checkbox to follow tool changes across all six operations. The viewer uses the saved project tools. If a matching tool is missing, it can draw a simplified profile from the operation diameter or insert geometry. Use this view to inspect positioning. It does not check for collisions.
 
 For a simpler example, open [plate.cnc](../examples/plate.cnc) and expand **Main pocket**.
 
@@ -434,6 +443,10 @@ The row below the NC Preview toolbar shows the current motion endpoint **X/Y/Z**
 Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` with the native command id and options. The updated EGP CLI is required. Library create/update operations persist between sessions. For a structured result call `egp.simulate` with `file`, `bundle`, `verify: true` and an optional `output` path. The EGP CLI must support `simulate --verify`. The milling check requires an OpenGL 4.3 context; an unavailable calculation returns an incomplete report rather than a passing verdict.
 
 ## Development and testing
+
+Click the **globe** between Home and Settings in the **Commands** sidebar to open CAD/CAM Tools in your browser. The extension runs the bundled `scripts/dev-web.cjs` on a free loopback port using the VS Code language. Click again to reopen the same server. It stops when the extension unloads. The browser uses sample tools and a separate cutting database. Use `npm run dev:web` below for automatic rebuilds during development.
+
+The globe uses the extension’s MiniCAD and EGP launchers (`cadcam.minicad.cliPath` and `cadcam.egp.cliPath`). After changing a path, click the globe again and reopen the editor. Standalone `npm run dev:web` uses the sibling MiniCAD checkout for scenes. To override it, set `CADCAM_MINICAD_PYTHON` and `CADCAM_MINICAD_ENTRY` to the absolute paths of the interpreter and `cad_cli.py`.
 
 Run `npm run dev` to compile the extension and open a VS Code Extension Development Host window with this repository. Re-run it after code changes or reload the development window. `npm run build` packages the VSIX and removes stale technology database copies.
 

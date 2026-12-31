@@ -19,7 +19,6 @@ import { Settings, message, record } from '../../core/model';
 import { convertPdfToDxf } from '../pdf/pdfInspection';
 import { resolvePreviewAssets } from './previewAssets';
 import { savePreview } from './previewExport';
-import { isOptionalPreview, isPreviewExtension, previewFormat } from './previewFormats';
 import { launchPreview, resolvePreviewLaunch } from './previewLaunch';
 import { previewHtml } from './previewHtml';
 import { execute, rawJob } from '../../workflow/workflow';
@@ -27,16 +26,9 @@ import { ToolLibrary } from '../../technology/library';
 import { toolLibraryDatabase } from '../../technology/toolLibraryDatabase';
 import type { CamLibraryTool } from '../../../types/protocol/preview';
 
-const viewType = 'cadcam.engineeringPreview';
-const ncViewType = 'cadcam.engineeringNcPreview';
-export function supportsEngineeringPreview(uri: vscode.Uri) {
-    return uri.scheme === 'file' && isPreviewExtension(uri.fsPath);
-}
-
-function viewTypeFor(uri: vscode.Uri) {
-    return isOptionalPreview(uri.fsPath) ? ncViewType : viewType;
-}
-
+import { viewType, ncViewType } from './previewFormats';
+import { PreviewPanels } from './previewPanels';
+export { supportsEngineeringPreview } from './previewPanels';
 function nativeApplication(document: Document) {
     if (document.format === 'nc') return 'egp' as const;
     if (document.format === 'drawing') return 'minicad' as const;
@@ -89,27 +81,18 @@ export type {
     PreviewSelectionPick,
 } from './previewSelection';
 
-type Opening = {
-    panel: Promise<vscode.WebviewPanel>;
-    resolve: (panel: vscode.WebviewPanel) => void;
-    expired: boolean;
-};
-
 export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<Document> {
-    readonly #queues = new Map<string, Promise<void>>();
-    readonly #active = new Map<string, { settings?: Settings; opening?: Opening }>();
-    readonly #panels = new Map<string, Set<vscode.WebviewPanel>>();
-    readonly #opening = new Map<string, Opening>();
-    readonly #owners = new WeakMap<Document, Opening>();
     readonly #cam = new Map<string, CamSession>();
-    readonly #selectionStates = new WeakMap<vscode.WebviewPanel, SelectionController>();
+    readonly #panels: PreviewPanels;
 
     constructor(
         private readonly extension: vscode.Uri,
         private readonly requireTrust: () => void,
         private readonly output: vscode.OutputChannel,
         private readonly workers?: SceneWorkers,
-    ) {}
+    ) {
+        this.#panels = new PreviewPanels(requireTrust);
+    }
 
     register() {
         const options = { supportsMultipleEditorsPerDocument: true };
@@ -189,118 +172,14 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     }
 
     async open(uri: vscode.Uri, settings?: Settings, viewColumn = vscode.ViewColumn.Active, refresh = false) {
-        return this.#open(uri, settings, viewColumn, refresh);
+        return this.#panels.open(uri, settings, viewColumn, refresh);
     }
-
-    async #open(
-        uri: vscode.Uri,
-        settings: Settings | undefined,
-        viewColumn: vscode.ViewColumn,
-        refresh: boolean,
-        opening?: Opening,
-    ) {
-        // VS Code only passes the URI to openCustomDocument. Keep the command's
-        // slot until openWith settles, even if a selection waiter times out.
-        const key = uri.toString();
-        const previous = this.#queues.get(key);
-        let release!: () => void;
-        const slot = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        this.#queues.set(key, slot);
-        try {
-            if (previous) await previous;
-            if (opening?.expired) return;
-            const existing = opening && this.#existingPanel(key);
-            if (opening && existing) return opening.resolve(existing);
-            this.#active.set(key, { settings, opening });
-            await this.#executeOpen(uri, viewColumn, refresh);
-        } finally {
-            this.#active.delete(key);
-            if (this.#queues.get(key) === slot) this.#queues.delete(key);
-            release();
-        }
-    }
-
-    async #executeOpen(uri: vscode.Uri, viewColumn: vscode.ViewColumn, refresh: boolean) {
-        this.requireTrust();
-        if (!supportsEngineeringPreview(uri)) {
-            throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
-        }
-        const panels = this.#panels.get(uri.toString());
-        if (refresh && panels?.size) {
-            const panel = [...panels].find((item) => item.visible) ?? [...panels][0];
-            // Reveal before posting: a hidden custom editor may recreate its webview.
-            panel.reveal(panel.viewColumn, true);
-            for (const item of panels) {
-                if (item.visible) await item.webview.postMessage({ type: 'reload' } satisfies PreviewHostMessage);
-            }
-            return;
-        }
-        await vscode.commands.executeCommand('vscode.openWith', uri, viewTypeFor(uri), {
-            viewColumn,
-            preview: !refresh,
-        });
-    }
-
     async select(uri: vscode.Uri, options: PreviewSelectionOptions): Promise<PreviewSelection | null | undefined> {
-        const panel = await this.#panel(uri);
-        const state = this.#selectionStates.get(panel);
-        if (!state) return null;
-        panel.reveal(panel.viewColumn);
-        return state.select(options);
+        return this.#panels.select(uri, options);
     }
-
-    #existingPanel(key: string) {
-        const panels = [...(this.#panels.get(key) ?? [])];
-        return panels.find((panel) => panel.active) ?? panels.find((panel) => panel.visible) ?? panels.at(-1);
-    }
-
-    async #panel(uri: vscode.Uri) {
-        const key = uri.toString();
-        const existing = this.#existingPanel(key);
-        if (existing) return existing;
-        const opening = this.#opening.get(key);
-        if (opening) return opening.panel;
-        let resolvePanel!: (panel: vscode.WebviewPanel) => void;
-        let timer: ReturnType<typeof setTimeout>;
-        const ready = new Promise<vscode.WebviewPanel>((resolve) => {
-            resolvePanel = resolve;
-        });
-        const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error(t('Could not open the drawing preview.'))), 15000);
-        });
-        const attempt: Opening = { panel: ready, resolve: resolvePanel, expired: false };
-        const command = Promise.resolve().then(() =>
-            this.#open(uri, undefined, vscode.ViewColumn.Active, false, attempt),
-        );
-        attempt.panel = Promise.race([timeout, Promise.all([ready, command]).then(([panel]) => panel)]);
-        this.#opening.set(key, attempt);
-        try {
-            return await attempt.panel;
-        } catch (error) {
-            attempt.expired = true;
-            throw error;
-        } finally {
-            clearTimeout(timer!);
-            if (this.#opening.get(key) === attempt) this.#opening.delete(key);
-        }
-    }
-
     async openCustomDocument(uri: vscode.Uri): Promise<Document> {
-        this.requireTrust();
-        if (!supportsEngineeringPreview(uri)) throw new Error(t('Unsupported preview file: {0}', uri.fsPath));
-        const format = previewFormat(uri.fsPath);
-        const request = this.#active.get(uri.toString());
-        const settings = request?.settings;
-        const document: Document =
-            format === 'nc'
-                ? { uri, dispose() {}, format, settings: settings ?? settingsFor(uri, false, {}) }
-                : { uri, dispose() {}, format, settings };
-        if (request?.opening) this.#owners.set(document, request.opening);
-        return document;
+        return this.#panels.openCustomDocument(uri);
     }
-
     private async releaseCam(document: Document) {
         const key = document.uri.toString();
         const session = this.#cam.get(key);
@@ -325,9 +204,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
     }
 
     async resolveCustomEditor(document: Document, panel: vscode.WebviewPanel, token: vscode.CancellationToken) {
-        // Bind before the first await. A later selection may already have replaced this one.
-        const owner = this.#owners.get(document);
-        this.#owners.delete(document);
+        const owner = this.#panels.takeOwner(document);
         let closed = false;
         let controller: AbortController | undefined;
         const lifetime = new AbortController();
@@ -344,15 +221,11 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             lifetime.abort();
             for (const operation of camRequests.values()) operation.abort();
             camRequests.clear();
-            const panels = this.#panels.get(key);
-            panels?.delete(panel);
-            if (!panels?.size) {
-                this.#panels.delete(key);
+            if (this.#panels.detach(key, panel)) {
                 void this.releaseCam(document).catch((error: unknown) =>
                     vscode.window.showErrorMessage(message(error)),
                 );
             }
-            this.#selectionStates.delete(panel);
             selection.dispose();
         });
         const webview = panel.webview;
@@ -833,10 +706,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             panel.dispose();
             return;
         }
-        this.#selectionStates.set(panel, selection);
-        const panels = this.#panels.get(key) ?? new Set();
-        panels.add(panel);
-        this.#panels.set(key, panels);
+        this.#panels.attach(key, panel, selection);
         webview.html = previewHtml(webview, assets, pdf, document, nativeApp, fontUrls);
         owner?.resolve(panel);
     }

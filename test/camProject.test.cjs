@@ -110,7 +110,12 @@ test('project form preserves full Setup, normalizes stocks, and retains string l
     });
     const { projectForms, defaultSetup } = await importPreviewModule('cam/cam-project.js');
     const root = new Element('root');
-    const original = { ...structuredClone(defaultSetup), post_formats: [['fanuc', 'keep', 3]], comment: 'saved' };
+    const original = {
+        ...structuredClone(defaultSetup),
+        post_formats: [['fanuc', 'keep', 3]],
+        comment: 'saved',
+        futureSetup: { offsets: [1, 2], extra: null },
+    };
     let changes = 0;
     const ui = projectForms(
         root,
@@ -122,6 +127,7 @@ test('project form preserves full Setup, normalizes stocks, and retains string l
     assert.deepEqual(ui.draft(), {});
     change(root, 'wcs', 'G55');
     assert.deepEqual(ui.draft().setup.post_formats, original.post_formats);
+    assert.deepEqual(ui.draft().setup.futureSetup, original.futureSetup);
     assert.equal(original.wcs, 'G54');
     for (const [key, value] of [
         ['stock', '2,1,-1,1,-1,1'],
@@ -312,10 +318,12 @@ test('project tool forms show only the active machine family, add from the libra
             return {
                 number: 7,
                 name: 'Turn',
+                futureHolder: { id: 123 },
                 spindle_direction: 'cw',
                 insert: {
                     number: 7,
                     shape: 'diamond_80',
+                    futureInsert: [1, 2, 3],
                     application: 'od',
                     nose_radius: 0.4,
                     insert_length: 12,
@@ -339,6 +347,8 @@ test('project tool forms show only the active machine family, add from the libra
     change(turningRoot, 'number', '9');
     assert.equal(turningUi.draft().turning_tools[0].number, 9);
     assert.equal(turningUi.draft().turning_tools[0].insert.number, 9);
+    assert.deepEqual(turningUi.draft().turning_tools[0].futureHolder, { id: 123 });
+    assert.deepEqual(turningUi.draft().turning_tools[0].insert.futureInsert, [1, 2, 3]);
     await walk(turningRoot, (node) => node.tag === 'button' && node.textContent === 'Save to library')[0].onclick();
     assert.deepEqual(saved, { isTurning: true, number: 9 });
 });
@@ -390,4 +400,26 @@ test('preview worker carries mixed tools and Setup for traces and drawing fallba
         assert.deepEqual(response.result.tools, metadata.tools);
         assert.ok(response.result.trace || response.result.drawing);
     }
+});
+
+test('CNC trace follows the tool of each completed move, skipping empty operations', async () => {
+    const { camToolAt } = await importPreviewModule('cam/cam-selection.js');
+    const mill = { number: 1, type: 'face_mill', diameter: 50 };
+    const turning = { number: 1, insert: { shape: 'diamond_80' } };
+    const at = camToolAt(
+        [
+            { start: 0, end: 0 },
+            { start: 0, end: 2, kind: 'face', parameters: { common: { tool: 1 } } },
+            { start: 2, end: 3, kind: 'turn_face', parameters: { insert: { number: 1 } } },
+            { start: 3, end: 5, kind: 'drilling', parameters: { common: { tool: 2, diameter: 10 } } },
+            { start: 5, end: 6, kind: 'profile', parameters: {} },
+        ],
+        [turning, mill],
+    );
+    assert.equal(at(0), mill);
+    assert.equal(at(2), mill);
+    assert.equal(at(3), turning);
+    assert.equal(at(4).type, 'drill');
+    assert.equal(at(5).diameter, 10);
+    assert.equal(at(6), undefined);
 });

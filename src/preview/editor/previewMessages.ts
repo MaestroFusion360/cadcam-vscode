@@ -1,3 +1,4 @@
+import { nativeInsertFields, nativeMillingFields } from '../../technology/library';
 import { record } from '../../core/model';
 import type {
     PreviewSelectionPick,
@@ -51,7 +52,11 @@ function camValue(value: unknown, depth = 0): boolean {
     );
 }
 
-function camTools(value: unknown) {
+// A project draft replaces whole records. Unknown fields have already passed
+// camValue's bounded JSON checks. Library writes retain their narrower contract.
+const toolFields = new Set([...nativeMillingFields, 'z', 'fz']);
+const setupStrings = new Set(['name', 'comment', 'wcs', 'lcs', 'machine', 'laser_material', 'laser_thickness']);
+function camTools(value: unknown, project = false) {
     return (
         Array.isArray(value) &&
         value.every(
@@ -65,11 +70,12 @@ function camTools(value: unknown) {
                         Object.entries(tool.insert).every(([key, item]) =>
                             ['shape', 'application'].includes(key)
                                 ? typeof item === 'string'
-                                : typeof item === 'number',
+                                : typeof item === 'number' || (project && !nativeInsertFields.includes(key)),
                         ))) &&
                 Object.entries(tool).every(
                     ([key, item]) =>
                         key === 'insert' ||
+                        (project && !toolFields.has(key)) ||
                         (['name', 'type', 'spindle_direction'].includes(key)
                             ? typeof item === 'string'
                             : item === null || typeof item === 'number'),
@@ -91,7 +97,8 @@ function camSetup(value: unknown) {
             );
         if (key === 'post_formats') return Array.isArray(item);
         if (key === 'laser_wcs_x' || key === 'laser_wcs_y') return typeof item === 'number';
-        return typeof item === 'string' || (key === 'postprocessor' && item === null);
+        if (key === 'postprocessor') return item === null || typeof item === 'string';
+        return !setupStrings.has(key) || typeof item === 'string';
     });
 }
 
@@ -163,8 +170,8 @@ const camDraft = (value: unknown) =>
     new Set(value.operations.map((operation) => operation.id)).size === value.operations.length &&
     (value.order === undefined || (camIds(value.order) && value.order.length > 0)) &&
     (value.setup === undefined || camSetup(value.setup)) &&
-    (value.tools === undefined || camTools(value.tools)) &&
-    (value.turning_tools === undefined || camTools(value.turning_tools));
+    (value.tools === undefined || camTools(value.tools, true)) &&
+    (value.turning_tools === undefined || camTools(value.turning_tools, true));
 
 /**
  * Runtime boundary for messages arriving from a preview webview.

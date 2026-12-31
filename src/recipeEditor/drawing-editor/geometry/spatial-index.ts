@@ -1,3 +1,4 @@
+import { mergeBounds } from './bounds.js';
 type Box = Readonly<import('../../types.js').Bounds2>;
 type Entry = { box: Box; id: number };
 type Node = { box: Box; entries: Entry[]; left: Node | null; right: Node | null };
@@ -15,14 +16,7 @@ export function expandedBounds(box: Box, margin: number): Box {
 /** @param {Entry[]} entries @returns {Node | null} */
 function build(entries: Entry[]): Node | null {
     if (!entries.length) return null;
-    /** @type {import('../../types.js').Bounds2} */
-    const box: import('../../types.js').Bounds2 = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const { box: b } of entries) {
-        box[0] = Math.min(box[0], b[0]);
-        box[1] = Math.min(box[1], b[1]);
-        box[2] = Math.max(box[2], b[2]);
-        box[3] = Math.max(box[3], b[3]);
-    }
+    const box = mergeBounds(entries, (entry) => entry.box);
     if (entries.length <= 8) return { box, entries, left: null, right: null };
     // Balance by the centre of each segment box. A large box is stored only
     // once (unlike a uniform grid that duplicates it in every covered cell).

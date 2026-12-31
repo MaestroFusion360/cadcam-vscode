@@ -37,3 +37,10 @@ export function isOptionalPreview(file: string) {
 export function isPreviewExtension(file: string) {
     return previewExtensions.includes(path.extname(file).slice(1).toLowerCase());
 }
+
+export const viewType = 'cadcam.engineeringPreview';
+export const ncViewType = 'cadcam.engineeringNcPreview';
+
+export function previewViewType(file: string) {
+    return isOptionalPreview(file) ? ncViewType : viewType;
+}

@@ -6,6 +6,7 @@ import { activeUri } from './activeFile';
 import { configureApplications, settingsForCommand } from '../config/configuration';
 import { t } from '../core/localization';
 import { message } from '../core/model';
+import { previewViewType } from '../preview/editor/previewFormats';
 import { availableLauncher, resolvePreviewLaunch } from '../preview/editor/previewLaunch';
 
 const samples = ['plate.dxf', 'fusion_sample.step', 'fusion_sample.cnc', 'plate.pdf'];
@@ -118,7 +119,7 @@ ${vscode.workspace.isTrusted ? '<button data-id="probe">' + t('Test both CLIs wi
                         await vscode.commands.executeCommand(
                             'vscode.openWith',
                             vscode.Uri.joinPath(context.extensionUri, 'examples', samples[Number(id)]),
-                            'cadcam.engineeringPreview',
+                            previewViewType(samples[Number(id)]),
                         );
                 } catch (e) {
                     void vscode.window.showErrorMessage(message(e));

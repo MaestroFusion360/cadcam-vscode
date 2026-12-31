@@ -68,6 +68,7 @@ test('sidebar actions use native view title and item menus', () => {
     const titles = contributes.menus['view/title'];
     const items = contributes.menus['view/item/context'];
     for (const [command, view] of [
+        ['openWeb', 'commands'],
         ['openSettings', 'commands'],
         ['clearHistory', 'history'],
         ['addScenario', 'recipes'],
@@ -85,6 +86,26 @@ test('sidebar actions use native view title and item menus', () => {
     }
     for (const command of ['editScenario', 'deleteScenario', 'repeatHistory']) {
         assert.ok(items.some((item) => item.command === `cadcam.${command}` && item.group.startsWith('inline')));
+    }
+});
+
+test('sidebar web launcher shares a local server across clicks', async () => {
+    const { WebServer } = require('../out/ui/webServer');
+    const server = new WebServer(path.resolve(__dirname, '..'));
+    try {
+        const launchers = { minicad: { path: 'minicad_cli' }, egp: { path: 'easy_gcode_plot_cli' } };
+        const first = server.start('en', launchers);
+        assert.equal(server.start('en', launchers), first);
+        const url = await first;
+        assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+        const response = await fetch(url);
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /CAD\/CAM Tools/);
+        assert.equal(await server.start('en', launchers), url);
+        const scene = await fetch(url + 'view/scene');
+        assert.equal(scene.status, 200);
+    } finally {
+        server.dispose();
     }
 });
 

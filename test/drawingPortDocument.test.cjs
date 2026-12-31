@@ -738,3 +738,30 @@ test('circle intersections retain distinct points for small radial gaps', async 
     assert.equal(G.circle_circle_intersections([0, 0], 10, [5 + 2e-6, 0], 5).length, 2);
     assert.deepEqual(G.circle_circle_intersections([0, 0], 10, [0, 0], 10), []);
 });
+
+test('connected contours consume a one-shot seed iterator only once', async () => {
+    const { Geometry: G } = await import(port + 'geometry/geometry.js');
+    const contours = [0, 1, 2, 8].map(
+        (x) =>
+            new G.Contour(
+                [
+                    [x, 0, 0],
+                    [x + 1, 0, 0],
+                ],
+                false,
+            ),
+    );
+    assert.deepEqual(G.connected_indices(contours, [1].values()), [0, 1, 2]);
+    assert.deepEqual(G.connected_indices(contours, new Set([3])), [3]);
+});
+
+test('large drawings compute extents without spreading coordinates into function arguments', async () => {
+    const { pointBounds, mergeBounds } = await import(port + 'geometry/bounds.js');
+    const points = Array.from({ length: 200000 }, (_, i) => [i, -i]);
+    assert.deepEqual(pointBounds(points), [0, -199999, 199999, -0]);
+    assert.deepEqual(
+        mergeBounds(points, ([x, y]) => [x - 1, y - 2, x + 1, y + 2]),
+        [-1, -200001, 200000, 2],
+    );
+    assert.deepEqual(pointBounds([]), [Infinity, Infinity, -Infinity, -Infinity]);
+});

@@ -104,3 +104,9 @@ after a deliberately invalid path. The first request including process launch
 took 15429 ms and the first workspace request took 739 ms. The two repeated
 previews took 32 and 65 ms. These are individual integration checks and include
 temporary recipe I/O. They are separate from the Python benchmark above.
+
+## Preview latency during stock calculation
+
+After `npm run compile`, run `node scripts/bench-worker-queue.cjs examples/fusion_sample.step examples/fusion_sample.cnc 20`. Use a saved milling project with current paths. The default executable is `minicad`. Set `CADCAM_MINICAD_LAUNCHER` to a JSON launcher such as `{"path":"python","args":["/absolute/path/to/cad_cli.py"]}` to use another installation.
+
+The benchmark warms both requests, then alternates a standalone preview with a preview queued immediately after a stock calculation on the same worker. It reports handshake time and nearest-rank p50, p95 and maximum latency in milliseconds. Queued latency includes the stock calculation. Rendering and local section controls are outside the measurement. The script requests no output files.

@@ -106,6 +106,18 @@ export function previewHtml(
         </div>`
                 : ''
         }
+        ${
+            drawingArchive
+                ? `<div class="group">
+            <button type="button" class="icon" id="cnc-tool" aria-label="${label('Show tool')}" title="${label('Show tool')}" aria-pressed="false" disabled>
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
+                    <ellipse cx="12" cy="3" rx="6" ry="2"/>
+                    <path d="M6 3V9A6 2 0 0 0 18 9V3 M9 11V23H15V11 M9 16L15 12 M9 21L15 17 M13 23L15 22"/>
+                </svg>
+            </button>
+        </div>`
+                : ''
+        }
         ${format === 'step' || format === 'stl' ? `<div class="group view-controls">${iconButton('wireframe', 'Wireframe', 'package', true)}</div>` : ''}
         ${format === 'drawing' ? `<details id="layers" class="layers" hidden><summary>${label('Layers')}</summary><div id="layer-list" class="layer-list"></div></details>` : ''}
         ${
@@ -155,7 +167,7 @@ export function previewHtml(
         <div class="trace-slider">
             <input type="range" id="trace-position" min="0" step="1" aria-label="${label('Trajectory position')}" title="${label('Trajectory position')}">
             <output id="trace-count" for="trace-position"></output>
-            ${format === 'nc' ? `<span id="active-tool" title="${label('Active tool')}">${label('Tool')}: <output id="trace-tool" for="trace-position" aria-live="off"></output></span>` : ''}
+            <span id="active-tool" title="${label('Active tool')}">${label('Tool')}: <output id="trace-tool" for="trace-position" aria-live="off"></output></span>
         </div>
     </div>`
             : ''

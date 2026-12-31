@@ -1,3 +1,4 @@
+import { pointBounds, mergeBounds } from '../geometry/bounds.js';
 import { axisType } from '../geometry/centerlines.js';
 import { required } from '../document/required.js';
 
@@ -341,14 +342,7 @@ export function createEntityGeometry({ measureLine }: { measureLine: (text: stri
             return [entity.center[0] - x, entity.center[1] - y, entity.center[0] + x, entity.center[1] + y];
         }
         const points = outlines(entity).flat();
-        return points.length
-            ? [
-                  Math.min(...points.map((point) => point[0])),
-                  Math.min(...points.map((point) => point[1])),
-                  Math.max(...points.map((point) => point[0])),
-                  Math.max(...points.map((point) => point[1])),
-              ]
-            : [0, 0, 0, 0];
+        return points.length ? pointBounds(points) : [0, 0, 0, 0];
     }
 
     /**
@@ -356,13 +350,7 @@ export function createEntityGeometry({ measureLine }: { measureLine: (text: stri
      * @returns {Bounds2}
      */
     function unionBounds(entities: (Shape | DrawingReference)[]): Bounds2 {
-        const boxes = entities.map(bounds);
-        return [
-            Math.min(...boxes.map((box) => box[0])),
-            Math.min(...boxes.map((box) => box[1])),
-            Math.max(...boxes.map((box) => box[2])),
-            Math.max(...boxes.map((box) => box[3])),
-        ];
+        return mergeBounds(entities, bounds);
     }
 
     /**

@@ -1,3 +1,4 @@
+import { mergeBounds } from '../geometry/bounds.js';
 import { element } from '../../shared/core/dom.js';
 import { errorMessage } from '../../shared/core/errors.js';
 import { L } from '../i18n.js';
@@ -80,12 +81,10 @@ export function createHatchDialog({
         if (!result.solid && result.patternLines) {
             let lines = 0,
                 strokes = 0;
-            const boxes = result.loops.map((loop) => new G.Contour(loop.vertices, true).bounds());
-            const span =
-                Math.max(...boxes.map((b) => b[2])) -
-                Math.min(...boxes.map((b) => b[0])) +
-                Math.max(...boxes.map((b) => b[3])) -
-                Math.min(...boxes.map((b) => b[1]));
+            const [left, bottom, right, top] = mergeBounds(result.loops, (loop) =>
+                new G.Contour(loop.vertices, true).bounds(),
+            );
+            const span = right - left + top - bottom;
             for (const f of result.patternLines) {
                 const pitch = Math.abs(G.cross(rotate([1, 0], f.angle), f.offset));
                 const count = span / pitch;
@@ -121,13 +120,7 @@ export function createHatchDialog({
                 ctx.strokeStyle = ctx.fillStyle = '#e0e0e0';
                 ctx.lineWidth = 0.8;
                 const contours = shape.loops.map((loop) => new G.Contour(loop.vertices, true));
-                const boxes = contours.map((contour) => contour.bounds());
-                const bounds = [
-                    Math.min(...boxes.map((b) => b[0])),
-                    Math.min(...boxes.map((b) => b[1])),
-                    Math.max(...boxes.map((b) => b[2])),
-                    Math.max(...boxes.map((b) => b[3])),
-                ] as import('../../types.js').Bounds2;
+                const bounds = mergeBounds(contours, (contour) => contour.bounds());
                 const [x0, y0, x1, y1] = bounds;
                 const zoom = 0.88 * Math.min(width / (x1 - x0), height / (y1 - y0)) * magnification;
                 /** @param {readonly number[]} point @returns {import('../../types.js').Point2} */

@@ -1,6 +1,7 @@
+import { ProcessCapture } from './processCapture';
 import { ChildProcess, spawn } from 'node:child_process';
 import { t } from '../core/localization';
-import { Launcher, ProcessResult, reportFromStdout } from '../core/model';
+import { Launcher, ProcessResult } from '../core/model';
 
 // Track computational CLI runs, not independently launched desktop applications.
 const running = new Set<() => void>();
@@ -103,26 +104,16 @@ export async function runProcess(
     });
 
     return new Promise((resolve, reject) => {
-        const maxCapture = 32 * 1024 * 1024;
-        // Diagnostic capture is independent of parsing a complete native JSON result.
-        const maxReport = 128 * 1024 * 1024;
-        let structured: boolean | undefined;
-        let stdout = '';
-        let stderr = '';
+        const capture = new ProcessCapture();
         let killTimer: NodeJS.Timeout | undefined;
         let finished = false;
         child.stdout.setEncoding('utf8').on('data', (data: string) => {
             context.log(data);
-            if (structured === undefined) {
-                const first = data.trimStart()[0];
-                if (first) structured = first === '{' || first === '[';
-            }
-            const limit = structured ? maxReport : maxCapture;
-            stdout += data.slice(0, Math.max(0, limit + 1 - stdout.length));
+            capture.appendOutput(data);
         });
         child.stderr.setEncoding('utf8').on('data', (data: string) => {
             context.log(`[stderr] ${data}`);
-            stderr += data.slice(0, Math.max(0, maxCapture + 1 - stderr.length));
+            capture.appendError(data);
         });
         let stopping = false;
         const cancel = () => {
@@ -139,6 +130,8 @@ export async function runProcess(
             context.signal.removeEventListener('abort', cancel);
         };
         child.once('error', (error) => {
+            if (finished) return;
+            finished = true;
             cleanup();
             reject(
                 new Error(t('Could not run {0} in {1}: {2}', launcher.path, workdir, error.message), { cause: error }),
@@ -151,32 +144,11 @@ export async function runProcess(
             finished = true;
             cleanup();
             context.log(`\n[${context.signal.aborted ? 'cancelled' : (signal ?? `exit ${exitCode}`)}]\n`);
-            if (stderr.length > maxCapture) {
-                stderr = stderr.slice(0, maxCapture) + '\n[stderr capture truncated]\n';
+            try {
+                resolve({ exitCode, signal, ...capture.result(context.signal.aborted) });
+            } catch (error) {
+                reject(error);
             }
-            let report: unknown;
-            if (structured && stdout.length > maxReport && !context.signal.aborted) {
-                reject(new Error(t('Native JSON exceeds the capture limit. Use a file output.')));
-                return;
-            }
-            if (structured) {
-                try {
-                    report = JSON.parse(stdout.replace(/^\uFEFF/, ''));
-                } catch {
-                    // Retain the original stdout for diagnostics.
-                }
-            }
-            if (stdout.length > maxCapture) {
-                stdout = stdout.slice(0, maxCapture) + '\n[stdout capture truncated]\n';
-            }
-            resolve({
-                exitCode,
-                signal,
-                stdout,
-                stderr,
-                report,
-                ...(report !== undefined && { [reportFromStdout]: true }),
-            });
         };
         child.once('close', finish);
         if (finishOnSuccessfulExit) {

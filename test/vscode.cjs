@@ -433,6 +433,20 @@ async function checkRecipeEditorStateRestoration(extension, root) {
         assert.equal(state.view.history.undo.length, beforeReload.history.undo.length);
         assert.equal(state.view.history.redo.length, beforeReload.history.redo.length);
         assert.deepEqual(state.view.selection, beforeReload.selection);
+        const originalColumn = panel.viewColumn;
+        await vscode.commands.executeCommand('workbench.action.moveEditorToNextGroup');
+        state = await waitForRecipeState(
+            debug,
+            (value) => panel.visible && panel.viewColumn !== originalColumn && value?.loaded === true,
+        );
+        assert.equal(state.dirty, true);
+        assert.deepEqual(state.view.selection, beforeReload.selection);
+        assert.equal(state.document.entities.length, editedCount);
+        await vscode.commands.executeCommand('workbench.action.moveEditorToPreviousGroup');
+        await waitForRecipeState(
+            debug,
+            (value) => panel.visible && panel.viewColumn === originalColumn && value?.loaded === true,
+        );
         const note = path.join(root, 'state-restore-note.txt');
         await writeFile(note, 'state\n');
         await vscode.window.showTextDocument(vscode.Uri.file(note), {
@@ -1212,6 +1226,8 @@ process.stdout.write(JSON.stringify(report));
         operations.flatMap((operation) => operation.steps.map((step) => `${step.app}.${step.command.join('.')}`)),
     );
     const registeredCommands = await vscode.commands.getCommands(true);
+    assert.ok(registeredCommands.includes('cadcam.openWeb'));
+    tested.add('cadcam.openWeb');
     const paletteOnly = [];
     for (const app of ['minicad', 'egp']) {
         for (const { id } of listNativeCommands(app).commands) {

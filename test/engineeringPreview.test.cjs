@@ -11,7 +11,7 @@ const vscode = {
     TextEditorRevealType: undefined,
     Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)) },
     ViewColumn: { Active: -1 },
-    commands: {},
+    commands: { executeCommand: async () => {} },
     window: { onDidChangeTextEditorSelection: () => ({ dispose() {} }) },
 };
 
@@ -496,4 +496,25 @@ test('saved STL is the displayed stock and does not call the worker again', { ti
     assert.equal(await fs.readFile(target, 'utf8'), 'stock-bytes');
     assert.deepEqual(calls, ['cam-stock']);
     panel.dispose();
+});
+
+test('PDF files default to CAD/CAM and explicit opens use the same provider', async (t) => {
+    const { customEditors, configurationDefaults } = require('../package.json').contributes;
+    assert.equal(configurationDefaults['workbench.editorAssociations']['*.pdf'], 'cadcam.engineeringPreview');
+    const editor = customEditors.find((item) =>
+        item.selector.some(({ filenamePattern }) => path.matchesGlob('a.pdf', filenamePattern)),
+    );
+    assert.equal(editor.viewType, 'cadcam.engineeringPreview');
+    assert.equal(editor.priority, 'default');
+    const provider = create();
+    const opens = [];
+    t.mock.method(vscode.commands, 'executeCommand', async (_, resource, id) => opens.push([resource.fsPath, id]));
+    await provider.open(uri('/sheet.PDF'));
+    await provider.open(file);
+    await provider.open(uri('/part.iso'));
+    assert.deepEqual(opens, [
+        ['/sheet.PDF', editor.viewType],
+        ['/model.dxf', 'cadcam.engineeringPreview'],
+        ['/part.iso', 'cadcam.engineeringNcPreview'],
+    ]);
 });

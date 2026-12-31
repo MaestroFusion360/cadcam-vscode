@@ -196,7 +196,11 @@ test('Setup and complete tool tables are changes even without operation edits', 
 
 test('CLI edit recipe preserves project-only edits including empty tool tables', async (t) => {
     const { directory, source } = await fixture(t);
-    const fields = { setup: { wcs: 'G55', post_formats: [['fanuc', 'saved']] }, tools: [], turning_tools: [] };
+    const fields = {
+        setup: { wcs: 'G55', post_formats: [['fanuc', 'saved']], futureSetup: { offsets: [1, 2], extra: null } },
+        tools: [],
+        turning_tools: [],
+    };
     const calls = [];
     await runCamStep(
         { source, output: path.join(directory, 'output.cnc'), ...fields },
@@ -455,6 +459,11 @@ test('new project and export messages reject invalid types, IDs and nonfinite nu
         assert.ok(previewWebviewRequest(value));
     for (const bad of [
         { ...draft, setup: { machine: 42 } },
+        { ...draft, setup: { future: { nested: Infinity } } },
+        { ...draft, setup: { future: { constructor: 'invalid' } } },
+        { ...draft, setup: { wcs: { value: 'G54' } } },
+        { ...draft, tools: [{ number: 1, name: 'T', diameter: '10' }] },
+        { ...draft, turning_tools: [{ number: 1, name: 'T', insert: { orientation: '3' } }] },
         { ...draft, setup: { stock: [1, 2] } },
         { ...draft, tools: [{ number: 1, name: 'T', diameter: NaN }] },
         { ...draft, turning_tools: [{ number: 2, name: 'T', insert: 'bad' }] },
@@ -476,4 +485,36 @@ test('new project and export messages reject invalid types, IDs and nonfinite nu
     assert.ok(previewWebviewRequest({ type: 'camSaveStock', id: 4 }));
     for (const bad of [{ type: 'camSaveStock' }, { type: 'camSaveStock', id: 0 }, { type: 'camSaveStock', id: '4' }])
         assert.equal(previewWebviewRequest(bad), false);
+});
+
+test('CAM save passes opaque setup, tool and insert fields from the webview to the worker', async (t) => {
+    const { session, steps, writes } = await fixture(t);
+    const original = {
+        operations: [],
+        setup: {
+            machine: 'turning',
+            wcs: 'G54',
+            post_formats: [['fanuc', 'saved']],
+            future: { offsets: [1, 2], extra: null },
+        },
+        tools: [{ number: 1, name: 'Mill', type: 'mill_flat', diameter: 10, future: { holder: 'A' } }],
+        turning_tools: [
+            {
+                number: 2,
+                name: 'Insert',
+                insert: { number: 2, shape: 'diamond_80', future: [1, 2] },
+                future: { holder: 'B' },
+            },
+        ],
+    };
+    const draft = structuredClone(original);
+    draft.setup.wcs = 'G55';
+    const request = { type: 'camAction', action: 'save', ids: [], draft };
+    assert.ok(previewWebviewRequest(request));
+    session.setDraft(request.draft);
+    await session.perform(request.action, request.ids, signal);
+    assert.deepEqual(steps[0].setup, { ...original.setup, wcs: 'G55' });
+    assert.deepEqual(steps[0].tools, original.tools);
+    assert.deepEqual(steps[0].turning_tools, original.turning_tools);
+    assert.deepEqual(writes, ['v0+']);
 });

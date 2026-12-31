@@ -3,41 +3,17 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import occtImport from '../../../../resources/preview/vendor/occt/occt-import-js.js';
 import { cncToolpath } from '../cnc/cnc-toolpath.js';
 
-type PreviewArray = import('three').TypedArray;
-type MeshGroup = { start: number; count: number; color: number[] | undefined };
-type PreviewMesh = {
-    position: PreviewArray;
-    normal?: PreviewArray;
-    index?: Uint32Array;
-    color?: PreviewArray;
-    opacity?: number;
-    groups?: MeshGroup[];
-    bounds?: [number[], number[]];
-};
-type CncTrace = {
-    rapid: ArrayBuffer;
-    cutting: ArrayBuffer;
-    progress: ArrayBuffer;
-    complete: boolean;
-    diagnostics: string[];
-    operations: ReturnType<typeof cncToolpath>['operations'];
-};
-type CncTraceResult = { trace: CncTrace; drawing?: never; traceError?: never };
-type CncDrawingResult = {
-    drawing: Uint8Array;
-    traceError: string | undefined;
-    trace?: never;
-    operations?: ReturnType<typeof cncToolpath>['operations'];
-};
-type CncMetadata = {
-    setup?: import('../../../../types/protocol/preview.js').CamSetup;
-    tools?: import('../../../../types/protocol/preview.js').CamTool[];
-};
-type CncResult = (CncTraceResult | CncDrawingResult) & CncMetadata;
-type CncTaskData = { drawing: ArrayBuffer; cam: ArrayBuffer };
-type EdgeInput = { position: Float32Array; index?: Uint32Array | null };
-type PreviewTaskResult = PreviewMesh[] | CncResult | PreviewArray[];
-
+import type {
+    PreviewArray,
+    MeshGroup,
+    PreviewMesh,
+    CncMetadata,
+    CncResult,
+    CncTaskData,
+    EdgeInput,
+    PreviewTaskResult,
+    BoundedMesh,
+} from './worker-types.js';
 function hasControlCharacters(text: string): boolean {
     for (const character of text) {
         const code = character.charCodeAt(0);
@@ -125,18 +101,18 @@ function addTransferable(array: PreviewArray, transfer: Transferable[]): void {
     transfer.push(array.buffer);
 }
 
-function model(meshes: PreviewMesh[], transfer: Transferable[]): PreviewMesh[] {
-    for (const mesh of meshes) {
+function model(meshes: PreviewMesh[], transfer: Transferable[]): BoundedMesh[] {
+    return meshes.map((mesh): BoundedMesh => {
         const box = new Box3().setFromBufferAttribute(new BufferAttribute(mesh.position, 3));
         if (box.isEmpty() || ![...box.min, ...box.max].every(Number.isFinite)) {
             throw new Error('Invalid mesh bounds');
         }
-        mesh.bounds = [box.min.toArray(), box.max.toArray()];
+
         for (const attribute of [mesh.position, mesh.normal, mesh.index, mesh.color]) {
             if (attribute) addTransferable(attribute, transfer);
         }
-    }
-    return meshes;
+        return { ...mesh, bounds: [box.min.toArray(), box.max.toArray()] };
+    });
 }
 
 function cnc(data: CncTaskData, transfer: Transferable[]): CncResult {

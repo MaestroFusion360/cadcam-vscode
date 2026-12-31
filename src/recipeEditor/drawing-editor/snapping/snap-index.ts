@@ -1,3 +1,4 @@
+import { pointBounds } from '../geometry/bounds.js';
 // Point priority and capture rules follow MiniCAD's canvas_picking.py and dxf/adapters/snapping.py.
 import type { Point2 } from '../../types.js';
 type SnapEntity = import('../types.js').Shape & { layer: string };
@@ -59,14 +60,8 @@ export function createSnapIndex(entities: SnapEntity[], splineEvaluator: (points
             if (entity.points.length < 4) continue;
             for (const point of entity.points) mark('Points', point);
             const evaluate = splineEvaluator(entity.points);
-            const xs = entity.points.map(([x]) => x);
-            const ys = entity.points.map(([, y]) => y);
             shapes.push(
-                new SnapCurve(
-                    evaluate,
-                    [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
-                    Math.max(80, (entity.points.length - 1) * 16),
-                ),
+                new SnapCurve(evaluate, pointBounds(entity.points), Math.max(80, (entity.points.length - 1) * 16)),
             );
             mark('Ends', evaluate(0));
             mark('Ends', evaluate(1));

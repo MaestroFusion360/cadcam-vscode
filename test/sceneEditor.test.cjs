@@ -274,6 +274,21 @@ test('scene editor initializes, edits the scene, records history and posts file 
     }
     click('solid-section');
     assert.equal($('operation-kind').value, 'section');
+    for (const op of ['section', 'section', 'clear_section']) {
+        $('operation-form')
+            .children.at(op === 'section' ? -1 : -2)
+            .events.click[0]();
+        const request = editor.posted.at(-1);
+        assert.equal(request.type, 'native-preview');
+        assert.deepEqual(
+            request.document.actions.map((action) => action.op),
+            [op],
+        );
+        editor.receive({ type: 'native-preview', id: request.id, meshes: [], report: { objects: [] } });
+        assert.deepEqual(editor.checkpoint().document.actions, []);
+        assert.equal($('undo').disabled, true);
+        assert.equal($('item-list').children[0].children.length, 1);
+    }
     click('solid-thread');
     assert.equal($('operation-kind').value, 'hole');
     click('solid-box');
@@ -1294,4 +1309,25 @@ test('scene worker starts an operation timeout only when the queued request is s
     const [a, b] = await Promise.all([query('one'), query('two')]);
     assert.equal(a.pid, b.pid);
     assert.deepEqual([a.scene, b.scene], ['one', 'two']);
+});
+
+test('scene deletion and rename track group selections and both measurement operands', async () => {
+    const { renameBody, deletionBreaksReferences, dependentItems } =
+        await import('../src/recipeEditor/scene-editor/document/scene-document.js');
+    const state = {
+        objects: [{ name: 'A' }, { name: 'B' }],
+        actions: [
+            { op: 'group_transform', selection: ['A', 'B'] },
+            { op: 'measure', first: { object: 'B' }, second: { object: 'A' } },
+        ],
+    };
+    assert.equal(renameBody(state, state.objects[0], 'C'), true);
+    assert.deepEqual(state.actions[0].selection, ['C', 'B']);
+    assert.equal(state.actions[1].second.object, 'C');
+    assert.equal(deletionBreaksReferences(state, [0], true), true);
+    assert.equal(deletionBreaksReferences(state, [0, 1], false), false);
+    assert.deepEqual(
+        dependentItems(state, [1], true).map((item) => item.name),
+        ['group_transform', 'measure'],
+    );
 });

@@ -20,6 +20,8 @@ resources/fonts/**
 !resources/fonts/OFL.txt
 test/**
 scripts/**
+!scripts/dev-web.cjs
+out/dev-web/**
 dist/**
 tsconfig*.json
 package-lock.json
