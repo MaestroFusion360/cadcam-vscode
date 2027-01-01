@@ -34,7 +34,8 @@ const files = readdirSync('test')
     .map((file) => 'test/' + file);
 if (!files.length) throw Error('No test files found');
 const register = path.resolve(__dirname, 'register-ts-source-loader.cjs');
-const nodeOptions = [process.env.NODE_OPTIONS, `--require=${register}`].filter(Boolean).join(' ');
+const setup = path.resolve(__dirname, 'test-setup.cjs');
+const nodeOptions = [process.env.NODE_OPTIONS, `--require=${register}`, `--require=${setup}`].filter(Boolean).join(' ');
 const result = spawnSync(process.execPath, ['--test', ...files], {
     stdio: 'inherit',
     env: { ...process.env, NODE_OPTIONS: nodeOptions },

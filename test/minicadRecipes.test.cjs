@@ -394,6 +394,46 @@ test('ready recipes, direct solid input and profile selection keep the correct C
         assert.equal(miniCadCommandFormats('analyzeGCode'), undefined);
     }));
 
+test('direct scene export uses OCCT while only a scene-editor Apply stays in MiniCAD', () =>
+    fixture(async (root) => {
+        const settings = resolveSettings(root, () => undefined, {});
+        const jobs = [];
+        const run = async (_name, planned) => {
+            jobs.push(planned.map(({ args, occtExport }) => ({ args, occtExport })));
+            return { status: 'ok', files: [], steps: [] };
+        };
+        const editorUi = scripted([]);
+        editorUi.recipeEditor = async () => ({
+            kind: 'scene',
+            recipe: { version: 1, objects: [{ name: 'Block', primitive: 'box', size: [70, 50, 8] }] },
+        });
+        const applied = await catalog.invoke('create3DModel', {}, settings, run, prompts(editorUi));
+        assert.equal(applied.status, 'ok', applied.error);
+        editorUi.done();
+        const editorApply = jobs.at(-1).find(({ args }) => args[1] === 'apply');
+        assert.equal(editorApply.occtExport, undefined);
+
+        const promptUi = scripted(['build', ...sceneAnswers()]);
+        const created = await catalog.invoke('create3DModel', {}, settings, run, prompts(promptUi));
+        assert.equal(created.status, 'ok', created.error);
+        promptUi.done();
+        const directExport = jobs.at(-1).find(({ args }) => args[1] === 'apply');
+        assert.equal(directExport.occtExport, true);
+
+        const jsonUi = scripted(['build', ...sceneAnswers()]);
+        const converted = await catalog.invoke(
+            'runPreset',
+            { preset: 'json-to-step', outputDirectory: 'results' },
+            settings,
+            run,
+            prompts(jsonUi),
+        );
+        assert.equal(converted.status, 'ok', converted.error);
+        jsonUi.done();
+        const directConversion = jobs.at(-1).find(({ args }) => args[1] === 'apply');
+        assert.equal(directConversion.occtExport, true);
+    }));
+
 test('invalid generated numbers fail before a temporary recipe is written', () =>
     withRecipeFile(async (file) => {
         await assert.rejects(

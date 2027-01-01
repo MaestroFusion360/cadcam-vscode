@@ -4,6 +4,7 @@ import { type Preset, type Settings, strings } from '../core/model';
 import { type Invocation, formats, limits } from './commandContracts';
 import { listNativeCommands, nativeCommand, englishNativeDescription } from './nativeCommands';
 import { byId, rawApps, engineeringResourceProviders, commandIds } from './commandRegistry';
+import { agentGuide } from '../technology/agentGuide';
 
 export type CommandText = (id: string) => { title: string; description: string };
 // Text-only search terms derived from the real operation steps. They do not
@@ -136,7 +137,7 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                         inspect: 'minicad.3d.stats',
                         exportViews: 'minicad.3d.apply',
                         guidance:
-                            'For STEP/STP/STL inspect options.source with json=true. Export appropriate orthographic DXF views using views (TOP, FRONT, RIGHT, SECTION_X/Y/Z), then inspect the DXF. Reconcile contours with confirmed depths, tolerances, hidden features and setup orientation. A projection alone is not machining intent. Report unresolved features separately.',
+                            'Call cadcam_agent_guide first, then cadcam_inspect_model. Read the STEP/STP heightMap for XY contours, Z levels and measured features. Request TOP in a new outputDirectory for CAM handles. Use side views or sections for unresolved geometry. STL has no B-Rep map. Do not ask the user to draw sections.',
                     },
                     technology: {
                         materials: 'cadcam_list_materials',
@@ -149,9 +150,35 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                         selectTool: 'cadcam_select_tool',
                         useTool: 'cadcam_use_library_tool',
                         guidance:
-                            'For each confirmed feature, retrieve its machining rules with measured dimensions and confirmed/denied prerequisites, evaluate permitted strategies with cadcam_select_tool (omit strategy to compare), select a real compatible library tool and verified cutting parameters, copy the full tool geometry into a project (new copy with its assigned T), then author CAM Recipe v1. Supply checks in operation order using the original selection facts, strategy, toolKey and fingerprint. Use cadcam_validate_cam before generation. Never guess missing cutting data or override entry defaults without a technical reason.',
+                            'Apply cadcam_agent_guide defaults without asking: stock is the finished-part bounding box with no allowance when unstated; tools are chosen by the agent; omit maxRpm and maxFeedMmMin unless the user stated machine limits; postprocessor is fanuc by default, itnc530 for iTNC and sin840d for Sinumerik 840D. Retrieve machining rules for each measured feature, evaluate permitted strategies with cadcam_select_tool, copy full native tool geometry with cadcam_use_library_tool and keep the returned project T, then author ONE CAM Recipe v1. Supply checks in operation order using the original selection facts, strategy, toolKey and fingerprint. Validate, generate, verify and postprocess in the same run without asking the user to confirm each step. Never guess missing cutting data or override entry defaults without a technical reason.',
+                    },
+                    guide: {
+                        tool: 'cadcam_agent_guide',
+                        mcpResources: ['cadcam://guide', 'cadcam://instructions', 'cadcam://examples'],
+                        defaults: {
+                            stock: 'finished-part bounding box with no allowance when unstated',
+                            workholding: 'assume clamped from below/outside; do not ask',
+                            tools: 'agent-selected from verified candidates',
+                            cuttingData: 'omit maxRpm/maxFeedMmMin unless stated; use approved profiles',
+                            postprocessor:
+                                'fanuc by default; iTNC -> itnc530 (.h); Sinumerik 840D -> sin840d (.mpf); AMADA laser -> amada_laser (.nc)',
+                            confirmation:
+                                'do not ask; compose one recipe and run validate/generate/verify/postprocess in one turn',
+                        },
+                        featureMap: {
+                            purpose: agentGuide.featureMap.purpose,
+                            inspect: agentGuide.featureMap.inspect,
+                            xyView: agentGuide.featureMap.xyView,
+                            depthRule: agentGuide.featureMap.depthRule,
+                            types: Object.keys(agentGuide.featureMap.recognize),
+                        },
+                        validation: agentGuide.validation.rule,
+                        examples: 'Call cadcam_agent_guide or read cadcam://examples for complete tool-call examples.',
                     },
                     guidance: [
+                        t(
+                            'Call cadcam_agent_guide for the universal algorithm, defaults and examples. It is the same guide for VS Code Language Model Tools and MCP.',
+                        ),
                         t(
                             'For an existing drawing, inspect its actual geometry before selecting machining operations. Use the inspection report, not a similarly named template or guessed layers.',
                         ),
@@ -159,10 +186,10 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                             'Read steps[0].report.contour_details: handles, closed, layer, bbox, area and nesting where available. Select complete contour handle groups; exclude skipped or invalid profiles. If details are missing or truncated, do not guess.',
                         ),
                         t(
-                            'A matching CAM template is optional. If it does not match the inspected geometry and layers, author a custom version 1 CAM recipe using select.handles. The request to prepare machining authorizes planning a custom recipe, not unconfirmed machining parameters or file writes.',
+                            'A matching CAM template is optional. If it does not match the inspected geometry and layers, author a custom version 1 CAM recipe using select.handles. The request to prepare machining authorizes planning a custom recipe and executing it with the documented defaults; do not ask the user to confirm stock, tools, cutting data, postprocessor or each step.',
                         ),
                         t(
-                            'Confirm stock, work offset, tools, depths, cutting conditions and intended output paths before saving the recipe with workspace editing tools. Replace example paths with actual workspace paths and use the requested postprocessor. Stop on errors or cancellation. Do not use shell commands or native help when the catalog supplies the fields.',
+                            'Replace example paths with actual workspace paths. Stop on errors or cancellation. Do not use shell commands or native help when the catalog supplies the fields.',
                         ),
                     ],
                     // Example paths are placeholders; the agent must substitute actual workspace paths.
@@ -198,7 +225,7 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                     formats: { camRecipe: formats.camRecipe },
                     camAuthoring: {
                         selection: { handles: ['DXF_ENTITY_HANDLE'] },
-                        setup: 'Use confirmed machine, name, wcs, lcs, postprocessor and stock [xmin,xmax,ymin,ymax,zmin,zmax] for milling.',
+                        setup: 'For milling use the requested machine, name, wcs, lcs, mapped postprocessor and stock [xmin,xmax,ymin,ymax,zmin,zmax]. When stock is not specified, use the finished-part bounding box with no allowance.',
                         tool: 'A named tool has tool (number), diameter (mm), speed (rpm), feed and plunge (mm/min).',
                         commonParameters:
                             'top, bottom, safe (Z in mm), speed, feed, plunge, coolant; stepdown for contour and pocket.',
@@ -206,7 +233,7 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                         pocket: 'side: inside/left/right; stepover, stock_xy, direction, pocket_order, keep_tool_down.',
                         drilling:
                             'cycle: G81/G82/G83/G84/G1/G0; retract (R plane), dwell_ms for G82/G83, peck_depth for G83, thread_pitch for G84.',
-                        limits: 'These are fields used by the extension milling recipe builder, not a complete native CAM schema. Confirm parameters with the user; native calculation and machine verification are separate.',
+                        limits: 'These are fields used by the extension milling recipe builder, not a complete native CAM schema. Do not ask the user to confirm parameters: use the documented defaults, validate and verify in the same run; native calculation and machine verification are separate.',
                     },
                 };
             }

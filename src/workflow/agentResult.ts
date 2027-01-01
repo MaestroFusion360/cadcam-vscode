@@ -131,6 +131,13 @@ export function readAgentReport(parameters: Record<string, string> = {}, reportD
     };
 }
 
+export function compactReport(report: unknown, reportDirectory = defaultReportDirectory) {
+    const serialized = JSON.stringify(report);
+    return serialized === undefined || Buffer.byteLength(serialized) <= limit
+        ? report
+        : saveReport(serialized, report, reportDirectory);
+}
+
 // Only the external representation is compacted. Output logging and internal
 // reports are unchanged; paths are preserved verbatim in a bounded list.
 export function forAgent(result: RunResult, reportDirectory = defaultReportDirectory) {
@@ -139,11 +146,7 @@ export function forAgent(result: RunResult, reportDirectory = defaultReportDirec
         files: result.files.slice(0, 100),
         ...(result.files.length > 100 ? { fileCount: result.files.length, filesTruncated: true } : {}),
         steps: result.steps.map(({ stdout, stderr, report, [reportFromStdout]: parsedStdout, ...step }) => {
-            const serialized = report === undefined ? undefined : JSON.stringify(report);
-            const compact =
-                serialized === undefined || Buffer.byteLength(serialized) <= limit
-                    ? report
-                    : saveReport(serialized, report, reportDirectory);
+            const compact = compactReport(report, reportDirectory);
             return {
                 ...step,
                 ...(!parsedStdout || step.exitCode !== 0 ? { stdout: truncate(stdout) } : {}),

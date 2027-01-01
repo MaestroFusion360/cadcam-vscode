@@ -1,5 +1,6 @@
 import { sectionControl } from './section.js';
 import { traceToolMesh } from './trace-tool.js';
+import { toolOrientationMatrix, toolPoseMatrix } from './tool-pose.js';
 import { orbitTrace } from './trace-orbit.js';
 import type { CamTool } from '../../../../types/protocol/preview.js';
 import * as THREE from '../three-view.js';
@@ -27,6 +28,7 @@ type TraceData = {
     cutting: ArrayBuffer;
     progress: ArrayBuffer;
     lines?: ArrayBuffer;
+    toolOrientations?: ArrayBuffer;
     diagnosticEntries?: TraceDiagnostic[];
 };
 
@@ -364,7 +366,7 @@ export async function solidViewer(
     try {
         const wasm =
             format === 'step'
-                ? await readPreviewResource(new URL('../vendor/occt/occt-import-js.wasm', import.meta.url), signal)
+                ? await readPreviewResource(new URL('../../../../afr/occt-wasm.wasm', import.meta.url), signal)
                 : undefined;
         result = await runPreviewTask(format, { data, wasm }, wasm ? [data, wasm] : [data], signal);
     } catch (error) {
@@ -579,6 +581,45 @@ export function traceViewer(
     const view = modelViewer(viewport, group, initialView, fixedPlanes ? 'planes' : 'trace', cameraState);
     let silhouette: THREE.Mesh | undefined;
     let activeTool: CamTool | undefined;
+    let currentPosition = 0;
+    function applyToolPose(index: number) {
+        if (!silhouette || !marker) return;
+        // EGP hides the tool at the start-of-program position.
+        silhouette.visible = index > 0 && marker.visible;
+        if (!silhouette.visible) return;
+        const motion = Math.max(0, Math.min(motionCount - 1, index - 1));
+        const orientation =
+            silhouette.userData.milling && trace.toolOrientations
+                ? toolOrientationMatrix(trace.toolOrientations, motion)
+                : undefined;
+        if (orientation) {
+            const pose = toolPoseMatrix(orientation, marker.position);
+            silhouette.matrixAutoUpdate = false;
+            silhouette.matrix.set(
+                pose[0],
+                pose[1],
+                pose[2],
+                pose[3],
+                pose[4],
+                pose[5],
+                pose[6],
+                pose[7],
+                pose[8],
+                pose[9],
+                pose[10],
+                pose[11],
+                pose[12],
+                pose[13],
+                pose[14],
+                pose[15],
+            );
+            silhouette.matrixWorldNeedsUpdate = true;
+            return;
+        }
+        silhouette.matrixAutoUpdate = true;
+        silhouette.quaternion.identity();
+        silhouette.position.copy(marker.position);
+    }
     function setTool(tool?: CamTool) {
         if (tool === activeTool) return;
         if (silhouette) {
@@ -589,9 +630,9 @@ export function traceViewer(
         activeTool = tool;
         if (tool && marker) {
             silhouette = traceToolMesh(tool);
-            silhouette.position.copy(marker.position);
-            silhouette.visible = marker.visible;
+            silhouette.userData.milling = !tool.insert;
             group.add(silhouette);
+            applyToolPose(currentPosition);
         }
         view.draw();
     }
@@ -623,10 +664,8 @@ export function traceViewer(
         );
         activeMarker.position.copy(point);
         activeMarker.visible = true;
-        if (silhouette) {
-            silhouette.position.copy(point);
-            silhouette.visible = true;
-        }
+        currentPosition = index;
+        applyToolPose(index);
         view.draw();
         return lines[Math.max(0, offset / 2 - 1)];
     }

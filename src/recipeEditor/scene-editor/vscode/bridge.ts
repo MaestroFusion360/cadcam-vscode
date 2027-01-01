@@ -105,7 +105,7 @@ export function createSceneBridge({
             element('json').value = JSON.stringify(data.report, null, 2);
             state.objects = Array.isArray(data.report?.objects) ? data.report.objects : [];
             model.setSelection(state.objects.length ? 0 : -1);
-            for (const id of ['history-tools', 'apply']) element(id).hidden = true;
+            for (const id of ['history-tools', 'apply', 'export-step']) element(id).hidden = true;
             element('inspection-source').textContent = data.source ?? '';
             element('inspection-source').hidden = false;
             element('save-report').hidden = data.live === true;
@@ -289,7 +289,7 @@ export function createSceneBridge({
                     state.nativePreview = data;
                     threeView.sync3d(data.liveStep === undefined || first);
                     rendered(data.liveFrame);
-                    if (!data.meshes?.length) status(L('No visible bodies in the MiniCAD result.'));
+                    if (!data.meshes?.length) status(L('No visible bodies in the scene.'));
                 }
                 break;
             case 'report-saved':
@@ -341,7 +341,24 @@ export function createSceneBridge({
                         status('');
                         break;
                     }
-                    history.commit(() => state.actions.push(action), state.selected, data, model.selectedIndices());
+                    const insertAt =
+                        typeof data.insertAt === 'number' &&
+                        Number.isSafeInteger(data.insertAt) &&
+                        data.insertAt >= 0 &&
+                        data.insertAt <= state.actions.length
+                            ? data.insertAt
+                            : undefined;
+                    if (insertAt === undefined)
+                        history.commit(() => state.actions.push(action), state.selected, data, model.selectedIndices());
+                    else {
+                        const bodyList = model.isBodyList();
+                        history.commit(
+                            () => state.actions.splice(insertAt, 0, action),
+                            bodyList ? state.selected : insertAt,
+                            data,
+                            bodyList ? model.selectedIndices() : [insertAt],
+                        );
+                    }
                     status(
                         request.action.op === 'boolean'
                             ? template('Boolean applied: {0}', request.action.object)
@@ -410,7 +427,10 @@ export function createSceneBridge({
                 state.fileRequest = null;
                 view.updateButtons();
                 if (data.error) status(String(data.error), 'error');
-                else if (request.type !== 'open' || request.refreshAfter) nativePreview.refreshIfNeeded();
+                else {
+                    if (data.exported) status(template('Saved STEP to {0}', data.exported), 'ok');
+                    if (request.type !== 'open' || request.refreshAfter) nativePreview.refreshIfNeeded();
+                }
                 break;
             }
             case 'saved':

@@ -668,7 +668,11 @@ process.stdout.write(JSON.stringify(report));
     const sourceFolder = path.join(root, 'inputs');
     const program = path.join(sourceFolder, 'program.nc');
     await mkdir(sourceFolder);
-    for (const file of [drawing, recipe, scene, program]) {
+    await writeFile(
+        scene,
+        JSON.stringify({ version: 1, objects: [{ name: 'Body A', primitive: 'box', size: [40, 30, 20] }] }),
+    );
+    for (const file of [drawing, recipe, program]) {
         await writeFile(file, 'input retained');
     }
     const source = drawing;
@@ -788,7 +792,10 @@ process.stdout.write(JSON.stringify(report));
             : undefined;
         const result = await command(id, { inputs, outputs, parameters });
         assert.equal(result.files[0], path.join(root, filename), id);
-        assert.equal(result.steps[0].report.app, app, id);
+        if (id === 'inspect3DModel') assert.ok(Math.abs(result.steps[0].report.objects[0].volume - 24000) < 1e-6);
+        else if (id === 'create3DModel') assert.match(await readFile(result.files[0], 'utf8'), /^ISO-10303-21/);
+        else if (id === 'export3DModel') assert.equal((await readFile(result.files[0])).readUInt32LE(80), 12);
+        else assert.equal(result.steps[0].report.app, app, id);
         assert.deepEqual(result.steps[0].args.slice(0, expected.length), expected, id);
         if (!id.startsWith('batch')) {
             assert.ok((await readFile(result.files[0], 'utf8')).length, id);
@@ -1238,6 +1245,19 @@ process.stdout.write(JSON.stringify(report));
     const registeredCommands = await vscode.commands.getCommands(true);
     assert.ok(registeredCommands.includes('cadcam.openWeb'));
     tested.add('cadcam.openWeb');
+    const showInformationMessage = vscode.window.showInformationMessage;
+    let mcpMessage;
+    vscode.window.showInformationMessage = async (message) => {
+        mcpMessage = message;
+    };
+    try {
+        await vscode.commands.executeCommand('cadcam.showMcpServer');
+    } finally {
+        vscode.window.showInformationMessage = showInformationMessage;
+    }
+    assert.match(mcpMessage, /MCP/);
+    assert.ok(mcpMessage.includes(root));
+    tested.add('cadcam.showMcpServer');
     const paletteOnly = [];
     for (const app of ['minicad', 'egp']) {
         for (const { id } of listNativeCommands(app).commands) {

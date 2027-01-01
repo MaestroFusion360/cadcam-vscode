@@ -56,6 +56,7 @@ export function createSceneView({
         const busy = frozen || Boolean(state.nativePreviewRequest);
         watch(busy);
         element('delete').disabled = frozen || !state.selection.size;
+        element('export-step').disabled = state.loading || busy || !state.objects.length;
         element('apply').disabled = state.loading || busy;
         element('new').disabled = element('open').disabled = element('save').disabled = busy;
         element('import-model').disabled = busy;

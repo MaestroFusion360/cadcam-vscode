@@ -109,6 +109,7 @@ export function sceneRequest(value: unknown): value is SceneRequest<DocumentFiel
                 ['vertex', 'edge', 'face'].some((kind) => kind === value.kind)
             );
         case 'apply':
+        case 'export-step':
         case 'native-preview':
             return (
                 record(value.document) &&

@@ -1,6 +1,8 @@
 import { Box3, BufferAttribute, BufferGeometry, EdgesGeometry } from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import occtImport from '../../../../resources/preview/vendor/occt/occt-import-js.js';
+import { OcctKernel } from 'occt-wasm';
+import { stepInstances, stepText } from '../../../afr/exchange.mjs';
+import { transform } from '../../../afr/placement.mjs';
 import { cncToolpath } from '../cnc/cnc-toolpath.js';
 
 import type {
@@ -70,30 +72,29 @@ function stl(data: ArrayBuffer): PreviewMesh[] {
 }
 
 async function step(data: ArrayBuffer, wasmBinary: ArrayBuffer): Promise<PreviewMesh[]> {
-    const occt = await occtImport({ wasmBinary });
-    const result = occt.ReadStepFile(new Uint8Array(data), null);
-    if (!result.success || !result.meshes.length) throw new Error('OCCT returned no STEP meshes');
-    return result.meshes.map((mesh) => {
-        const index = Uint32Array.from(mesh.index.array);
-        const groups: MeshGroup[] = [];
-        let start = 0;
-        const add = (end: number, color: number[] | undefined = mesh.color) => {
-            if (end > start) groups.push({ start, count: end - start, color });
-            start = end;
-        };
-        for (const face of mesh.brep_faces ?? []) {
-            if (!face.color) continue;
-            add(face.first * 3);
-            add((face.last + 1) * 3, face.color);
-        }
-        add(index.length);
-        return {
-            position: Float32Array.from(mesh.attributes.position.array),
-            normal: mesh.attributes.normal && Float32Array.from(mesh.attributes.normal.array),
-            index,
-            groups,
-        };
-    });
+    const k = await OcctKernel.init({ wasm: wasmBinary });
+    try {
+        return stepInstances(k, stepText(data)).map((part) => {
+            const mesh = k.meshShape(transform(k, part.shape, part.placement));
+            const groups: MeshGroup[] = [];
+            const spans = mesh.faceGroups;
+            if (spans && mesh.faceGroupsIndexed) {
+                for (let i = 0; i < spans.length; i += 3) {
+                    const color = part.colors.get(mesh.faceGroupsIndexed[i / 3]) ?? part.color;
+                    const last = groups.at(-1);
+                    const start = spans[i] * 3,
+                        count = spans[i + 1] * 3;
+                    if (last && last.start + last.count === start && last.color?.join() === color?.join())
+                        last.count += count;
+                    else groups.push({ start, count, color });
+                }
+            }
+            if (!groups.length) groups.push({ start: 0, count: mesh.indices.length, color: part.color });
+            return { position: mesh.positions, normal: mesh.normals, index: mesh.indices, groups };
+        });
+    } finally {
+        k[Symbol.dispose]();
+    }
 }
 
 function addTransferable(array: PreviewArray, transfer: Transferable[]): void {

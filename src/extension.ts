@@ -1,3 +1,5 @@
+import { sceneQuery } from './afr/gateway';
+import { disposeKernel } from './afr/node';
 import { registerMcp } from './mcpLifecycle';
 import { registerCommandTools } from './commands/commandTools';
 import { registerStartPage } from './ui/startPage';
@@ -83,7 +85,7 @@ function editorHost(settings: Settings, cwd?: string) {
     return {
         connect(lifetime: AbortSignal) {
             return (query: SceneQuery) =>
-                withInspectionProgress(lifetime, (signal) => sceneWorkers.get(settings, cwd).request(query, signal));
+                withInspectionProgress(lifetime, (signal) => sceneQuery(query, signal, settings.allowedRoots));
         },
         inspect: (args: string[], signal?: AbortSignal) => miniCadInspect(args, settings, cwd, signal),
         workingDirectory: resolveWorkingDirectory(settings, cwd),
@@ -203,7 +205,7 @@ async function run(
                                       settings,
                                       {
                                           connect: (lifetime) => (query) =>
-                                              sceneWorkers.get(settings, job.cwd).request(query, lifetime),
+                                              sceneQuery(query, lifetime, settings.allowedRoots),
                                           // Only internally generated temporary recipe/mesh paths reach this fallback.
                                           inspect: async (args, active) => {
                                               const step = await runProcess(job.launcher, args, job.cwd, {
@@ -372,6 +374,7 @@ async function confirmRun(
 let closeMcp: (() => Promise<void>) | undefined;
 
 export function deactivate() {
+    disposeKernel();
     sceneWorkers?.dispose();
     stopRunningProcesses();
     return closeMcp?.();
@@ -395,19 +398,6 @@ export function activate(context: vscode.ExtensionContext) {
     engineeringPreview = new EngineeringPreview(context.extensionUri, requireTrust, output, workers);
     sceneWorkers = workers;
     context.subscriptions.push(workers);
-    // Resolve the same launcher and cwd as a normal editor request. Do not
-    // block extension activation, run commands in untrusted workspaces, or
-    // create a process when no workspace folder is open.
-    const uri = activeUri();
-    const folder = (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0];
-    if (folder && vscode.workspace.isTrusted) {
-        void settingsForCommand(folder.uri, true)
-            .then((settings) => workers.get(settings).warmUp())
-            .catch((error) => {
-                // A failed warm-up must not prevent activation or subsequent CLI use.
-                if (!workers.isDisposed) output.appendLine(message(error));
-            });
-    }
     context.subscriptions.push(output, engineeringPreview.register(), { dispose: () => openFiles.clear() });
     const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
     const recordRun = registerSidebar(context, {

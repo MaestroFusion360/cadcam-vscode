@@ -243,6 +243,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
             enableScripts: true,
             localResourceRoots: [
                 assets,
+                ...(document.format === 'step' ? [vscode.Uri.joinPath(this.extension, 'out', 'afr')] : []),
                 ...(document.format === 'drawing' ? fonts : []),
                 ...(document.format === 'pdf' ? [pdf] : []),
                 ...(document.format === 'nc' ? [] : [documentRoot]),

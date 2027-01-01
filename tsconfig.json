@@ -10,7 +10,7 @@
         "noUnusedParameters": true,
         "types": ["node", "vscode"]
     },
-    "include": ["src/**/*.ts"],
+    "include": ["src/**/*.ts", "src/afr/**/*.mts"],
     "exclude": [
         "src/web/client",
         "src/preview/webview",

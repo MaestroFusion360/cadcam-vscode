@@ -8,6 +8,7 @@ import {
     changesHistoryIndices,
     isArraySource,
 } from '../document/scene-document.js';
+import { planBodyFeatureDeletion } from '../document/scene-feature-delete.js';
 
 // Scene mutations triggered from Properties, the toolbar and keyboard.
 /**
@@ -174,6 +175,24 @@ export function createSceneCommands({
         const list = model.currentList();
         const indices = model.selectedIndices();
         if (!indices.length) return;
+        if (model.isBodyList()) {
+            const plan = planBodyFeatureDeletion(state.objects, state.actions, indices);
+            if (!plan) {
+                const dependent = dependentItems(state, indices, true);
+                status(
+                    `${L('Remove dependent scene items first.')} ${dependent.map(({ kind, index, name }) => `${L(kind === 'body' ? 'Body' : 'Action')} ${index + 1}: ${name}`).join('; ')}`.trim(),
+                    'error',
+                );
+                return;
+            }
+            history.commit(() => {
+                for (const { body, base } of plan.rewire) body.base = base;
+                for (const { action, source_action } of plan.sourceActions) action.source_action = source_action;
+                for (const index of [...plan.removeActions].sort((a, b) => b - a)) state.actions.splice(index, 1);
+                for (const index of [...plan.removeObjects].sort((a, b) => b - a)) state.objects.splice(index, 1);
+            }, plan.next);
+            return;
+        }
         const dependent = dependentItems(state, indices, model.isBodyList());
         if (dependent.length) {
             status(
@@ -182,11 +201,7 @@ export function createSceneCommands({
             );
             return;
         }
-        if (
-            model.isBodyList()
-                ? state.actions.some((action) => action?.op === 'resolve')
-                : changesHistoryIndices(state.actions, indices[0], indices)
-        ) {
+        if (changesHistoryIndices(state.actions, indices[0], indices)) {
             status(L('The change would invalidate history references.'), 'error');
             return;
         }

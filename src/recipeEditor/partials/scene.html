@@ -47,9 +47,12 @@
 </div>
 
 <!-- slot:actions -->
+<button type="button" id="export-step" data-i18n="Export STEP" data-i18n-title="Export visible bodies to STEP">
+    Export STEP
+</button>
 <button type="button" id="save-report" data-i18n="Save report" hidden>Save report</button>
 <button type="button" id="cancel" data-i18n="Cancel">Cancel</button>
-<button type="button" id="apply" class="primary" data-i18n="Apply">Apply</button>
+<button type="button" id="apply" class="primary" data-i18n-title="Apply in MiniCAD" data-i18n="Apply">Apply</button>
 
 <!-- slot:leftAttributes -->
 aria-label="Scene contents" data-i18n-aria="Scene contents"
@@ -145,7 +148,7 @@ aria-label="Scene contents" data-i18n-aria="Scene contents"
 </section>
 {{jsonPanel}}
 <details id="native-report" hidden>
-    <summary data-i18n="MiniCAD report">MiniCAD report</summary>
+    <summary data-i18n="Scene report">Scene report</summary>
     <pre id="native-report-json"></pre>
 </details>
 

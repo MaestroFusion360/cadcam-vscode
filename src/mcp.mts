@@ -3,11 +3,21 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomUUID } from 'node:crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import {
+    CallToolRequestSchema,
+    ListResourcesRequestSchema,
+    ListResourceTemplatesRequestSchema,
+    ListToolsRequestSchema,
+    ReadResourceRequestSchema,
+    type Tool,
+} from '@modelcontextprotocol/sdk/types.js';
 import { Ajv, type ValidateFunction } from 'ajv';
+import { agentGuide, guideMarkdown } from './technology/agentGuide.js';
 
 // Keep detailed VS Code prompts out of tools/list. Unknown tools retain their original guidance.
 const summaries: Record<string, string> = {
+    cadcam_agent_guide:
+        'Read the universal CAD/CAM machining instructions, defaults and examples. Use for both MCP and VS Code Language Model Tools. Defaults: stock = finished-part bounding box with no allowance; agent chooses tools; omit machine maxRpm/maxFeedMmMin when unstated; postprocessor = fanuc by default, itnc530 for iTNC, sin840d for Sinumerik 840D. Do not ask about stock, tools, vise, rpm, feed, post or per-step confirmations.',
     cadcam_create_drawing:
         'Create editable DXF from ordered actions in mm/degrees. Rectangle uses start/end, circle center/radius. Use unique layers, never invent handles.',
     cadcam_create_3d_model:
@@ -20,15 +30,16 @@ const summaries: Record<string, string> = {
     cadcam_run_command:
         'Run a catalog command, native subcommand or preset. Prefer dedicated tools. Get arguments from cadcam_list_commands. Confirm overwrites.',
     cadcam_generate_cam:
-        'Generate CNC from inspected DXF/DWG/CNC. Follow drawing-cam workflow. Confirm geometry, stock, tools and rates. Validate ordered checks before posting.',
-    cadcam_postprocess: 'Post existing CNC to NC (sin840d .mpf, itnc530 .h, otherwise .nc). Verify separately.',
+        'Generate CNC from inspected drawing/project with one complete inline v1 recipe and ordered checks. Read STEP heightMap and use matched TOP handles. Apply cadcam_agent_guide defaults without asking: stock bbox without allowance when unstated, agent-selected tools, approved profiles without machine limits if unstated. Validate, generate and verify in the same run; post with cadcam_postprocess using the mapped postprocessor. Stop on unresolved collisions or failed checks.',
+    cadcam_postprocess:
+        'Post existing CNC to NC. postprocessor defaults to fanuc; map iTNC -> itnc530 (.h), Sinumerik 840D -> sin840d (.mpf), AMADA laser -> amada_laser (.nc). Do not ask for controller version or per-step confirmation. Verify separately; postprocessing alone is not verification.',
     cadcam_list_templates: 'Find parameterized CAD, scene or CAM templates by category, tags or text.',
     cadcam_get_template: 'Read template parameters, constraints and required layers.',
     cadcam_expand_template: 'Validate confirmed template values and return a v1 recipe without writing files.',
     cadcam_machining_rules:
         'Before CAM, list features by machine, then allowed strategies by feature. Supply confirmed and denied facts.',
     cadcam_select_tool:
-        'Screen candidates using verified materials, geometry and machine limits. Use only candidate status. Resolve needs_input without guessing feeds or speeds.',
+        'Screen candidates using verified materials, geometry and optional machine limits. Omit maxRpm/maxFeedMmMin when the user did not state them; the approved profile is used without machine-limit clamping. Never ask for max rpm or feed. Use only candidate status; needs_input means obtain missing geometry or catalog facts, not ask the user for machine limits.',
     cadcam_use_library_tool:
         'Copy selected tool into a new project. Use returned project T and output for subsequent operations.',
     cadcam_list_materials: 'List workpiece and cutter material keys. Never infer grades.',
@@ -40,7 +51,8 @@ const summaries: Record<string, string> = {
         'Validate a private copy. Pass select_tool checks in operation order with strategy, toolKey and fingerprint.',
     cadcam_verify_program:
         'Post FANUC and verify stock and program with EGP in a new directory. Require completed verification.',
-    cadcam_inspect_model: 'Inspect STEP/STP/STL. For confirmed setup views use a new output directory.',
+    cadcam_inspect_model:
+        'Inspect STEP/STP B-Rep. Read heightMap regions, contours, features, ledges, profiles and unresolved geometry. Optional heightPoints give first Z at XY. Request TOP in a new outputDirectory for matched CAM handles. Use sections for unresolved geometry. STL has no B-Rep map.',
 };
 
 function compactTool(tool: Tool): Tool {
@@ -98,12 +110,61 @@ export async function listen(extension: vscode.Extension<unknown>, port = 0, log
         });
         const server = new Server(
             { name: extension.id, version: extension.packageJSON.version },
-            { capabilities: { tools: {} } },
+            { capabilities: { tools: {}, resources: {} } },
         );
+        const resources = [
+            {
+                uri: 'cadcam://guide',
+                name: 'CAD/CAM agent guide',
+                description:
+                    'Universal machining algorithm, defaults, XY feature map and examples as JSON. Shared by MCP and Language Model Tools.',
+                mimeType: 'application/json',
+            },
+            {
+                uri: 'cadcam://instructions',
+                name: 'CAD/CAM machining instructions',
+                description: 'The same universal algorithm and defaults as readable Markdown for agents.',
+                mimeType: 'text/markdown',
+            },
+            {
+                uri: 'cadcam://examples',
+                name: 'CAD/CAM machining examples',
+                description: 'Complete STEP/DXF machining examples for iTNC, default FANUC and Sinumerik 840D.',
+                mimeType: 'application/json',
+            },
+        ];
         server.setRequestHandler(ListToolsRequestSchema, async () => {
             const tools = catalog().map(compactTool);
             log?.('Listed ' + tools.length + ' tools for ' + server.getClientVersion()?.name);
             return { tools };
+        });
+        server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources }));
+        server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
+        server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
+            const uri = String(params.uri);
+            if (uri === 'cadcam://guide')
+                return {
+                    contents: [
+                        {
+                            uri,
+                            mimeType: 'application/json',
+                            text: JSON.stringify(agentGuide, null, 2),
+                        },
+                    ],
+                };
+            if (uri === 'cadcam://instructions')
+                return { contents: [{ uri, mimeType: 'text/markdown', text: guideMarkdown() }] };
+            if (uri === 'cadcam://examples')
+                return {
+                    contents: [
+                        {
+                            uri,
+                            mimeType: 'application/json',
+                            text: JSON.stringify(agentGuide.examples, null, 2),
+                        },
+                    ],
+                };
+            throw Error('Unknown CAD/CAM resource: ' + uri);
         });
         server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
             const source = new vscode.CancellationTokenSource();

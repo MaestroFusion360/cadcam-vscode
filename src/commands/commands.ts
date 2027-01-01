@@ -415,6 +415,13 @@ export function createCommands(builtinPath: string, text: CommandText) {
                         : undefined,
                 );
                 if (!plan) return cancelled();
+                // Only a scene-editor draft is an explicit Apply and must reach
+                // MiniCAD. Prompt-built and inline model recipes use the local
+                // OCCT exporter, including direct STEP export.
+                const explicitApply = draft?.kind === 'scene' && draft.explicitApply === true;
+                if (!explicitApply && ['export3DModel', 'create3DModel', 'json-to-step'].includes(key)) {
+                    for (const job of plan.jobs) job.occtExport = true;
+                }
                 profileArguments(id, plan.jobs, plan.resolved.parameters ?? {});
                 const resolved: Invocation = { ...plan.resolved, preset: id === 'runPreset' ? selected.id : undefined };
                 if (file && draft) {

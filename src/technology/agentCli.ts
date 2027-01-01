@@ -27,7 +27,7 @@ export async function executeAgent(
     run: (command: string, request: Invocation) => Promise<RunResult>,
 ) {
     const mode = action.replaceAll('-', '_');
-    if (mode === 'inspect_model') return inspectModel(input, settings, run);
+    if (mode === 'inspect_model') return inspectModel(input, settings, run, signal);
     if (mode === 'verify_program') return verificationResult(await run('runPreset', verificationRequest(input)));
     const store = new CuttingDataStore(process.env.CADCAM_TECHNOLOGY_DATABASE || bundledCatalog, false);
     async function inspect(args: string[]) {

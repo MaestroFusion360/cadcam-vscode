@@ -1,6 +1,6 @@
 The build takes [Three.js](https://github.com/mrdoob/three.js), OrbitControls and STLLoader from the pinned `three` package. Its MIT license is included in `cad/licenses/three` in the built preview assets.
 
-The OCCT WASM and loader are from the STEP viewer in [network_folder_notifier](https://github.com/MaestroFusion360/network_folder_notifier/tree/main/static/step-viewer). The [occt-import-js source](https://github.com/kovacsv/occt-import-js) and [Open CASCADE Technology source](https://github.com/Open-Cascade-SAS/OCCT) are available upstream. Their accompanying license texts are in [occt](occt).
+The STEP preview shares the pinned `occt-wasm` binary with scene evaluation and AFR. The build installs its license texts and source instructions in `out/afr/`.
 
 The build copies PDF.js and its license from the pinned `pdfjs-dist` package. The [PDF.js source](https://github.com/mozilla/pdf.js) is available upstream.
 

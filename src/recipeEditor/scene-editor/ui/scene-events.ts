@@ -86,6 +86,7 @@ export function bindSceneEvents({
     element('new').addEventListener('click', actions.newScene);
     element('open').addEventListener('click', actions.openRecipe);
     element('import-model').addEventListener('click', actions.importModel);
+    element('export-step').addEventListener('click', actions.exportStep);
     element('save').addEventListener('click', actions.save);
     element('select').addEventListener('click', () => {
         if (state.booleanEdit) booleanPanel.closeBoolean();
@@ -158,7 +159,12 @@ export function bindSceneEvents({
 
     /** @param {KeyboardEvent} event */
     function onKeyDown(event: KeyboardEvent) {
-        if (element('measurement-dialog').open) return;
+        const measurement = element('measurement-dialog');
+        if (measurement.open && event.key === 'Escape') {
+            measurement.close();
+            event.preventDefault();
+            return;
+        }
         if (event.key === 'Tab') {
             const confirm = element('confirm');
             if (!confirm.hidden) {

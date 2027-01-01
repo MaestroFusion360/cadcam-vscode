@@ -1,7 +1,8 @@
 import { element } from '../../shared/core/dom.js';
 
 type Values = Record<string, unknown>;
-export type MeasurementResult = { measurement?: Values; properties?: Values };
+type Hole = { subtype?: string; diameter?: number; depth?: number; through?: boolean; totalDepth?: number };
+export type MeasurementResult = { measurement?: Values; properties?: Values; holes?: Hole[] };
 
 const comparison = [
     ['distance', 'Distance', 'mm'],
@@ -81,5 +82,25 @@ export function showMeasurement(
             properties,
         );
     }
-    element('measurement-dialog').showModal();
+    for (const hole of result.holes ?? []) {
+        const title = document.createElement('h3');
+        const kind =
+            hole.subtype === 'through'
+                ? L('Through hole')
+                : hole.subtype === 'stepped'
+                  ? L('Stepped hole')
+                  : hole.subtype
+                    ? L('Blind')
+                    : '';
+        title.textContent = L('Hole') + (kind ? ' · ' + kind : '');
+        container.append(title);
+        rows({ diameter: hole.diameter, depth: hole.depth }, [
+            ['diameter', 'Diameter', 'mm'],
+            ['depth', 'Hole depth', 'mm'],
+        ]);
+    }
+    const dialog = element('measurement-dialog');
+    // Non-modal: the first pick shows its properties, while the canvas stays
+    // available for choosing a second face/edge for distance measurement.
+    if (!dialog.open) dialog.show();
 }

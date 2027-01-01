@@ -31,6 +31,19 @@ function subtract(a: Point, b: Point): Point {
     return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
+function toolOrientation(value: unknown): number[] | undefined {
+    let flat: number[] | undefined;
+    if (Array.isArray(value) && value.length === 9 && value.every(finite)) flat = value as number[];
+    else if (
+        Array.isArray(value) &&
+        value.length === 3 &&
+        value.every((row) => Array.isArray(row) && row.length === 3 && row.every(finite))
+    )
+        flat = (value as number[][]).flat();
+    if (!flat || flat.every((item) => item === 0)) return undefined;
+    return flat;
+}
+
 // Older CLI versions only report x_scale. Require all motions to agree with the reported mode.
 export function traceLanguage(report: unknown): 'fanuc_mill' | 'fanuc_turn' | undefined {
     if (!record(report) || !Array.isArray(report.motions)) return undefined;
@@ -189,6 +202,7 @@ export function previewTrace(report: unknown, turning?: boolean) {
     const motionValues = new Float64Array(report.motions.length * 4);
     const tools = [''];
     const toolIds = new Map<string, number>();
+    let toolOrientations: Float32Array<ArrayBuffer> | undefined;
     let motionIndex = 0;
     const findings = [report.diagnostics, report.review].flatMap((items) => (Array.isArray(items) ? items : []));
     const diagnosticEntries = findings
@@ -246,6 +260,11 @@ export function previewTrace(report: unknown, turning?: boolean) {
             }
             toolIndices[motionIndex] = id;
         }
+        const orientation = toolOrientation(motion.tool_orientation);
+        if (orientation) {
+            toolOrientations ??= new Float32Array(report.motions.length * 9);
+            toolOrientations.set(orientation, motionIndex * 9);
+        }
         const { j } = motion;
         let { i, k } = motion;
         if (language === 'fanuc_turn' && record(motion.arc) && motion.arc.plane === 18 && point(motion.arc.center)) {
@@ -270,6 +289,7 @@ export function previewTrace(report: unknown, turning?: boolean) {
         lines: lines.buffer,
         tools,
         toolIndices: toolIndices.buffer,
+        ...(toolOrientations ? { toolOrientations: toolOrientations.buffer } : {}),
         motionValues: motionValues.buffer,
         turningAxes: turning === true,
         diagnostics,

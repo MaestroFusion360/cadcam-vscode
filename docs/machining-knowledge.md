@@ -1,6 +1,6 @@
 # Machining knowledge and tool library
 
-Deterministic machining rules, cutting data and tool selection for MiniCAD/EGP. The agent interprets drawings, defines setups and operations, and confirms technological requirements. The knowledge layer does not calculate toolpaths or independently generate process plans.
+Deterministic machining rules, cutting data and tool selection for MiniCAD/EGP. The agent interprets drawings, defines setups and operations, and applies the documented defaults when the request does not specify them. The knowledge layer does not calculate toolpaths or independently generate process plans.
 
 ## Feature rules
 
@@ -112,13 +112,76 @@ For custom VSIX packaging, replace `technology/catalog.sqlite3` with an exported
 
 ## Agent workflow
 
-1. Inspect PDF/DXF using PDF and `minicad.inspect` tools. For STEP models, call `cadcam_inspect_model`, e.g. `{"source":"part.step","views":["TOP","FRONT","SECTION_Z"],"outputDirectory":"views-01"}`. Use a new output directory. Omit `views` for statistics only. Each DXF has its own handle namespace. Confirm scale, material, dimensions, tolerances, workholding, stock, WCS and accessibility; projections alone cannot establish these requirements.
-2. Discover rules with `cadcam_machining_rules` using `machine`, then `machine`, `feature` and known facts. Draft operations with `cadcam_plan_operations`, e.g. `{"machine":"milling","features":[{"id":"face","feature":"planar_face"},{"id":"holes","feature":"through_hole","after":["face"]}]}`. For coverage, pass the entire view's `contour_details` as `contours` and complete handle groups as feature `handles`. Resolve open and unassigned contours. Coverage applies only to the supplied draft. Review each setup independently.
-3. Discover catalog keys with `cadcam_list_materials`, `cadcam_get_cutting_profiles` and `cadcam_list_library_tools`. Call `cadcam_select_tool` with machine, feature, optional strategy, dimensions, `material`, `toolMaterial`, confirmed/denied facts and machine limits. Supply missing `flutes` only for a specific `toolKey`. Results are compact by default; use `details:true` for full records. Resolve `needs_input` without guessing. Only `candidate` indicates successful screening and calculation. Sheet cutting uses confirmed material/thickness, kerf and cutting feed instead of rotary tool profiles.
-4. Copy the selected tool with `cadcam_use_library_tool`, providing key, kind, geometry fingerprint, source and a new DXF/CNC output. MiniCAD copies the complete native record and returns the assigned project T, which may differ from the library T. Occupied T values are not automatically replaced. Chain output copies for multiple tools and use the final project as CAM source.
-5. Compose CAM Recipe v1 with assigned T and returned cutting parameters. Named recipe tool objects accept OperationCommon fields, not complete native tool records. For turning, use the saved insert number and orientation. Specify geometry, depth, allowance, cut direction and safe/retract conditions. Preserve safe entry/lead defaults unless verified requirements dictate otherwise.
-6. Call `cadcam_validate_cam` with `source`, `recipe` and `checks`. Provide one check per operation in recipe order, outside the native recipe. For each rotary tool, repeat the exact selection input, including machine, feature, strategy, material, toolMaterial, toolKey, dimensions, limits and confirmed facts, plus fingerprint. For sheet cutting, provide strategy and confirmed prerequisites. Resolve every rejection. Call `cadcam_generate_cam` with the same checks and output; generation repeats validation.
-7. Call `cadcam_verify_program` with the generated CNC project and a fresh `outputDirectory`. Verification runs FANUC postprocessing and the EGP simulation preset. Require a completed passing verdict. Review stock removal, limitations and the actual NC program. Report unresolved features and setup assumptions even on success.
+The universal agent algorithm, defaults and complete examples live in [agent-guide.md](agent-guide.md) and in the
+runtime guide (`cadcam_agent_guide`, `workflow: "drawing-cam"` and MCP resources `cadcam://guide`,
+`cadcam://instructions`, `cadcam://examples`). This section is the engineering summary; the guide is normative for
+agent behavior.
+
+### Defaults applied without asking
+
+- **Stock:** if the user did not specify it, use the axis-aligned bounding box of the finished part in model coordinates
+  with no machining allowance: `[xmin, xmax, ymin, ymax, zmin, zmax]`.
+- **Workholding:** assume clamping from below or outside; do not ask about a vise, clamps or fixtures.
+- **Tools:** if the user did not specify them, the agent selects verified candidates with `cadcam_select_tool` from
+  measured geometry, material and approved profiles. Do not ask which tool to use.
+- **Machine limits:** omit `maxRpm` and `maxFeedMmMin` unless the user stated them. The selector then uses approved
+  profile values without machine-limit clamping. Do not ask for maximum rpm or feed.
+- **Postprocessor:** default `fanuc`; iTNC/iTNC 530 → `itnc530` (`.h`); Sinumerik 840D/840D sl → `sin840d` (`.mpf`);
+  AMADA laser → `amada_laser` (`.nc`). `Saved Setup` only on explicit request.
+- **Confirmations:** do not ask the user to confirm the plan, stock, tools, cutting data, postprocessor or each
+  operation. Compose one recipe and run validation, generation, verification and postprocessing in the same turn. Ask
+  at most one consolidated question only if neither the request nor the files determine the material or a geometry fact.
+
+### STEP feature map on XY
+
+Call `cadcam_agent_guide` first, then `cadcam_inspect_model`. For STEP/STP use the
+[B-Rep height map](afr.md) to relate XY contours and Z levels. Request `TOP` in a new directory for the
+handle groups. Use extra sections for unresolved geometry. STL lacks B-Rep data.
+
+- **holes** — circle center, diameter, `zTop`, `zFloor`, depth, through/blind and TOP handles;
+- **pockets and slots** — complete closed TOP contour handles, bbox, islands/open sides, floor Z and depth;
+- **steps (ledges)** — TOP boundary handles, shoulder/floor Z and depth;
+- **faces** — TOP handles, top Z and allowance.
+
+Measure every Z level from FRONT/RIGHT or section views or model face Z values; never infer depth from one XY
+projection. All CAM `select.handles` values must reference the TOP DXF. Do not ask the user to draw sections. Export
+more sections or inspect the model topology when a level remains unresolved.
+
+### Steps
+
+1. Inspect PDF/DXF using PDF and `minicad.inspect` tools. For STEP models, use the XY feature-map procedure above. Each
+   DXF has its own handle namespace. Check scale, material, dimensions and tolerances when they are stated; projections
+   alone cannot establish them.
+2. Discover rules with `cadcam_machining_rules` using `machine`, then `machine`, `feature` and known facts. Draft
+   operations with `cadcam_plan_operations` when useful, e.g.
+   `{"machine":"milling","features":[{"id":"face","feature":"planar_face"},{"id":"holes","feature":"through_hole","after":["face"]}]}`.
+   For coverage, pass the entire view's `contour_details` as `contours` and complete handle groups as feature `handles`.
+   Resolve open and unassigned contours. Coverage applies only to the supplied draft.
+3. Discover catalog keys with `cadcam_list_materials`, `cadcam_get_cutting_profiles` and `cadcam_list_library_tools`.
+   Call `cadcam_select_tool` with machine, feature, optional strategy, dimensions, `material`, `toolMaterial` and
+   confirmed/denied facts. Machine limits are optional; omit them when unstated. Supply missing `flutes` only for a
+   specific `toolKey`. Results are compact by default; use `details:true` for full records. `needs_input` means obtain
+   missing geometry facts or approved profiles, not ask the user for machine limits. Only `candidate` indicates
+   successful screening and calculation. Sheet cutting uses confirmed material/thickness, kerf and cutting feed instead
+   of rotary tool profiles.
+4. Copy the selected tool with `cadcam_use_library_tool`, providing key, kind, geometry fingerprint, source and a new
+   DXF/CNC output. MiniCAD copies the complete native record and returns the assigned project T, which may differ from
+   the library T. Occupied T values are not automatically replaced. Chain output copies for multiple tools and use the
+   final project as CAM source. Never present a geometry-plus-tools project as a machining result.
+5. Compose ONE CAM Recipe v1 with assigned T and returned cutting parameters. Named recipe tool objects accept
+   OperationCommon fields, not complete native tool records. For turning, use the saved insert number and orientation.
+   Specify geometry, depth, allowance, cut direction and safe/retract conditions. Preserve safe entry/lead defaults
+   unless verified requirements dictate otherwise. Apply the default stock, tools and postprocessor rules above.
+6. Call `cadcam_validate_cam` with `source`, `recipe` and `checks`, then `cadcam_generate_cam` with the same checks and
+   output; generation repeats validation. Provide one check per operation in recipe order, outside the native recipe.
+   For each rotary tool, repeat the exact selection input, including machine, feature, strategy, material, toolMaterial,
+   toolKey, dimensions, limits when stated and confirmed facts, plus fingerprint. For sheet cutting, provide strategy
+   and confirmed prerequisites. Resolve every rejection. Do this in the same run — do not ask for per-step approval.
+7. Call `cadcam_verify_program` with the generated CNC project and a fresh `outputDirectory`. Verification runs FANUC
+   postprocessing and the EGP simulation preset. Require a completed passing verdict. Review stock removal, limitations
+   and the actual NC program. Report unresolved features and setup assumptions even on success. Only then call
+   `cadcam_postprocess` with the mapped postprocessor: `fanuc` (default, `.nc`), `itnc530` (`.h`), `sin840d` (`.mpf`) or
+   `amada_laser` (`.nc`).
 
 Tool screening does not validate fixtures, full accessibility or machining safety. Native CLI run and manual recipe editing do not enforce the agent validation workflow.
 

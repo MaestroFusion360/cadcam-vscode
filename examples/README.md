@@ -28,7 +28,7 @@ Open [plate.pdf](plate.pdf). Choose **Export TXT** and look for MOUNTING PLATE i
 
 ## Bearing housing
 
-1. Run **CAD/CAM: Build 3D Model** and open [bearing-housing.json](bearing-housing.json) with MiniCAD CLI configured. The recipe is self-contained.
+1. Run **CAD/CAM: Build 3D Model** and open [bearing-housing.json](bearing-housing.json). The recipe is self-contained. **Export STEP** writes the visible housing locally. **Apply** sends the recipe to MiniCAD.
 2. Select **Front bearing** in the body tree. Its 23.5 mm radius defines the front seat. **Rear bearing** defines the opposite seat. Both open into a 34 mm through bore.
 3. Select **Housing** to inspect the finished solid. The 164 × 80 mm foot has four Ø11 through holes with Ø18 counterbores. The flange carries six Ø6.5 holes on a Ø72 bolt circle.
 

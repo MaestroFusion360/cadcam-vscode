@@ -1,34 +1,27 @@
-# Persistent MiniCAD scene previews
+# OCCT WASM and MiniCAD workers
 
-The extension starts the configured MiniCAD launcher with `3d worker` during
-activation, without blocking startup, for the active trusted workspace folder
-(or the first folder when none is active). Scene editors using the same launcher
-and effective working directory share that process and its serial request queue.
-Requests arriving during startup wait for the same `ready` message. Other working
-directories or launchers start lazily, as does a window without a workspace.
-Launchers that reject the worker command through argparse use the original CLI
-for that launcher and working directory for the rest of the session. Commands
-outside the worker protocol continue to use the ordinary CLI. Use a MiniCAD build containing the worker for acceleration.
-No change to the editor settings is necessary when updating the executable in place.
+The scene editor, model inspection, measurements, AFR and STEP/STL export share
+one lazy Node worker per host. The STEP viewer runs a browser worker in its
+isolated webview. Both use the same pinned `out/afr/occt-wasm.wasm` binary.
+No native process starts on activation.
 
-The version 1 protocol is UTF-8 JSON Lines. MiniCAD sends `{"ready":1}` after
-loading OCP. Each request carries an increasing integer id, a method
-(`preview`, `stats`, `topology`, `cam`, `cam-excel` or `cam-stock`) and its input paths.
-The preview response contains the normal stats report and ordered base64
-binary STL meshes. Hidden bodies stay in the report. Display sections affect
-only the mesh. The request size limit is 1 MiB and the response limit is 256 MiB.
+The host serializes requests, releases temporary shape handles after each job
+and reuses the most recent single STEP import when the source bytes match.
+An idle worker terminates after 30 seconds. Cancelling an active computation
+terminates its worker. The next request initializes a fresh kernel.
 
-A preview evaluates history once. Explicit validation, measurement, conversion
-of world coordinates and group placement can issue separate queries through
-the same process. Picking itself runs locally. No scene or BRep is cached.
-A failed recipe returns an error without restarting the process. Cancellation
-of a pending request removes it from the queue. An active cancellation,
-five-minute timeout or protocol failure stops the child. After a crash the next
-request starts a fresh process. Failed requests are never silently replayed.
-Closing a panel cancels its outstanding requests. The extension checks for idle
-workers every 30 seconds. It removes workers idle for at least 60 seconds and
-keeps up to four idle workers, evicting the oldest first. A later request starts
-a worker if needed. Deactivation stops all workers and cancels outstanding work.
+**Save** stores the scene v1 recipe. **Export STEP** writes the full geometry
+of visible bodies in world coordinates. Recipes with `resolve` history use the
+MiniCAD CLI for this export, just as they use it for preview and measurements.
+Display sections only clip the preview.
+**Apply** runs the native MiniCAD recipe. The native CLI remains responsible
+for `resolve` history references, DXF projection, profile extrusion and revolution,
+and CAM transfer. The local exporter writes placed bodies and does not recreate
+an imported assembly's original product hierarchy. Use MiniCAD for native
+material density and mass data. STL sources remain mesh inputs.
+
+The following CAM protocol and historical measurements refer to MiniCAD's
+separate `3d worker` process.
 
 ## CAM transactions (MiniCAD 0.9.40)
 

@@ -2176,12 +2176,21 @@ test('batch overwrite excludes untouched files and counts a nested report once',
 test('existing SQLite scenarios remain writable after a failed import', async (t) => {
     const { root, settings } = await workspace(t);
     const { saveUserPreset, loadUserPresets } = require('../out/recipes/recipeStore');
+    const originalWarn = console.warn;
+    let warnings = 0;
+    console.warn = () => {
+        warnings++;
+    };
+    t.after(() => {
+        console.warn = originalWarn;
+    });
     const preset = { id: 'one', name: 'First', steps: [] };
     await saveUserPreset(settings, preset);
     settings.presetsPath = path.join(root, 'invalid.json');
     await writeFile(settings.presetsPath, '{');
     await saveUserPreset(settings, { ...preset, name: 'Second' }, true);
     assert.equal((await loadUserPresets(settings))[0].name, 'Second');
+    assert.equal(warnings, 2);
 });
 
 test('oversize geometry remains structured and can be paged by layer, type and handle', async (t) => {

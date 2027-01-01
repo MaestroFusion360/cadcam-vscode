@@ -23,7 +23,7 @@ export { withRecipeFile };
 export type GeneratedRecipe =
     | { kind: 'cad'; field: 'recipe'; value: CadRecipe }
     | { kind: 'cam'; field: 'recipe'; value: CamRecipe }
-    | { kind: 'scene'; field: 'scene'; value: SceneRecipe };
+    | { kind: 'scene'; field: 'scene'; value: SceneRecipe; explicitApply?: boolean };
 
 const recipes: ReadonlyMap<
     string,
@@ -159,7 +159,12 @@ export async function prepareMiniCad(
         return { preset: withDirectModel(preset, inputs.source), request: { ...request, inputs, parameters } };
     }
     if (!draft && inputs[field] === undefined && key === 'create3DModel' && ui.recipeEditor) {
-        draft = { kind: 'scene', field: 'scene', value: await buildSceneRecipe(ui, false, true) };
+        draft = {
+            kind: 'scene',
+            field: 'scene',
+            value: await buildSceneRecipe(ui, false, true),
+            explicitApply: true,
+        };
     } else if (!draft && inputs[field] === undefined) {
         const mode = await pick(
             ui,

@@ -25,6 +25,10 @@ if grep -Eiq '/gost_[ab]u\.shx$' <<< "$entries"; then
     exit 1
 fi
 require_entry extension/out/extension.js
+for asset in index.mjs worker.mjs scene.mjs measure.mjs placement.mjs exchange.mjs features.mjs threads.json node.js cli.mjs occt-wasm.wasm SOURCE.txt LICENSE-MIT LICENSE_LGPL_21.txt OCCT_LGPL_EXCEPTION.txt LICENSE_RAPIDJSON.txt; do
+    require_entry "extension/out/afr/$asset"
+done
+require_entry extension/out/technology/dxf-document.cjs
 require_entry extension/out/preview/trace/traceWorker.js
 require_entry extension/out/preview/cam/camSession.js
 require_entry extension/out/preview/cam/camExport.js
@@ -58,7 +62,7 @@ for file in viewer.js viewer.css cam-panel.css cnc/cnc-viewer.js cam/cam-panel.j
     ui/diagnostics-resize.js ui/trace-readout.js three-view.js cad/cad.js \
     cad/dwg-to-dxf.mjs cad/libredwg-parser-worker.js cad/libredwg-web.wasm \
     tool-library/library.js tool-library/library.css cutting/editor.js cutting/styles.css \
-    vendor/occt/occt-import-js.wasm vendor/codicons/codicon.css \
+    vendor/codicons/codicon.css \
     vendor/codicons/codicon.ttf vendor/codicons/LICENSE vendor/codicons/LICENSE-CODE; do
     require_entry "$assets/$file"
 done

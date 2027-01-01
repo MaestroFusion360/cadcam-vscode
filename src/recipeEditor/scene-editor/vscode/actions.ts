@@ -52,7 +52,8 @@ export function createSceneActions({
         state.fileRequest = { type, id, refreshAfter, snapshot: documentSnapshot(state), base: state.recipeBase };
         updateButtons();
         try {
-            if (type === 'save') post({ type, id, ...fields });
+            if (type === 'export-step') post({ type, id, document: documentValue(state), base: state.recipeBase });
+            else if (type === 'save') post({ type, id, ...fields });
             else post({ type, id });
         } catch (error) {
             state.fileRequest = null;
@@ -103,5 +104,12 @@ export function createSceneActions({
         else reset();
     }
 
-    return { apply, newScene, openRecipe, save, importModel: () => requestFile('import-model') };
+    return {
+        apply,
+        exportStep: () => requestFile('export-step'),
+        newScene,
+        openRecipe,
+        save,
+        importModel: () => requestFile('import-model'),
+    };
 }

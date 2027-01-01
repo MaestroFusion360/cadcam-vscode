@@ -104,12 +104,13 @@ export type SceneHostMessage =
           resolvedAction?: SceneAction;
           measurementResult?: import('../../src/recipeEditor/scene-editor/ui/measurement.js').MeasurementResult;
           resolvedPoint?: Point3;
+          insertAt?: number;
       } & NativePreview)
     | { type: 'topology'; id: number; error?: string; report?: unknown }
     | { type: 'model-imported'; source: string }
     | { type: 'invalid' | 'error'; message: string }
     | { type: 'apply-checked'; id: number; error?: string }
-    | { type: 'file-finished'; id: number; error?: string }
+    | { type: 'file-finished'; id: number; error?: string; exported?: string }
     | { type: 'saved'; id?: number; path: string; snapshot: string }
     | { type: 'report-saved'; path: string }
     | { type: 'live-error'; message: string }

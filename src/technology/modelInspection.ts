@@ -3,16 +3,31 @@ import * as path from 'node:path';
 import type { Invocation } from '../commands/commands';
 import { record, strings, type RunResult, type Settings } from '../core/model';
 import { assertWithinRoots } from '../workflow/destinations';
-import { forAgent } from '../workflow/agentResult';
+import { forAgent, compactReport } from '../workflow/agentResult';
+import { stepInspection } from '../afr/node';
+import { matchTop } from './topContours';
 
 export const views = ['TOP', 'BOTTOM', 'FRONT', 'BACK', 'LEFT', 'RIGHT', 'SECTION_X', 'SECTION_Y', 'SECTION_Z'];
 type Run = (name: string, request: Invocation) => Promise<RunResult>;
 
 // Keep each projection in a distinct DXF. Handles are local to that view.
-export async function inspectModel(input: Record<string, unknown>, settings: Settings, run: Run) {
+export async function inspectModel(input: Record<string, unknown>, settings: Settings, run: Run, signal?: AbortSignal) {
     if (typeof input.source !== 'string' || !/\.(step|stp|stl)$/i.test(input.source))
         throw Error('Supply a STEP, STP or STL model.');
     const source = path.resolve(settings.workspaceFolder, input.source);
+    const step = /\.st(?:e)?p$/i.test(source);
+    if (
+        input.heightPoints !== undefined &&
+        (!step ||
+            !Array.isArray(input.heightPoints) ||
+            input.heightPoints.some((p) => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)))
+    )
+        throw Error('Supply heightPoints as [x, y] pairs for a STEP file.');
+    if (
+        input.includeTopology !== undefined &&
+        (typeof input.includeTopology !== 'boolean' || (!step && input.includeTopology))
+    )
+        throw Error('Use includeTopology only for STEP files.');
     const requested = input.views ?? [];
     if (
         !strings(requested) ||
@@ -34,6 +49,7 @@ export async function inspectModel(input: Record<string, unknown>, settings: Set
     if (result.status !== 'ok') return forAgent(result);
     if (requested.length) await mkdir(directory);
     const projections = [];
+    let top: { output: string; contours: unknown[] } | undefined;
     for (const view of requested) {
         const output = path.join(directory, view + '.dxf');
         const exported = await run('minicad.3d.apply', {
@@ -58,6 +74,7 @@ export async function inspectModel(input: Record<string, unknown>, settings: Set
                 error: 'Missing contour_details. Inspect the exported drawing.',
             };
         const contours = report.contour_details;
+        if (view === 'TOP') top = { output, contours };
         projections.push({
             view,
             output,
@@ -66,13 +83,19 @@ export async function inspectModel(input: Record<string, unknown>, settings: Set
             report: forAgent(inspected).steps[0].report,
         });
     }
+    const heightMap = step
+        ? await stepInspection(source, input.heightPoints, input.includeTopology === true, signal)
+        : undefined;
+    const topMatches = heightMap && top ? await matchTop(heightMap, top.output, top.contours) : undefined;
     return {
         status: 'ok',
         source,
         stats: forAgent(result).steps[0]?.report,
+        ...(heightMap ? { heightMap: compactReport({ ...heightMap, topMatches }) } : {}),
         projections,
-        guidance:
-            'Use complete contour handle groups from one view per setup. Check hidden edges, scale, depth, stock, origin, tolerances and clamping independently. Account for every contour as machined, excluded or unresolved. Page large reports with readReport.',
+        guidance: heightMap
+            ? 'Read heightMap regions, outer/inner contour IDs, features and unresolved faces. Coordinates are model mm. Heights are geometric, not tool paths. Check approach and hidden geometry. Use only complete matched TOP DXF handles for CAM. Page large maps with readReport paths /regions, /contours, /features and /topMatches.'
+            : 'Call cadcam_agent_guide for the universal algorithm and defaults. Build the XY feature map of holes, pockets, slots and steps with measured depths from TOP plus side/section views; use TOP handles for CAM. Use complete contour handle groups from one view per setup. Check hidden edges, scale, depth, stock, origin, tolerances and clamping independently. Account for every contour as machined, excluded or unresolved. Page large reports with readReport.',
     };
 }
 

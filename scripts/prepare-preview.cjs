@@ -143,7 +143,10 @@ async function prepare() {
             minify: true,
             platform: 'browser',
             format: 'iife',
-            external: ['fs', 'path'],
+            external: ['fs', 'path', 'node:*'],
+            // Emscripten constructs a URL even with wasmBinary supplied. A blob:
+            // worker has no hierarchical base. This URL is never fetched.
+            define: { 'import.meta.url': JSON.stringify('file:///occt-wasm.js') },
             write: false,
         }),
         build({
@@ -194,14 +197,15 @@ async function prepare() {
     mkdirSync(webview, { recursive: true });
     cpSync(vendor, path.join(builtAssets, 'vendor'), {
         recursive: true,
-        filter: (file) =>
-            !file.endsWith('.d.ts') && !['occt-import-js.js', 'unzip.min.js'].includes(path.basename(file)),
+        filter: (file) => !file.endsWith('.d.ts') && !['occt', 'unzip.min.js'].includes(path.basename(file)),
     });
     for (const [file, contents] of assets) {
         const destination = path.join(builtAssets, file);
         mkdirSync(path.dirname(destination), { recursive: true });
         writeFileSync(destination, contents);
     }
+    // Node imports these browser ESM modules directly in tests.
+    writeFileSync(path.join(builtAssets, 'package.json'), '{"type":"module"}\n');
     writeFileSync(path.join(preview, 'webview-revision'), revision);
     for (const entry of readdirSync(webview, { withFileTypes: true })) {
         if (entry.isDirectory() && /^[a-f0-9]{16}$/.test(entry.name) && entry.name !== revision) {
@@ -247,6 +251,31 @@ async function prepare() {
     });
 }
 
+async function prepareAfr() {
+    const dir = path.join(root, 'out', 'afr');
+    await build({
+        entryPoints: [path.join(root, 'src', 'recipeEditor', 'drawing-editor', 'document', 'dxf-document.ts')],
+        outfile: path.join(root, 'out', 'technology', 'dxf-document.cjs'),
+        platform: 'node',
+        bundle: true,
+    });
+    await build({
+        entryPoints: [path.join(root, 'src', 'afr', 'index.mts')],
+        outfile: path.join(dir, 'index.mjs'),
+        platform: 'neutral',
+        external: ['node:*'],
+        format: 'esm',
+        target: 'es2022',
+        bundle: true,
+    });
+    copyFileSync(path.join(root, 'src/recipeEditor/shared/data/threads.json'), path.join(dir, 'threads.json'));
+    const occt = dependency('occt-wasm');
+    copyFileSync(path.join(occt, 'dist', 'occt-wasm.wasm'), path.join(dir, 'occt-wasm.wasm'));
+    for (const file of readdirSync(occt)) {
+        if (/^(LICENSE|OCCT_LGPL|SOURCE)/.test(file)) copyFileSync(path.join(occt, file), path.join(dir, file));
+    }
+}
+
 async function prepareTemplateGeometry() {
     await build({
         entryPoints: [path.join(root, 'src', 'recipeEditor', 'drawing-editor', 'geometry', 'template-arrays.ts')],
@@ -280,6 +309,7 @@ Promise.all([
         external: ['vscode'],
         legalComments: 'eof',
     }),
+    prepareAfr(),
     prepareWebClient(),
     prepare(),
     prepareRecipeEditor(),

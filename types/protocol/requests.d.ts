@@ -19,7 +19,7 @@ export type DrawingRequest<File> =
 type DocumentRequest<Doc> = { id: number; base: string; document: Doc };
 export type SceneRequest<Doc, Selection> =
     | RecipeLifecycleRequest
-    | ({ type: 'apply' } & DocumentRequest<Doc>)
+    | ({ type: 'apply' | 'export-step' } & DocumentRequest<Doc>)
     | ({ type: 'native-preview'; selection?: Selection; worldPivot?: boolean } & DocumentRequest<Doc>)
     | ({ type: 'topology'; object: string; kind: string } & DocumentRequest<Doc>)
     | { type: 'confirm-apply' | 'reject-apply' | 'open' | 'import-model'; id: number }

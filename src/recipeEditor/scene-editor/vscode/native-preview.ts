@@ -110,7 +110,7 @@ export function createNativePreview({
             worldPivot,
         };
         updateButtons();
-        status(L('Building MiniCAD preview…'));
+        status(L('Building OCCT preview…'));
         try {
             post({
                 type: 'native-preview',

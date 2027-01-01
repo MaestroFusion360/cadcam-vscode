@@ -1,5 +1,11 @@
 # Third-party notices
 
+The scene editor, STEP viewer and model inspection bundle [occt-wasm 5.32.1](https://github.com/andymai/occt-wasm/tree/v5.32.1)
+under MIT with Open CASCADE Technology (LGPL-2.1-only with the OCCT exception)
+and RapidJSON. The VSIX includes the upstream licenses and source build instructions
+in `out/afr/`. The standalone `occt-wasm.wasm` asset can be replaced with a
+compatible rebuild. See `out/afr/SOURCE.txt` for the exact OCCT revision.
+
 CAD/CAM Tools is distributed under the GNU General Public License v3.0 only
 (`GPL-3.0-only`). The complete license text is in [LICENSE](LICENSE). The
 extension combines the components below; their licenses are compatible with
@@ -11,7 +17,7 @@ the VSIX:
 
 - `out/preview/webview/<revision>/cad/licenses/` — MLightCAD, data-model,
   mtext-renderer, three-renderer, fontsource and DWG converter notices.
-- `out/preview/webview/<revision>/vendor/` — OCCT, navigation cube,
+- `out/preview/webview/<revision>/vendor/` — navigation cube,
   fflate, Lucide and VS Code Codicons notices.
 - `out/preview/pdfjs/LICENSE` — PDF.js.
 - `out/preview/pdfjs/LICENSE-MLightCAD` — MLightCAD PDF inspection routines.
@@ -38,7 +44,7 @@ the VSIX:
 | PDF.js (`pdfjs-dist`) | 6.5.438 | Apache-2.0 |
 | OpenType.js (`opentype.js`) | 2.0.0 | MIT |
 | Arimo fonts (`@fontsource/arimo`) | 5.3.0 | SIL Open Font License 1.1 |
-| OCCT / `occt-import-js` WASM | bundled copy | LGPL-2.1 (see the bundled OCCT license texts) |
+| OCCT / `occt-wasm` | 5.32.1 | MIT, LGPL-2.1 with the OCCT exception and RapidJSON notices in `out/afr/` |
 
 ## Build-time components
 

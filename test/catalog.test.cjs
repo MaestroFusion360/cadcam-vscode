@@ -244,6 +244,10 @@ test('filtered catalog keeps the legacy catalog and native expansion available',
     assert.equal(workflow.requests[2].parameters.postprocessor, 'fanuc');
     assert.equal(workflow.verification.request.preset, 'minicad-to-simulation');
     assert.equal(workflow.verification.request.inputs.project, 'part.cnc');
+    assert.equal(workflow.guide.tool, 'cadcam_agent_guide');
+    assert.match(workflow.guide.defaults.postprocessor, /fanuc by default/);
+    assert.ok(workflow.guide.featureMap.types.includes('hole'));
+    assert.deepEqual(workflow.guide.mcpResources, ['cadcam://guide', 'cadcam://instructions', 'cadcam://examples']);
     assert.ok(Buffer.byteLength(JSON.stringify(workflow)) < Buffer.byteLength(JSON.stringify(legacy)) / 5);
     assert.deepEqual(await commands.list(settings, {}), legacy);
 });
@@ -277,6 +281,7 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
             'cadcam_validate_cam',
             'cadcam_verify_program',
             'cadcam_inspect_model',
+            'cadcam_agent_guide',
         ],
     );
     for (const tool of tools) {
@@ -294,6 +299,9 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
     }
     assert.deepEqual(list.inputSchema.properties.workflow.enum, ['drawing-cam']);
     for (const locale of [english, russianManifest]) {
+        assert.match(locale['tool.guide.model'], /cadcam:\/\/guide/);
+        assert.match(locale['tool.guide.model'], /fanuc/);
+        assert.match(locale['tool.guide.model'], /maxRpm/);
         assert.match(locale['tool.list.model'], /drawing-cam/);
         assert.match(locale['tool.list.model'], /cadcam_list_templates/);
         assert.match(locale['tool.list.model'], /readReport/);
@@ -301,6 +309,27 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
         assert.match(locale['tool.run.model'], /readReport/);
         assert.match(locale['tool.templates.list.model'], /drawing-cam/);
     }
+    const guide = tools.find(({ name }) => name === 'cadcam_agent_guide');
+    assert.equal(guide.inputSchema.properties.format.enum.join(','), 'json,markdown');
+});
+
+test('agent guide exposes the universal defaults, XY feature map and examples', () => {
+    const { agentGuide, guideMarkdown } = require('../out/technology/agentGuide');
+    assert.match(agentGuide.defaults.stock.rule, /bounding box/);
+    assert.match(agentGuide.defaults.stock.rule, /no machining allowance/);
+    assert.match(agentGuide.defaults.tools.rule, /choose them yourself/);
+    assert.match(agentGuide.defaults.cuttingData.rule, /omit maxRpm and maxFeedMmMin/);
+    assert.match(agentGuide.defaults.confirmation.rule, /Do not ask the user to confirm/);
+    assert.equal(agentGuide.defaults.postprocessor.fallback, 'fanuc');
+    const posts = Object.fromEntries(
+        agentGuide.defaults.postprocessor.mappings.map(({ postprocessor, extension }) => [postprocessor, extension]),
+    );
+    assert.deepEqual(posts, { fanuc: '.nc', itnc530: '.h', sin840d: '.mpf', amada_laser: '.nc' });
+    for (const type of ['hole', 'pocket', 'slot', 'step', 'face']) assert.ok(agentGuide.featureMap.recognize[type]);
+    assert.match(agentGuide.featureMap.xyView, /TOP DXF/);
+    assert.ok(agentGuide.examples.length >= 3);
+    assert.match(guideMarkdown(), /XY feature map/);
+    assert.match(guideMarkdown(), /cadcam_postprocess/);
 });
 
 test('LM tools are contributed individually without the proposed tool set API', () => {

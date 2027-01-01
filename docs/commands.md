@@ -7,7 +7,7 @@
 - **Is it free?** Yes. CAD/CAM Tools, MiniCAD and EGP are free. The extension is licensed under GPL-3.0-only. See the linked application repositories for their respective license terms.
 - **What works immediately after installation?** DXF, DWG, STEP/STP, STL, PDF and saved MiniCAD CNC project previews, plus local drawing creation, editing, **Save DXF** and vector PDF-to-DXF export. No external application is required.
 - **Can I measure drawings and 3D models?** Drawing entity properties and 3D model inspection are available. Dedicated interactive distance, diameter and angle measurement in standalone viewers is not documented.
-- **Can I convert files?** Vector PDF to DXF works directly in the extension. Use **Save DXF** in the drawing editor for a local copy. **Apply** and STEP/STL export require MiniCAD CLI. DWG viewing uses LibreDWG internally; a standalone DWG-to-DXF export command is not documented.
+- **Can I convert files?** Vector PDF to DXF works directly in the extension. Use **Save DXF** in the drawing editor for a local copy. The scene editor offers local **Export STEP**. **Export 3D Model** writes STEP or STL. **Apply** requires MiniCAD CLI. DWG viewing uses LibreDWG internally; a standalone DWG-to-DXF export command is not documented.
 - **Why does NC preview require EGP?** EGP interprets the NC program and supplies the execution trace; the extension displays it. EGP desktop is needed for machining simulation, not for NC preview.
 - **Do I need Copilot?** No for viewers, editors, commands or the standalone CLI. VS Code Chat integration requires an agent supporting VS Code language model tools. External agents can use the standalone CLI with shell access or connect to the [local MCP server](../README.md#connect-an-mcp-client).
 - **Can I share results with someone who does not use the extension?** Yes. DXF, STEP, STL, SVG and NC files can be shared with compatible applications. MiniCAD CNC archives and JSON recipes require compatible tooling to edit or regenerate their contents.
@@ -50,7 +50,8 @@ VS Code uses its display language for command names, setting descriptions, dialo
 | View PDF documents                                                                                       | None — built-in PDF.js viewer                                          |
 | View saved MiniCAD `.cnc` projects                                                                       | None — reads saved toolpaths or the embedded DXF                       |
 | Create and edit drawings, inspect entities and use **Save DXF**                                          | None                                                                   |
-| Apply drawing edits with **Apply**, run CAD recipes, build 3D models, generate toolpaths and postprocess | MiniCAD CLI                                                            |
+| Edit 3D scenes, measure B-Rep elements and export visible bodies to STEP | None — built-in OCCT WASM |
+| Apply drawings or scenes with **Apply**, run CAD recipes, generate toolpaths and postprocess | MiniCAD CLI                                                            |
 | G-code analysis, NC toolpath previews and NC/DXF exports                                                 | EGP CLI                                                                |
 | Open a CNC project in MiniCAD                                                                            | MiniCAD desktop application                                            |
 | Launch machining simulations or open an NC program in EGP                                                | EGP desktop application; EGP CLI where required by the operation       |
@@ -141,17 +142,17 @@ Select **Housing** to see how the editor subtracts **Front bearing** from **Rear
 
 ![Final Boolean cut in the Scene Editor](../resources/assets/scene-editor.png)
 
-Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays and other native actions. Use **Inspect input topology** to look up MiniCAD face, edge and vertex IDs at the selected step.
+Use **Build 3D Model** to define bodies from primitives, STEP/STL imports or Boolean results. Enable **Preserve STEP assembly** for a STEP assembly. Switch the scene list to **Actions** to edit the execution order and set body visibility, holes, fillets, chamfers, arrays and other native actions. Use **Inspect input topology** to look up one-based face, edge and vertex IDs at the selected step.
 
 To inspect a body, select it, open **Section**, choose the axis and offset, then click **Apply**. Applying again replaces the cut for that body. Use **Clear display section** to restore the full view. These preview changes leave the construction tree, saved recipe and Undo history unchanged.
 
-With a MiniCAD CLI that supports `3d worker`, the extension prewarms one local process for the active workspace folder at startup. Scene editors sharing the same launcher and working directory reuse the process while it is available. The next request restarts it after idle cleanup. A preview computes the scene once for its statistics and all visible bodies. Drag either border of the scene and parameters panels to resize them; double-click a border to reset its default width, or focus it and use the arrow keys. See [process lifecycle and preview benchmarks](scene-worker.md).
+OCCT WASM evaluates the scene, measures exact B-Rep elements and builds the visible meshes in a worker. **Export STEP** saves visible bodies, including their placements. A display section leaves the exported solid intact. Use **Apply** for MiniCAD processing. Drag either border of the scene and parameters panels to resize them; double-click a border to reset its default width, or focus it and use the arrow keys. See [process lifecycle and preview benchmarks](scene-worker.md).
 
 The 3D toolbar opens scene recipes and STEP/STL models, saves scene recipes, and supports multi-selection, copy and paste. Use **Alt+↑** or **Alt+↓** to move the selected body or action in its list.
 
-Select a solid and choose **Union**, **Subtract**, or **Intersect** from the 3D toolbar. In Parameters choose the tool body and click **Apply Boolean**. MiniCAD calculates the result, updates the base body and records the operation in **Actions**. **Inspect 3D Model** opens the same viewport and shows read-only properties for the selected body.
+Select a solid and choose **Union**, **Subtract**, or **Intersect** from the 3D toolbar. In Parameters choose the tool body and click **Apply Boolean**. OCCT calculates the result, updates the base body and records the operation in **Actions**. **Inspect 3D Model** opens the same viewport and shows read-only properties for the selected body.
 
-Use **JSON → Open recipe…** to reopen a version-1 scene recipe. **Save JSON** retains action order, identifiers and nested parameters. When you save a scene to a different directory, relative STEP/STL paths are adjusted to refer to the same files. **Apply** validates the current recipe in MiniCAD before the output is written.
+Use **JSON → Open recipe…** to reopen a version-1 scene recipe. **Save JSON** retains action order, identifiers and nested parameters. When you save a scene to a different directory, relative STEP/STL paths are adjusted to refer to the same files. **Apply** submits the scene recipe to MiniCAD.
 
 ### CAM and saved recipes
 
@@ -165,7 +166,9 @@ Additional commands collect their required arguments through file dialogs, choic
 
 From the Command Palette, use **Run MiniCAD Command** or **Run EGP Command** with a JSON array of CLI argument strings, for example `["cam", "library", "list", "--kind", "milling", "--json"]`. Guided operations in the tables below retain their individual prompts and editors.
 
-### CAD and 3D — requires MiniCAD CLI
+### CAD and 3D
+
+OCCT WASM handles scene evaluation, inspection and model export. The table shows the corresponding MiniCAD command IDs. Explicit `minicad.3d.apply`, **Apply**, drawing projection and CAM transfer use MiniCAD CLI.
 
 | Command                              | Native ID            | Description                                                                                              |
 | ------------------------------------ | -------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -229,6 +232,7 @@ Open a `.cnc` file to edit Setup, project tools, operation parameters and machin
 | Choose or copy materials and cutting database | `cadcam.chooseCatalog` | Open, export or switch back to the profile catalog.                                                   |
 | Materials and cutting data                    | `cadcam.cuttingData`   | Manage material pairs, rates and operation priorities in [the SQLite editor](machining-knowledge.md). |
 | Tool Library                                  | `cadcam.toolLibrary`   | Open the graphical tool library. Internal actions use `minicad.cam.library.*` CLI commands.           |
+| Show MCP server                               | `cadcam.showMcpServer` | Show the MCP URL and workspace project of this window; offers **Copy URL**.                           |
 
 ### G-code — requires EGP
 
@@ -331,7 +335,7 @@ Use `#cadcamListTemplates`, `#cadcamGetTemplate`, and `#cadcamExpandTemplate` in
 
 ## Chat
 
-CAD/CAM Tools exposes 12 VS Code language model tools (no MCP). Open the **Tools** picker in Chat **Agent** mode, search for `cadcam` and enable the 12 `cadcam_*` tools, then use `#cadcam...` names or natural language. There is no separate CAD/CAM Tools group: VS Code requires a proposed API for `languageModelToolSets`, so this extension declares tools individually. If the tools are missing, install the latest VSIX and run **Developer: Reload Window**. The user guide is [Tools in Chat](chat-tools.md); the technical reference and verification notes are in [agent discovery](agent-discovery.md) and the [verification report](chat-tools-verification.md).
+CAD/CAM Tools exposes 23 VS Code language model tools and an optional local MCP server. Open the **Tools** picker in Chat **Agent** mode, search for `cadcam` and enable the `cadcam_*` tools, then use `#cadcam...` names or natural language. Start any machining request with `#cadcamAgentGuide` or read the [universal agent instructions](agent-guide.md); the same content is available to MCP clients as resources `cadcam://guide`, `cadcam://instructions` and `cadcam://examples`. There is no separate CAD/CAM Tools group: VS Code requires a proposed API for `languageModelToolSets`, so this extension declares tools individually. If the tools are missing, install the latest VSIX and run **Developer: Reload Window**. The user guide is [Tools in Chat](chat-tools.md); the technical reference and verification notes are in [agent discovery](agent-discovery.md) and the [verification report](chat-tools-verification.md).
 
 | Prompt reference         | Purpose                                                                                                         |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------- |

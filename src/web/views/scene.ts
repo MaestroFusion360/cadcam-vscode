@@ -7,7 +7,9 @@ import * as path from 'node:path';
 export async function createScene(sessionState: Session) {
     const { openSceneEditor } = loadOut('recipeEditor/scene.js');
     const { execute, rawJob } = loadOut('workflow/workflow.js');
+    const { sceneQuery } = loadOut('afr/gateway.js');
     const host = {
+        connect: (signal: AbortSignal) => (query: unknown) => sceneQuery(query, signal),
         inspect: async (args: string[], signal?: AbortSignal) => {
             const settings = minicadSettings();
             const job = rawJob('minicad', args, settings, root);

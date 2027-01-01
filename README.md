@@ -14,6 +14,10 @@ CAD/CAM Tools is a Visual Studio Code extension with built-in viewers for engine
 **DXF, DWG, STEP (STP), STL, PDF and saved MiniCAD `.cnc` projects can be viewed directly in VS Code after installing the extension. Neither MiniCAD nor Easy G-Code Plot (EGP) is required for these viewers. They work locally and offline.**
 
 
+For STEP/STP, `cadcam_inspect_model` returns a [B-Rep height map](docs/afr.md)
+with XY contours, Z levels, recognized features and unresolved faces.
+The standalone analysis module also runs offline in Node.js and the browser.
+
 ## Quick start
 
 Select the home icon in **CAD/CAM → Commands** or run **CAD/CAM: Getting Started** from the Command Palette. Choose an offline example or open your own file from Explorer.
@@ -34,7 +38,7 @@ Open [plate.dxf](examples/plate.dxf) and hide NOTES to remove the centre lines. 
 
 Rotate [fusion_sample.step](examples/fusion_sample.step) with the mouse or use the view cube to check a face. Toggle **Wireframe** to inspect the pocket and stepped holes. In STEP/STP, open **Section** in the viewport, choose X, Y or Z, then drag the slider or enter a position in mm. Reverse the cut with ⇄. The highlighted contour follows the preview mesh. Open [fusion_sample.cnc](examples/fusion_sample.cnc) alongside it to compare the saved toolpaths.
 
-Run **Build 3D Model** and open [bearing-housing.json](examples/bearing-housing.json). MiniCAD CLI builds a ribbed housing with a six-hole flange, a stepped bore and four counterbored mounting holes. Select **Housing** in the body tree to see the last Boolean cut. [Explore the bearing seats and export STEP](examples/README.md#bearing-housing).
+Run **Build 3D Model** and open [bearing-housing.json](examples/bearing-housing.json). The bundled OCCT WASM kernel builds a ribbed housing with a six-hole flange, a stepped bore and four counterbored mounting holes. Select **Housing** in the body tree to see the last Boolean cut. Use **Export STEP** to save the visible bodies locally, or **Apply** to run the scene recipe in MiniCAD. [Explore the bearing seats and export STEP](examples/README.md#bearing-housing).
 
 ![Scene Editor with the finished bearing housing and final Boolean cut](resources/assets/scene-editor.png)
 
@@ -48,7 +52,7 @@ Click **Show tool** (the cutter icon next to Refresh) to display the active tool
 
 ### NC tool preview
 
-In NC, MPF or H preview, click **Tool** to read the MiniCAD Tool Library and show the tool at the current motion. The viewer matches a unique tool number or name within the active machining class. For Fanuc turning, T0101 uses tool 01. Choose a tool manually to override a match for the current identifier until reload. Milling profiles use the fixed Z axis and turning inserts use the ZX footprint. This is a visual aid only.
+In NC, MPF or H preview, click **Tool** to read the MiniCAD Tool Library and show the tool at the current motion. The viewer matches a unique tool number or name within the active machining class. For Fanuc turning, T0101 uses tool 01. Choose a tool manually to override a match for the current identifier until reload. Milling profiles follow the EGP `tool_orientation` of each motion, including tilted 5-axis orientations from rotary kinematics; turning inserts use the ZX footprint. This is a visual aid only.
 
 ### Tool Library
 
@@ -81,7 +85,8 @@ Old machining rules and cutting data are not migrated.
 
 ## Connect an MCP client
 
-Open a trusted local workspace in VS Code. The server starts automatically. Add a custom MCP server with these settings.
+Open a trusted local workspace in VS Code. The server starts automatically by default
+(`cadcam.mcp.enabled`, default `true`). Add a custom MCP server with these settings.
 
 | Field | Value |
 | --- | --- |
@@ -89,13 +94,18 @@ Open a trusted local workspace in VS Code. The server starts automatically. Add 
 | Type | `Streamable HTTP` |
 | URL | `http://127.0.0.1:42729/mcp` |
 
-Leave authentication and headers empty. If the port is busy, find the actual URL in **View > Output > CAD/CAM**.
+Leave authentication and headers empty. If the port is busy, find the actual URL in **View > Output > CAD/CAM** or run **CAD/CAM: Show MCP server** in the window you want to use. That command shows the actual URL and the workspace project/folder of this window; the notification also offers **Copy URL**.
 
-Any local process can request tools while the window is open. Close the window to stop the server.
+`cadcam.mcp.enabled` can be changed in Settings; disabling stops this window's server, enabling starts it again without reloading the window. Any local process can request tools while the window is open. Close the window to stop the server.
+
+Each VS Code window runs its own server. The default port `42729` belongs to the first window that binds it; an additional window automatically selects a different free loopback port. A client configured with `http://127.0.0.1:42729/mcp` therefore reaches the first window, not the second one. To connect an external MCP client to the second window, run **CAD/CAM: Show MCP server** there and use the URL it shows (for example `http://127.0.0.1:<port>/mcp`) in that client's configuration. VS Code-managed MCP definitions use the current window's actual URL automatically.
+
+MCP clients can read the shared agent instructions and examples either through the `cadcam_agent_guide` tool or as resources: `cadcam://guide`, `cadcam://instructions` and `cadcam://examples`. The same guide is available in VS Code Language Model Tools as `#cadcamAgentGuide`. It defines the defaults applied without asking: stock is the finished-part bounding box with no allowance when unstated, the agent chooses tools, unstated machine limits are omitted, and postprocessing defaults to FANUC (`fanuc`, `itnc530` for iTNC, `sin840d` for Sinumerik 840D).
 
 ## Documentation
 
-- [MCP verification results for all 22 tools](docs/mcp-verification.md)
+- [Universal agent instructions, defaults and examples](docs/agent-guide.md)
+- [MCP verification results for the 2027-01-01 22-tool run](docs/mcp-verification.md)
 - [Command reference, editors and settings](docs/commands.md)
 - [Examples and recipes](examples/README.md)
 - [Chat tools](docs/chat-tools.md) and [agent discovery](docs/agent-discovery.md)

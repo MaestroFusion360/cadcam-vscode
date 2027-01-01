@@ -13,6 +13,7 @@ import { assertWithinRoots } from '../workflow/destinations';
 
 import { inspectModel } from '../technology/modelInspection';
 import { verificationRequest, verificationResult } from '../technology/agentService';
+import { agentGuide, guideMarkdown } from '../technology/agentGuide';
 interface CommandHost {
     checkCam(
         input: Record<string, unknown>,
@@ -40,6 +41,19 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
     const toolResult = (value: unknown) =>
         new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(value))]);
     context.subscriptions.push(
+        vscode.lm.registerTool<Record<string, unknown>>('cadcam_agent_guide', {
+            async invoke({ input }) {
+                try {
+                    requireTrust();
+                    const value = record(input) && input.format === 'markdown' ? guideMarkdown() : agentGuide;
+                    return new vscode.LanguageModelToolResult([
+                        new vscode.LanguageModelTextPart(typeof value === 'string' ? value : JSON.stringify(value)),
+                    ]);
+                } catch (e) {
+                    return toolResult(showError(e, false));
+                }
+            },
+        }),
         vscode.lm.registerTool<Record<string, unknown>>('cadcam_inspect_model', {
             prepareInvocation: ({ input }) => ({
                 invocationMessage: t('Inspect 3D Model'),
@@ -63,11 +77,22 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
                         activeUri(),
                     );
                     if (token.isCancellationRequested) return toolResult(cancelled());
-                    return toolResult(
-                        await inspectModel(input, settings, (name, request) => invoke(name, request, token, true)),
-                    );
+                    const controller = new AbortController();
+                    const cancellation = token.onCancellationRequested(() => controller.abort());
+                    try {
+                        return toolResult(
+                            await inspectModel(
+                                input,
+                                settings,
+                                (name, request) => invoke(name, request, token, true),
+                                controller.signal,
+                            ),
+                        );
+                    } finally {
+                        cancellation.dispose();
+                    }
                 } catch (e) {
-                    return toolResult(showError(e, false));
+                    return toolResult(token.isCancellationRequested ? cancelled() : showError(e, false));
                 }
             },
         }),
@@ -367,7 +392,7 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
                     message: t(
                         'Postprocess {0} with {1}? Output: {2}.',
                         input.source,
-                        input.postprocessor ?? 'Saved Setup',
+                        input.postprocessor ?? 'fanuc',
                         input.output,
                     ),
                 },
@@ -386,7 +411,7 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
                         throw Error('Choose an output NC program path.');
                     }
                     const parameters: Record<string, string> = {
-                        postprocessor: input.postprocessor ?? 'Saved Setup',
+                        postprocessor: input.postprocessor ?? 'fanuc',
                     };
                     if (input.programName) parameters.programName = input.programName;
                     const request = parseInvocation({

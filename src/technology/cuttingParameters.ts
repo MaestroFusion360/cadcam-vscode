@@ -29,8 +29,10 @@ export function cuttingParameters(entry: LibraryTool, strategy: Strategy, profil
         (effectiveDiameter > Number(tool.diameter) + EPS || effectiveDiameter <= Number(tool.tip_diameter))
     )
         throw Error('Effective chamfer diameter is outside the tool profile.');
-    const maxRpm = need('maxRpm'),
-        maxFeed = need('maxFeedMmMin');
+    // Machine limits are optional constraints. Without stated limits the
+    // approved cutting profile is used as-is instead of blocking on a question.
+    const maxRpm = n(query.maxRpm),
+        maxFeed = n(query.maxFeedMmMin);
     const pitch = profile.feedMode === 'pitch' ? need('pitchMm') : undefined;
     const perTooth = profile.feedMode === 'per_tooth';
     const z = n(tool.z) ?? (query.toolKey === entry.key ? query.flutes : undefined);
@@ -72,12 +74,12 @@ export function cuttingParameters(entry: LibraryTool, strategy: Strategy, profil
             bound('maxStepdown', 'radial_step');
     }
     if (!effectiveDiameter) missing.push('effective_cutting_diameter');
-    if (missing.length || !effectiveDiameter || !maxRpm || !maxFeed)
+    if (missing.length || !effectiveDiameter)
         return { missing: [...new Set(missing)], parameters: undefined, ...toothData };
     const targetRpm = (profile.vc * 1000) / (Math.PI * effectiveDiameter);
     // Keep specified chip load / pitch; limit rpm rather than silently derating feed.
-    const feedRpm = maxFeed / Math.max(perRev, plunge ?? 0);
-    const rpm = Math.floor(Math.min(targetRpm, maxRpm, feedRpm));
+    const feedRpm = (maxFeed ?? Infinity) / Math.max(perRev, plunge ?? 0);
+    const rpm = Math.floor(Math.min(targetRpm, maxRpm ?? Infinity, feedRpm));
     if (!positive(rpm)) throw Error('Machine limits do not permit the selected cutting data.');
     const feed = rpm * perRev;
     if (!positive(feed) || !Number.isFinite(feed)) throw Error('Invalid computed feed.');
@@ -99,8 +101,10 @@ export function cuttingParameters(entry: LibraryTool, strategy: Strategy, profil
         actualVc: (rpm * Math.PI * effectiveDiameter) / 1000,
         limited: rpm < Math.floor(targetRpm),
         limits: [
-            ...(Math.floor(maxRpm) === rpm && rpm < Math.floor(targetRpm) ? ['maxRpm'] : []),
-            ...(Math.floor(feedRpm) === rpm && rpm < Math.floor(targetRpm) ? ['maxFeedMmMin'] : []),
+            ...(maxRpm !== undefined && Math.floor(maxRpm) === rpm && rpm < Math.floor(targetRpm) ? ['maxRpm'] : []),
+            ...(maxFeed !== undefined && Math.floor(feedRpm) === rpm && rpm < Math.floor(targetRpm)
+                ? ['maxFeedMmMin']
+                : []),
         ],
     };
 }

@@ -32,6 +32,8 @@ export interface PreviewTrace {
     progress: ArrayBuffer;
     lines: ArrayBuffer;
     toolIndices: ArrayBuffer;
+    /** Row-major 3×3 tool orientation per motion; missing entries mean identity. */
+    toolOrientations?: ArrayBuffer;
     motionValues: ArrayBuffer;
     tools: string[];
     turningAxes: boolean;

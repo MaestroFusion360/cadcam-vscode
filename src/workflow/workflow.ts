@@ -1,3 +1,4 @@
+import { runSolidJob } from '../afr/gateway';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { ArtifactCollector, resultStat, uniquePaths } from './artifactCollector';
@@ -42,6 +43,7 @@ export interface Job {
     overwrite?: boolean;
     bundle?: { source: string; program: string; manifest: string };
     prepared?: boolean;
+    occtExport?: boolean;
 }
 
 export async function preparePreset(
@@ -440,10 +442,21 @@ export async function execute(
             };
             const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation' | 'verification') => {
                 const start = performance.now();
+                const local =
+                    !mode && job.app === 'minicad'
+                        ? await runSolidJob(
+                              args,
+                              job.launcher.cwd ?? job.cwd,
+                              settings.allowedRoots,
+                              context.signal,
+                              job.occtExport,
+                          )
+                        : undefined;
                 const details =
-                    mode === 'desktop'
+                    local ??
+                    (mode === 'desktop'
                         ? await launchProgram(job.launcher, args, job.cwd, context)
-                        : await runProcess(job.launcher, args, job.cwd, context, mode === 'simulation');
+                        : await runProcess(job.launcher, args, job.cwd, context, mode === 'simulation'));
                 const step: StepResult = {
                     app: job.app,
                     args,

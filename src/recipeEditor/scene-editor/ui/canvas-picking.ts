@@ -58,8 +58,14 @@ export function createCanvasPicking({
         return state.nativePreviewRequest || state.fileRequest || state.applyRequest;
     }
 
-    /** @param {'feature'|'face'|'chamfer'|'measure'} mode */
-    function activateTopology(mode: 'feature' | 'face' | 'chamfer' | 'measure' = 'feature') {
+    /**
+     * @param {'feature'|'face'|'chamfer'|'measure'} mode
+     * @param {(selection: import('../types.js').CanvasTopologySelection & { object: string }) => void} [onPick]
+     */
+    function activateTopology(
+        mode: 'feature' | 'face' | 'chamfer' | 'measure' = 'feature',
+        onPick?: (selection: import('../types.js').CanvasTopologySelection & { object: string }) => void,
+    ) {
         const revision = () => JSON.stringify([state.operation, state.recipeBase, documentSnapshot(state)]);
         const nextContext = revision();
         singleFace = mode === 'face';
@@ -100,6 +106,10 @@ export function createCanvasPicking({
                 if (tool.edges.length) summary.push(L('Edges'), String(tool.edges.length));
                 if (tool.faces.length) summary.push(L('Faces'), String(tool.faces.length));
                 status(summary.join(' \u00b7 '));
+                if (mode === 'measure' && onPick && selected.size) {
+                    const selection = tool.selection();
+                    if (selection) onPick(selection);
+                }
             },
             reset() {
                 selected.clear();

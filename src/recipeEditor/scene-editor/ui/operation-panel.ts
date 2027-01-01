@@ -379,14 +379,26 @@ export function createOperationPanel({
         };
         function activateFeature() {
             if (action.op === 'hole') return showPicker('face', 'Pick a face on the model.');
-            if (action.op === 'measure') return showPicker('measure', 'Pick one or two faces or edges.');
+            if (action.op === 'measure')
+                return showPicker('measure', 'Pick one or two faces or edges.', (selection) => {
+                    // Measuring should not require a second click on the Measure button.
+                    commands.applyOperation(action, selection);
+                });
             if (action.op === 'chamfer' && action.size2 !== undefined)
                 return showPicker('chamfer', 'Pick edges and a reference face on the same body.');
             showPicker('feature', 'Select faces or edges on the canvas.');
         }
-        /** @param {Parameters<typeof canvasPicking.activateTopology>[0]} mode @param {string} message */
-        function showPicker(mode: Parameters<typeof canvasPicking.activateTopology>[0], message: string) {
-            canvasPicking.activateTopology(mode);
+        /**
+         * @param {Parameters<typeof canvasPicking.activateTopology>[0]} mode
+         * @param {string} message
+         * @param {Parameters<typeof canvasPicking.activateTopology>[1]} [onPick]
+         */
+        function showPicker(
+            mode: Parameters<typeof canvasPicking.activateTopology>[0],
+            message: string,
+            onPick?: Parameters<typeof canvasPicking.activateTopology>[1],
+        ) {
+            canvasPicking.activateTopology(mode, onPick);
             hint.textContent = L(message);
         }
         const hint = document.createElement('span');

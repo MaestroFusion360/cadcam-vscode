@@ -19,6 +19,7 @@ type EditorElements = {
     open: HTMLButtonElement;
     save: HTMLButtonElement;
     'save-dxf': HTMLButtonElement;
+    'export-step': HTMLButtonElement;
     undo: HTMLButtonElement;
     redo: HTMLButtonElement;
     delete: HTMLButtonElement;

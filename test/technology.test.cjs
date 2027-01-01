@@ -483,10 +483,9 @@ test('selector filters incompatible types, oversized/short tools and missing mod
         (await selectTools(rules, snapshot, store, { ...query, material: 'unknown' })).candidates[0].status,
         'needs_input',
     );
-    assert.equal(
-        (await selectTools(rules, snapshot, store, { ...query, maxRpm: undefined })).candidates[0].status,
-        'needs_input',
-    );
+    const withoutRpmLimit = await selectTools(rules, snapshot, store, { ...query, maxRpm: undefined });
+    assert.equal(withoutRpmLimit.candidates[0].status, 'candidate');
+    assert.ok(withoutRpmLimit.candidates[0].parameters);
     await assert.rejects(selectTools(rules, snapshot, store, { ...query, strategy: 'pocket.closed' }), /not allowed/);
 });
 test('tapping uses the requested pitch and turning orientation is screened, no invented feed', () => {
@@ -730,6 +729,9 @@ test('cutting parameters identify the effective machine limit', () => {
     assert.deepEqual(calc({}).limits, ['maxFeedMmMin']);
     assert.deepEqual(calc({ maxRpm: 900 }).limits, ['maxRpm']);
     assert.deepEqual(calc({ maxRpm: 4000, maxFeedMmMin: 5000 }).limits, []);
+    const unconstrained = calc({ maxRpm: undefined, maxFeedMmMin: undefined });
+    assert.deepEqual(unconstrained.limits, []);
+    assert.ok(unconstrained.parameters);
 });
 
 test('tool queries distinguish identifiers, exact sizes and native turning insert dimensions', async () => {

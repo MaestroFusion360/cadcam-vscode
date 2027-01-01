@@ -217,7 +217,7 @@ export function createFormPanel({
                         list: state.sceneList,
                         operation: state.operation,
                     };
-                    status(L('Reading topology from MiniCAD…'));
+                    status(L('Reading topology…'));
                     post({
                         type: 'topology',
                         id,

@@ -2,7 +2,7 @@
   "name": "cadcam-vscode",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "icon": "resources/assets/logo.png",
   "publisher": "MaestroFusion360",
   "license": "GPL-3.0-only",
@@ -50,7 +50,8 @@
     "onLanguageModelTool:cadcam_plan_operations",
     "onLanguageModelTool:cadcam_validate_cam",
     "onLanguageModelTool:cadcam_verify_program",
-    "onLanguageModelTool:cadcam_inspect_model"
+    "onLanguageModelTool:cadcam_inspect_model",
+    "onLanguageModelTool:cadcam_agent_guide"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -66,8 +67,8 @@
     "check": "npm run lint && npm run format:check && node scripts/check-drawing.cjs && npm run compile",
     "compile": "npm run typecheck:webview && tsc -p . && node scripts/prepare-preview.cjs",
     "typecheck:webview": "tsc -p src/recipeEditor/tsconfig.json && tsc -p tsconfig.preview-webview.json",
-    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
-    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
+    "format": "prettier --write src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/test-setup.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
+    "format:check": "prettier --check src test scripts/prepare-preview.cjs scripts/dwg-worker.cjs scripts/run-tests.cjs scripts/test-setup.cjs scripts/dev.cjs scripts/dev-web.cjs scripts/ts-source-loader.mjs scripts/register-ts-source-loader.cjs tsconfig.recipe-editor.json tsconfig.preview-webview.json types/preview eslint.config.mjs .vscode/settings.json",
     "lint": "eslint src test scripts --max-warnings 0",
     "lint:fix": "eslint src test scripts --fix",
     "test": "npm run compile && node scripts/run-tests.cjs",
@@ -101,6 +102,7 @@
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.14.0",
+    "occt-wasm": "5.32.1",
     "opentype.js": "2.0.0",
     "pdfjs-dist": "6.5.438",
     "prettier": "^3.10.1",
@@ -110,7 +112,10 @@
   },
   "contributes": {
     "mcpServerDefinitionProviders": [
-      { "id": "cadcam.mcp", "label": "CAD/CAM Tools" }
+      {
+        "id": "cadcam.mcp",
+        "label": "CAD/CAM Tools"
+      }
     ],
     "configurationDefaults": {
       "workbench.editorAssociations": {
@@ -339,6 +344,11 @@
         "category": "%command.category%",
         "title": "%command.openWeb.title%",
         "icon": "$(globe)"
+      },
+      {
+        "command": "cadcam.showMcpServer",
+        "category": "%command.category%",
+        "title": "%command.showMcpServer.title%"
       },
       {
         "command": "cadcam.configureApplications",
@@ -718,6 +728,12 @@
           "scope": "machine",
           "default": "",
           "description": "%setting.toolLibrary.database%"
+        },
+        "cadcam.mcp.enabled": {
+          "type": "boolean",
+          "scope": "window",
+          "default": true,
+          "description": "%setting.mcpEnabled%"
         }
       }
     },
@@ -2848,6 +2864,20 @@
             "not": {}
           },
           "properties": {
+            "heightPoints": {
+              "description": "Optional STEP XY pairs in model mm. Return the first surface Z from above or null outside the part.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "includeTopology": {
+              "description": "Include STEP B-Rep topology and edge adjacency.",
+              "type": "boolean"
+            },
             "source": {
               "type": "string"
             },
@@ -2876,6 +2906,39 @@
               "type": "string",
               "description": "New directory required when exporting views."
             }
+          }
+        }
+      },
+      {
+        "name": "cadcam_agent_guide",
+        "tags": [
+          "cadcam",
+          "cam",
+          "agent",
+          "instructions",
+          "examples",
+          "mcp"
+        ],
+        "toolReferenceName": "cadcamAgentGuide",
+        "displayName": "%tool.guide.name%",
+        "userDescription": "%tool.guide.user%",
+        "modelDescription": "%tool.guide.model%",
+        "canBeReferencedInPrompt": true,
+        "when": "isWorkspaceTrusted",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "description": "%tool.guide.format%"
+            }
+          },
+          "additionalProperties": {
+            "not": {}
           }
         }
       }

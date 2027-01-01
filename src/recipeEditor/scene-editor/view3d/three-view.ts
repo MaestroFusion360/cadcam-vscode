@@ -54,7 +54,7 @@ export function createThreeView({
         if (!state.threeUri) {
             target.textContent = L('3D preview is unavailable. Build the extension to enable it.');
         } else if (state.nativePreview) {
-            target.textContent = L('Native MiniCAD result');
+            target.textContent = L('OCCT preview');
         } else if (state.actions.length > 0 || state.objects.some((body) => body?.source || body?.boolean)) {
             target.textContent = L('Native preview is unavailable or outdated.');
         } else {

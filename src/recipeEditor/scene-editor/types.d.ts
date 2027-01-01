@@ -134,7 +134,7 @@ export interface SceneRequest {
     snapshot: string;
     base: string;
 }
-export type FileOperation = 'save' | 'open' | 'import-model';
+export type FileOperation = 'export-step' | 'save' | 'open' | 'import-model';
 export type PreviewRequestOptions = {
     action?: SceneAction;
     history?: boolean;

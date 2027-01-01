@@ -63,6 +63,15 @@ export function registerPdfTools(
         vscode.lm.registerTool<DxfInput>('cadcam_convert_pdf_to_dxf', {
             prepareInvocation: ({ input }) => ({
                 invocationMessage: t('Converting a PDF page to {0}', input.output),
+                confirmationMessages: {
+                    title: t('Convert PDF to DXF'),
+                    message: t(
+                        'Convert page {0} to {1} at scale {2}? An existing output will be replaced.',
+                        String(input.page ?? 1),
+                        input.output,
+                        String(input.scale),
+                    ),
+                },
             }),
             async invoke({ input }, token) {
                 const { roots, root, source, page } = await resolveInput(input);

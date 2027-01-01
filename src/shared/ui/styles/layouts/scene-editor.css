@@ -336,9 +336,43 @@
 }
 
 #measurement-dialog {
+    position: fixed;
+    inset: 64px 16px auto auto;
+    margin: 0;
+    z-index: 30;
+    padding: 0;
+    color: var(--recipe-foreground);
+    background: var(--recipe-panel);
+    border: 1px solid var(--recipe-border-strong);
+    border-radius: 6px;
+    box-shadow: var(--recipe-menu-shadow);
+    font:
+        12px 'Segoe UI',
+        sans-serif;
     width: min(440px, calc(100vw - 32px));
     max-height: 85vh;
     overflow: auto;
+}
+#measurement-dialog::backdrop {
+    background: rgb(8 10 14 / 48%);
+}
+#measurement-title {
+    margin: 0;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    background: var(--recipe-header);
+    border-bottom: 1px solid var(--recipe-border);
+}
+#measurement-dialog #measurement-values {
+    padding: 0 12px 12px;
+}
+#measurement-dialog .text-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0;
+    padding: 9px 12px;
+    border-top: 1px solid var(--recipe-border);
 }
 #measurement-values h3 {
     margin: 14px 0 6px;

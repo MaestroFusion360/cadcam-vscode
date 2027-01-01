@@ -54,6 +54,14 @@ function build({ destination, fallback, language, exitCode }: TraceJob) {
 export type TraceResult = ReturnType<typeof build>;
 if (parentPort) {
     const result = build(workerData);
-    const { cutting, rapid, progress, lines, toolIndices, motionValues } = result.trace;
-    parentPort.postMessage(result, [cutting, rapid, progress, lines, toolIndices, motionValues]);
+    const { cutting, rapid, progress, lines, toolIndices, toolOrientations, motionValues } = result.trace;
+    parentPort.postMessage(result, [
+        cutting,
+        rapid,
+        progress,
+        lines,
+        toolIndices,
+        ...(toolOrientations ? [toolOrientations] : []),
+        motionValues,
+    ]);
 }

@@ -134,7 +134,7 @@ exports.run = async function () {
         const database = path.join(workspace, 'lm-library.sqlite3');
         await config.update('toolLibrary.database', database, vscode.ConfigurationTarget.Global);
         const packageTools = extension.packageJSON.contributes.languageModelTools;
-        assert.equal(packageTools.length, 22);
+        assert.equal(packageTools.length, 23);
         assert.equal(extension.packageJSON.contributes.languageModelToolSets, undefined);
         const registered = vscode.lm.tools.filter((tool) => tool.name.startsWith('cadcam_'));
         assert.deepEqual(
@@ -177,6 +177,18 @@ exports.run = async function () {
             assert.ok(tools.every((tool) => tool.description?.trim()));
             assert.ok(JSON.stringify(tools).length < 23000, 'MCP catalog exceeded its size budget');
             await log({ event: 'discovery', count: tools.length, port: listener.port });
+            const { resources } = await mcp.listResources();
+            assert.deepEqual(resources.map(({ uri }) => uri).sort(), [
+                'cadcam://examples',
+                'cadcam://guide',
+                'cadcam://instructions',
+            ]);
+            const guideResource = await mcp.readResource({ uri: 'cadcam://guide' });
+            assert.match(guideResource.contents[0].text, /bounding box of the finished part/);
+            assert.match(guideResource.contents[0].text, /itnc530/);
+            const examplesResource = await mcp.readResource({ uri: 'cadcam://examples' });
+            assert.match(examplesResource.contents[0].text, /cadcam_postprocess/);
+            await log({ event: 'resources', uris: resources.map(({ uri }) => uri) });
             if (process.env.CADCAM_CODEX_EXE) {
                 codex = await require('./codexAppServer.cjs').connect(
                     process.env.CADCAM_CODEX_EXE,

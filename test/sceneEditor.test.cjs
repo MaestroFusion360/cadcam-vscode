@@ -383,6 +383,12 @@ test('scene editor initializes, edits the scene, records history and posts file 
     editor.receive({ type: 'file-finished', id: saved.id });
     assert.equal($('recipe-workspace').inert, false);
 
+    click('export-step');
+    const exported = editor.posted.at(-1);
+    assert.equal(exported.type, 'export-step');
+    assert.deepEqual(exported.document, saved.document);
+    editor.receive({ type: 'file-finished', id: exported.id, exported: '/tmp/model.step' });
+    assert.match($('status').textContent, /model\.step/);
     click('apply');
     const applied = editor.posted.at(-1);
     assert.equal(applied.type, 'apply');
@@ -406,7 +412,7 @@ test('scene editor initializes, edits the scene, records history and posts file 
     });
     const preview = editor.posted.at(-1);
     assert.equal(preview.type, 'native-preview');
-    assert.equal($('status').textContent, 'Building MiniCAD preview…');
+    assert.equal($('status').textContent, 'Building OCCT preview…');
     editor.receive({ type: 'native-preview', id: preview.id, meshes: [], meshNames: [], report: { objects: [] } });
     assert.equal($('status').textContent, 'Recipe loaded.');
 
@@ -423,6 +429,43 @@ test('scene editor initializes, edits the scene, records history and posts file 
     assert.equal(editor.checkpoint().document.objects.at(-1).source, '/tmp/body.step');
     assert.equal(editor.posted.at(-1).type, 'native-preview');
     editor.receive({ type: 'native-preview', id: editor.posted.at(-1).id, meshes: [] });
+});
+
+test('a native preview can insert a new action before earlier actions', async () => {
+    const editor = await sceneEditor();
+    const $ = editor.element;
+    editor.init();
+    editor.receive({
+        type: 'loaded',
+        kind: 'scene',
+        document: {
+            version: 1,
+            objects: [{ name: 'Body', primitive: 'box', size: [10, 10, 10] }],
+            actions: [{ op: 'scale', object: 'Body', factor: 2 }],
+        },
+        base: '',
+        errors: [],
+    });
+    const initial = editor.posted.at(-1);
+    assert.equal(initial.type, 'native-preview');
+    editor.receive({ type: 'native-preview', id: initial.id, meshes: [], report: { objects: [] } });
+    $('item-list').children[0].children[0].children.at(-1).events.click[0]({});
+    $('body-scale').events.click[0]();
+    const factor = $('operation-form').children[1].children.at(-1).querySelector('input');
+    factor.value = '3';
+    factor.events.input[0]();
+    $('operation-form').children.at(-1).events.click[0]();
+    const request = editor.posted.at(-1);
+    assert.equal(request.type, 'native-preview');
+    assert.deepEqual(request.document.actions, [
+        { op: 'scale', object: 'Body', factor: 2 },
+        { op: 'scale', object: 'Body', factor: 3 },
+    ]);
+    editor.receive({ type: 'native-preview', id: request.id, meshes: [], report: { objects: [] }, insertAt: 0 });
+    assert.deepEqual(editor.checkpoint().document.actions, [
+        { op: 'scale', object: 'Body', factor: 3 },
+        { op: 'scale', object: 'Body', factor: 2 },
+    ]);
 });
 
 test('native preview is rebuilt after an existing body is renamed and after history travel', async () => {
@@ -996,7 +1039,9 @@ test('measurement dialog formats the native report, including zero and single-el
     const { showMeasurement } = await import('../src/recipeEditor/scene-editor/ui/measurement.js');
     const { element } = sceneDom();
     const modal = element('measurement-dialog');
-    modal.showModal = () => {
+    let shown = 0;
+    modal.show = () => {
+        shown++;
         modal.open = true;
     };
     const first = { object: 'Box', kind: 'face', index: 4 };
@@ -1019,6 +1064,7 @@ test('measurement dialog formats the native report, including zero and single-el
     const values = () =>
         element('measurement-values').children.flatMap((child) => child.children.map((row) => row.textContent));
     assert.equal(modal.open, true);
+    assert.equal(shown, 1);
     assert.deepEqual(values().slice(0, 8), [
         'Distance',
         '100 mm',
@@ -1032,11 +1078,40 @@ test('measurement dialog formats the native report, including zero and single-el
     assert.equal(values().filter((v) => v === '1000 mm²').length, 2);
     assert.equal(element('native-report').open, false);
     showMeasurement(
-        { properties: { length: 2.5, radius: 1 } },
+        {
+            properties: { length: 2.5, radius: 1 },
+            holes: [{ subtype: 'through', diameter: 8, depth: 12, through: true }],
+        },
         { op: 'measure', first: { ...first, kind: 'edge' } },
         (key) => key,
     );
-    assert.deepEqual(values(), ['Length', '2.5 mm', 'Radius', '1 mm']);
+    assert.deepEqual(values(), ['Length', '2.5 mm', 'Radius', '1 mm', 'Diameter', '8 mm', 'Hole depth', '12 mm']);
+    assert.ok(element('measurement-values').children.some((child) => child.textContent === 'Hole · Through hole'));
+    assert.equal(shown, 1);
+});
+
+test('measure picks submit immediately and a second pick still measures the pair', async () => {
+    const { createCanvasPicking } = await import('../src/recipeEditor/scene-editor/ui/canvas-picking.js');
+    const { element } = sceneDom();
+    const state = { objects: [{ name: 'A' }, { name: 'B' }], actions: [], operation: 'measure' };
+    const picked = [];
+    const picking = createCanvasPicking({
+        state,
+        L: (key) => key,
+        status() {},
+        redraw() {},
+    });
+    picking.activateTopology('measure', (selection) => picked.push(selection));
+    state.canvasPick.pick('A', [1, 2, 3], new Float32Array(9));
+    assert.deepEqual(picked, [{ object: 'A', kind: 'face', points: [[1, 2, 3]] }]);
+    state.canvasPick.pick('B', [4, 5, 6], new Float32Array(9));
+    assert.deepEqual(picked.at(-1), {
+        object: 'A',
+        kind: 'face',
+        points: [[1, 2, 3]],
+        second: { object: 'B', kind: 'face', point: [4, 5, 6] },
+    });
+    assert.equal(element('canvas-pick-tools').hidden, false);
 });
 
 test('hole presets use explicit drill values, restore manual diameter and remove inactive dimensions', async () => {
@@ -1294,6 +1369,13 @@ test('scene list rows are transparent until selected, then use the blue selected
     assert.match(tokens, /--recipe-selected:\s*#245ba8;/i);
 });
 
+test('the measurement dialog uses the recipe panel theme and backdrop', () => {
+    const css = readFileSync(path.join(__dirname, '../src/shared/ui/styles/layouts/scene-editor.css'), 'utf8');
+    assert.match(css, /#measurement-dialog\s*\{[^}]*background:\s*var\(--recipe-panel\)/s);
+    assert.match(css, /#measurement-dialog\s*\{[^}]*color:\s*var\(--recipe-foreground\)/s);
+    assert.match(css, /#measurement-dialog::backdrop\s*\{[^}]*background:/s);
+});
+
 // A request sitting behind another one must receive the full operation deadline.
 test('scene worker starts an operation timeout only when the queued request is sent', async (t) => {
     const script = String.raw`
@@ -1329,5 +1411,76 @@ test('scene deletion and rename track group selections and both measurement oper
     assert.deepEqual(
         dependentItems(state, [1], true).map((item) => item.name),
         ['group_transform', 'measure'],
+    );
+});
+
+test('deleting a boolean body feature keeps downstream features and removes its tool', async () => {
+    const editor = await sceneEditor();
+    editor.init();
+    const recipe = JSON.parse(readFileSync(path.join(__dirname, '../examples/bearing-housing.json'), 'utf8'));
+    editor.receive({ type: 'loaded', kind: 'scene', document: recipe, base: '', errors: [] });
+    const $ = editor.element;
+    const rows = [];
+    (function walk(node) {
+        for (const child of node.children ?? []) {
+            if (String(child.className).split(/\s+/).includes('scene-tree-row')) rows.push(child);
+            walk(child);
+        }
+    })($('item-list'));
+    const body = rows.find((item) => item.children.some((child) => child.textContent === 'Flange hole 4'));
+    body.events.click[0]({});
+    $('delete').events.click[0]();
+    const saved = editor.checkpoint();
+    const document = saved.document;
+    assert.equal(document.objects.length, 63);
+    assert.equal(document.actions.length, 62);
+    const names = document.objects.map((item) => item.name);
+    assert.ok(!names.includes('Flange hole 4'));
+    assert.ok(!names.includes('Bolt drill 4'));
+    const next = document.objects.find((item) => item.name === 'Flange hole 5');
+    assert.equal(next.base, 'Flange hole 3');
+    assert.equal(next.tool, 'Bolt drill 5');
+    assert.ok(
+        !document.actions.some(
+            (action) => action.op === 'visible' && ['Flange hole 4', 'Bolt drill 4'].includes(action.object),
+        ),
+    );
+    assert.deepEqual(require('../out/catalog/opCatalog').validateScene(document), []);
+});
+
+test('body feature deletion remaps array sources but refuses to drop a feature on another body', async () => {
+    const { planBodyFeatureDeletion } =
+        await import('../src/recipeEditor/scene-editor/document/scene-feature-delete.js');
+    const objects = [
+        { name: 'Base', primitive: 'box' },
+        { name: 'Drill', primitive: 'cylinder' },
+        { name: 'Cut', boolean: 'cut', base: 'Base', tool: 'Drill' },
+    ];
+    const array = { op: 'rectangular_array', object: 'Base', counts: [2, 1], steps: [5, 0], source_action: 1 };
+    const actions = [
+        { op: 'visible', object: 'Cut', value: false },
+        { op: 'fillet', object: 'Base', size: 1, select: { kind: 'edge', indices: [1] } },
+        array,
+    ];
+    const plan = planBodyFeatureDeletion(objects, actions, [2]);
+    assert.deepEqual(
+        plan.removeObjects.sort((a, b) => a - b),
+        [1, 2],
+    );
+    assert.deepEqual(plan.removeActions, [0]);
+    assert.deepEqual(plan.sourceActions, [{ action: array, source_action: 0 }]);
+    assert.equal(plan.next, 0);
+    const resolve = { op: 'resolve', object: 'Base', from_step: 1, kind: 'face', indices: [1] };
+    const resolvedPlan = planBodyFeatureDeletion(objects, [...actions, resolve], [2]);
+    assert.ok(resolvedPlan);
+    assert.equal(resolve.from_step, 1);
+    assert.ok(!resolvedPlan.removeActions.includes(actions.length));
+    assert.equal(
+        planBodyFeatureDeletion(
+            objects,
+            [{ op: 'fillet', object: 'Cut', size: 1, select: { kind: 'edge', indices: [1] } }],
+            [2],
+        ),
+        undefined,
     );
 });

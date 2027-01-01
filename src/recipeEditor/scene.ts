@@ -1,3 +1,4 @@
+import { exportSceneStep, usesNativeHistory } from '../afr/gateway';
 import { monitor } from '../runtime/diagnostics';
 import { sceneRequest } from './requests';
 import { readFile, stat } from 'node:fs/promises';
@@ -176,7 +177,12 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
         let approved: { id: number; recipe: JsonRecord } | undefined;
         const subscription = panel.webview.onDidReceiveMessage(async (payload: unknown) => {
             if (!sceneRequest(payload) || disposed) return;
-            const fileRequest = payload.type === 'save' || payload.type === 'open' || payload.type === 'import-model';
+            let exported: string | undefined;
+            const fileRequest =
+                payload.type === 'export-step' ||
+                payload.type === 'save' ||
+                payload.type === 'open' ||
+                payload.type === 'import-model';
             if (fileRequest && operation) {
                 post({ type: 'file-finished', id: payload.id, error: t('Another editor operation is running.') });
                 return;
@@ -210,7 +216,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         approved = undefined;
                         const finish = monitor(
                             (event) => panel.webview.postMessage(event),
-                            'MiniCAD · ' + payload.type,
+                            'OCCT · ' + payload.type,
                             controller.signal,
                         );
                         try {
@@ -254,7 +260,7 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             return;
                         const finish = monitor(
                             (event) => panel.webview.postMessage(event),
-                            'MiniCAD · ' + payload.type,
+                            'OCCT · ' + payload.type,
                             controller.signal,
                         );
                         try {
@@ -289,21 +295,27 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         const { id, document, selection, worldPivot } = payload;
                         if (typeof id !== 'number' || !Number.isSafeInteger(id) || !record(document)) return;
                         if (operation) {
-                            post({ type: 'native-preview', id, error: t('Building MiniCAD preview…') });
+                            post({ type: 'native-preview', id, error: t('Building OCCT preview…') });
                             return;
                         }
                         operation = 'preview';
                         approved = undefined;
                         const finish = monitor(
                             (event) => panel.webview.postMessage(event),
-                            'MiniCAD · ' + payload.type,
+                            'OCCT · ' + payload.type,
                             controller.signal,
                         );
                         try {
                             const inputActions = Array.isArray(document.actions) ? document.actions : [];
                             const hasPick = selection !== undefined || worldPivot === true;
                             const input = hasPick ? { ...document, actions: inputActions.slice(0, -1) } : document;
+                            const existingActions = hasPick ? inputActions.slice(0, -1) : inputActions;
                             let recipe = await resolveDocument(input, baseDirectory(payload));
+                            const baseActions = Array.isArray(recipe.actions) ? recipe.actions : [];
+                            const canReorder =
+                                hasPick &&
+                                existingActions.length === baseActions.length &&
+                                !existingActions.some((item: unknown) => record(item) && item.op === 'group_transform');
                             let resolvedAction;
                             let resolvedPoint;
                             if (hasPick) {
@@ -344,8 +356,48 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                                 post({ type: 'native-preview', id, resolvedAction, measurementResult: result });
                                 break;
                             }
-                            const result = await nativeScenePreview(inspect, recipe, { separate: true });
-                            post({ type: 'native-preview', id, ...result, resolvedAction, resolvedPoint });
+                            try {
+                                const result = await nativeScenePreview(inspect, recipe, { separate: true });
+                                post({ type: 'native-preview', id, ...result, resolvedAction, resolvedPoint });
+                            } catch (error) {
+                                const selectable = (item: unknown) =>
+                                    record(item) &&
+                                    (item.op === 'fillet' || item.op === 'chamfer') &&
+                                    typeof item.object === 'string' &&
+                                    item.object.trim() &&
+                                    record(item.select) &&
+                                    item.select.selector !== undefined &&
+                                    item.select.indices === undefined;
+                                const candidate = resolvedAction;
+                                if (!canReorder || !record(candidate) || !selectable(candidate)) throw error;
+                                let start = baseActions.length;
+                                while (
+                                    start > 0 &&
+                                    selectable(baseActions[start - 1]) &&
+                                    baseActions[start - 1].object === candidate.object
+                                )
+                                    start--;
+                                if (start === baseActions.length) throw error;
+                                const reordered = {
+                                    ...recipe,
+                                    actions: [...baseActions.slice(0, start), candidate, ...baseActions.slice(start)],
+                                };
+                                check(reordered);
+                                let result;
+                                try {
+                                    result = await nativeScenePreview(inspect, reordered, { separate: true });
+                                } catch {
+                                    throw error;
+                                }
+                                post({
+                                    type: 'native-preview',
+                                    id,
+                                    ...result,
+                                    resolvedAction: candidate,
+                                    resolvedPoint,
+                                    insertAt: start,
+                                });
+                            }
                         } catch (error) {
                             finish(error);
                             post({ type: 'native-preview', id, error: message(error) });
@@ -353,6 +405,37 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             finish();
                             operation = undefined;
                         }
+                        break;
+                    }
+                    case 'export-step': {
+                        const recipe = await resolveDocument(payload.document, baseDirectory(payload));
+                        check(recipe);
+                        if (disposed) return;
+                        const target = await vscode.window.showSaveDialog({
+                            defaultUri: vscode.Uri.file(path.join(host.workspaceFolder ?? os.homedir(), 'model.step')),
+                            filters: { STEP: ['step', 'stp'] },
+                            saveLabel: t('Export STEP'),
+                        });
+                        if (!target || disposed) return;
+                        if (usesNativeHistory(recipe)) {
+                            // MiniCAD owns resolve history; OCCT cannot reproduce it.
+                            await withRecipeFile(async (file) => {
+                                await writeNativeRecipe(file, recipe);
+                                await inspect([
+                                    '3d',
+                                    'apply',
+                                    '--all',
+                                    '--visible-only',
+                                    '-o',
+                                    target.fsPath,
+                                    '--json',
+                                    '--overwrite',
+                                    '--',
+                                    file,
+                                ]);
+                            });
+                        } else await exportSceneStep(recipe, target.fsPath, controller.signal);
+                        exported = target.fsPath;
                         break;
                     }
                     case 'save': {
@@ -450,7 +533,13 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
             } finally {
                 if (fileRequest) {
                     operation = undefined;
-                    if (!disposed) post({ type: 'file-finished', id: payload.id, error: fileError });
+                    if (!disposed)
+                        post({
+                            type: 'file-finished',
+                            id: payload.id,
+                            error: fileError,
+                            ...(exported ? { exported } : {}),
+                        });
                 }
             }
         });
