@@ -1,0 +1,33 @@
+:root {
+    color-scheme: dark;
+    --vscode-font-family: 'Segoe UI', sans-serif;
+    --vscode-font-size: 13px;
+    --vscode-foreground: #ddd;
+    --vscode-editor-background: #181818;
+    --vscode-sideBar-background: #202020;
+    --vscode-panel-border: #343434;
+    --vscode-descriptionForeground: #aaa;
+    --vscode-focusBorder: #3794ff;
+    --vscode-input-background: #282828;
+    --vscode-input-foreground: #ddd;
+    --vscode-input-border: #3c3c3c;
+    --vscode-button-background: #0e639c;
+    --vscode-button-foreground: #fff;
+    --vscode-button-hoverBackground: #1177bb;
+    --vscode-button-secondaryBackground: #3a3d41;
+    --vscode-button-secondaryForeground: #ddd;
+    --vscode-list-hoverBackground: #2a2d2e;
+    --vscode-list-inactiveSelectionBackground: #37373d;
+    --vscode-textLink-foreground: #3794ff;
+    --vscode-sideBarSectionHeader-background: #24262a;
+    --vscode-toolbar-hoverBackground: #2a2d2e;
+    --vscode-icon-foreground: #ccc;
+    --vscode-testing-iconPassed: #73c991;
+}
+body {
+    margin: 0;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+}

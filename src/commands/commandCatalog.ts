@@ -131,12 +131,25 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                             properties: '<optional comma-separated property names>',
                         },
                     },
+                    model: {
+                        tool: 'cadcam_inspect_model',
+                        inspect: 'minicad.3d.stats',
+                        exportViews: 'minicad.3d.apply',
+                        guidance:
+                            'For STEP/STP/STL inspect options.source with json=true. Export appropriate orthographic DXF views using views (TOP, FRONT, RIGHT, SECTION_X/Y/Z), then inspect the DXF. Reconcile contours with confirmed depths, tolerances, hidden features and setup orientation. A projection alone is not machining intent. Report unresolved features separately.',
+                    },
                     technology: {
+                        materials: 'cadcam_list_materials',
+                        profiles: 'cadcam_get_cutting_profiles',
+                        tools: 'cadcam_list_library_tools',
+                        plan: 'cadcam_plan_operations',
+                        validate: 'cadcam_validate_cam',
+                        verify: 'cadcam_verify_program',
                         rules: 'cadcam_machining_rules',
                         selectTool: 'cadcam_select_tool',
                         useTool: 'cadcam_use_library_tool',
                         guidance:
-                            'For each confirmed feature, retrieve its machining rules with measured dimensions and confirmed/denied prerequisites, evaluate permitted strategies with cadcam_select_tool (omit strategy to compare), select a real compatible library tool and verified cutting parameters, copy the full tool geometry into a project (new copy with its assigned T), then author CAM Recipe v1. Never guess missing cutting data or override entry defaults without a technical reason.',
+                            'For each confirmed feature, retrieve its machining rules with measured dimensions and confirmed/denied prerequisites, evaluate permitted strategies with cadcam_select_tool (omit strategy to compare), select a real compatible library tool and verified cutting parameters, copy the full tool geometry into a project (new copy with its assigned T), then author CAM Recipe v1. Supply checks in operation order using the original selection facts, strategy, toolKey and fingerprint. Use cadcam_validate_cam before generation. Never guess missing cutting data or override entry defaults without a technical reason.',
                     },
                     guidance: [
                         t(
@@ -156,9 +169,11 @@ export function createCommandCatalog(text: CommandText, presets: (settings: Sett
                     requests: [
                         { command: 'minicad.inspect', options: { source: 'part.dxf', geometry: true, json: true } },
                         {
-                            command: 'generateCamOperations',
-                            inputs: { source: 'part.dxf', recipe: 'part-cam-recipe.json' },
-                            outputs: { result: 'part.cnc' },
+                            tool: 'cadcam_generate_cam',
+                            source: 'part-with-tools.cnc',
+                            recipe: '<inline v1 object>',
+                            checks: ['<one confirmed selection per operation>'],
+                            output: 'part.cnc',
                         },
                         {
                             command: 'postprocess',

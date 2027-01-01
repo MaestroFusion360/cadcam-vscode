@@ -79,8 +79,23 @@ Old machining rules and cutting data are not migrated.
 | Preview NC files, analyse or convert G-code | [EGP CLI](https://github.com/MaestroFusion360/easy_gcode_plot) |
 | Open native projects or run machining simulation | MiniCAD or EGP desktop |
 
+## Connect an MCP client
+
+Open a trusted local workspace in VS Code. The server starts automatically. Add a custom MCP server with these settings.
+
+| Field | Value |
+| --- | --- |
+| Name | `cadcam` |
+| Type | `Streamable HTTP` |
+| URL | `http://127.0.0.1:42729/mcp` |
+
+Leave authentication and headers empty. If the port is busy, find the actual URL in **View > Output > CAD/CAM**.
+
+Any local process can request tools while the window is open. Close the window to stop the server.
+
 ## Documentation
 
+- [MCP verification results for all 22 tools](docs/mcp-verification.md)
 - [Command reference, editors and settings](docs/commands.md)
 - [Examples and recipes](examples/README.md)
 - [Chat tools](docs/chat-tools.md) and [agent discovery](docs/agent-discovery.md)

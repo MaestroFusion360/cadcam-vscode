@@ -12,6 +12,7 @@
     },
     "include": ["src/**/*.ts"],
     "exclude": [
+        "src/web/client",
         "src/preview/webview",
         "src/preview/pdf/pdf-*.ts",
         "src/toolLibrary",

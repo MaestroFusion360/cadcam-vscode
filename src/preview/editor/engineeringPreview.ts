@@ -1,3 +1,4 @@
+import { monitor } from '../../runtime/diagnostics';
 import { CamSession, runCamStep, runCamExcel, runCamStock, type CamStep } from '../cam/camSession';
 import { exportCam, camError } from '../cam/camExport';
 import { readFile } from 'node:fs/promises';
@@ -359,9 +360,18 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             await post({ type: 'camIdle', message: t('Save CAM changes before postprocessing.') });
                             return;
                         }
+                        const finish = monitor(
+                            (event) => webview.postMessage(event),
+                            'MiniCAD · CAM · postprocess',
+                            lifetime.signal,
+                        );
                         try {
-                            await vscode.commands.executeCommand('cadcam.postprocess', document.uri);
+                            const result = await vscode.commands.executeCommand('cadcam.postprocess', document.uri);
+                            if (record(result) && result.status === 'error') finish(result.error ?? 'postprocess');
+                        } catch (error) {
+                            finish(error);
                         } finally {
+                            finish();
                             await post({ type: 'camIdle' });
                         }
                         return;
@@ -372,13 +382,20 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         const session = this.#camSession(document.uri, getNativeSettings);
                         session.setDraft(request.draft);
                         if (request.type === 'camDraft') return;
+                        const finish = monitor(
+                            (event) => webview.postMessage(event),
+                            'MiniCAD · CAM · ' + request.action + ' ' + request.ids.slice(0, 8).join(', '),
+                            lifetime.signal,
+                        );
                         try {
                             await session.perform(request.action, request.ids, lifetime.signal);
                             await post({ type: 'reload' });
                         } catch (error) {
                             // Keep the draft and the panel as they are so the input can be corrected.
                             await post({ type: 'camIdle' });
-                            throw new Error(camError(error));
+                            finish(camError(error));
+                        } finally {
+                            finish();
                         }
                         return;
                     }
@@ -431,6 +448,11 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             id: request.id,
                             action: request.type === 'camExcel' ? ('excel' as const) : ('stock' as const),
                         };
+                        const finish = monitor(
+                            (event) => webview.postMessage(event),
+                            'MiniCAD · CAM · ' + base.action,
+                            signal,
+                        );
                         try {
                             const result = await session.exportDraft((copy) =>
                                 exportCam(copy, document.uri, request, signal),
@@ -438,6 +460,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             if (result.stock) lastStock = Uint8Array.from(new Uint8Array(result.stock.bytes));
                             await post({ ...base, ...result, camState: session.state });
                         } catch (error) {
+                            finish(camError(error));
                             const cancelled = signal.aborted;
                             await post({
                                 ...base,
@@ -446,6 +469,7 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                                 camState: session.state,
                             });
                         } finally {
+                            finish();
                             camRequests.delete(request.id);
                         }
                         return;
@@ -655,6 +679,10 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                         controller?.abort();
                         const active = new AbortController();
                         controller = active;
+                        const finish =
+                            document.format === 'nc'
+                                ? monitor((event) => webview.postMessage(event), 'EGP · trace', active.signal)
+                                : undefined;
                         try {
                             const cam =
                                 document.format === 'drawing' &&
@@ -677,10 +705,13 @@ export class EngineeringPreview implements vscode.CustomReadonlyEditorProvider<D
                             navigation?.activate(request.id, result.source);
                             await post({ type: 'data', id: request.id, camState, ...result.data });
                         } catch (error) {
+                            finish?.(error);
                             if (!active.signal.aborted) {
                                 this.output.appendLine(message(error));
                                 await post({ type: 'error', id: request.id, message: message(error) });
                             }
+                        } finally {
+                            finish?.();
                         }
                         return;
                     }

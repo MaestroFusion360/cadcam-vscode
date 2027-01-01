@@ -1,236 +1,134 @@
 # Machining knowledge and tool library
 
-This is an advisory, deterministic knowledge layer for language-model tools. It
-does not generate process plans, infer setups, calculate toolpaths or replace
-the MiniCAD/EGP APIs. The agent remains responsible for interpreting the drawing,
-choosing the operations and confirming technological requirements.
+Deterministic machining rules, cutting data and tool selection for MiniCAD/EGP. The agent interprets drawings, defines setups and operations, and confirms technological requirements. The knowledge layer does not calculate toolpaths or independently generate process plans.
 
 ## Feature rules
 
-The built-in machining rules cover three
-classes: `cutting` (sheet cutting), `milling` (2.5D prismatic machining) and
-`turning` (axisymmetric machining). Each feature refers to preferred and
-alternative strategies. A strategy contains the actual MiniCAD v1 recipe
-`kind`, fixed mode fields, the native tool shapes, the dimensions required for
-tool screening, conditional facts to verify, and guidance. Strategy IDs are
-knowledge-catalog IDs, **not** native recipe kinds.
+Supported machine classes: `cutting` (sheet cutting), `milling` (2.5D prismatic machining), `turning` (axisymmetric machining).
 
-For example, a through round hole offers Drilling and internal Bore; a Pocket
-is not offered. Adaptive round clearing requires an approved minimum feature diameter in the
-cutting profile and a feasible helical entry. Contour is an option only if the inner material
-has already been cleared. The catalog does not declare any universal numerical
-diameter threshold for those decisions.
+Each feature defines preferred and alternative strategies. Each strategy specifies the native MiniCAD Recipe v1 `kind`, fixed mode fields, tool shapes, required dimensions, prerequisites and guidance. Strategy IDs are catalog identifiers, not recipe kinds.
 
-Open Pocket uses `kind: "pocket"` with the correct side of the open walls,
-not a new operation. Adaptive Outside uses `kind: "adaptive"` with
-`side: "outside"` and rectangular stock. Rest Milling and Finish Walls are
-native Contour/Pocket modifiers, not separate features. Arrays are grouped or
-repeated by the agent. Turning uses native `turn_*` kinds.
+- Through round hole: Drilling or internal Bore; Pocket is excluded.
+- Round Adaptive: approved minimum feature diameter and feasible helical entry.
+- Contour: inner material must already be cleared.
+- Open Pocket: `kind: "pocket"`, with the appropriate side of the open walls.
+- Adaptive Outside: `kind: "adaptive"`, `side: "outside"`, rectangular stock.
+- Rest Milling and Finish Walls: native Contour/Pocket modifiers.
+- Arrays: grouped or repeated by the agent.
+- Turning: native `turn_*` kinds.
+
+No universal diameter or depth-to-diameter thresholds are defined.
 
 ## Tool library
 
-Open **CAD/CAM: Tool Library** (or **CAM → Tool Library** in the sidebar).
-The panel uses VS Code-native controls arranged as searchable Milling and
-Turning groups, a live preview of the actual milling-tool silhouette or
-turning-insert outline with the red trace-point marker and zoom controls, and
-geometry fields. Add, edit,
-duplicate and remove saved tools from the header; changes are written to the
-native library. MiniCAD validates every native geometry edit. The native
-library contains geometry and optional milling tool fields `z` (positive integer tooth count)
-and `fz` (positive maximum feed per tooth, mm/tooth). Empty fields are omitted
-when saving; no default is assumed. These fields require MiniCAD support.
-If the installed MiniCAD rejects them, its save error is shown rather than
-silently discarding the fields. Material/operation cutting data is still
-maintained separately.
+Open **CAD/CAM: Tool Library** or **CAM → Tool Library**. The panel provides searchable Milling and Turning groups, geometry fields, tool silhouettes and insert outlines with a red trace-point marker and zoom controls. Tools can be added, edited, duplicated and deleted.
 
-Combine names with exact dimensions or comparisons in the search box. For example,
-`Ø10 FL>=20 Z4` finds four-tooth tools with a 10 mm diameter and at least 20 mm
-of flute length. `T1` excludes T10. The supported fields are `T`, `D` or `Ø`,
-`R`, `FL`, `BL`, `L`, `W`, `Z` and `FZ`. Use a dot or comma for decimals.
-For turning inserts, W refers to groove width, R to nose radius and L to insert
-length. D applies to drills. The search uses stored values before display rounding.
+MiniCAD validates native geometry edits. Optional milling fields:
 
-The panel calls existing `minicad cam library list/save/copy/delete` commands
-internally. They are not registered as
-separate commands in the Command Palette, sidebar or agent command catalog.
-The panel does not open or modify SQLite directly.
-By default it uses the MiniCAD CLI's per-user database; the inspected MiniCAD
-0.9.41 archive documents `~/.minicad/tools.sqlite3`, separately from EGP's
-default path. Set **CAD/CAM: Tool Library Database** (`cadcam.toolLibrary.database`)
-to the absolute path of a compatible shared database if both programs are
-configured to use that file. No database format or native API is changed.
-Existing EGP resource commands remain available.
+- `z`: positive integer tooth count.
+- `fz`: positive maximum feed per tooth, mm/tooth.
+
+Empty fields are omitted without defaults. Unsupported fields produce a MiniCAD save error. Cutting data is stored separately.
+
+Search supports names, exact values and comparisons for `T`, `D` or `Ø`, `R`, `FL`, `BL`, `L`, `W`, `Z`, `FZ`. Both decimal separators are accepted. `Ø10 FL>=20 Z4` selects Ø10 four-tooth tools with flute length ≥20 mm. `T1` excludes T10. For turning inserts, `W` is groove width, `R` is nose radius and `L` is insert length; `D` applies to drills. Comparisons use unrounded stored values.
+
+The panel uses `minicad cam library list/save/copy/delete` internally without direct SQLite access. These commands are not separately exposed in the Command Palette, sidebar or agent catalog.
+
+Default database: MiniCAD CLI per-user library (`~/.minicad/tools.sqlite3`), independent of the EGP default. Set `cadcam.toolLibrary.database` (**CAD/CAM: Tool Library Database**) to an absolute path for a compatible shared database. Both programs must use that path.
 
 ## Materials and cutting data
 
-![Materials and cutting data with the ISO K / Carbide adaptive clearing rate](../resources/assets/cutting-data.png)
+![Materials and cutting data](../resources/assets/cutting-data.png)
 
-The selector reads cutting rates by workpiece material, cutting material and operation.
-Open **CAM → Materials and cutting data**. Filter by any saved workpiece material
-or process and use search to narrow the result. Drag the divider to resize the
-form or double-click it to restore the default width.
+Open **CAM → Materials and cutting data**. Rates are indexed by workpiece material, cutting material and operation. The editor supports material/process filters, search and a resizable form; double-click the divider to reset its width.
 
-Select a row to edit it, or use **Add**. Choose both materials and the operation.
-Check the feed units and enter the source and conditions within the combined limit
-of 512 characters. New rates start as drafts. Enable **Use for automatic tool
-selection** to make the saved rate available to the selector. Changing the
-operation or either material clears this checkbox. Editing an existing rate's
-numeric values keeps its current approval state. Search for **Draft** to locate
-rates excluded from automatic selection.
+Select a row or use **Add**. Specify both materials, operation, feed units, source and conditions (512 characters combined). New rates are drafts. Enable **Use for automatic tool selection** to approve a rate. Changing either material or the operation clears approval; editing numeric values preserves it. Search for **Draft** to find unapproved rates.
 
-Use **Workpiece materials** and **Cutting materials** to maintain designations.
-Renaming a material keeps its related rates. Under **Machining rules**, choose
-a feature and edit the preferred operations and alternatives. Use the arrows
-to reorder operations or move them between groups. A rule requires at least
-one preferred operation. Changing the process starts a separate list for that
-process. Switching back before saving restores the original list. Each line
-of the notes field is a separate note.
+**Workpiece materials** and **Cutting materials** manage designations. Renaming preserves related rates. **Machining rules** manages ordered preferred and alternative operations per feature and process. At least one preferred operation is required. Switching processes selects a separate list; switching back before saving restores the original list. Each notes-field line is a separate note.
 
-The selector reads rules and approved rates from one SQLite snapshot. Where
-the machine limits spindle speed, the candidate's `limits` array identifies
-`maxRpm`, `maxFeedMmMin` or both. An empty array means neither limit reduced
-the requested integer speed.
+### Catalog
 
-The initial catalog uses the ISO 513 workpiece material groups: `ISO P` (steels),
-`ISO M` (stainless steels), `ISO K` (cast irons), `ISO N` (non-ferrous metals)
-and `ISO S` (heat-resistant alloys and titanium). Cutting materials are `HSS`,
-`Carbide`, `Carbide · AlTiN` and `PCD`. Material names match after trimming,
-Unicode normalization and uppercasing. There is no automatic grade substitution:
-confirm that the group and the reference conditions match the actual grade.
+Workpiece groups (ISO 513): `ISO P` (steels), `ISO M` (stainless steels), `ISO K` (cast irons), `ISO N` (non-ferrous metals), `ISO S` (heat-resistant alloys and titanium).
 
-The bundled catalog contains 332 starting profiles covering all 31 milling and
-turning operations. Every ISO workpiece group has drilling, tapping, thread
-milling and turning data; ISO N has aluminium milling data for HSS, solid
-carbide and PCD; external and internal thread turning are also present. Rows
-are pre-approved as starting values so tool selection works out of the box.
-They are based on published manufacturer tables:
+Cutting materials: `HSS`, `Carbide`, `Carbide · AlTiN`, `PCD`.
 
-- milling: Sandvik CoroMill Dura 1-2xD solid-carbide data, Haas HTM coated-
-  carbide data and LittleMachineShop HSS milling speeds; PCD uses the lower end
-  of the Ingersoll aluminium range;
-- drilling and countersinking: Sandvik CoroDrill 460 solid-carbide data and
-  conventional HSS values;
-- tapping and thread milling: Sandvik CoroTap 200/300 and CoroMill Plura;
-- turning: the [LittleMachineShop turning table](https://littlemachineshop.com/pages/cutting-speeds)
-  for the ISO P, M, K and N reference rows; face, finish, boring and grooving
-  values are derived from those rows with conservative factors, while ISO S
-  uses conservative superalloy starting values.
+Material matching uses trimming, Unicode normalization and uppercasing. No automatic grade substitution.
 
-Values are normalized to ISO 513 groups and Ø10 reference tools. Each source
-string names the original grade or regime, and derived rows say so. These are
-starting points, not guarantees: verify the actual tool geometry, grade,
-coating, workpiece hardness, machine rigidity, coolant and clamping before
-production.
+The bundled catalog contains 332 pre-approved starting profiles for 31 milling and turning operations. All ISO groups include drilling, tapping, thread milling and turning. ISO N includes aluminium milling with HSS, solid carbide and PCD. External and internal thread turning are included.
 
-Tapping and thread-turning pitch is taken from the selection request
-(`pitchMm`). The stored `feed` on a pitch-profile row is only an informational
-reference pitch, so one material/cutting-material/operation row works for any
-requested pitch; thread milling uses feed per tooth as usual.
-For a per-tooth profile, the selector uses the tool's `z` or, if absent,
-the confirmed request `flutes`. Effective feed per tooth is the smaller of
-the profile feed and optional `tool.fz`; feed per revolution is that value
-times the tooth count. Candidates report `z`, `fz`, and `fzSource`
-(`tool` when its ceiling is lower, otherwise `profile`). Per-revolution
-and pitch calculations are unchanged.
-`maxDrillDepthMm` is an absolute limit for the Ø10 reference tool, so scale and
-verify it for other diameters and L/D ratios.
+Sources:
+
+- Milling: Sandvik CoroMill Dura 1–2xD, Haas HTM, LittleMachineShop HSS milling speeds, lower end of Ingersoll aluminium PCD range.
+- Drilling and countersinking: Sandvik CoroDrill 460 and conventional HSS values.
+- Tapping and thread milling: Sandvik CoroTap 200/300 and CoroMill Plura.
+- Turning: [LittleMachineShop turning table](https://littlemachineshop.com/pages/cutting-speeds) for ISO P/M/K/N; face, finish, boring and grooving use conservative derived factors. ISO S uses conservative superalloy starting values.
+
+Profiles are normalized to ISO 513 groups and Ø10 reference tools. Source fields identify reference grades, regimes and derived values. Verify actual geometry, grade, coating, hardness, rigidity, coolant and clamping before production.
+
+### Cutting parameter calculation
+
+- Tapping and thread turning use request `pitchMm`; stored `feed` is an informational reference pitch.
+- Thread milling uses feed per tooth.
+- Per-tooth profiles use tool `z`, or confirmed request `flutes` for a specific `toolKey` if `z` is absent.
+- Effective feed per tooth is the minimum of profile feed and optional `tool.fz`. Feed per revolution is effective feed per tooth multiplied by tooth count.
+- Candidates report `z`, `fz`, `fzSource` (`tool` if its ceiling is lower, otherwise `profile`).
+- `maxDrillDepthMm` is an absolute limit for the Ø10 reference tool; scale and verify for other diameters and L/D ratios.
+- Candidate `limits` identifies applied machine limits: `maxRpm`, `maxFeedMmMin`, or both. An empty array indicates neither limit reduced the requested integer speed.
 
 ## Deterministic applicability
 
-The selector checks three layers: feature prerequisites, native tool geometry,
-and numerical rules against the approved workpiece/cutting-material/operation record. For
-example, G81 needs a suitable drill and explicit confirmation that dwell and
-pecking are not required. G83 requires pecking; G82 requires dwell and excludes
-pecking. Both drilling depth and tool reach must pass. Bore must have enough
-radial room for the approved minimum helix radius; this does not confirm the
-whole entry path. Round Adaptive also requires an approved minimum hole
-diameter. No universal diameter or depth/diameter ratio is assumed.
+The selector reads rules and approved rates from one SQLite snapshot and checks feature prerequisites, native tool geometry and numerical profile conditions.
 
-Use `confirmed` and `denied` for known true and known false facts respectively;
-absence is unknown. A strategy may define `requires` (true) and `forbids` (false).
-Each numerical `checks` entry has a unique ID, two operands, an operator
-(`lt`, `lte`, `eq`, `gte`, `gt`), a reason, and a source.
-Operands are non-negative constants or references such as
-`{"field":"feature.depthMm"}` or `{"field":"tool.diameter","factor":2}`.
-The vocabulary is restricted to supported feature dimensions, native milling
-geometry, profile limits and `geometry.helixRoomMm`. There is no expression
-evaluation. See the bundled catalog and `conditions.ts` for the precise
-allowed fields. For example, an approved shop-specific limit can compare
-`feature.depthMm` to `tool.diameter` multiplied by a documented factor.
-Do not install illustrative numbers as cutting recommendations.
+- G81: suitable drill, no dwell or pecking.
+- G82: dwell required, pecking excluded.
+- G83: pecking required.
+- Drilling: depth and tool reach must pass.
+- Bore: sufficient radial room for the approved minimum helix radius; the full entry path is not validated by this check.
+- Round Adaptive: approved minimum hole diameter.
 
-Discovery returns applicability and individual decisions (passed, rejected,
-needs_input or deferred until a tool is known). Tool selection returns
-rejection reasons, observed numerical operands, required missing data,
-and ranked candidates. An omitted `strategy` evaluates all permitted
-strategies in catalog order, with `recommended` present only for a fully
-screened candidate. Rank by tool-type preference then `rank`
-(`largestDiameter`, `smallestDiameter`, `largestReach`, or `libraryKey`), with
-complete candidates always ahead of incomplete ones and stable key tie-breaks.
-The ordering does not replace engineering optimization or generate a process
-route: several preferred strategies can be necessary (roughing + finishing,
-stepped holes, etc.).
+`confirmed` and `denied` represent known true and false facts. Omitted facts are unknown. Strategies define `requires` and `forbids`.
 
-## Storage and upgrades
+Each numerical `checks` entry contains a unique ID, two operands, operator (`lt`, `lte`, `eq`, `gte`, `gt`), reason and source. Operands are non-negative constants or field references, optionally scaled by a factor, e.g. `{"field":"feature.depthMm"}` or `{"field":"tool.diameter","factor":2}`. Supported fields are feature dimensions, native milling geometry, profile limits and `geometry.helixRoomMm`. See `conditions.ts` and the bundled catalog for the allowed fields. Expressions are not evaluated.
 
-The VSIX ships a ready-to-use [SQLite catalog](../technology/catalog.sqlite3).
-For a clean installation, the first use copies it to catalog.sqlite3 in the
-extension's VS Code profile storage. All project folders in that profile use
-one editable catalog. Extension updates leave that file alone.
+Discovery reports applicability and individual decisions: passed, rejected, needs_input or deferred until tool selection. Selection returns rejection reasons, numerical operands, missing data and ranked candidates.
 
-Old machining rules and cutting data are not migrated. The technology
-catalog is independent of workspace `.cadcam/scenarios.sqlite3`, which
-continues to store user scenarios. Existing technology catalogs are neither
-overwritten nor deleted. If an existing catalog uses an unsupported schema,
-the extension reports its path and asks you to rename the file manually.
-Reopen the editor to create a fresh default profile catalog from the bundled
-database, or choose a separate current-schema catalog.
+Omitting `strategy` evaluates permitted strategies in catalog order. `recommended` is returned only for a fully screened candidate. Ranking uses tool-type preference, then `rank` (`largestDiameter`, `smallestDiameter`, `largestReach`, `libraryKey`), with complete candidates first and stable key tie-breaks. Ranking does not define an optimized process route; multiple preferred strategies may be required.
 
-Local builds and extension installation do not delete the profile catalog or
-workspace scenario databases. The browser development editor also creates its
-own catalog only when the file is absent.
+## Storage
 
-In the Command Palette, use **Choose or copy materials and cutting database** and select **Save a copy of the catalog** to export to a new SQLite
-file. On the other PC choose **Open SQLite catalog** in the same command and select
-the copy. The extension records this absolute path in cadcam.technology.database.
-Choose **Use VS Code profile catalog** to switch back. Tool geometry remains
-in the independent MiniCAD/EGP database. For a custom VSIX distribution,
-replace technology/catalog.sqlite3 with an exported technology-only catalog
-before packaging. Check that the copy contains no private shop data.
+The VSIX includes [technology/catalog.sqlite3](../technology/catalog.sqlite3). On first use, the catalog is copied to `catalog.sqlite3` in VS Code profile storage and shared by all project folders in that profile.
+
+Technology data, workspace `.cadcam/scenarios.sqlite3` and native MiniCAD/EGP tool geometry are independent. Extension installation, updates and local builds preserve existing databases. The browser development editor creates its catalog only if absent.
+
+Unsupported catalog schemas are reported with the file path. Rename the incompatible file and reopen the editor to initialize a default catalog, or select a compatible catalog. No automatic migration is performed.
+
+Command Palette: **Choose or copy materials and cutting database**.
+
+- **Save a copy of the catalog**: export to a new SQLite file.
+- **Open SQLite catalog**: select an existing catalog; its absolute path is stored in `cadcam.technology.database`.
+- **Use VS Code profile catalog**: restore the profile catalog.
+
+For custom VSIX packaging, replace `technology/catalog.sqlite3` with an exported technology-only catalog without private shop data.
 
 ## Agent workflow
 
-1. Inspect the PDF and/or actual drawing using the existing PDF and
-   `minicad.inspect` tools. Confirm scale, material, feature dimensions,
-   tolerances, workholding, stock and WCS; select real complete DXF handles.
-2. Call `cadcam_machining_rules` with `machine`, then with `machine` +
-   `feature` and known facts. Inspect applicability and rejected/missing
-   prerequisites; do not infer missing facts.
-3. For milling/turning, call `cadcam_select_tool` with the same class and
-   feature, optional strategy (omit for ranked strategy evaluation), known
-   feature dimensions, `material`, `toolMaterial`, confirmed `flutes` when per-tooth feed is required and tool `z` is absent, confirmed/denied prerequisites and machine limits. It returns matching native tool
-   records, candidate parameters or explicit missing-data reasons.
-   A `needs_input` result is not approval to guess. Ask for the missing fact
-   or have the operator enter a verified profile. Only `candidate` means the
-   screening and calculations passed; fixture/accessibility and full CAM
-   validation remain necessary. Sheet cutting uses the machine's confirmed
-   material/thickness, kerf and cutting feed, not rotary tool profiles.
-4. Use `cadcam_use_library_tool` with the selected key, kind, geometry
-   fingerprint, source and **new** DXF/CNC output. MiniCAD copies the full native
-   record and returns its assigned project T; a library T can differ from the
-   assigned project T. Chain output copies for several tools, and use the last
-   project as the CAM source. No occupied T is automatically replaced.
-5. Compose the normal CAM Recipe v1 using the assigned T and returned cutting
-   parameters. Named recipe tool objects accept OperationCommon fields, **not**
-   the complete native library tool definition. For turning use the saved insert
-   number and orientation. Preserve safe entry/lead defaults unless a verified
-   technological requirement calls for a change; explicitly specify geometry,
-   depth, allowance, cut direction and safe/retract conditions. Do not copy
-   illustrative example feeds as production data.
-6. Run MiniCAD generation/validation and postprocess separately. Verify NC with
-   EGP and review stock removal, limitations, and the actual program before any
-   machining. The rule engine is not a simulation or a safety certification.
+1. Inspect PDF/DXF using PDF and `minicad.inspect` tools. For STEP models, call `cadcam_inspect_model`, e.g. `{"source":"part.step","views":["TOP","FRONT","SECTION_Z"],"outputDirectory":"views-01"}`. Use a new output directory. Omit `views` for statistics only. Each DXF has its own handle namespace. Confirm scale, material, dimensions, tolerances, workholding, stock, WCS and accessibility; projections alone cannot establish these requirements.
+2. Discover rules with `cadcam_machining_rules` using `machine`, then `machine`, `feature` and known facts. Draft operations with `cadcam_plan_operations`, e.g. `{"machine":"milling","features":[{"id":"face","feature":"planar_face"},{"id":"holes","feature":"through_hole","after":["face"]}]}`. For coverage, pass the entire view's `contour_details` as `contours` and complete handle groups as feature `handles`. Resolve open and unassigned contours. Coverage applies only to the supplied draft. Review each setup independently.
+3. Discover catalog keys with `cadcam_list_materials`, `cadcam_get_cutting_profiles` and `cadcam_list_library_tools`. Call `cadcam_select_tool` with machine, feature, optional strategy, dimensions, `material`, `toolMaterial`, confirmed/denied facts and machine limits. Supply missing `flutes` only for a specific `toolKey`. Results are compact by default; use `details:true` for full records. Resolve `needs_input` without guessing. Only `candidate` indicates successful screening and calculation. Sheet cutting uses confirmed material/thickness, kerf and cutting feed instead of rotary tool profiles.
+4. Copy the selected tool with `cadcam_use_library_tool`, providing key, kind, geometry fingerprint, source and a new DXF/CNC output. MiniCAD copies the complete native record and returns the assigned project T, which may differ from the library T. Occupied T values are not automatically replaced. Chain output copies for multiple tools and use the final project as CAM source.
+5. Compose CAM Recipe v1 with assigned T and returned cutting parameters. Named recipe tool objects accept OperationCommon fields, not complete native tool records. For turning, use the saved insert number and orientation. Specify geometry, depth, allowance, cut direction and safe/retract conditions. Preserve safe entry/lead defaults unless verified requirements dictate otherwise.
+6. Call `cadcam_validate_cam` with `source`, `recipe` and `checks`. Provide one check per operation in recipe order, outside the native recipe. For each rotary tool, repeat the exact selection input, including machine, feature, strategy, material, toolMaterial, toolKey, dimensions, limits and confirmed facts, plus fingerprint. For sheet cutting, provide strategy and confirmed prerequisites. Resolve every rejection. Call `cadcam_generate_cam` with the same checks and output; generation repeats validation.
+7. Call `cadcam_verify_program` with the generated CNC project and a fresh `outputDirectory`. Verification runs FANUC postprocessing and the EGP simulation preset. Require a completed passing verdict. Review stock removal, limitations and the actual NC program. Report unresolved features and setup assumptions even on success.
 
-The language-model tool declarations and compact `drawing-cam` workflow
-recommend this sequence. An external chat agent can still choose not to call
-a tool; native commands and manual recipes remain backward-compatible.
+Tool screening does not validate fixtures, full accessibility or machining safety. Native CLI run and manual recipe editing do not enforce the agent validation workflow.
+
+## Standalone CLI
+
+Remove the `cadcam_` prefix and replace underscores with hyphens, e.g. `node out/cli.js plan-operations -` with JSON on stdin.
+
+Environment variables:
+
+- `CADCAM_TECHNOLOGY_DATABASE`: technology catalog path.
+- `CADCAM_TOOL_LIBRARY_DATABASE`: native tool library path.
+
+Without these variables, the CLI uses the bundled technology catalog and MiniCAD's default tool library.

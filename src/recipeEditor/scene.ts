@@ -1,3 +1,4 @@
+import { monitor } from '../runtime/diagnostics';
 import { sceneRequest } from './requests';
 import { readFile, stat } from 'node:fs/promises';
 import * as os from 'node:os';
@@ -207,6 +208,11 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         }
                         operation = 'apply';
                         approved = undefined;
+                        const finish = monitor(
+                            (event) => panel.webview.postMessage(event),
+                            'MiniCAD · ' + payload.type,
+                            controller.signal,
+                        );
                         try {
                             const recipe = await resolveDocument(document, baseDirectory(payload));
                             check(recipe);
@@ -215,8 +221,10 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             approved = { id, recipe };
                             post({ type: 'apply-checked', id });
                         } catch (error) {
+                            finish(error);
                             post({ type: 'apply-checked', id, error: message(error) });
                         } finally {
+                            finish();
                             operation = undefined;
                         }
                         break;
@@ -244,6 +252,11 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             (kind !== 'edge' && kind !== 'face' && kind !== 'vertex')
                         )
                             return;
+                        const finish = monitor(
+                            (event) => panel.webview.postMessage(event),
+                            'MiniCAD · ' + payload.type,
+                            controller.signal,
+                        );
                         try {
                             const recipe = await resolveDocument(document, baseDirectory(payload));
                             check(recipe);
@@ -265,7 +278,10 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             });
                             post({ type: 'topology', id, report });
                         } catch (error) {
+                            finish(error);
                             post({ type: 'topology', id, error: message(error) });
+                        } finally {
+                            finish();
                         }
                         break;
                     }
@@ -278,6 +294,11 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                         }
                         operation = 'preview';
                         approved = undefined;
+                        const finish = monitor(
+                            (event) => panel.webview.postMessage(event),
+                            'MiniCAD · ' + payload.type,
+                            controller.signal,
+                        );
                         try {
                             const inputActions = Array.isArray(document.actions) ? document.actions : [];
                             const hasPick = selection !== undefined || worldPivot === true;
@@ -326,8 +347,10 @@ export async function openSceneEditor(extension: vscode.Uri, host: SceneEditorHo
                             const result = await nativeScenePreview(inspect, recipe, { separate: true });
                             post({ type: 'native-preview', id, ...result, resolvedAction, resolvedPoint });
                         } catch (error) {
+                            finish(error);
                             post({ type: 'native-preview', id, error: message(error) });
                         } finally {
+                            finish();
                             operation = undefined;
                         }
                         break;

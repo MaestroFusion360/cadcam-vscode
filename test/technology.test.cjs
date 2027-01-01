@@ -337,6 +337,8 @@ test('optional tooth data is validated only for milling and null keys are omitte
     const parse = (...tools) => parseLibrary({ status: 'ok', database: 'x', tools }).tools;
     const valid = entry('A', { z: 4, fz: 0.025 });
     assert.deepEqual(parse(valid), [valid]);
+    assert.equal(fingerprint(entry('A', { z: 4, fz: null })), fingerprint(entry('A', { z: 4 })));
+    assert.notEqual(fingerprint(valid), fingerprint(entry('A', { z: 4 })));
     assert.deepEqual(parse(entry('B', { z: null, fz: null })), [entry('B')]);
     for (const z of [0, -1, 2.5, '4', NaN, Infinity])
         assert.throws(() => parse(valid, entry('B', { z })), /tooth count/);
@@ -370,7 +372,10 @@ test('per-tooth selection uses tool tooth count and the smaller feed ceiling', a
     const { store, database } = await fixture(t);
     saveRate(store, profile());
     async function select(overrides, input = query) {
-        const response = await selectTools(rules, { database, tools: [entry('A', overrides)] }, store, input);
+        const response = await selectTools(rules, { database, tools: [entry('A', overrides)] }, store, {
+            ...input,
+            toolKey: 'A',
+        });
         return response.candidates[0];
     }
     const original = await select({});
@@ -445,11 +450,11 @@ test('per-revolution drilling, pitch tapping and turning ignore milling tooth li
 });
 test('selector filters incompatible types, oversized/short tools and missing modes; deterministic from saved data', async (t) => {
     const { store, database } = await fixture(t);
-    const good = entry('A');
+    const good = entry('A', { z: 4 });
     const snapshot = {
         database,
         tools: [
-            entry('Z'),
+            entry('Z', { z: 4 }),
             entry('TOO_BIG', { diameter: 30 }),
             entry('TOO_SHORT', { flute_length: 5 }),
             entry('DRILL', { type: 'drill' }),
@@ -636,7 +641,7 @@ test('automatic selection observes approved drill depth and cycle and ranks elig
     const { store, database } = await fixture(t);
     const drill = entry('DRILL', { type: 'drill', diameter: 30 });
     const small = entry('A', { diameter: 8 });
-    const large = entry('Z', { diameter: 16 });
+    const large = entry('Z', { diameter: 16, z: 4 });
     const tight = entry('TIGHT', { diameter: 29 });
     const snapshot = { database, tools: [drill, small, large, tight] };
     const drillProfile = (strategy, maxDrillDepthMm) =>
@@ -683,7 +688,7 @@ test('automatic selection observes approved drill depth and cycle and ranks elig
 
 test('round Adaptive requires a documented minimum hole diameter, not an arbitrary large-hole assertion', async (t) => {
     const { store, database } = await fixture(t);
-    const mill = entry('MILL');
+    const mill = entry('MILL', { z: 4 });
     const data = profile({ strategy: 'adaptive.round', minHelixRadiusMm: 1, maxStepdown: 5, maxStepover: 1 });
     const input = { ...query, strategy: 'adaptive.round' };
     const snapshot = { database, tools: [mill] };
@@ -721,7 +726,7 @@ test('catalog reads remain consistent during a competing edit and failed writes 
 test('cutting parameters identify the effective machine limit', () => {
     const strategy = rules.strategies[query.strategy];
     const calc = (overrides) =>
-        cuttingParameters(entry('A'), strategy, profile(), parseSelection({ ...query, ...overrides }));
+        cuttingParameters(entry('A', { z: 4 }), strategy, profile(), parseSelection({ ...query, ...overrides }));
     assert.deepEqual(calc({}).limits, ['maxFeedMmMin']);
     assert.deepEqual(calc({ maxRpm: 900 }).limits, ['maxRpm']);
     assert.deepEqual(calc({ maxRpm: 4000, maxFeedMmMin: 5000 }).limits, []);

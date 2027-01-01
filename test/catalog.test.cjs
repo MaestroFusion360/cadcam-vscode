@@ -270,6 +270,13 @@ test('LM tool metadata exposes workflow discovery and template routing in both l
             'cadcam_machining_rules',
             'cadcam_select_tool',
             'cadcam_use_library_tool',
+            'cadcam_list_materials',
+            'cadcam_get_cutting_profiles',
+            'cadcam_list_library_tools',
+            'cadcam_plan_operations',
+            'cadcam_validate_cam',
+            'cadcam_verify_program',
+            'cadcam_inspect_model',
         ],
     );
     for (const tool of tools) {

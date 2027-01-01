@@ -1015,7 +1015,9 @@ process.stdout.write(JSON.stringify(report));
             catalog.commands.find(({ id }) => id === 'inspectDrawing').inputs.source.label,
             'Чертёж или проект',
         );
-        const title = extension.packageJSON.contributes.commands[0].title;
+        const title = extension.packageJSON.contributes.commands.find(
+            ({ command }) => command === 'cadcam.inspectDrawing',
+        ).title;
         assert.equal(typeof title === 'string' ? title : title.value, 'Проверить чертёж');
     }
     for (const preset of catalog.presets.filter(({ id }) => id !== 'local-custom')) {
@@ -1029,6 +1031,12 @@ process.stdout.write(JSON.stringify(report));
             inputs,
             outputDirectory: destination,
         });
+        if (preset.id === 'dxf-to-nc') {
+            assert.equal(result.status, 'error');
+            assert.match(result.error, /cadcam_generate_cam/);
+            await assert.rejects(access(path.join(destination, 'cam.cnc')));
+            continue;
+        }
         assert.equal(result.status, 'ok', result.error);
         assert.equal(result.runDirectory, destination);
         assert.ok(result.files.length && result.files.every((file) => path.dirname(file) === destination));
@@ -1152,6 +1160,8 @@ process.stdout.write(JSON.stringify(report));
         vscode.window.showWarningMessage = showWarningMessage;
     }
 
+    tested.add('cadcam.copyDiagnostics');
+    await vscode.commands.executeCommand('cadcam.copyDiagnostics');
     tested.add('cadcam.repeatHistory');
     assert.equal((await vscode.commands.executeCommand('cadcam.repeatHistory')).status, 'cancelled');
     tested.add('cadcam.refreshScenarios');

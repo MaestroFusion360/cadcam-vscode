@@ -24,6 +24,8 @@ async function main() {
             extensionTestsPath: path.join(__dirname, 'lm-tools-real.cjs'),
             extensionTestsEnv: {
                 CADCAM_RECIPE_TEST: '1',
+                CADCAM_TEST_MCP: process.env.CADCAM_TEST_MCP ?? '',
+                CADCAM_CODEX_EXE: process.env.CADCAM_CODEX_EXE ?? '',
                 CADCAM_REAL_MINICAD: miniCad,
                 CADCAM_REAL_EGP: egp,
             },

@@ -1,6 +1,8 @@
 # Tools in Chat
 
-CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (`contributes.languageModelTools`). MCP is not used. The agent has 15 tools; the remaining extension functionality is exposed through the command catalog and `#cadcamRunCommand` (see "Command Palette and chat tools" below).
+See [model inspection, planning and mandatory CAM checks](machining-knowledge.md#agent-workflow-in-053) before generating CAM.
+
+CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (`contributes.languageModelTools`). The optional [local MCP server](../README.md#connect-an-mcp-client) forwards calls to this API. The agent has 22 tools; the remaining extension functionality is exposed through the command catalog and `#cadcamRunCommand` (see "Command Palette and chat tools" below).
 
 ## Enabling the tools in VS Code Chat
 
@@ -11,16 +13,16 @@ CAD/CAM Tools integrates with VS Code through the **Language Model Tools API** (
    - `cadcam.egp.cliPath` — Easy G-Code Plot CLI (required for G-code analysis);
    - `cadcam.minicad.guiPath` / `cadcam.egp.guiPath` — optional desktop applications.
    Drawing Editor drawings, PDF inspection and templates do not require MiniCAD or EGP; PDF-to-DXF conversion calls `MiniCAD inspect` by default.
-4. Open **Chat**, switch to **Agent** mode and open the **Tools** picker. Search for `cadcam` and enable all 15 tools whose names start with `cadcam_` (`cadcamCreateDrawing`, `cadcamCreate3DModel`, `cadcamListCommands`, and so on). There is no **CAD/CAM Tools** group in the Tools picker: `contributes.languageModelToolSets` requires the proposed `contribLanguageModelToolSets` API, which normal VS Code does not enable for third-party extensions. This extension therefore declares tools individually.
+4. Open **Chat**, switch to **Agent** mode and open the **Tools** picker. Search for `cadcam` and enable all 22 tools whose names start with `cadcam_` (`cadcamCreateDrawing`, `cadcamCreate3DModel`, `cadcamListCommands`, and so on). There is no **CAD/CAM Tools** group in the Tools picker: `contributes.languageModelToolSets` requires the proposed `contribLanguageModelToolSets` API, which normal VS Code does not enable for third-party extensions. This extension therefore declares tools individually.
 5. Type `#cadcam` in the input to see the available tools. You can also use plain language: the model selects a tool from its `modelDescription`. Explicit `#cadcamCreateDrawing`, `#cadcamCreate3DModel`, `#cadcamGenerateCam`, `#cadcamPostprocess` and the other names remove routing ambiguity.
 
 The extension does not control the chat provider and cannot force a model to call a tool. The chat agent must use VS Code language model tools and forward the extension tools to the model. Some third-party agents that use their own protocol do not see extension tools.
 
-**If no `cadcam` tools appear:** an earlier 0.4.9 manifest build with `languageModelToolSets` produced the VS Code log message `CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled` and hid the tools through a generated hidden tool set. That contribution was removed from the current 0.4.9 manifest. Make sure the installed build contains 15 `languageModelTools` entries and no `languageModelToolSets`, reload the window after installation, open a trusted workspace, and check the **Tools** list again. The VS Code log (**View → Output → Window**, or `renderer.log`) must not contain the `CANNOT register language model tools` message.
+**If no `cadcam` tools appear:** an earlier 0.4.9 manifest build with `languageModelToolSets` produced the VS Code log message `CANNOT register language model tools because the 'contribLanguageModelToolSets' API proposal is not enabled` and hid the tools through a generated hidden tool set. That contribution was removed from the current 0.4.9 manifest. Make sure the installed build contains 22 `languageModelTools` entries and no `languageModelToolSets`, reload the window after installation, open a trusted workspace, and check the **Tools** list again. The VS Code log (**View → Output → Window**, or `renderer.log`) must not contain the `CANNOT register language model tools` message.
 
 ## Confirmation dialogs and the full recipe
 
-Side-effecting tools (`cadcam_create_drawing`, `cadcam_run_command`, `cadcam_create_3d_model`, `cadcam_generate_cam`, `cadcam_postprocess`, `cadcam_use_library_tool`) return compact `confirmationMessages` from `prepareInvocation`. VS Code displays its own confirmation UI: inline in Chat where the host supports it, or a standard confirmation dialog for direct `vscode.lm.invokeTool` calls. The message contains a short operation summary (command, output path), **not** the JSON recipe or executable arguments. The extension no longer opens its own modal dialog with the full recipe.
+Side-effecting tools (`cadcam_create_drawing`, `cadcam_run_command`, `cadcam_create_3d_model`, `cadcam_inspect_model`, `cadcam_validate_cam`, `cadcam_verify_program`, `cadcam_generate_cam`, `cadcam_postprocess`, `cadcam_use_library_tool`) return compact `confirmationMessages` from `prepareInvocation`. VS Code displays its own confirmation UI: inline in Chat where the host supports it, or a standard confirmation dialog for direct `vscode.lm.invokeTool` calls. The message contains a short operation summary (command, output path), **not** the JSON recipe or executable arguments. The extension no longer opens its own modal dialog with the full recipe.
 
 The full recipe is still the tool's input and remains in the VS Code tool-call details (the parameters block rendered by VS Code). The extension cannot hide, collapse, or expand that block: the stable Language Model Tools API has no parameter-visibility field. Fields such as `presentation` exist only under the proposed `chatParticipantPrivate` API and are not used here. Likewise, the confirmation button labels (`Allow Once` / `Skip` in VS Code 1.151) and the inline/compact layout are controlled by VS Code; the extension cannot rename them to `Accept` / `Cancel`.
 
@@ -37,7 +39,7 @@ Read-only tools (`cadcam_list_commands`, `cadcam_inspect_pdf`, template tools, `
 | `#cadcamAnalyzeEditor` | `cadcam_analyze_editor` | Analyze the active NC editor with EGP | No parameters; uses the active NC/G-code editor |
 | `#cadcamInspectPdf` | `cadcam_inspect_pdf` | Read text and vector geometry from a PDF page | `file` (workspace-relative or absolute); `page` (one-based; default 1) |
 | `#cadcamConvertPdfToDxf` | `cadcam_convert_pdf_to_dxf` | Convert a vector PDF page to DXF and inspect it with MiniCAD | Required `output` (`.dxf`) and `scale`; optional `file`; `page`; `inspectInMiniCAD` (default `true`) |
-| `#cadcamGenerateCam` | `cadcam_generate_cam` | Generate CAM operations and a CNC project from an existing drawing and an inline CAM recipe | Required `source` (`.dxf`/`.dwg`/`.cnc`), CAM `recipe` v1 and `output` (`.cnc`/`.dxf`); optional `workspaceFolder`; `openPreview` |
+| `#cadcamGenerateCam` | `cadcam_generate_cam` | Generate CAM operations and a CNC project from an existing drawing and an inline CAM recipe | Required `source` (`.dxf`/`.dwg`/`.cnc`), CAM `recipe` v1, per-operation `checks` and `output` (`.cnc`/`.dxf`); optional `workspaceFolder`; `openPreview` |
 | `#cadcamPostprocess` | `cadcam_postprocess` | Postprocess an existing MiniCAD CNC project | Required `.cnc` `source` and `output`; optional `postprocessor`: `Saved Setup` (default), `fanuc`, `itnc530`, `sin840d`, `amada_laser`; `programName`; `workspaceFolder`; `openPreview` |
 | `#cadcamListTemplates` | `cadcam_list_templates` | Find packaged parameterized templates | `query`; `tags`; `category`: `cad` / `scene` / `cam` |
 | `#cadcamGetTemplate` | `cadcam_get_template` | Read a template's parameter schema, constraints and notes | Required `id` |
@@ -158,3 +160,23 @@ Before the technology tools were added, an isolated VS Code 1.151.1 Extension Ho
 The detailed protocol with timings, paths and fixed defects is in the [verification report](chat-tools-verification.md).
 
 **Not verified automatically:** independent tool selection by a specific language model in a real Agent chat and the `#` autocomplete UI. The isolated host had no authenticated chat model (`vscode.lm.selectChatModels()` returned an empty list), so those two scenarios must be checked in your signed-in VS Code Chat. The extension can guarantee tool registration and metadata, but it cannot force a particular agent to call a tool. Instructions for a manual chat check are in the report.
+
+## MCP server and integration tests
+
+[Connect an MCP client](../README.md#connect-an-mcp-client). The server binds to `127.0.0.1` and accepts Streamable HTTP on `/mcp`. It checks the exact Host header and rejects requests with an Origin header. Local processes can access the server without authentication.
+
+MCP runs in the VS Code extension host. It filters `vscode.lm.tools` by this extension's manifest and forwards requests through `vscode.lm.invokeTool`, including cancellation. Add or remove tools in the normal VS Code registration and manifest, then reload the window. MCP discovery uses short tool descriptions and omits parameter descriptions. The server validates calls against the full VS Code schemas. Use `cadcam_list_commands` for detailed command and recipe contracts. Check **Output → CAD/CAM** for the port, discovery, tool names and cancellation. The MCP adapter does not log arguments.
+
+To reproduce the real integrations, set `CADCAM_VSCODE_EXECUTABLE`, `CADCAM_REAL_MINICAD` and `CADCAM_REAL_EGP` to the corresponding executables. Use a developer checkout with dependencies installed. In PowerShell run
+
+```powershell
+npm run compile
+$env:CADCAM_TEST_MCP = '0'
+npm run test:lm-real
+$env:CADCAM_TEST_MCP = '1'
+npm run test:lm-real
+$env:CADCAM_CODEX_EXE = 'C:\path\to\openai.chatgpt-extension\bin\windows-x86_64\codex.exe'
+npm run test:lm-real
+```
+
+The three passes use direct VS Code calls, the official MCP SDK client, and the Codex app-server protocol respectively. The last pass requires a build that supports `mcpServerStatus/list` and `mcpServer/tool/call`. It uses a temporary Codex home and an ephemeral thread. It does not drive the Codex chat UI. The VS Code test runner uses an isolated profile with tool approvals enabled for the test. Each run prints the temporary workspace containing `lm-verify.jsonl`, drawings, CAM projects, NC programs and verification results. Do not run these tests against a production workspace.

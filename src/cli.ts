@@ -11,6 +11,7 @@ import { expand } from './templates/expand';
 import { inspectPdf, convertPdfToDxf } from './preview/pdf/pdfInspection';
 import { resolveSettings } from './config/settings';
 import { findMiniCadInstallationAsync } from './minicad/minicadInstallation';
+import { actions, executeAgent } from './technology/agentCli';
 import { execute } from './workflow/workflow';
 
 const launcherVariables: Record<string, string> = {
@@ -78,7 +79,9 @@ async function main() {
     const [action, ...args] = restricted ? argv.slice(1) : argv;
     if (!action || action === '--help' || action === '-h') {
         process.stdout.write(
-            'Usage: cadcam [--restrict-workspace] list [request.json|-] | cadcam [--restrict-workspace] run <command> [request.json|-] | list-templates|get-template|expand-template|inspect-pdf|convert-pdf [request.json|-]\n',
+            'Usage: cadcam [--restrict-workspace] list [request.json|-] | cadcam [--restrict-workspace] run <command> [request.json|-] | list-templates|get-template|expand-template|inspect-pdf|convert-pdf [request.json|-]\nTechnology: ' +
+                actions.join('|') +
+                ' [request.json|-]\n',
         );
         return;
     }
@@ -93,11 +96,18 @@ async function main() {
         );
         return;
     }
-    if (!(action === 'list' && args.length <= 1) && !(action === 'run' && args.length >= 1 && args.length <= 2)) {
+    const technology = actions.includes(action) && args.length <= 1;
+    if (
+        !technology &&
+        !(action === 'list' && args.length <= 1) &&
+        !(action === 'run' && args.length >= 1 && args.length <= 2)
+    ) {
         throw new Error('Use cadcam list or cadcam run <command>. Run cadcam --help for usage.');
     }
-    const file = args[action === 'list' ? 0 : 1];
-    const request = parseInvocation(JSON.parse((await requestText(file)).replace(/^\uFEFF/, '')));
+    const file = args[action === 'run' ? 1 : 0];
+    const value: unknown = JSON.parse((await requestText(file)).replace(/^\uFEFF/, ''));
+    if (!record(value)) throw Error('Supply a request object.');
+    const request = parseInvocation(technology ? { workspaceFolder: value.workspaceFolder } : value);
     const workspace = path.resolve(request.workspaceFolder ?? '.');
     if (restricted) {
         await assertWithinRoots([process.cwd()], [workspace]);
@@ -130,6 +140,29 @@ async function main() {
     const cancel = () => controller.abort();
     process.on('SIGINT', cancel).on('SIGTERM', cancel);
     try {
+        if (technology) {
+            const response = await executeAgent(action, value, settings, controller.signal, (command, request) =>
+                commands.invoke(
+                    command,
+                    parseInvocation(request),
+                    settings,
+                    (_name, jobs, directory) =>
+                        execute(
+                            jobs,
+                            settings,
+                            { signal: controller.signal, log: (text) => process.stderr.write(text) },
+                            undefined,
+                            directory,
+                        ),
+                    undefined,
+                    false,
+                    controller.signal,
+                ),
+            );
+            process.stdout.write(JSON.stringify(response) + '\n');
+            if (record(response) && 'status' in response && response.status === 'error') process.exitCode = 1;
+            return;
+        }
         const result = await commands.invoke(
             args[0],
             request,

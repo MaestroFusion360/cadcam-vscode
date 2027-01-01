@@ -1744,7 +1744,14 @@ test('drawing-cam discovery examples run through the existing restricted command
     settings.allowedRoots = [root];
     const commands = createCommands(builtinPath, commandText);
     const catalog = await commands.list(settings, { workflow: 'drawing-cam' });
-    const [inspect, generate, postprocess] = catalog.requests;
+    const [inspect, agentRequest, postprocess] = catalog.requests;
+    assert.equal(agentRequest.tool, 'cadcam_generate_cam');
+    assert.equal(agentRequest.checks.length, 1);
+    const generate = {
+        command: 'generateCamOperations',
+        inputs: { source: inspect.options.source, recipe: 'part.recipe.json' },
+        outputs: { result: agentRequest.output },
+    };
     await writeFile(path.join(root, inspect.options.source), 'test drawing placeholder');
     const run = (request) =>
         commands.invoke(request.command, request, settings, (_name, jobs, directory) =>

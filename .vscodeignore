@@ -22,6 +22,7 @@ test/**
 scripts/**
 !scripts/dev-web.cjs
 out/dev-web/**
+out/mcp.mjs
 dist/**
 tsconfig*.json
 package-lock.json

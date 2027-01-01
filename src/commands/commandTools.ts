@@ -11,7 +11,14 @@ import { record, type RunResult, type Settings } from '../core/model';
 import { t } from '../core/localization';
 import { assertWithinRoots } from '../workflow/destinations';
 
+import { inspectModel } from '../technology/modelInspection';
+import { verificationRequest, verificationResult } from '../technology/agentService';
 interface CommandHost {
+    checkCam(
+        input: Record<string, unknown>,
+        settings: Settings,
+        token: vscode.CancellationToken,
+    ): Promise<{ status: string; errors?: unknown }>;
     commands: Pick<ReturnType<typeof createCommands>, 'list'>;
     requireTrust(): void;
     invocationSettings(request: Invocation, uri?: vscode.Uri): Promise<Settings>;
@@ -33,6 +40,84 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
     const toolResult = (value: unknown) =>
         new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(value))]);
     context.subscriptions.push(
+        vscode.lm.registerTool<Record<string, unknown>>('cadcam_inspect_model', {
+            prepareInvocation: ({ input }) => ({
+                invocationMessage: t('Inspect 3D Model'),
+                confirmationMessages: {
+                    title: t('Inspect 3D Model'),
+                    message: t(
+                        'Inspect {0} and export requested views to {1}?',
+                        String(input.source),
+                        String(input.outputDirectory ?? '—'),
+                    ),
+                },
+            }),
+            async invoke({ input }, token) {
+                try {
+                    requireTrust();
+                    const settings = await invocationSettings(
+                        {
+                            workspaceFolder:
+                                typeof input.workspaceFolder === 'string' ? input.workspaceFolder : undefined,
+                        },
+                        activeUri(),
+                    );
+                    if (token.isCancellationRequested) return toolResult(cancelled());
+                    return toolResult(
+                        await inspectModel(input, settings, (name, request) => invoke(name, request, token, true)),
+                    );
+                } catch (e) {
+                    return toolResult(showError(e, false));
+                }
+            },
+        }),
+        vscode.lm.registerTool<Record<string, unknown>>('cadcam_validate_cam', {
+            prepareInvocation: ({ input }) => ({
+                invocationMessage: t('Validate CAM Recipe'),
+                confirmationMessages: {
+                    title: t('Validate CAM Recipe'),
+                    message: t('Check CAM on a private copy of {0}?', String(input.source)),
+                },
+            }),
+            async invoke({ input }, token) {
+                try {
+                    requireTrust();
+                    const settings = await invocationSettings(
+                        {
+                            workspaceFolder:
+                                typeof input.workspaceFolder === 'string' ? input.workspaceFolder : undefined,
+                        },
+                        activeUri(),
+                    );
+                    return toolResult(await host.checkCam(input, settings, token));
+                } catch (e) {
+                    return toolResult(token.isCancellationRequested ? cancelled() : showError(e, false));
+                }
+            },
+        }),
+        vscode.lm.registerTool<Record<string, unknown>>('cadcam_verify_program', {
+            prepareInvocation: ({ input }) => ({
+                invocationMessage: t('Verify FANUC project'),
+                confirmationMessages: {
+                    title: t('Verify FANUC project'),
+                    message: t(
+                        'Postprocess {0} and write EGP verification files to {1}?',
+                        String(input.source),
+                        String(input.outputDirectory),
+                    ),
+                },
+            }),
+            async invoke({ input }, token) {
+                try {
+                    requireTrust();
+                    return toolResult(
+                        verificationResult(await invoke('runPreset', verificationRequest(input), token, true)),
+                    );
+                } catch (e) {
+                    return toolResult(showError(e, false));
+                }
+            },
+        }),
         vscode.lm.registerTool<Invocation>('cadcam_list_commands', {
             async invoke({ input }) {
                 try {
@@ -137,6 +222,8 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
                 },
             }),
             async invoke({ input }, token) {
+                if (['generateCamOperations', 'minicad.cam.generate'].includes(input.command.replace(/^cadcam\./, '')))
+                    return toolResult({ status: 'error', error: 'Use cadcam_generate_cam with operation checks.' });
                 return toolResult(forAgent(await invoke(input.command, input, token, true)));
             },
         }),
@@ -204,6 +291,7 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
         vscode.lm.registerTool<{
             source: string;
             recipe: Record<string, unknown>;
+            checks: unknown[];
             output: string;
             workspaceFolder?: string;
             openPreview?: boolean;
@@ -241,12 +329,15 @@ export function registerCommandTools(context: vscode.ExtensionContext, host: Com
                     });
                     const { target, settings } = await destination(request, input.output);
                     if (token.isCancellationRequested) return toolResult(cancelled());
+                    const preflight = await host.checkCam(input, settings, token);
+                    if (preflight.status !== 'ok') return toolResult(preflight);
+                    if (token.isCancellationRequested) return toolResult(cancelled());
                     const result = await withRecipeFile(async (file) => {
                         await writeNativeRecipe(file, input.recipe);
                         return invoke(
                             'generateCamOperations',
                             {
-                                inputs: { source: input.source, recipe: file },
+                                inputs: { source: path.resolve(settings.workspaceFolder, input.source), recipe: file },
                                 outputs: { result: target },
                                 workspaceFolder: input.workspaceFolder,
                                 openPreview: input.openPreview,

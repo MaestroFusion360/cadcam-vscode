@@ -1,3 +1,4 @@
+import './ui/operation-diagnostics.js';
 import { toolInspector } from './ui/tool-inspector.js';
 import { drawingSelection } from './drawing/drawing-selection.js';
 import { diagnosticsResize } from './ui/diagnostics-resize.js';

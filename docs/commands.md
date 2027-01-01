@@ -9,7 +9,7 @@
 - **Can I measure drawings and 3D models?** Drawing entity properties and 3D model inspection are available. Dedicated interactive distance, diameter and angle measurement in standalone viewers is not documented.
 - **Can I convert files?** Vector PDF to DXF works directly in the extension. Use **Save DXF** in the drawing editor for a local copy. **Apply** and STEP/STL export require MiniCAD CLI. DWG viewing uses LibreDWG internally; a standalone DWG-to-DXF export command is not documented.
 - **Why does NC preview require EGP?** EGP interprets the NC program and supplies the execution trace; the extension displays it. EGP desktop is needed for machining simulation, not for NC preview.
-- **Do I need Copilot?** No for viewers, editors, commands or the standalone CLI. VS Code Chat integration requires an agent supporting VS Code language model tools. External agents such as Codex or Claude Code can invoke the standalone CLI if their environment permits shell execution; native integration is not claimed.
+- **Do I need Copilot?** No for viewers, editors, commands or the standalone CLI. VS Code Chat integration requires an agent supporting VS Code language model tools. External agents can use the standalone CLI with shell access or connect to the [local MCP server](../README.md#connect-an-mcp-client).
 - **Can I share results with someone who does not use the extension?** Yes. DXF, STEP, STL, SVG and NC files can be shared with compatible applications. MiniCAD CNC archives and JSON recipes require compatible tooling to edit or regenerate their contents.
 - **Does everything run locally?** Viewers and engineering operations run locally and offline. AI services may have separate connectivity and subscription requirements.
 
@@ -100,6 +100,8 @@ Select **Tool** in NC preview to show the matching tool from the MiniCAD Tool Li
 ## CAD/CAM sidebar
 
 Select the cube in the Activity Bar to open CAD/CAM. **Commands** groups ready-made operations and the bundled MiniCAD/EGP native command catalog under **CAD and 3D**, **CAM** and **G-code**. CAM includes project operations in addition to the four guided operations; the tool library is opened by the single **Tool Library** command. Commands with an existing guided operation appear once and use its editor or prompts. Clear **Filter by active file** to see commands for other formats. Clear the search to restore previously expanded groups. Use the filter above the commands to search by title, description or command ID. Native entries have short action names; their tooltips show the full description and command ID. The gear opens the extension settings.
+
+**Diagnostics** show elapsed time for launched commands and up to 12 recent steps. Use **Copy diagnostics** from the history context menu. Review copied text before sharing it, as errors can contain paths or project data. The history stores a limited stderr excerpt on failure. Scene Editor, Tool Library, CAM and NC Trace show progress after three seconds and offer details on failure. Browser previews use the same notices for supported operations. Browser CAM editing and exports are unavailable.
 
 **Run History** keeps the latest 30 runs from the sidebar, Command Palette, Explorer and Chat in the current workspace after VS Code restarts. Expand a run to open its output folder or up to 30 listed results, or read its error. **Clear Run History** in the view title removes the recorded runs and keeps the generated files on disk. Preparation errors are also recorded. Use **Repeat Run** on an entry with saved arguments to run it again with the current application settings and preset definition. For presets, the inputs and parameters are retained, and declared output destinations are requested again. Repeat Run is unavailable when the serialized replay data, including any generated recipe, exceeds 512 KiB. The run record and its results remain available. Confirm the planned run before execution.
 
@@ -270,6 +272,7 @@ Presets require the applications used by their steps. Opening an existing result
 | Delete Scenario               | Remove the selected scenario.                                      |
 | Clear Custom Scenarios        | Remove the workspace’s custom scenarios.                           |
 | Repeat Run                    | Repeat a recorded run using the current application settings.      |
+| Copy diagnostics              | Copy timing, recent steps and failure details from Run History.     |
 | Clear Run History             | Remove the history entries and keep generated files.               |
 
 ## Workflows
@@ -444,13 +447,33 @@ Use `cadcam_list_commands` to inspect `egp.catalog`, then `cadcam_run_command` w
 
 ## Development and testing
 
-Click the **globe** between Home and Settings in the **Commands** sidebar to open CAD/CAM Tools in your browser. The extension runs the bundled `scripts/dev-web.cjs` on a free loopback port using the VS Code language. Click again to reopen the same server. It stops when the extension unloads. The browser uses sample tools and a separate cutting database. Use `npm run dev:web` below for automatic rebuilds during development.
+Click the **globe** between Home and Settings in the **Commands** sidebar to open CAD/CAM Tools in your browser. The extension runs the bundled `scripts/dev-web.cjs` on a free loopback port using the VS Code language. Click again to reopen the same server. It stops when the extension unloads. The browser shares the VS Code cutting catalog and MiniCAD tool library, including NC Trace. Changes are persistent. After changing paths, click the globe again and reload old tabs. Use VS Code for library file import and export. Use `npm run dev:web` below for automatic rebuilds during development.
 
 The globe uses the extension’s MiniCAD and EGP launchers (`cadcam.minicad.cliPath` and `cadcam.egp.cliPath`). After changing a path, click the globe again and reopen the editor. Standalone `npm run dev:web` uses the sibling MiniCAD checkout for scenes. To override it, set `CADCAM_MINICAD_PYTHON` and `CADCAM_MINICAD_ENTRY` to the absolute paths of the interpreter and `cad_cli.py`.
 
 Run `npm run dev` to compile the extension and open a VS Code Extension Development Host window with this repository. Re-run it after code changes or reload the development window. `npm run build` packages the VSIX and removes stale technology database copies.
 
 Run `npm run dev:web` to compile and serve the real WebView interfaces at a local HTTP address in the normal browser, without an Extension Development Host. The interface language follows the VS Code `locale` from `~/.vscode/argv.json` (English is the fallback); `--lang=en` or `--lang=ru` overrides it. The chooser lists the cutting-data editor, the in-memory tool library, the drawing and scene recipe editors, and the preview viewer for DXF, PDF, STEP, NC and CNC files. Use the **Open file** control (or drag and drop) on the chooser page to load another local file into the preview; no URL editing is required. Pass `--view=cutting`, `--view=tool-library`, `--view=drawing`, `--view=scene` or `--view=preview --file=examples/plate.dxf` to open a view directly, and add `--no-open` for agent use. NC preview needs the EGP CLI: it is detected from `../easy_gcode_plot` (`CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` override the paths). The `cadcam.technology.database` source is not touched: the cutting editor uses a copy in `out/dev-web/catalog.sqlite3`; uploaded files stay in `out/dev-web/uploads`. Source changes under `src`, `resources` and `types` trigger a rebuild and reload the open pages. The server is also reachable by Playwright or Chrome DevTools MCP at the printed `http://127.0.0.1:<port>` address.
+
+#### Local browser API
+
+Start a local instance with `npm run dev:web -- --no-open --port=4173`. Use the printed base URL because a busy port can change the address. The browser adapter handles the following internal protocol.
+
+| Request | Result |
+| --- | --- |
+| `GET /view/<view>` | HTML with a new session ID in the adapter script URL. The preview accepts a repository-relative `file` query parameter. |
+| `GET /__dev/events?session=<id>` | Server-sent events for this session, starting with queued messages. |
+| `POST /__dev/message?session=<id>` | A JSON message. HTTP 200 with body `ok` acknowledges dispatch. Read the event stream for results and application errors. |
+| `POST /__dev/upload?name=<filename>` | Send raw file bytes. The JSON response contains the relative path in `file`. |
+| `GET /__dev/fs/<path>` | Repository file bytes, with range support for partial reads. |
+
+Drawing, scene and preview messages use a nonempty string `type`, such as `{"type":"ready"}` for drawing. The tool library uses `action`, such as `{"action":"ready"}`. Cutting data accepts the JSON string `"load"` or a change object with `action`, `id` and `revision`.
+
+Malformed JSON and invalid message envelopes return 400. A disallowed host or POST origin returns 403. Unknown views and missing or expired session IDs return 404. Reload the view after a server restart to obtain a new session.
+
+#### Development checks
+
+Run `npm run check` for ESLint, Prettier, drawing checks and compilation. ESLint covers source, tests and scripts and checks for unhandled promises in the web server. Run `npm test` for the default suite. After compilation, run `node --test test/webHost.test.cjs` to check the browser API alone.
 
 Run `npm run test:native -- ../minicad ../easy_gcode_plot` with both source checkouts and their installed Python environments in `.venv`. The command runs the full test suite with the real engines and fails if an interpreter or CLI entry point is missing. For the extension host test with EGP, set `CADCAM_EGP_PYTHON` and `CADCAM_EGP_ENTRY` to the absolute paths of the interpreter and `cli_main.py`, then run `npm run test:vscode`.
 

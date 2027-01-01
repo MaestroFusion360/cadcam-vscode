@@ -2,14 +2,14 @@ import { registerCuttingPanel } from './cuttingPanel';
 import { CuttingDataStore } from './cuttingDatabase';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
-import { stat } from 'node:fs/promises';
+import { useTool, validateCam } from './agentService';
 import { message, record, Settings } from '../core/model';
 import { t } from '../core/localization';
 import { bundledCatalog, checkCatalog } from './catalogFile';
-import { assertWithinRoots } from '../workflow/destinations';
-import { describeRules, isToolKind } from './rules';
-import { LibraryTool, ToolLibrary, fingerprint, positive, toolDefinition } from './library';
-import { rankTools, parseSelection } from './selectTool';
+
+import { isToolKind } from './rules';
+import { LibraryTool, ToolLibrary, fingerprint, toolDefinition } from './library';
+import { queries, queryTechnology } from './agentSelection';
 import { openToolLibrary } from './libraryPanel';
 import { toolLibraryDatabase } from './toolLibraryDatabase';
 import type { Invocation } from '../commands/commandContracts';
@@ -26,40 +26,6 @@ function result(value: unknown) {
     return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(value))]);
 }
 
-function sourcePath(value: unknown, settings: Settings) {
-    if (typeof value !== 'string' || !/\.(dxf|cnc)$/i.test(value)) throw Error('Choose a DXF or CNC project.');
-    return path.resolve(settings.workspaceFolder, value);
-}
-async function newProjectOutput(source: string, output: unknown, settings: Settings) {
-    const target = sourcePath(output, settings);
-    const sidecar = (filename: string) =>
-        /\.dxf$/i.test(filename) ? [filename, filename.slice(0, -4) + '.cam.json'] : [filename];
-    const inputs = sidecar(source),
-        outputs = sidecar(target);
-    if (inputs.some((file) => outputs.some((other) => path.relative(file, other) === '')))
-        throw Error('Choose a separate output project.');
-    if (settings.allowedRoots) await assertWithinRoots(settings.allowedRoots, [...inputs, ...outputs]);
-    if (
-        await stat(source).then(
-            (value) => !value.isFile(),
-            () => true,
-        )
-    )
-        throw Error('Source project is unavailable.');
-    for (const filename of outputs) {
-        if (
-            await stat(filename).then(
-                () => true,
-                (error: NodeJS.ErrnoException) => {
-                    if (error.code === 'ENOENT') return false;
-                    throw error;
-                },
-            )
-        )
-            throw Error('Output already exists. Choose a new project path.');
-    }
-    return target;
-}
 function findTool(tools: LibraryTool[], value: unknown) {
     if (!record(value) || !isToolKind(value.kind) || typeof value.key !== 'string')
         throw Error('Choose a tool library record.');
@@ -68,16 +34,16 @@ function findTool(tools: LibraryTool[], value: unknown) {
     return found;
 }
 
+export function technologyDatabase(context: vscode.ExtensionContext) {
+    const configured = vscode.workspace.getConfiguration('cadcam').get<string>('technology.database', '').trim();
+    if (configured && (!path.isAbsolute(configured) || path.relative(bundledCatalog, configured) === ''))
+        throw Error('Choose an absolute path to a separate SQLite catalog.');
+    return { file: configured || path.join(context.globalStorageUri.fsPath, 'catalog.sqlite3'), managed: !configured };
+}
 export function registerTechnology(context: vscode.ExtensionContext, host: Host) {
-    const storage = context.globalStorageUri.fsPath;
     function storeFor() {
-        const configured = vscode.workspace.getConfiguration('cadcam').get<string>('technology.database', '').trim();
-        if (configured) {
-            if (!path.isAbsolute(configured) || path.relative(bundledCatalog, configured) === '')
-                throw Error('Choose an absolute path to a separate SQLite catalog.');
-            return new CuttingDataStore(configured, false);
-        }
-        return new CuttingDataStore(path.join(storage, 'catalog.sqlite3'));
+        const { file, managed } = technologyDatabase(context);
+        return new CuttingDataStore(file, managed);
     }
     context.subscriptions.push(
         vscode.commands.registerCommand('cadcam.chooseCatalog', async () => {
@@ -127,7 +93,7 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
         // Callers may not supply arbitrary CLI flags, and agent project paths are checked separately.
         return new ToolLibrary((args) => host.call(args, { ...settings, allowedRoots: undefined }, signal), database);
     }
-    async function readOnly(input: unknown, token: vscode.CancellationToken, mode: 'rules' | 'select') {
+    async function readOnly(input: unknown, token: vscode.CancellationToken, mode: string) {
         const controller = new AbortController();
         const sub = token.onCancellationRequested(() => controller.abort());
         if (token.isCancellationRequested) controller.abort();
@@ -138,18 +104,14 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
                 record(input) && typeof input.workspaceFolder === 'string'
                     ? { workspaceFolder: input.workspaceFolder }
                     : {};
-            if (mode === 'rules') {
-                if (request.workspaceFolder) await host.settings(request);
-                const catalog = storeFor().catalog();
-                return result(describeRules(catalog, input));
-            }
-            const query = parseSelection(input);
             const settings = await host.settings(request);
-            const store = storeFor();
-            const snapshot = await library(settings, controller.signal).list();
-            controller.signal.throwIfAborted();
-            const { rules, profiles } = store.selection(query.material, query.toolMaterial);
-            return result(rankTools(rules, snapshot, profiles, query));
+            return result(
+                await queryTechnology(mode, input, storeFor(), async () => {
+                    const snapshot = await library(settings, controller.signal).list();
+                    controller.signal.throwIfAborted();
+                    return snapshot;
+                }),
+            );
         } catch (error) {
             return result({ status: 'error', error: message(error) });
         } finally {
@@ -158,12 +120,11 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
     }
     let current: vscode.WebviewPanel | undefined;
     context.subscriptions.push(
-        vscode.lm.registerTool<unknown>('cadcam_machining_rules', {
-            invoke: ({ input }, token) => readOnly(input, token, 'rules'),
-        }),
-        vscode.lm.registerTool<unknown>('cadcam_select_tool', {
-            invoke: ({ input }, token) => readOnly(input, token, 'select'),
-        }),
+        ...queries.map((mode) =>
+            vscode.lm.registerTool<unknown>('cadcam_' + mode, {
+                invoke: ({ input }, token) => readOnly(input, token, mode),
+            }),
+        ),
         vscode.lm.registerTool<unknown>('cadcam_use_library_tool', {
             prepareInvocation: ({ input }) => ({
                 invocationMessage: t('Use Library Tool'),
@@ -186,23 +147,12 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
                     const settings = await host.settings(
                         typeof input.workspaceFolder === 'string' ? { workspaceFolder: input.workspaceFolder } : {},
                     );
-                    const source = sourcePath(input.source, settings);
-                    const target = await newProjectOutput(source, input.output, settings);
-                    const lib = library(settings, controller.signal);
-                    const snapshot = await lib.list();
-                    const entry = findTool(snapshot.tools, input);
-                    const number = input.number;
-                    if (
-                        number !== undefined &&
-                        (!positive(number) ||
-                            !Number.isInteger(number) ||
-                            number > (entry.kind === 'milling' ? 9999 : 99))
-                    )
-                        throw Error('Invalid project tool number.');
-                    if (input.fingerprint !== undefined && input.fingerprint !== fingerprint(entry))
-                        throw Error('The library geometry changed. Select the tool again.');
-                    controller.signal.throwIfAborted();
-                    const value = await lib.use(entry, source, target, number as number | undefined);
+                    const { value, target } = await useTool(
+                        input,
+                        settings,
+                        library(settings, controller.signal),
+                        controller.signal,
+                    );
                     if (input.openPreview !== false) {
                         try {
                             await host.openResult(target, settings);
@@ -296,4 +246,22 @@ export function registerTechnology(context: vscode.ExtensionContext, host: Host)
             }
         }),
     );
+    return async (input: Record<string, unknown>, settings: Settings, token: vscode.CancellationToken) => {
+        const controller = new AbortController();
+        const sub = token.onCancellationRequested(() => controller.abort());
+        try {
+            host.requireTrust();
+            if (token.isCancellationRequested) controller.abort();
+            controller.signal.throwIfAborted();
+            return await validateCam(
+                input,
+                settings,
+                storeFor(),
+                () => library(settings, controller.signal).list(),
+                (args) => host.call(args, settings, controller.signal),
+            );
+        } finally {
+            sub.dispose();
+        }
+    };
 }

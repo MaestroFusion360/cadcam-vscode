@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="{{lang}}">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>CAD/CAM Tools</title>
+        <style>
+            {{css}}
+        </style>
+    </head>
+    <body id="drop">
+        <main>
+            <header>
+                <img src="/__dev/fs/resources/assets/logo.png" width="34" height="34" alt="" />
+                <h1>CAD/CAM Tools</h1>
+                <span id="version">{{version}}</span>
+                <button type="button" id="pick">{{openIcon}}{{openLabel}}</button>
+                <input type="file" hidden id="file" accept="{{accept}}" />
+            </header>
+            <nav>
+                <section>
+                    <h2>{{editors}}</h2>
+                    {{drawing}} {{scene}}
+                    <h2>{{libraries}}</h2>
+                    {{tools}} {{rates}}
+                </section>
+                <section>
+                    <h2>{{examples}}</h2>
+                    {{files}}
+                </section>
+            </nav>
+            <p id="status" role="status">{{hint}}</p>
+        </main>
+        <!-- prettier-ignore -->
+        <script>{{script}}</script>
+    </body>
+</html>

@@ -5,6 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 const webviews = [
+    'src/web/client/**/*.ts',
     'src/preview/webview/**/*.ts',
     'src/toolLibrary/**/*.ts',
     'src/recipeEditor/shared/**/*.ts',
@@ -67,6 +68,13 @@ export default defineConfig([
             'no-unused-expressions': 'error',
             '@typescript-eslint/ban-ts-comment': 'error',
         },
+    },
+    {
+        name: 'web/async-handlers',
+        files: ['src/web/**/*.ts'],
+        ignores: webviews,
+        languageOptions: { parserOptions: { project: './tsconfig.json', tsconfigRootDir: import.meta.dirname } },
+        rules: { '@typescript-eslint/no-floating-promises': 'error' },
     },
     prettier,
 ]);

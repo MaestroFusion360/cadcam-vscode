@@ -84,11 +84,23 @@ exports.run = async function () {
     const extension = vscode.extensions.getExtension(extensionId);
     assert.ok(extension);
     const { recipeWebviewPanels } = require('../out/recipeEditor/webview');
-    const approvals = [];
+    let mcp;
+    let codex;
+    let listener;
+    const events = [];
+    const throughMcp = process.env.CADCAM_TEST_MCP === '1';
 
     async function invoke(name, input) {
         const startedAt = Date.now();
         await log({ event: 'invoke', tool: name, input });
+        if (mcp) {
+            const response = await (codex ?? mcp).callTool({ name, arguments: input }, undefined, { timeout: 300000 });
+            await log({ event: codex ? 'codex' : 'mcp', tool: name, isError: response.isError });
+            assert.ok(!response.isError, JSON.stringify(response.content).slice(0, 1200));
+            const value = JSON.parse(response.content[0].text);
+            await log({ event: 'result', tool: name, durationMs: Date.now() - startedAt, value });
+            return value;
+        }
         const result = await vscode.lm.invokeTool(name, { input, toolInvocationToken: undefined });
         const text = result.content
             .filter((part) => part instanceof vscode.LanguageModelTextPart)
@@ -103,7 +115,6 @@ exports.run = async function () {
         return waitForSnapshot(panel, (state) => state?.loaded === true && predicate?.(state));
     }
 
-    const originalWarning = vscode.window.showWarningMessage;
     try {
         await extension.activate();
         assert.equal(vscode.workspace.isTrusted, true);
@@ -120,20 +131,10 @@ exports.run = async function () {
         await config.update('minicad.guiPath', undefined, vscode.ConfigurationTarget.Workspace);
         await config.update('egp.guiPath', undefined, vscode.ConfigurationTarget.Workspace);
 
-        // This isolated extension-test host approves only CAD/CAM command dialogs
-        // and records every approval so the report shows exactly what was confirmed.
-        vscode.window.showWarningMessage = async (message, ...rest) => {
-            const options = rest[0];
-            const action = rest[1];
-            if (options?.modal && /Run CAD\/CAM command|CAD\/CAM command/i.test(String(message))) {
-                approvals.push({ message: String(message), detail: options.detail });
-                return action;
-            }
-            return originalWarning.call(vscode.window, message, ...rest);
-        };
-
+        const database = path.join(workspace, 'lm-library.sqlite3');
+        await config.update('toolLibrary.database', database, vscode.ConfigurationTarget.Global);
         const packageTools = extension.packageJSON.contributes.languageModelTools;
-        assert.equal(packageTools.length, 15);
+        assert.equal(packageTools.length, 22);
         assert.equal(extension.packageJSON.contributes.languageModelToolSets, undefined);
         const registered = vscode.lm.tools.filter((tool) => tool.name.startsWith('cadcam_'));
         assert.deepEqual(
@@ -155,6 +156,55 @@ exports.run = async function () {
             models: (await vscode.lm.selectChatModels()).map(({ id, vendor, name }) => ({ id, vendor, name })),
         });
 
+        if (throughMcp) {
+            const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+            const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+            const { listen } = require('../out/mcp.bundle.js');
+            listener = await listen(extension, 0, (message) => events.push(message));
+            const url = new URL(listener.url);
+            assert.equal((await fetch(url, { headers: { Origin: 'https://example.org' } })).status, 403);
+            mcp = new Client({ name: 'cadcam-real', version: '1' });
+            await mcp.connect(new StreamableHTTPClientTransport(url));
+            const { tools } = await mcp.listTools();
+            const contract = (items) =>
+                JSON.parse(
+                    JSON.stringify(
+                        items.map(({ name, inputSchema }) => ({ name, inputSchema })),
+                        (key, value) => (key === 'description' && typeof value === 'string' ? undefined : value),
+                    ),
+                );
+            assert.deepEqual(contract(tools), contract(registered));
+            assert.ok(tools.every((tool) => tool.description?.trim()));
+            assert.ok(JSON.stringify(tools).length < 23000, 'MCP catalog exceeded its size budget');
+            await log({ event: 'discovery', count: tools.length, port: listener.port });
+            if (process.env.CADCAM_CODEX_EXE) {
+                codex = await require('./codexAppServer.cjs').connect(
+                    process.env.CADCAM_CODEX_EXE,
+                    workspace,
+                    listener.url,
+                );
+                assert.deepEqual(Object.keys(codex.tools).sort(), tools.map((t) => t.name).sort());
+                for (const tool of tools) {
+                    assert.deepEqual(codex.tools[tool.name].inputSchema, tool.inputSchema);
+                    assert.equal(codex.tools[tool.name].description, tool.description);
+                }
+                await log({ event: 'codex-discovery', count: tools.length });
+            }
+            const bad = await mcp.callTool({ name: 'cadcam_get_template', arguments: { id: 123 } });
+            assert.equal(bad.isError, true);
+            const unknown = await mcp.callTool({ name: 'unregistered_tool', arguments: {} });
+            assert.equal(unknown.isError, true);
+            const missing = await mcp.callTool({
+                name: 'cadcam_inspect_pdf',
+                arguments: { file: 'missing.pdf', page: 1 },
+            });
+            assert.equal(missing.isError, true);
+            const pair = await Promise.all(
+                [1, 2].map(() => mcp.callTool({ name: 'cadcam_list_templates', arguments: { category: 'scene' } })),
+            );
+            assert.ok(!pair[0].isError);
+            assert.deepEqual(pair[0], pair[1]);
+        }
         // ---------------------------------------------------------------- catalog
         let result = await invoke('cadcam_list_commands', { query: 'CAM' });
         assert.ok(Array.isArray(result.commands));
@@ -483,22 +533,105 @@ exports.run = async function () {
         await log({ event: 'check', name: 'native inspect', result });
 
         // ----------------------------------------------------------- CAM + postprocess
+        const inspected = await invoke('cadcam_inspect_model', {
+            source: 'chat-cube.step',
+            views: ['TOP'],
+            outputDirectory: 'cube-views',
+        });
+        assert.equal(inspected.status, 'ok', JSON.stringify(inspected));
+        approx(inspected.stats.objects[0].volume, 1000000);
+        assert.deepEqual(inspected.stats.objects[0].bounds, [
+            [0, 100],
+            [0, 100],
+            [0, 100],
+        ]);
+        const { ToolLibrary } = require('../out/technology/library');
+        const { readCncProject } = require('../out/minicad/zip');
+        const lib = new ToolLibrary(
+            async (args) =>
+                JSON.parse(
+                    (
+                        await require('node:util').promisify(require('node:child_process').execFile)(
+                            process.env.CADCAM_REAL_MINICAD,
+                            args,
+                        )
+                    ).stdout,
+                ),
+            database,
+        );
+        const geometry = JSON.parse(
+            readCncProject(
+                await fs.readFile(path.join(extension.extensionPath, 'examples', 'fusion_sample.cnc')),
+            ).cam.toString(),
+        ).tools.find((tool) => tool.type === 'mill_flat' && tool.diameter === 10);
+        const saved = await lib.save('milling', { ...geometry, z: 4 });
+        const query = {
+            machine: 'milling',
+            feature: 'outside_profile',
+            strategy: 'contour.outside',
+            toolKey: saved.key,
+            material: 'ISO K',
+            toolMaterial: 'Carbide',
+            depthMm: 2,
+            maxRpm: 6000,
+            maxFeedMmMin: 600,
+        };
+        assert.ok((await invoke('cadcam_list_materials', {})).items.length);
+        assert.ok(
+            (
+                await invoke('cadcam_get_cutting_profiles', {
+                    material: query.material,
+                    toolMaterial: query.toolMaterial,
+                    strategy: query.strategy,
+                })
+            ).total,
+        );
+        assert.ok((await invoke('cadcam_list_library_tools', { key: saved.key })).total);
+        assert.ok(
+            (await invoke('cadcam_machining_rules', { machine: query.machine, feature: query.feature })).preferred
+                .length,
+        );
+        assert.equal(
+            (
+                await invoke('cadcam_plan_operations', {
+                    machine: query.machine,
+                    features: [{ id: 'profile', feature: query.feature }],
+                })
+            ).status,
+            'draft',
+        );
+        const selection = await invoke('cadcam_select_tool', query);
+        assert.equal(selection.status, 'candidate', JSON.stringify(selection));
+        const candidate = selection.strategies[0].candidates[0];
+        const checks = [{ ...query, fingerprint: candidate.fingerprint }];
+        const used = await invoke('cadcam_use_library_tool', {
+            kind: 'milling',
+            key: saved.key,
+            fingerprint: candidate.fingerprint,
+            source: 'cam-plate.dxf',
+            output: 'with-tool.cnc',
+            openPreview: false,
+        });
+        assert.ok(used.tool?.number, JSON.stringify(used));
         const camRecipe = {
             version: 1,
             setup: { name: 'O1001', wcs: 'G54', lcs: 'wcs', stock: [-5, 75, -5, 55, -8, 0] },
-            tools: { endMill: { tool: 1, diameter: 4, speed: 6000, feed: 400, plunge: 100 } },
+            tools: { endMill: { tool: used.tool.number, diameter: geometry.diameter } },
             operations: [
                 {
                     kind: 'contour',
                     name: 'Outside',
                     tool: 'endMill',
                     select: { layers: ['OUTLINE'] },
-                    parameters: { bottom: -2, side: 'outside', lead_enabled: false },
+                    parameters: { ...candidate.parameters, top: 0, bottom: -2, safe: 5 },
                 },
             ],
         };
+        result = await invoke('cadcam_validate_cam', { source: 'with-tool.cnc', recipe: camRecipe, checks });
+        assert.equal(result.status, 'ok', JSON.stringify(result));
         result = await invoke('cadcam_generate_cam', {
-            source: 'cam-plate.dxf',
+            source: 'with-tool.cnc',
+            checks,
             recipe: camRecipe,
             output: 'chat-cam.cnc',
             openPreview: false,
@@ -512,9 +645,15 @@ exports.run = async function () {
             openPreview: false,
         });
         assert.equal(result.status, 'ok', result.error);
+        const verified = await invoke('cadcam_verify_program', { source: 'chat-cam.cnc', outputDirectory: 'verified' });
+        assert.equal(verified.status, 'ok', JSON.stringify(verified));
         const ncText = await fs.readFile(path.join(workspace, 'chat-cam.nc'), 'utf8');
         assert.ok(ncText.length > 0);
-        assert.match(ncText, /%|G54|G21|G17/);
+        assert.match(ncText, /G54/);
+        assert.match(ncText, /G1 Z-2\b/);
+        assert.match(ncText, /M30/);
+        assert.equal(verified.simulation.verdict, 'passed');
+        assert.equal(verified.simulation.collisions, 'clear');
         result = await invoke('cadcam_run_command', {
             command: 'postprocess',
             inputs: { source: 'chat-cam.cnc' },
@@ -541,6 +680,35 @@ exports.run = async function () {
         result = await invoke('cadcam_analyze_editor', {});
         assert.equal(result.current?.status, 'CLEAN', JSON.stringify(result));
         assert.ok(result.current?.statistics);
+        if (mcp) {
+            events.length = 0;
+            const controller = new AbortController();
+            const call = mcp.callTool({ name: 'cadcam_analyze_editor', arguments: {} }, undefined, {
+                signal: controller.signal,
+            });
+            for (let i = 0; i < 100 && !events.includes('Calling cadcam_analyze_editor'); i++) await delay(20);
+            assert.ok(events.includes('Calling cadcam_analyze_editor'));
+            controller.abort();
+            await assert.rejects(call);
+            for (let i = 0; i < 100 && !events.includes('Cancelled cadcam_analyze_editor'); i++) await delay(20);
+            assert.ok(events.includes('Cancelled cadcam_analyze_editor'));
+            await log({ event: 'cancelled', events });
+        }
+        const editor = vscode.window.activeTextEditor;
+        const before = ncDoc.getText();
+        const modified = before.replace(/M30/i, 'G01 X123.456 F100\nM30');
+        assert.notEqual(modified, before);
+        assert.ok(
+            await editor.edit((edit) =>
+                edit.replace(new vscode.Range(ncDoc.positionAt(0), ncDoc.positionAt(before.length)), modified),
+            ),
+        );
+        assert.ok(ncDoc.isDirty);
+        const dirty = await invoke('cadcam_analyze_editor', {});
+        assert.equal(dirty.current.version, ncDoc.version);
+        assert.notDeepEqual(dirty.current.statistics, result.current.statistics);
+        assert.equal(await fs.readFile(ncDoc.fileName, 'utf8'), before);
+        await vscode.commands.executeCommand('workbench.action.files.revert');
         result = await invoke('cadcam_run_command', {
             command: 'analyzeGCode',
             inputs: { source: 'fanuc-mill.nc' },
@@ -598,16 +766,14 @@ exports.run = async function () {
             event: 'summary',
             status: 'passed',
             durationMs: Date.now() - started,
-            approvals: approvals.map(({ message, detail }) => ({
-                message,
-                detail: typeof detail === 'string' ? detail.slice(0, 400) : detail,
-            })),
             generatedFiles: (await fs.readdir(workspace)).filter((name) => name !== 'profile' && name !== 'extensions'),
         });
     } catch (error) {
-        await log({ event: 'failure', message: String(error), stack: error?.stack, approvals: approvals.length });
+        await log({ event: 'failure', message: String(error), stack: error?.stack });
         throw error;
     } finally {
-        vscode.window.showWarningMessage = originalWarning;
+        await codex?.close();
+        await mcp?.close();
+        await listener?.close();
     }
 };

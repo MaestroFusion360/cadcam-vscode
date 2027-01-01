@@ -1,3 +1,4 @@
+import { monitor } from '../runtime/diagnostics';
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { t } from '../core/localization';
@@ -174,12 +175,15 @@ export async function openToolLibrary(
         async (request: unknown) => {
             if (closed || busy || !record(request) || typeof request.action !== 'string') return;
             busy = true;
+            const finish = monitor((event) => panel.webview.postMessage(event), 'Tool Library · ' + request.action);
             try {
                 const value = request.action === 'ready' ? await state() : await edit(request);
                 if (!closed) await panel.webview.postMessage({ type: 'state', value });
             } catch (error) {
+                finish(error);
                 if (!closed) await panel.webview.postMessage({ type: 'error', message: message(error) });
             } finally {
+                finish();
                 busy = false;
             }
         },

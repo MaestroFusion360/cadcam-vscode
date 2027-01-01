@@ -1,3 +1,4 @@
+import { registerMcp } from './mcpLifecycle';
 import { registerCommandTools } from './commands/commandTools';
 import { registerStartPage } from './ui/startPage';
 import * as path from 'node:path';
@@ -368,16 +369,19 @@ async function confirmRun(
     return choice === run && !token?.isCancellationRequested;
 }
 
+let closeMcp: (() => Promise<void>) | undefined;
+
 export function deactivate() {
     sceneWorkers?.dispose();
     stopRunningProcesses();
+    return closeMcp?.();
 }
 
 export function activate(context: vscode.ExtensionContext) {
     setTranslator((message, ...args) => vscode.l10n.t(message, ...args));
     registerStartPage(context);
     registerTemplateTools(context, requireTrust);
-    registerTechnology(context, {
+    const checkCam = registerTechnology(context, {
         requireTrust,
         settings: (request, interactive) => invocationSettings(request, activeUri(), interactive),
         call: (args, settings, signal) => runMiniCadInspection(args, settings, undefined, signal),
@@ -407,6 +411,13 @@ export function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(output, engineeringPreview.register(), { dispose: () => openFiles.clear() });
     const commands = createCommands(context.asAbsolutePath('presets/builtin.json'), commandText);
     const recordRun = registerSidebar(context, {
+        inspectLibrary: (args, settings) =>
+            runMiniCadInspection(
+                args,
+                { ...settings, allowedRoots: undefined },
+                undefined,
+                new AbortController().signal,
+            ),
         requireTrust,
         openResult: async (file, workspaceFolder) =>
             openResult(file, await settingsForCommand(vscode.Uri.file(workspaceFolder), true)),
@@ -434,12 +445,18 @@ export function activate(context: vscode.ExtensionContext) {
         let workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
         let replay: RunReplay | undefined;
         let started = false;
+        let startedAt: number | undefined;
         const releaseSelections: (() => void)[] = [];
         const controller = new AbortController();
         const cancellation = token?.onCancellationRequested(() => controller.abort());
         if (token?.isCancellationRequested) controller.abort();
         const saveHistory = async (result: RunResult) => {
-            await recordRun(title, workspaceFolder, result, replay).catch((error) => {
+            await recordRun(
+                title,
+                workspaceFolder,
+                startedAt === undefined ? result : { ...result, durationMs: Math.round(performance.now() - startedAt) },
+                replay,
+            ).catch((error) => {
                 output.appendLine(t('Could not save CAD/CAM history: {0}', message(error)));
             });
         };
@@ -489,6 +506,12 @@ export function activate(context: vscode.ExtensionContext) {
                 settings,
                 async (name, jobs, directory, resolved, preset = false, editorSignal) => {
                     title = name;
+                    if (
+                        fromTool &&
+                        command !== 'generateCamOperations' &&
+                        jobs.some((job) => job.app === 'minicad' && job.args[0] === 'cam' && job.args[1] === 'generate')
+                    )
+                        throw Error('Use cadcam_generate_cam with operation checks.');
                     if (resolved && !temporarySource) {
                         replay = { command, request: resolved, preset, workingDirectory: settings.workingDirectory };
                     }
@@ -508,6 +531,7 @@ export function activate(context: vscode.ExtensionContext) {
                         requireTrust();
                     }
                     started = true;
+                    startedAt ??= performance.now();
                     return run(
                         name,
                         settings,
@@ -612,5 +636,6 @@ export function activate(context: vscode.ExtensionContext) {
         }),
     );
 
-    registerCommandTools(context, { commands, requireTrust, invocationSettings, invoke, showError });
+    registerCommandTools(context, { checkCam, commands, requireTrust, invocationSettings, invoke, showError });
+    closeMcp = registerMcp(context, output);
 }

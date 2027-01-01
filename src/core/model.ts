@@ -78,6 +78,7 @@ export interface ProcessResult {
 }
 
 export interface StepResult extends ProcessResult {
+    durationMs?: number;
     app: App;
     args: string[];
     simulation?:
@@ -94,6 +95,8 @@ export interface StepResult extends ProcessResult {
 }
 
 export interface RunResult {
+    durationMs?: number;
+    failedJob?: string;
     status: 'ok' | 'error' | 'cancelled';
     steps: StepResult[];
     files: string[];

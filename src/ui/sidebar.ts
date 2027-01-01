@@ -1,6 +1,9 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { registerCommandsView } from './commandView';
+import { technologyDatabase } from '../technology/integration';
+import { toolLibraryDatabase } from '../technology/toolLibraryDatabase';
+import { ToolLibrary } from '../technology/library';
 import { WebServer } from './webServer';
 import { settingsForCommand } from '../config/configuration';
 import { cancelled } from '../commands/commands';
@@ -85,13 +88,37 @@ function recipeRoots() {
         : folders.map((folder) => group(`recipes:${folder.uri.toString()}`, folder.name, () => recipes(folder)));
 }
 
+function diagnostics(entry: RunEntry) {
+    return [
+        entry.title,
+        new Date(entry.finishedAt).toISOString(),
+        entry.status,
+        entry.durationMs === undefined ? '' : entry.durationMs + ' ms',
+        ...(entry.steps ?? []),
+        entry.error,
+        entry.stderr,
+    ]
+        .filter(Boolean)
+        .join('\n');
+}
 function historyItem(entry: RunEntry): Item {
     const status = {
         ok: { icon: 'pass', label: t('Succeeded') },
         error: { icon: 'error', label: t('Failed') },
         cancelled: { icon: 'circle-slash', label: t('Cancelled') },
     }[entry.status];
-    const description = `${status.label} · ${new Date(entry.finishedAt).toLocaleString()}`;
+    const elapsed = entry.durationMs;
+    const description = [
+        status.label,
+        elapsed === undefined
+            ? ''
+            : elapsed < 1000
+              ? t('{0} ms', String(elapsed))
+              : t('{0} s', (elapsed / 1000).toFixed(2)),
+        new Date(entry.finishedAt).toLocaleString(),
+    ]
+        .filter(Boolean)
+        .join(' · ');
     const fileItem = (label: string, file: string, icon: string) => ({
         ...action(label, 'cadcam.openHistoryResult', [entry.id, file], icon),
         tooltip: file,
@@ -99,6 +126,11 @@ function historyItem(entry: RunEntry): Item {
     const children: Item[] = [];
     if (entry.error) {
         children.push({ label: entry.error, tooltip: entry.error, iconPath: new vscode.ThemeIcon('error') });
+    }
+    if (entry.status === 'error') {
+        for (const label of entry.steps ?? [])
+            children.push({ label, tooltip: entry.stderr || label, iconPath: new vscode.ThemeIcon('terminal') });
+        children.push(action(t('Copy diagnostics'), 'cadcam.copyDiagnostics', [{ historyId: entry.id }], 'copy'));
     }
     if (entry.directory) {
         children.push(fileItem(t('Open result folder'), entry.directory, 'folder-opened'));
@@ -117,7 +149,9 @@ function historyItem(entry: RunEntry): Item {
         contextValue: entry.replay ? 'cadcamRepeatableRun' : 'cadcamRun',
         label: entry.title,
         description,
-        tooltip: [entry.title, description, entry.workspaceFolder, entry.error].filter(Boolean).join('\n'),
+        tooltip: [entry.title, description, entry.workspaceFolder, ...(entry.steps ?? []), entry.error]
+            .filter(Boolean)
+            .join('\n'),
         iconPath: new vscode.ThemeIcon(status.icon),
         collapsibleState: children.length
             ? vscode.TreeItemCollapsibleState.Collapsed
@@ -127,6 +161,7 @@ function historyItem(entry: RunEntry): Item {
 }
 
 interface SidebarActions {
+    inspectLibrary(args: string[], settings: import('../core/model').Settings): Promise<unknown>;
     requireTrust(): void;
     openResult(file: string, workspaceFolder: string): Promise<void>;
     showError(error: unknown, interactive: boolean): RunResult;
@@ -152,8 +187,21 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
         vscode.commands.registerCommand('cadcam.openWeb', async () => {
             try {
                 actions.requireTrust();
-                const { launchers } = await settingsForCommand(vscode.window.activeTextEditor?.document.uri);
-                const url = await web.start(vscode.env.language, launchers);
+                const settings = await settingsForCommand(vscode.window.activeTextEditor?.document.uri);
+                const technology = technologyDatabase(context);
+                let library: string | undefined, libraryError: string | undefined;
+                try {
+                    library =
+                        toolLibraryDatabase() ??
+                        (await new ToolLibrary((args) => actions.inspectLibrary(args, settings)).list()).database;
+                } catch (error) {
+                    libraryError = message(error);
+                }
+                const url = await web.start(vscode.env.language, settings.launchers, {
+                    technology,
+                    library,
+                    libraryError,
+                });
                 await vscode.env.openExternal(vscode.Uri.parse(url));
             } catch (error) {
                 return actions.showError(error, true);
@@ -183,6 +231,12 @@ export function registerSidebar(context: vscode.ExtensionContext, actions: Sideb
             } catch (error) {
                 return actions.showError(error, true);
             }
+        }),
+        vscode.commands.registerCommand('cadcam.copyDiagnostics', async (item?: Item) => {
+            const entry = history.entries.find((run) => run.id === item?.historyId);
+            if (!entry) return;
+            await vscode.env.clipboard.writeText(diagnostics(entry));
+            void vscode.window.setStatusBarMessage(t('Diagnostics copied'), 2500);
         }),
         vscode.commands.registerCommand('cadcam.repeatHistory', async (item?: Item) => {
             try {

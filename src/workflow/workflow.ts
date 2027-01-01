@@ -404,6 +404,7 @@ export async function execute(
     observer?: WorkflowObserver,
 ): Promise<RunResult> {
     const result: RunResult = { status: 'ok', steps: [], files: [] };
+    let currentJob: string | undefined;
     let release: (() => void) | undefined;
     try {
         const planned = await Promise.all(jobs.map((job) => planJob(job, settings)));
@@ -414,6 +415,7 @@ export async function execute(
         for (const [index, { job, outputs, postprocess }] of planned.entries()) {
             checkCancelled(context.signal);
             const label = `${index + 1}/${jobs.length} ${job.app} ${job.args.slice(0, job.app === 'minicad' && ['3d', 'cad', 'cam'].includes(job.args[0]) ? 2 : 1).join(' ')}`;
+            currentJob = label;
             progress(label, index);
             const desktop = await simulationDesktop(job, settings);
             const launch = desktop ?? job;
@@ -437,11 +439,17 @@ export async function execute(
                 return pending;
             };
             const run = async (job: Job, args = job.args, mode?: 'desktop' | 'simulation' | 'verification') => {
+                const start = performance.now();
                 const details =
                     mode === 'desktop'
                         ? await launchProgram(job.launcher, args, job.cwd, context)
                         : await runProcess(job.launcher, args, job.cwd, context, mode === 'simulation');
-                const step: StepResult = { app: job.app, args, ...details };
+                const step: StepResult = {
+                    app: job.app,
+                    args,
+                    ...details,
+                    durationMs: Math.round(performance.now() - start),
+                };
                 result.steps.push(step);
                 if (mode === 'desktop' || (mode === 'simulation' && step.exitCode === 0)) {
                     step.simulation = { status: 'submitted', completion: 'unreported' };
@@ -573,6 +581,7 @@ export async function execute(
         }
     } catch (error) {
         result.status = context.signal.aborted ? 'cancelled' : 'error';
+        if (currentJob && result.status === 'error') result.failedJob = currentJob;
         result.error = message(error);
         context.log(`[${result.status}] ${result.error}\n`);
     } finally {

@@ -1,3 +1,4 @@
+import { summary, excerpt } from '../runtime/diagnostics';
 import { randomUUID } from 'node:crypto';
 import type { Memento } from 'vscode';
 import type { RunResult } from '../core/model';
@@ -20,6 +21,9 @@ export interface RunEntry {
     title: string;
     workspaceFolder: string;
     finishedAt: number;
+    durationMs?: number;
+    steps?: string[];
+    stderr?: string;
     status: RunResult['status'];
     files: string[];
     fileCount: number;
@@ -70,7 +74,11 @@ export class RunHistory {
             files: result.files.slice(0, maxFiles),
             fileCount: result.files.length,
             directory: result.runDirectory,
-            error: result.error?.slice(0, 500),
+            error: result.error && excerpt(result.error).slice(0, 500),
+            durationMs: result.durationMs,
+            steps: summary(result),
+            stderr:
+                result.status === 'error' ? excerpt(result.steps.at(-1)?.stderr?.trim() ?? '') || undefined : undefined,
             replay:
                 replay && Buffer.byteLength(JSON.stringify(replay)) <= maxReplayBytes
                     ? structuredClone(replay)

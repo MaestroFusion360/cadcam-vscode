@@ -2,15 +2,51 @@ import { fork, ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
 import type { Settings } from '../core/model';
 
+export interface WebDatabases {
+    technology: { file: string; managed: boolean };
+    library?: string;
+    libraryError?: string;
+}
 export class WebServer {
+    private configuration?: string;
     private child?: ChildProcess;
     private ready?: Promise<string>;
 
     constructor(private readonly root: string) {}
 
-    start(language: string, launchers: Settings['launchers']): Promise<string> {
+    start(language: string, launchers: Settings['launchers'], databases: WebDatabases): Promise<string> {
+        const payload = { launchers, databases };
+        const key = JSON.stringify(payload);
         if (this.ready && this.child?.connected) {
-            this.child.send({ launchers });
+            if (this.configuration === key) return this.ready;
+            this.configuration = key;
+            const child = this.child;
+            this.ready = this.ready.then(
+                (url) =>
+                    new Promise<string>((resolve, reject) => {
+                        const done = () => {
+                            clearTimeout(timer);
+                            child.off('message', updated);
+                            child.off('close', closed);
+                        };
+                        const updated = () => {
+                            done();
+                            resolve(url);
+                        };
+                        const closed = () => {
+                            done();
+                            reject(Error('Web server disconnected'));
+                        };
+                        const timer = setTimeout(() => {
+                            child.kill();
+                            closed();
+                        }, 15000);
+                        child.once('message', updated);
+                        child.once('close', closed);
+                        if (child.connected) child.send(payload);
+                        else closed();
+                    }),
+            );
             return this.ready;
         }
         const child = fork(
@@ -43,7 +79,8 @@ export class WebServer {
                 reject(new Error('dev-web.cjs exited before startup (' + code + ')'));
             });
         });
-        child.send({ launchers });
+        this.configuration = key;
+        child.send(payload);
         return this.ready;
     }
 

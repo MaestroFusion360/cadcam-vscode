@@ -1,3 +1,4 @@
+import { excerpt } from '../../runtime/diagnostics';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import { checkCancelled, runProcess, RunContext } from '../../runtime/processRunner';
@@ -55,7 +56,17 @@ export async function loadNcTrace(
             context.signal,
         ).catch((error: unknown) => {
             checkCancelled(context.signal);
-            throw new Error(t(message(error)), { cause: error });
+            const stage = step.exitCode === 0 ? t('Trace processing') : 'EGP CLI';
+            throw new Error(
+                [
+                    stage + ' · ' + (step.signal ?? 'exit ' + step.exitCode),
+                    t(message(error)),
+                    excerpt(step.stderr.trim()),
+                ]
+                    .filter(Boolean)
+                    .join('\n'),
+                { cause: error },
+            );
         });
         result.trace.diagnostics = result.trace.diagnosticEntries.map(({ line, message }) =>
             line ? t('Line {0}: {1}', String(line), message) : message,

@@ -1,3 +1,4 @@
+import '../preview/webview/ui/operation-diagnostics.js';
 import { navigateRows, libraryShortcuts } from '../libraryUi/navigation';
 // Tool library frontend. Uses VS Code webview styling; tool silhouettes are
 // ported from the MiniCAD / Easy G-Code Plot preview geometry.
@@ -141,7 +142,9 @@ const duplicateButton = button('Duplicate', () => {
     if (editing?.entry) send('copy', requestFor(editing.entry));
 });
 const removeButton = button('Remove', () => {
-    if (editing?.entry) send('delete', requestFor(editing.entry));
+    if (!editing?.entry) return;
+    if (location.protocol === 'http:' && !window.confirm(t('Remove') + ' ' + editing.entry.tool.name + '?')) return;
+    send('delete', requestFor(editing.entry));
 });
 const header = libraryHeader(
     t('Tool Library'),

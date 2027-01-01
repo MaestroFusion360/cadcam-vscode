@@ -258,7 +258,33 @@ async function prepareTemplateGeometry() {
     });
 }
 
-Promise.all([prepare(), prepareRecipeEditor(), prepareTemplateGeometry()]).catch((error) => {
+async function prepareWebClient() {
+    const source = path.join(root, 'src', 'web', 'client');
+    const outdir = path.join(root, 'out', 'web', 'browser');
+    await build({
+        define: { adapterCss: JSON.stringify(readFileSync(path.join(source, 'adapter.css'), 'utf8')) },
+        entryPoints: ['adapter.ts', 'home.ts'].map((name) => path.join(source, name)),
+        outdir,
+        platform: 'browser',
+        format: 'iife',
+        target: 'chrome132',
+    });
+    for (const file of ['home.css', 'home.html']) copyFileSync(path.join(source, file), path.join(outdir, file));
+}
+Promise.all([
+    build({
+        entryPoints: [path.join(root, 'src', 'mcp.mts')],
+        outfile: path.join(root, 'out', 'mcp.bundle.js'),
+        platform: 'node',
+        bundle: true,
+        external: ['vscode'],
+        legalComments: 'eof',
+    }),
+    prepareWebClient(),
+    prepare(),
+    prepareRecipeEditor(),
+    prepareTemplateGeometry(),
+]).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

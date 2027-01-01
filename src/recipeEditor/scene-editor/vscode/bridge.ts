@@ -1,3 +1,4 @@
+import '../../../preview/webview/ui/operation-diagnostics.js';
 import { showMeasurement } from '../ui/measurement.js';
 import type {
     DraftStore,

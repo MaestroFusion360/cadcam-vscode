@@ -183,7 +183,12 @@ export function fingerprint(entry: LibraryTool) {
     const canonical = (value: Record<string, unknown>): Record<string, unknown> =>
         Object.fromEntries(
             Object.entries(value)
-                .filter(([key]) => !['name', 'number', 'h', 'd'].includes(key))
+                // MiniCAD's project summary includes null for omitted optional milling fields.
+                .filter(
+                    ([key, v]) =>
+                        !['name', 'number', 'h', 'd'].includes(key) &&
+                        !(entry.kind === 'milling' && v == null && optionalMillingFields.includes(key)),
+                )
                 .sort(([a], [b]) => a.localeCompare(b))
                 .map(([key, v]) => [key, record(v) ? canonical(v) : v]),
         );

@@ -33,7 +33,7 @@ export function cuttingParameters(entry: LibraryTool, strategy: Strategy, profil
         maxFeed = need('maxFeedMmMin');
     const pitch = profile.feedMode === 'pitch' ? need('pitchMm') : undefined;
     const perTooth = profile.feedMode === 'per_tooth';
-    const z = n(tool.z) ?? query.flutes;
+    const z = n(tool.z) ?? (query.toolKey === entry.key ? query.flutes : undefined);
     const toolFz = n(tool.fz);
     const fz = Math.min(profile.feed, toolFz ?? Infinity);
     const toothData = perTooth
